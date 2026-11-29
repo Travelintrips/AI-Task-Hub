@@ -67,7 +67,11 @@ jobs:
       - name: Verify CRM customer create uses authenticated numeric company
         run: node --test scripts/dev/crm-customer-create-scope.test.mjs
       - name: Verify autonomous batch registry contract and guards
-        run: node --test artifacts/api-server/tests/autonomous-batch*.test.mjs
+        run: node --test artifacts/api-server/tests/autonomous-batch-contract.test.mjs artifacts/api-server/tests/autonomous-batch-route.test.mjs
+      - name: Verify autonomous batch anonymous HTTP gate in isolated runtime
+        run: |
+          pnpm --filter @workspace/api-server build
+          node --test artifacts/api-server/tests/autonomous-batch-http.test.mjs
       - name: API short-link unit regression
         run: pnpm --filter @workspace/api-server run test:short-links
       - name: Verify read-only bridge GET cannot mutate lifecycle
