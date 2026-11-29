@@ -68,6 +68,8 @@ jobs:
         run: node --test scripts/dev/crm-customer-create-scope.test.mjs
       - name: Verify autonomous batch registry contract and guards
         run: node --test artifacts/api-server/tests/autonomous-batch-contract.test.mjs artifacts/api-server/tests/autonomous-batch-route.test.mjs
+      - name: Verify bridge ACK identity gate for event-driven batch
+        run: node --experimental-strip-types --test artifacts/api-server/tests/autonomous-batch-bridge-identity.test.mjs
       - name: Verify event-driven batch successor transitions without polling
         run: node --experimental-strip-types --test artifacts/api-server/tests/autonomous-batch-next.test.mjs
       - name: Verify autonomous batch DEV migration fails closed without explicit admission
