@@ -11,8 +11,9 @@ router.get('/autonomous-batches/dev/worker-readback/:id',async(req:Request,res:R
  const id=req.params.id;
  if(process.env.APP_ENV==='production'||process.env.AI_TASK_DEV_BATCH_WORKER_READ_ENABLED!=='true'||
    !process.env.AI_TASK_DEV_BATCH_WORKER_ID||id!==process.env.AI_TASK_DEV_BATCH_WORKER_ID){res.status(404).json({error:'DEV_READBACK_DISABLED'});return;}
- const expected=process.env.AI_TASK_BRIDGE_TOKEN;
- if(!expected||expected.length<32){res.status(503).json({error:'SERVICE_UNAVAILABLE'});return;}
+ // Dedicated read-only secret: never accept the producer or receiver ACK token here.
+ const expected=process.env.AI_TASK_DEV_BATCH_READ_TOKEN;
+ if(!expected||expected.length<32){res.status(503).json({error:'READBACK_CREDENTIAL_NOT_CONFIGURED'});return;}
  const authorization=req.headers.authorization??'';
  if(!matchServiceSecret(expected,authorization.startsWith('Bearer ')?authorization.slice(7):undefined)){
   res.status(401).json({error:'SERVICE_AUTH_REQUIRED'});return;
