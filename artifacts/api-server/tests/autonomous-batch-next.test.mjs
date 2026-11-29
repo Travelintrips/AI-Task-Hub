@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {nextBatchDispatch} from '../src/lib/autonomous-batch-next.ts';
+const jobs=[{job_key:'B001-01',status:'PASS'},{job_key:'B001-02',status:'PENDING'},{job_key:'B001-03',status:'PENDING'}];
+test('PASS event immediately selects next PENDING job without timer',()=>assert.equal(nextBatchDispatch(jobs,{jobKey:'B001-01',status:'PASS',evidence:['ack-verified']}),'B001-02'));
+test('reject missing proof',()=>assert.equal(nextBatchDispatch(jobs,{jobKey:'B001-01',status:'PASS',evidence:[]}),null));
+test('reject PARTIAL event',()=>assert.equal(nextBatchDispatch(jobs,{jobKey:'B001-01',status:'PARTIAL',evidence:['partial']}),null));
+test('reject unpersisted PASS',()=>assert.equal(nextBatchDispatch(jobs,{jobKey:'B001-02',status:'PASS',evidence:['ack']}),null));
+test('block if another job is active',()=>assert.equal(nextBatchDispatch([...jobs,{job_key:'B001-04',status:'RUNNING'}],{jobKey:'B001-01',status:'PASS',evidence:['ack']}),null));
+test('do not wrap around at end',()=>assert.equal(nextBatchDispatch([{job_key:'B001-01',status:'PASS'},{job_key:'B001-02',status:'PASS'}],{jobKey:'B001-02',status:'PASS',evidence:['ack']}),null));
