@@ -253,6 +253,23 @@ router.post("/bridge/jobs/:id/source-event", requireBridge, observeBridgeSourceE
 router.post("/bridge/dev-passive-recovery/jobs/:id/source-event", requireBridge, observeBridgeSourceEvent(true));
 router.post("/bridge/dev-passive-sync/jobs/:id/source-event", requireBridge, observeBridgeSourceEvent("automatic"));
 
+// Worker-facing discovery restricted to explicitly registered OPENCLAW batch jobs.
+// Discovery does not claim a lease or grant a completion ACK.
+router.get("/bridge/dev/openclaw-batch-queue", requireBridge, async (req:Request,res:Response):Promise<void>=>{
+ if(process.env.NODE_ENV==='production'||process.env.APP_ENV==='production') {res.status(404).json({error:'DEV_ONLY'});return;}
+ const batchId=req.query.batchId;
+ if(typeof batchId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(batchId)){res.status(400).json({error:'INVALID_BATCH_UUID'});return;}
+ try{
+  const result=await pool.query(`SELECT b.id,b.external_id,b.title,b.status FROM ${schema}.jobs b
+   JOIN autonomous_batch_jobs j ON j.bridge_job_id=b.id
+   JOIN autonomous_batches a ON a.id=j.batch_id
+   WHERE a.id=$1 AND a.company_id='default' AND b.source='OPENCLAW'
+   AND b.external_id=('batch:' || a.id::text || ':job:' || j.job_key)
+   AND b.status IN ('QUEUED','WAITING_FOR_WORKER') AND j.status='PENDING'
+   ORDER BY b.created_at ASC LIMIT 20`,[batchId]);
+  res.json({jobs:result.rows});
+ }catch(e){queryError(res,e);}
+});
 // Atomic leasing. A stale worker cannot update a job after another owner takes its lease.
 router.post("/bridge/jobs/:id/claim", requireBridge, async (req: Request, res: Response): Promise<void> => {
   const id = uuidParam(req);

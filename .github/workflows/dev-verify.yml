@@ -68,6 +68,8 @@ jobs:
         run: node --test scripts/dev/crm-customer-create-scope.test.mjs
       - name: Verify autonomous batch registry contract and guards
         run: node --test artifacts/api-server/tests/autonomous-batch-contract.test.mjs artifacts/api-server/tests/autonomous-batch-route.test.mjs
+      - name: Verify DEV OpenClaw queue discovery safety gates
+        run: node --test artifacts/api-server/tests/dev-openclaw-batch-queue-route.test.mjs
       - name: Verify authenticated bridge link route safety gates
         run: node --test artifacts/api-server/tests/autonomous-batch-bridge-link-route.test.mjs
       - name: Verify DEV bridge mapping constraints on disposable PostgreSQL 16
