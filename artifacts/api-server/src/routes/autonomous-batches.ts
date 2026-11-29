@@ -5,6 +5,14 @@ import { supabasePool } from '../lib/supabase-db';
 import { assertBatchRecord, type BatchRecord } from '../lib/autonomous-batch-contract';
 
 const router = Router();
+router.get('/autonomous-batches', requireAuth, async (req: Request, res: Response): Promise<void> => {
+  if(!supabasePool){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
+  try {
+    const companyId=getCompanyIdForWrite(req);
+    const result=await supabasePool.query(`SELECT b.id,b.label,b.created_at,count(j.job_key)::integer AS job_count,count(j.job_key) FILTER(WHERE j.status='PASS')::integer AS pass_count FROM autonomous_batches b LEFT JOIN autonomous_batch_jobs j ON j.batch_id=b.id WHERE b.company_id=$1 GROUP BY b.id,b.label,b.created_at ORDER BY b.created_at DESC LIMIT 100`,[companyId]);
+    res.json(result.rows);
+  }catch{res.status(503).json({error:'BATCH_REGISTRY_NOT_READY'});}
+});
 router.post('/autonomous-batches', requireAuth, async (req: Request, res: Response): Promise<void> => {
   if (req.user?.role !== 'super_admin') { res.status(403).json({error:'OWNER_SCOPE_REQUIRED'}); return; }
   const companyId = getCompanyIdForWrite(req);
