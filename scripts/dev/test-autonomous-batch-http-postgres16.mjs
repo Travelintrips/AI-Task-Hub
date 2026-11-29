@@ -56,6 +56,13 @@ try {
  const noAuthLink=await fetch(`${url}/${id}/jobs/J02/bridge-link`,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
  assert.equal(noAuthLink.status,401);
  console.log('BATCH_BRIDGE_HTTP_NEGATIVE_PASS: INVALID_LINK_400 ROLE_403 QUEUE_AUTH_401 LINK_AUTH_401');
+
+ const workerUrl=`http://127.0.0.1:${httpPort}/api/autonomous-batches/dev/worker-readback/${id}`;
+ const workerDisabled=await fetch(workerUrl,{headers:{Authorization:'Bearer synthetic-bridge-producer-token-never-real-20261130'}});
+ assert.equal(workerDisabled.status,404);
+ const workerAnonymous=await fetch(workerUrl);
+ assert.equal(workerAnonymous.status,404);
+ console.log('BATCH_WORKER_READBACK_HTTP_FAIL_CLOSED_PASS: FLAG_OFF_404 ANONYMOUS_404');
  const bridgeBase=`http://127.0.0.1:${httpPort}/api/bridge`;
  const bridgeCall=async(path,method,body,receiver=false)=>{const response=await fetch(bridgeBase+path,{method,headers:{'Content-Type':'application/json',Authorization:'Bearer '+(receiver?'synthetic-bridge-receiver-token-never-real-20261130':'synthetic-bridge-producer-token-never-real-20261130')},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:response.status,data:await response.json()};};
  const externalId=`batch:${id}:job:J02`;
