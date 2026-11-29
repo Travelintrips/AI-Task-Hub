@@ -30,6 +30,8 @@ try {
  CREATE TABLE ai_task_bridge.job_events(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),job_id uuid NOT NULL REFERENCES ai_task_bridge.jobs(id),event_id text UNIQUE NOT NULL,kind text NOT NULL,sender text NOT NULL,payload jsonb);`);
  run('cp','artifacts/api-server/migrations/20261130_dev_batch_bridge_identity.sql',`${name}:/tmp/bridge-map.sql`);
  run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-f','/tmp/bridge-map.sql');
+ run('cp','artifacts/api-server/migrations/20261130_dev_batch_dispatch_outbox.sql',`${name}:/tmp/dispatch-outbox.sql`);
+ run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-f','/tmp/dispatch-outbox.sql');
  app=spawn(process.execPath,['artifacts/api-server/dist/index.mjs'],{env:{PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:'test',APP_ENV:'test',SESSION_SECRET:secret,DB_SSL:'false',DISABLE_BACKGROUND_SCHEDULERS:'true',SUPABASE_DATABASE_URL_DEV:`postgres://postgres@127.0.0.1:${pgPort}/postgres`,AI_TASK_BRIDGE_TOKEN:'synthetic-bridge-producer-token-never-real-20261130',AI_TASK_BRIDGE_ACK_TOKEN:'synthetic-bridge-receiver-token-never-real-20261130',AI_TASK_DEV_OPENCLAW_QUEUE_ENABLED:'true',HOST:'127.0.0.1',PORT:String(httpPort)},stdio:'ignore'});
  const url=`http://127.0.0.1:${httpPort}/api/autonomous-batches`;
  let online=false;for(let i=0;i<70;i++){try{const r=await fetch(url);if(r.status===401){online=true;break;}}catch{}await sleep(200);}assert.ok(online,'HTTP server not ready');

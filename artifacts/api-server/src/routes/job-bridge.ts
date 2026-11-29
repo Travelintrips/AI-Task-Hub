@@ -263,7 +263,8 @@ router.get("/bridge/dev/openclaw-batch-queue", requireBridge, async (req:Request
   const result=await pool.query(`SELECT b.id,b.external_id,b.title,b.status FROM ${schema}.jobs b
    JOIN autonomous_batch_jobs j ON j.bridge_job_id=b.id
    JOIN autonomous_batches a ON a.id=j.batch_id
-   WHERE a.id=$1 AND a.company_id='default' AND b.source='OPENCLAW'
+   JOIN autonomous_batch_dispatch_outbox o ON o.batch_id=j.batch_id AND o.job_key=j.job_key
+   WHERE o.status='DELIVERED' AND a.id=$1 AND a.company_id='default' AND b.source='OPENCLAW'
    AND b.external_id=('batch:' || a.id::text || ':job:' || j.job_key)
    AND b.status IN ('QUEUED','WAITING_FOR_WORKER') AND j.status='PENDING'
    ORDER BY b.created_at ASC LIMIT 20`,[batchId]);
