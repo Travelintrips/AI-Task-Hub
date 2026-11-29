@@ -24,7 +24,13 @@ try {
   }
  }
  assert.ok(migrated,'postgres migration connection did not become ready');
- app=spawn(process.execPath,['artifacts/api-server/dist/index.mjs'],{env:{PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:'test',APP_ENV:'test',SESSION_SECRET:secret,DB_SSL:'false',DISABLE_BACKGROUND_SCHEDULERS:'true',SUPABASE_DATABASE_URL_DEV:`postgres://postgres@127.0.0.1:${pgPort}/postgres`,HOST:'127.0.0.1',PORT:String(httpPort)},stdio:'ignore'});
+ // Disposable bridge ledger with the same identity and ACK columns used by the live API.
+ run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-c',`CREATE SCHEMA ai_task_bridge;
+ CREATE TABLE ai_task_bridge.jobs(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),source text NOT NULL,external_id text NOT NULL,idempotency_key text NOT NULL,title text NOT NULL,status text NOT NULL DEFAULT 'QUEUED',owner text,lease_token uuid,lease_until timestamptz,callback_id text,result_summary text,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),callback_received_at timestamptz,result_verified_at timestamptz,source_session_id text,UNIQUE(source,idempotency_key));
+ CREATE TABLE ai_task_bridge.job_events(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),job_id uuid NOT NULL REFERENCES ai_task_bridge.jobs(id),event_id text UNIQUE NOT NULL,kind text NOT NULL,sender text NOT NULL,payload jsonb);`);
+ run('cp','artifacts/api-server/migrations/20261130_dev_batch_bridge_identity.sql',`${name}:/tmp/bridge-map.sql`);
+ run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-f','/tmp/bridge-map.sql');
+ app=spawn(process.execPath,['artifacts/api-server/dist/index.mjs'],{env:{PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:'test',APP_ENV:'test',SESSION_SECRET:secret,DB_SSL:'false',DISABLE_BACKGROUND_SCHEDULERS:'true',SUPABASE_DATABASE_URL_DEV:`postgres://postgres@127.0.0.1:${pgPort}/postgres`,AI_TASK_BRIDGE_TOKEN:'synthetic-bridge-producer-token-never-real-20261130',AI_TASK_BRIDGE_ACK_TOKEN:'synthetic-bridge-receiver-token-never-real-20261130',AI_TASK_DEV_OPENCLAW_QUEUE_ENABLED:'true',HOST:'127.0.0.1',PORT:String(httpPort)},stdio:'ignore'});
  const url=`http://127.0.0.1:${httpPort}/api/autonomous-batches`;
  let online=false;for(let i=0;i<70;i++){try{const r=await fetch(url);if(r.status===401){online=true;break;}}catch{}await sleep(200);}assert.ok(online,'HTTP server not ready');
  const token=(role,companyId)=>jwt.sign({id:1,email:'test@example.invalid',role,companyId,name:'Test'},secret,{expiresIn:'2m'});
@@ -44,9 +50,31 @@ try {
  const wrongRoleLink=await call('POST',`/${id}/jobs/J02/bridge-link`,'staff','company-a',{bridgeJobId:'not-a-uuid',callbackId:'cb'});
  assert.equal(wrongRoleLink.status,403,JSON.stringify(wrongRoleLink));
  const queue=await fetch(`http://127.0.0.1:${httpPort}/api/bridge/dev/openclaw-batch-queue?batchId=${id}`,{headers:{Authorization:'Bearer synthetic-invalid-service-token'}});
- assert.equal(queue.status,503); // no bridge service secret in synthetic test: fail closed
+ assert.equal(queue.status,401);
  const noAuthLink=await fetch(`${url}/${id}/jobs/J02/bridge-link`,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
  assert.equal(noAuthLink.status,401);
- console.log('BATCH_BRIDGE_HTTP_NEGATIVE_PASS: INVALID_LINK_400 ROLE_403 QUEUE_DISABLED_503 LINK_AUTH_401');
+ console.log('BATCH_BRIDGE_HTTP_NEGATIVE_PASS: INVALID_LINK_400 ROLE_403 QUEUE_AUTH_401 LINK_AUTH_401');
+ const bridgeBase=`http://127.0.0.1:${httpPort}/api/bridge`;
+ const bridgeCall=async(path,method,body,receiver=false)=>{const response=await fetch(bridgeBase+path,{method,headers:{'Content-Type':'application/json',Authorization:'Bearer '+(receiver?'synthetic-bridge-receiver-token-never-real-20261130':'synthetic-bridge-producer-token-never-real-20261130')},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:response.status,data:await response.json()};};
+ const externalId=`batch:${id}:job:J02`;
+ const registered=await bridgeCall('/jobs','POST',{source:'OPENCLAW',externalId,idempotencyKey:`batch:${id}:J02`,title:'Synthetic 2'});
+ assert.equal(registered.status,201,JSON.stringify(registered));
+ const bridgeId=registered.data.task.id;
+ const linked=await call('POST',`/${id}/jobs/J02/bridge-link`,'super_admin','company-a',{bridgeJobId:bridgeId,callbackId:'synthetic-callback-J02'});
+ assert.equal(linked.status,200,JSON.stringify(linked));
+ const repeat=await call('POST',`/${id}/jobs/J02/bridge-link`,'super_admin','company-a',{bridgeJobId:bridgeId,callbackId:'synthetic-callback-J02'});
+ assert.equal(repeat.status,200,JSON.stringify(repeat));
+ const queued=await bridgeCall(`/dev/openclaw-batch-queue?batchId=${id}`,'GET');
+ // Queue discovery is tenant scoped to default; company-a must not leak.
+ assert.equal(queued.status,200,JSON.stringify(queued));assert.equal(queued.data.jobs.length,0);
+ const claimed=await bridgeCall(`/jobs/${bridgeId}/claim`,'POST',{owner:'synthetic-openclaw-worker',leaseSeconds:180});
+ assert.equal(claimed.status,200,JSON.stringify(claimed));
+ const lease=claimed.data.task.lease_token;
+ const result=await bridgeCall(`/jobs/${bridgeId}/result`,'POST',{eventId:`synthetic-result:${bridgeId}`,owner:'synthetic-openclaw-worker',leaseToken:lease,callbackId:'synthetic-callback-J02',resultSummary:'Synthetic worker completed'});
+ assert.equal(result.status,202,JSON.stringify(result));assert.equal(result.data.status,'WAITING_FOR_ACK');
+ const ack=await bridgeCall(`/jobs/${bridgeId}/ack`,'POST',{eventId:`synthetic-ack:${bridgeId}`,callbackId:'synthetic-callback-J02',receiver:'synthetic-independent-receiver',accepted:true},true);
+ assert.equal(ack.status,200,JSON.stringify(ack));assert.equal(ack.data.status,'COMPLETED');
+ console.log('BATCH_BRIDGE_HTTP_LIFECYCLE_PASS: REGISTER_201 LINK_200 REPLAY_200 TENANT_QUEUE_EMPTY CLAIM_200 RESULT_202 ACK_200');
+
  console.log('BATCH_HTTP_POSTGRES16_INTEGRATION_PASS: CREATE_12 DUPLICATE_409 LIST_12 TENANT_404 EVIDENCE_400 UPDATE_200 READBACK_12 PASS_COUNT_1');
 } finally {if(app){app.kill('SIGTERM');await sleep(250);if(app.exitCode===null)app.kill('SIGKILL');}try{run('rm','-f',name);}catch{}}
