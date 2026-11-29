@@ -6,11 +6,17 @@ const run=(...args)=>execFileSync('docker',args,{encoding:'utf8',stdio:['ignore'
 const sql=(statement)=>run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-At','-c',statement).trim();
 try{
  run('run','-d','--rm','--name',name,'-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
- let ready=false;for(let i=0;i<80;i++){try{sql('SELECT 1');ready=true;break}catch{await sleep(200)}}assert.ok(ready,'postgres unavailable');
- sql('CREATE TABLE ai_tasks(id INTEGER PRIMARY KEY)');
+ // The image starts a temporary bootstrap server and restarts it.
+ // Execute the required DDL with connection-only retries, not a separate readiness probe.
+ let ready=false;
+ for(let i=0;i<80;i++){
+  try{sql('CREATE TABLE ai_tasks(id INTEGER PRIMARY KEY)');ready=true;break}
+  catch(e){if(!/connection to server|could not connect|starting up|server closed the connection/i.test(String(e.stderr)))throw e;await sleep(200)}
+ }
+ assert.ok(ready,'postgres startup timeout');
  for(const file of ['20261129_dev_autonomous_batches.sql','20261130_dev_batch_bridge_identity.sql']){
   run('cp',`artifacts/api-server/migrations/${file}`,`${name}:/tmp/${file}`);
-  let done=false;for(let i=0;i<40;i++){try{run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-f',`/tmp/${file}`);done=true;break}catch(e){if(!/connection to server|could not connect|starting up/i.test(String(e.stderr)))throw e;await sleep(200)}}assert.ok(done,'migration not applied');
+  let done=false;for(let i=0;i<40;i++){try{run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-f',`/tmp/${file}`);done=true;break}catch(e){if(!/connection to server|could not connect|starting up|server closed the connection/i.test(String(e.stderr)))throw e;await sleep(200)}}assert.ok(done,'migration not applied');
  }
  const b='11111111-1111-4111-8111-111111111111',bridge='22222222-2222-4222-8222-222222222222';
  sql(`INSERT INTO autonomous_batches(id,company_id,label) VALUES('${b}','tenant-a','synthetic')`);
