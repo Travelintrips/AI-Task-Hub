@@ -253,6 +253,43 @@ router.post("/bridge/jobs/:id/source-event", requireBridge, observeBridgeSourceE
 router.post("/bridge/dev-passive-recovery/jobs/:id/source-event", requireBridge, observeBridgeSourceEvent(true));
 router.post("/bridge/dev-passive-sync/jobs/:id/source-event", requireBridge, observeBridgeSourceEvent("automatic"));
 
+// DEV-only durable dispatch lease. Service token is separate from receiver ACK.
+router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/dispatch-claim",requireBridge,async(req:Request,res:Response):Promise<void>=>{
+ if(process.env.AI_TASK_DEV_OPENCLAW_QUEUE_ENABLED!=='true'||process.env.APP_ENV==='production'){res.status(404).json({error:'DEV_ONLY'});return;}
+ const batchId=req.params.batchId,jobKey=req.params.jobKey,seconds=validLeaseSeconds(req.body?.leaseSeconds);
+ if(typeof batchId!=='string'||!safeUuid(batchId)||typeof jobKey!=='string'||!/^B[0-9]{3}-[0-9]{2}$/.test(jobKey)||seconds===null){res.status(400).json({error:'INVALID_DISPATCH_CLAIM'});return;}
+ try{const r=await pool.query(`SELECT autonomous_batch_claim_dispatch($1,$2,$3) AS lease_token`,[batchId,jobKey,seconds]);
+  if(!r.rows[0]?.lease_token){res.status(409).json({error:'DISPATCH_NOT_CLAIMABLE'});return;}
+  res.json({batchId,jobKey,leaseToken:r.rows[0].lease_token});
+ }catch(e){queryError(res,e);}
+});
+router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/dispatch-confirm",requireBridge,async(req:Request,res:Response):Promise<void>=>{
+ if(process.env.AI_TASK_DEV_OPENCLAW_QUEUE_ENABLED!=='true'||process.env.APP_ENV==='production'){res.status(404).json({error:'DEV_ONLY'});return;}
+ const batchId=req.params.batchId,jobKey=req.params.jobKey,token=req.body?.leaseToken;
+ if(typeof batchId!=='string'||!safeUuid(batchId)||typeof jobKey!=='string'||!/^B[0-9]{3}-[0-9]{2}$/.test(jobKey)||!safeUuid(token)){res.status(400).json({error:'INVALID_DISPATCH_CONFIRM'});return;}
+ try{const r=await pool.query(`SELECT autonomous_batch_confirm_dispatch($1,$2,$3) AS confirmed`,[batchId,jobKey,token]);
+  if(r.rows[0]?.confirmed!==true){res.status(409).json({error:'DISPATCH_NOT_VERIFIED'});return;}
+  res.json({confirmed:true,batchId,jobKey});
+ }catch(e){queryError(res,e);}
+});
+// Worker-facing discovery restricted to explicitly registered OPENCLAW batch jobs.
+// Discovery does not claim a lease or grant a completion ACK.
+router.get("/bridge/dev/openclaw-batch-queue", requireBridge, async (req:Request,res:Response):Promise<void>=>{
+ if(process.env.AI_TASK_DEV_OPENCLAW_QUEUE_ENABLED!=='true'||process.env.APP_ENV==='production') {res.status(404).json({error:'DEV_ONLY'});return;}
+ const batchId=req.query.batchId;
+ if(typeof batchId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(batchId)){res.status(400).json({error:'INVALID_BATCH_UUID'});return;}
+ try{
+  const result=await pool.query(`SELECT b.id,b.external_id,b.title,b.status FROM ${schema}.jobs b
+   JOIN autonomous_batch_jobs j ON j.bridge_job_id=b.id
+   JOIN autonomous_batches a ON a.id=j.batch_id
+   JOIN autonomous_batch_dispatch_outbox o ON o.batch_id=j.batch_id AND o.job_key=j.job_key
+   WHERE o.status='DELIVERED' AND a.id=$1 AND a.company_id='default' AND b.source='OPENCLAW'
+   AND b.external_id=('batch:' || a.id::text || ':job:' || j.job_key)
+   AND b.status IN ('QUEUED','WAITING_FOR_WORKER') AND j.status='PENDING'
+   ORDER BY b.created_at ASC LIMIT 20`,[batchId]);
+  res.json({jobs:result.rows});
+ }catch(e){queryError(res,e);}
+});
 // Atomic leasing. A stale worker cannot update a job after another owner takes its lease.
 router.post("/bridge/jobs/:id/claim", requireBridge, async (req: Request, res: Response): Promise<void> => {
   const id = uuidParam(req);

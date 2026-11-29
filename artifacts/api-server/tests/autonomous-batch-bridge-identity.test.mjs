@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {verifiedBatchAck,nextAfterVerifiedBridgeAck} from '../src/lib/autonomous-batch-bridge-identity.ts';
+const identity={batchId:'batch-a',companyId:'tenant-a',jobKey:'B001-01',bridgeJobId:'bridge-1',callbackId:'callback-1'};
+const ack={bridgeJobId:'bridge-1',callbackId:'callback-1',status:'COMPLETED',verifiedAt:'2026-11-30T00:00:00Z'};
+const jobs=[{job_key:'B001-01',status:'PASS'},{job_key:'B001-02',status:'PENDING'}];
+test('accepts exact verified bridge ACK',()=>assert.equal(verifiedBatchAck(identity,ack),true));
+test('rejects wrong job',()=>assert.equal(verifiedBatchAck(identity,{...ack,bridgeJobId:'bridge-2'}),false));
+test('rejects wrong callback',()=>assert.equal(verifiedBatchAck(identity,{...ack,callbackId:'callback-2'}),false));
+test('rejects unverified and pending ACK',()=>{assert.equal(verifiedBatchAck(identity,{...ack,verifiedAt:null}),false);assert.equal(verifiedBatchAck(identity,{...ack,status:'WAITING_FOR_ACK'}),false)});
+test('selects successor only after exact ACK and persisted PASS',()=>assert.equal(nextAfterVerifiedBridgeAck(identity,ack,jobs),'B001-02'));
+test('blocks on partial job',()=>assert.equal(nextAfterVerifiedBridgeAck(identity,ack,[...jobs,{job_key:'B001-03',status:'PARTIAL'}]),null));
+test('sorts unordered input before advancing',()=>assert.equal(nextAfterVerifiedBridgeAck(identity,ack,[jobs[1],jobs[0]]),'B001-02'));

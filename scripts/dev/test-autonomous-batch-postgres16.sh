@@ -4,11 +4,30 @@ name="batch001-registry-pg-$$"
 cleanup(){ docker rm -f "$name" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 docker run -d --rm --name "$name" --network none -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine >/dev/null
-for i in $(seq 1 30); do docker exec "$name" pg_isready -U postgres >/dev/null 2>&1 && break; sleep 1; done
-docker exec "$name" psql -U postgres -v ON_ERROR_STOP=1 -c 'CREATE TABLE ai_tasks(id INTEGER PRIMARY KEY);' >/dev/null
+# pg_isready can report the temporary bootstrap server before its restart.
+# Verify a real SQL query; retry only transient connection/startup errors.
+pg_sql(){
+  local attempt output rc
+  for attempt in $(seq 1 60); do
+    if output=$(docker exec "$name" psql -U postgres -v ON_ERROR_STOP=1 "$@" 2>&1); then
+      printf '%s\n' "$output"
+      return 0
+    else
+      rc=$?
+    fi
+    if [[ "$output" != *"connection to server"* && "$output" != *"could not connect"* && "$output" != *"database system is starting up"* && "$output" != *"server closed the connection"* ]]; then
+      printf '%s\n' "$output" >&2
+      return "$rc"
+    fi
+    sleep 1
+  done
+  printf 'POSTGRES_STARTUP_TIMEOUT: %s\n' "$output" >&2
+  return 1
+}
+pg_sql -c 'CREATE TABLE ai_tasks(id INTEGER PRIMARY KEY);' >/dev/null
 docker cp artifacts/api-server/migrations/20261129_dev_autonomous_batches.sql "$name":/tmp/migration.sql
-docker exec "$name" psql -U postgres -v ON_ERROR_STOP=1 -f /tmp/migration.sql >/dev/null
-docker exec "$name" psql -U postgres -v ON_ERROR_STOP=1 -f /tmp/migration.sql >/dev/null
+pg_sql -f /tmp/migration.sql >/dev/null
+pg_sql -f /tmp/migration.sql >/dev/null
 batch='a181ae7c-52cb-4f7c-92e9-f18a6e4fb001'
 docker exec "$name" psql -U postgres -v ON_ERROR_STOP=1 -c "INSERT INTO autonomous_batches(id,company_id,label) VALUES ('$batch','synthetic-company','Batch 001');" >/dev/null
 for i in $(seq -w 1 12); do docker exec "$name" psql -U postgres -v ON_ERROR_STOP=1 -c "INSERT INTO autonomous_batch_jobs(batch_id,job_key,title) VALUES ('$batch','J$i','Synthetic Job $i');" >/dev/null; done
