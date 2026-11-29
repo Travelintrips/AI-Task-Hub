@@ -35,4 +35,18 @@ router.get('/autonomous-batches/:id',requireAuth,async(req:Request,res:Response)
     res.json({batch:batch.rows[0],jobs:jobs.rows});
   }catch{res.status(503).json({error:'BATCH_REGISTRY_NOT_READY'});}
 });
+router.patch('/autonomous-batches/:id/jobs/:jobKey', requireAuth, async (req: Request, res: Response): Promise<void> => {
+  if (req.user?.role !== 'super_admin') {res.status(403).json({error:'OWNER_SCOPE_REQUIRED'});return;}
+  const batchId=req.params.id, jobKey=req.params.jobKey;
+  if(typeof batchId!=='string'|| !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(batchId)||typeof jobKey!=='string'||!jobKey.trim()) {res.status(400).json({error:'INVALID_JOB_ID'});return;}
+  const {status,checkpoint,evidence,assignedWorker}=req.body??{};
+  if(!['PENDING','RUNNING','PARTIAL','FAILED','BLOCKED','PASS'].includes(status)||!Array.isArray(evidence)||evidence.some((e:unknown)=>typeof e!=='string')||(status==='PASS'&&evidence.length===0)|| (checkpoint!==undefined&&checkpoint!==null&&typeof checkpoint!=='string')||(assignedWorker!==undefined&&assignedWorker!==null&&typeof assignedWorker!=='string')) {res.status(400).json({error:'INVALID_JOB_PROGRESS'});return;}
+  if(!supabasePool){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
+  try {
+    const companyId=getCompanyIdForWrite(req);
+    const result=await supabasePool.query(`UPDATE autonomous_batch_jobs AS j SET status=$3,checkpoint=$4,evidence=$5::jsonb,assigned_worker=$6,updated_at=now() FROM autonomous_batches AS b WHERE j.batch_id=b.id AND b.id=$1 AND b.company_id=$2 AND j.job_key=$7 RETURNING j.job_key,j.status,j.updated_at`,[batchId,companyId,status,checkpoint??null,JSON.stringify(evidence),assignedWorker??null,jobKey]);
+    if(!result.rowCount){res.status(404).json({error:'JOB_NOT_FOUND'});return;}
+    res.json(result.rows[0]);
+  }catch{res.status(503).json({error:'BATCH_REGISTRY_NOT_READY'});}
+});
 export default router;

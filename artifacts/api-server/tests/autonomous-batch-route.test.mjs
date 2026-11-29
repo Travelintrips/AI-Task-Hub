@@ -7,3 +7,4 @@ test('creation requires auth and owner scope',()=>{assert.match(route,/router\.p
 test('readback requires auth and company scope',()=>{assert.match(route,/router\.get\('\/autonomous-batches\/:id',requireAuth/);assert.match(route,/WHERE id=\$1 AND company_id=\$2/);});
 test('registration is transactional and deduplicated',()=>{for(const s of ["'BEGIN'","'COMMIT'","'ROLLBACK'",'ON CONFLICT(company_id,label) DO NOTHING'])assert.ok(route.includes(s));});
 test('schema requires evidence for PASS and durable child identity',()=>{assert.match(migration,/PRIMARY KEY\(batch_id,job_key\)/);assert.match(migration,/status <> 'PASS' OR jsonb_array_length\(evidence\) > 0/);});
+test('progress update requires owner scope, tenant match and evidence for PASS',()=>{assert.match(route,/router\.patch\('\/autonomous-batches\/:id\/jobs\/:jobKey', requireAuth/);assert.match(route,/status==='PASS'&&evidence\.length===0/);assert.match(route,/b\.company_id=\$2 AND j\.job_key=\$7/);});
