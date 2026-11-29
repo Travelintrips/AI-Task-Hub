@@ -18,10 +18,17 @@ try{
  assert.equal(sql(`SELECT count(*) FROM autonomous_batch_dispatch_outbox WHERE batch_id='${b}'`),'1');
  assert.throws(()=>sql(`INSERT INTO autonomous_batch_dispatch_outbox(batch_id,job_key,trigger_job_key) VALUES('${b}','J01','J01')`));
  assert.throws(()=>sql(`INSERT INTO autonomous_batch_dispatch_outbox(batch_id,job_key,trigger_job_key) VALUES('${b}','J03','J01')`));
+ const token=sql(`SELECT autonomous_batch_claim_dispatch('${b}','J02',180)`);
+ assert.match(token,/^[0-9a-f-]{36}$/);
+ assert.equal(sql(`SELECT autonomous_batch_claim_dispatch('${b}','J02',180) IS NULL`),'t');
+ assert.equal(sql(`SELECT autonomous_batch_confirm_dispatch('${b}','J02','22222222-2222-4222-8222-222222222222')`),'f');
+ assert.equal(sql(`SELECT autonomous_batch_confirm_dispatch('${b}','J02','${token}')`),'t');
+ assert.equal(sql(`SELECT autonomous_batch_confirm_dispatch('${b}','J02','${token}')`),'f');
+ assert.equal(sql(`SELECT autonomous_batch_claim_dispatch('${b}','J02',180) IS NULL`),'t');
  sql(`UPDATE autonomous_batch_jobs SET status='PARTIAL' WHERE batch_id='${b}' AND job_key='J01'`);
  assert.equal(sql(`SELECT autonomous_batch_enqueue_verified_successor('${b}','J01','J02')`),'f');
  sql(`UPDATE autonomous_batch_jobs SET status='PASS' WHERE batch_id='${b}' AND job_key='J01'`);
  sql(`UPDATE autonomous_batch_jobs SET status='RUNNING' WHERE batch_id='${b}' AND job_key='J02'`);
  assert.equal(sql(`SELECT autonomous_batch_enqueue_verified_successor('${b}','J01','J02')`),'f');
- console.log('BATCH_DISPATCH_OUTBOX_PG16_PASS: DURABLE UNIQUE IDEMPOTENT FK SELF_TRIGGER_GUARD PASS_EVIDENCE_REQUIRED ACTIVE_JOB_BLOCKED');
+ console.log('BATCH_DISPATCH_OUTBOX_PG16_PASS: DURABLE UNIQUE IDEMPOTENT FK SELF_TRIGGER_GUARD PASS_EVIDENCE_REQUIRED ACTIVE_JOB_BLOCKED LEASE_FENCING_PASS');
 }finally{try{run('rm','-f',name)}catch{}}

@@ -47,3 +47,31 @@ BEGIN
   RETURN TRUE;
 END;
 $$;
+
+-- Atomic worker admission. A recovered worker can reclaim an expired lease;
+-- stale workers cannot complete delivery without the matching fencing token.
+ALTER TABLE autonomous_batch_dispatch_outbox ADD COLUMN IF NOT EXISTS lease_token UUID;
+ALTER TABLE autonomous_batch_dispatch_outbox ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ;
+CREATE OR REPLACE FUNCTION autonomous_batch_claim_dispatch(p_batch_id UUID,p_job_key TEXT,p_seconds INTEGER DEFAULT 180)
+RETURNS UUID LANGUAGE plpgsql AS $$
+DECLARE v_token UUID;
+BEGIN
+ IF p_seconds<30 OR p_seconds>900 THEN RETURN NULL; END IF;
+ UPDATE autonomous_batch_dispatch_outbox o SET status='CLAIMED',lease_token=gen_random_uuid(),
+   lease_until=now()+make_interval(secs=>p_seconds)
+ WHERE o.batch_id=p_batch_id AND o.job_key=p_job_key
+   AND (o.status='PENDING' OR (o.status='CLAIMED' AND o.lease_until<now()))
+   AND EXISTS(SELECT 1 FROM autonomous_batch_jobs j WHERE j.batch_id=o.batch_id AND j.job_key=o.job_key AND j.status='PENDING')
+ RETURNING o.lease_token INTO v_token;
+ RETURN v_token;
+END;$$;
+CREATE OR REPLACE FUNCTION autonomous_batch_confirm_dispatch(p_batch_id UUID,p_job_key TEXT,p_token UUID)
+RETURNS BOOLEAN LANGUAGE plpgsql AS $$
+DECLARE v_rows INTEGER;
+BEGIN
+ UPDATE autonomous_batch_dispatch_outbox SET status='DELIVERED',delivered_at=now(),lease_until=NULL
+ WHERE batch_id=p_batch_id AND job_key=p_job_key AND status='CLAIMED'
+   AND lease_token=p_token AND lease_until>now();
+ GET DIAGNOSTICS v_rows=ROW_COUNT;
+ RETURN v_rows=1;
+END;$$;
