@@ -43,6 +43,28 @@ router.get('/autonomous-batches/:id',requireAuth,async(req:Request,res:Response)
     res.json({batch:batch.rows[0],jobs:jobs.rows});
   }catch{res.status(503).json({error:'BATCH_REGISTRY_NOT_READY'});}
 });
+// Explicitly link a pre-registered bridge job; no fabricated worker ACK or title matching.
+router.post('/autonomous-batches/:id/jobs/:jobKey/bridge-link', requireAuth, async(req:Request,res:Response):Promise<void>=>{
+ if(req.user?.role!=='super_admin'){res.status(403).json({error:'OWNER_SCOPE_REQUIRED'});return;}
+ const batchId=req.params.id,jobKey=req.params.jobKey,bridgeJobId=req.body?.bridgeJobId,callbackId=req.body?.callbackId;
+ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+ if(typeof batchId!=='string'||!uuid.test(batchId)||typeof bridgeJobId!=='string'||!uuid.test(bridgeJobId)||typeof jobKey!=='string'||!jobKey.trim()||typeof callbackId!=='string'||callbackId.length<1||callbackId.length>180){res.status(400).json({error:'INVALID_BRIDGE_LINK'});return;}
+ if(!supabasePool){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
+ const c=await supabasePool.connect().catch(()=>null);if(!c){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
+ try{
+  await c.query('BEGIN');
+  const companyId=getCompanyIdForWrite(req);
+  const job=await c.query(`SELECT j.job_key,j.bridge_job_id,j.bridge_callback_id FROM autonomous_batch_jobs j JOIN autonomous_batches b ON b.id=j.batch_id WHERE b.id=$1 AND b.company_id=$2 AND j.job_key=$3 FOR UPDATE OF j`,[batchId,companyId,jobKey]);
+  if(!job.rowCount){await c.query('ROLLBACK');res.status(404).json({error:'JOB_NOT_FOUND'});return;}
+  const old=job.rows[0];
+  if(old.bridge_job_id && (old.bridge_job_id!==bridgeJobId||old.bridge_callback_id!==callbackId)){await c.query('ROLLBACK');res.status(409).json({error:'BRIDGE_LINK_ALREADY_SET'});return;}
+  const bridge=await c.query(`SELECT id,source,external_id,status,callback_id FROM ai_task_bridge.jobs WHERE id=$1`,[bridgeJobId]);
+  const b=bridge.rows[0];
+  if(!b||b.source!=='OPENCLAW'||b.external_id!==`batch:${batchId}:job:${jobKey}`|| (b.callback_id!==null&&b.callback_id!==callbackId)) {await c.query('ROLLBACK');res.status(409).json({error:'BRIDGE_IDENTITY_NOT_VERIFIED'});return;}
+  const updated=await c.query(`UPDATE autonomous_batch_jobs SET bridge_job_id=$3,bridge_callback_id=$4,updated_at=now() WHERE batch_id=$1 AND job_key=$2 AND (bridge_job_id IS NULL OR (bridge_job_id=$3 AND bridge_callback_id=$4)) RETURNING job_key,bridge_job_id`,[batchId,jobKey,bridgeJobId,callbackId]);
+  await c.query('COMMIT');res.json({linked:true,job:updated.rows[0]});
+ }catch(e){await c.query('ROLLBACK').catch(()=>undefined);res.status(503).json({error:'BRIDGE_LINK_UNAVAILABLE'});}finally{c.release();}
+});
 router.patch('/autonomous-batches/:id/jobs/:jobKey', requireAuth, async (req: Request, res: Response): Promise<void> => {
   if (req.user?.role !== 'super_admin') {res.status(403).json({error:'OWNER_SCOPE_REQUIRED'});return;}
   const batchId=req.params.id, jobKey=req.params.jobKey;
