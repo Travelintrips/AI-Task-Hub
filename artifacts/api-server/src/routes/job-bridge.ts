@@ -253,6 +253,25 @@ router.post("/bridge/jobs/:id/source-event", requireBridge, observeBridgeSourceE
 router.post("/bridge/dev-passive-recovery/jobs/:id/source-event", requireBridge, observeBridgeSourceEvent(true));
 router.post("/bridge/dev-passive-sync/jobs/:id/source-event", requireBridge, observeBridgeSourceEvent("automatic"));
 
+// DEV-only durable dispatch lease. Service token is separate from receiver ACK.
+router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/dispatch-claim",requireBridge,async(req:Request,res:Response):Promise<void>=>{
+ if(process.env.AI_TASK_DEV_OPENCLAW_QUEUE_ENABLED!=='true'||process.env.APP_ENV==='production'){res.status(404).json({error:'DEV_ONLY'});return;}
+ const batchId=req.params.batchId,jobKey=req.params.jobKey,seconds=validLeaseSeconds(req.body?.leaseSeconds);
+ if(typeof batchId!=='string'||!safeUuid(batchId)||typeof jobKey!=='string'||!/^B[0-9]{3}-[0-9]{2}$/.test(jobKey)||seconds===null){res.status(400).json({error:'INVALID_DISPATCH_CLAIM'});return;}
+ try{const r=await pool.query(`SELECT autonomous_batch_claim_dispatch($1,$2,$3) AS lease_token`,[batchId,jobKey,seconds]);
+  if(!r.rows[0]?.lease_token){res.status(409).json({error:'DISPATCH_NOT_CLAIMABLE'});return;}
+  res.json({batchId,jobKey,leaseToken:r.rows[0].lease_token});
+ }catch(e){queryError(res,e);}
+});
+router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/dispatch-confirm",requireBridge,async(req:Request,res:Response):Promise<void>=>{
+ if(process.env.AI_TASK_DEV_OPENCLAW_QUEUE_ENABLED!=='true'||process.env.APP_ENV==='production'){res.status(404).json({error:'DEV_ONLY'});return;}
+ const batchId=req.params.batchId,jobKey=req.params.jobKey,token=req.body?.leaseToken;
+ if(typeof batchId!=='string'||!safeUuid(batchId)||typeof jobKey!=='string'||!/^B[0-9]{3}-[0-9]{2}$/.test(jobKey)||!safeUuid(token)){res.status(400).json({error:'INVALID_DISPATCH_CONFIRM'});return;}
+ try{const r=await pool.query(`SELECT autonomous_batch_confirm_dispatch($1,$2,$3) AS confirmed`,[batchId,jobKey,token]);
+  if(r.rows[0]?.confirmed!==true){res.status(409).json({error:'DISPATCH_NOT_VERIFIED'});return;}
+  res.json({confirmed:true,batchId,jobKey});
+ }catch(e){queryError(res,e);}
+});
 // Worker-facing discovery restricted to explicitly registered OPENCLAW batch jobs.
 // Discovery does not claim a lease or grant a completion ACK.
 router.get("/bridge/dev/openclaw-batch-queue", requireBridge, async (req:Request,res:Response):Promise<void>=>{
