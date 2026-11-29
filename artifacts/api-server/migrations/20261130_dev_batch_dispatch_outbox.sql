@@ -71,7 +71,15 @@ DECLARE v_rows INTEGER;
 BEGIN
  UPDATE autonomous_batch_dispatch_outbox SET status='DELIVERED',delivered_at=now(),lease_until=NULL
  WHERE batch_id=p_batch_id AND job_key=p_job_key AND status='CLAIMED'
-   AND lease_token=p_token AND lease_until>now();
+   AND lease_token=p_token AND lease_until>now()
+   AND EXISTS(
+     SELECT 1 FROM autonomous_batch_jobs j
+     JOIN ai_task_bridge.jobs b ON b.id=j.bridge_job_id
+     WHERE j.batch_id=p_batch_id AND j.job_key=p_job_key
+       AND j.status='PENDING' AND j.bridge_callback_id IS NOT NULL
+       AND b.source='OPENCLAW' AND b.status='QUEUED'
+       AND b.external_id=('batch:' || j.batch_id::text || ':job:' || j.job_key)
+   );
  GET DIAGNOSTICS v_rows=ROW_COUNT;
  RETURN v_rows=1;
 END;$$;

@@ -8,6 +8,8 @@ try{
  run('run','-d','--rm','--name',name,'--network','none','-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
  let ok=false;for(let i=0;i<80;i++){try{sql('CREATE TABLE ai_tasks(id INTEGER PRIMARY KEY)');ok=true;break}catch{await sleep(200)}}assert.ok(ok,'PostgreSQL startup timeout');
  for(const file of ['20261129_dev_autonomous_batches.sql','20261130_dev_batch_dispatch_outbox.sql']){run('cp',`artifacts/api-server/migrations/${file}`,`${name}:/tmp/${file}`);let applied=false;for(let i=0;i<80;i++){try{run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-f',`/tmp/${file}`);applied=true;break}catch(e){if(!/connection to server|could not connect|starting up|server closed the connection/i.test(String(e.stderr)))throw e;await sleep(200)}}assert.ok(applied,'migration connection timeout');}
+ sql(`CREATE SCHEMA ai_task_bridge; CREATE TABLE ai_task_bridge.jobs(id UUID PRIMARY KEY,source TEXT NOT NULL,status TEXT NOT NULL,external_id TEXT NOT NULL)`);
+ sql(`ALTER TABLE autonomous_batch_jobs ADD COLUMN bridge_job_id UUID; ALTER TABLE autonomous_batch_jobs ADD COLUMN bridge_callback_id TEXT`);
  const b='11111111-1111-4111-8111-111111111111';
  sql(`INSERT INTO autonomous_batches(id,company_id,label) VALUES('${b}','default','synthetic')`);
  sql(`INSERT INTO autonomous_batch_jobs(batch_id,job_key,title,status,evidence) VALUES('${b}','J01','one','PASS','["proof"]'),('${b}','J02','two','PENDING','[]')`);
@@ -22,6 +24,10 @@ try{
  assert.match(token,/^[0-9a-f-]{36}$/);
  assert.equal(sql(`SELECT autonomous_batch_claim_dispatch('${b}','J02',180) IS NULL`),'t');
  assert.equal(sql(`SELECT autonomous_batch_confirm_dispatch('${b}','J02','22222222-2222-4222-8222-222222222222')`),'f');
+ assert.equal(sql(`SELECT autonomous_batch_confirm_dispatch('${b}','J02','${token}')`),'f');
+ const bridge='22222222-2222-4222-8222-222222222222';
+ sql(`INSERT INTO ai_task_bridge.jobs(id,source,status,external_id) VALUES('${bridge}','OPENCLAW','QUEUED','batch:${b}:job:J02')`);
+ sql(`UPDATE autonomous_batch_jobs SET bridge_job_id='${bridge}',bridge_callback_id='synthetic-callback' WHERE batch_id='${b}' AND job_key='J02'`);
  assert.equal(sql(`SELECT autonomous_batch_confirm_dispatch('${b}','J02','${token}')`),'t');
  assert.equal(sql(`SELECT autonomous_batch_confirm_dispatch('${b}','J02','${token}')`),'f');
  assert.equal(sql(`SELECT autonomous_batch_claim_dispatch('${b}','J02',180) IS NULL`),'t');
@@ -30,5 +36,5 @@ try{
  sql(`UPDATE autonomous_batch_jobs SET status='PASS' WHERE batch_id='${b}' AND job_key='J01'`);
  sql(`UPDATE autonomous_batch_jobs SET status='RUNNING' WHERE batch_id='${b}' AND job_key='J02'`);
  assert.equal(sql(`SELECT autonomous_batch_enqueue_verified_successor('${b}','J01','J02')`),'f');
- console.log('BATCH_DISPATCH_OUTBOX_PG16_PASS: DURABLE UNIQUE IDEMPOTENT FK SELF_TRIGGER_GUARD PASS_EVIDENCE_REQUIRED ACTIVE_JOB_BLOCKED LEASE_FENCING_PASS');
+ console.log('BATCH_DISPATCH_OUTBOX_PG16_PASS: DURABLE UNIQUE IDEMPOTENT FK SELF_TRIGGER_GUARD PASS_EVIDENCE_REQUIRED ACTIVE_JOB_BLOCKED LEASE_FENCING_PASS BRIDGE_REGISTRATION_REQUIRED');
 }finally{try{run('rm','-f',name)}catch{}}
