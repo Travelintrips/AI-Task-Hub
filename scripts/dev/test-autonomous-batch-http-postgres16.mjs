@@ -38,5 +38,15 @@ try {
  const updated=await call('PATCH',`/${id}/jobs/J01`,'super_admin','company-a',{status:'PASS',evidence:['synthetic test proof'],checkpoint:'verified',assignedWorker:'DELL'});assert.equal(updated.status,200);
  const detail=await call('GET',`/${id}`,'super_admin','company-a');assert.equal(detail.status,200);assert.equal(detail.data.jobs.length,12);assert.equal(detail.data.jobs.find(x=>x.job_key==='J01').status,'PASS');
  const list2=await call('GET','','super_admin','company-a');assert.equal(list2.data[0].pass_count,1);
+ // Real HTTP safety gates for the new bridge-link and queue routes.
+ const malformedLink=await call('POST',`/${id}/jobs/J02/bridge-link`,'super_admin','company-a',{bridgeJobId:'not-a-uuid',callbackId:'cb'});
+ assert.equal(malformedLink.status,400,JSON.stringify(malformedLink));
+ const wrongRoleLink=await call('POST',`/${id}/jobs/J02/bridge-link`,'staff','company-a',{bridgeJobId:'not-a-uuid',callbackId:'cb'});
+ assert.equal(wrongRoleLink.status,403,JSON.stringify(wrongRoleLink));
+ const queue=await fetch(`http://127.0.0.1:${httpPort}/api/bridge/dev/openclaw-batch-queue?batchId=${id}`,{headers:{Authorization:'Bearer synthetic-invalid-service-token'}});
+ assert.equal(queue.status,503); // no bridge service secret in synthetic test: fail closed
+ const noAuthLink=await fetch(`${url}/${id}/jobs/J02/bridge-link`,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+ assert.equal(noAuthLink.status,401);
+ console.log('BATCH_BRIDGE_HTTP_NEGATIVE_PASS: INVALID_LINK_400 ROLE_403 QUEUE_DISABLED_503 LINK_AUTH_401');
  console.log('BATCH_HTTP_POSTGRES16_INTEGRATION_PASS: CREATE_12 DUPLICATE_409 LIST_12 TENANT_404 EVIDENCE_400 UPDATE_200 READBACK_12 PASS_COUNT_1');
 } finally {if(app){app.kill('SIGTERM');await sleep(250);if(app.exitCode===null)app.kill('SIGKILL');}try{run('rm','-f',name);}catch{}}
