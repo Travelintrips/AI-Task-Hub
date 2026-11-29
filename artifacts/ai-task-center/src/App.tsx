@@ -43,6 +43,7 @@ import GovernancePage from "@/pages/governance";
 import TrainingPage from "@/pages/training";
 import AiObservabilityPage from "@/pages/ai-observability";
 import BridgeJobsPage from "@/pages/bridge-jobs";
+import AutonomousBatchesPage, { AutonomousBatchDetailPage } from "@/pages/autonomous-batches";
 import UnifiedExecutionTimelinePage from "@/pages/unified-execution-timeline";
 import CreativeAiPage from "@/pages/creative-ai";
 import CustomerMemoryPage from "@/pages/customer-memory";
@@ -153,6 +154,8 @@ function AppRouter() {
         <Route path="/training" component={TrainingPage} />
         <Route path="/ai-observability" component={AiObservabilityPage} />
         <Route path="/bridge-jobs" component={BridgeJobsPage} />
+        <Route path="/autonomous-batches" component={AutonomousBatchesPage} />
+        <Route path="/autonomous-batches/:id" component={AutonomousBatchDetailPage} />
         <Route path="/execution-timeline" component={UnifiedExecutionTimelinePage} />
         <Route path="/creative-ai" component={CreativeAiPage} />
         <Route path="/creative-ai/:taskId" component={CreativeAiPage} />
