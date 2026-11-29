@@ -12,7 +12,18 @@ try {
  let ready=false;for(let i=0;i<50;i++){try{run('exec',name,'pg_isready','-U','postgres');ready=true;break;}catch{await sleep(200);}}assert.ok(ready,'postgres not ready');
  let dbCreated=false;for(let i=0;i<50;i++){try{run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-c','CREATE TABLE ai_tasks(id INTEGER PRIMARY KEY)');dbCreated=true;break;}catch{await sleep(200);}}assert.ok(dbCreated,'postgres init did not complete');
  run('cp','artifacts/api-server/migrations/20261129_dev_autonomous_batches.sql',`${name}:/tmp/migration.sql`);
- run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-f','/tmp/migration.sql');
+ // The official Postgres image briefly starts a bootstrap server, then restarts.
+ // Retry ONLY connection/startup races; fail immediately on SQL/schema errors.
+ let migrated=false;
+ for(let i=0;i<50;i++){
+  try {run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-f','/tmp/migration.sql');migrated=true;break;}
+  catch(error){
+   const output=String(error?.stderr??'');
+   if(!/connection to server|could not connect|the database system is starting up|server closed the connection/i.test(output))throw error;
+   await sleep(200);
+  }
+ }
+ assert.ok(migrated,'postgres migration connection did not become ready');
  app=spawn(process.execPath,['artifacts/api-server/dist/index.mjs'],{env:{PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:'test',APP_ENV:'test',SESSION_SECRET:secret,DB_SSL:'false',DISABLE_BACKGROUND_SCHEDULERS:'true',SUPABASE_DATABASE_URL_DEV:`postgres://postgres@127.0.0.1:${pgPort}/postgres`,HOST:'127.0.0.1',PORT:String(httpPort)},stdio:'ignore'});
  const url=`http://127.0.0.1:${httpPort}/api/autonomous-batches`;
  let online=false;for(let i=0;i<70;i++){try{const r=await fetch(url);if(r.status===401){online=true;break;}}catch{}await sleep(200);}assert.ok(online,'HTTP server not ready');
