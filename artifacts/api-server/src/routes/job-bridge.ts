@@ -256,7 +256,7 @@ router.post("/bridge/dev-passive-sync/jobs/:id/source-event", requireBridge, obs
 // Worker-facing discovery restricted to explicitly registered OPENCLAW batch jobs.
 // Discovery does not claim a lease or grant a completion ACK.
 router.get("/bridge/dev/openclaw-batch-queue", requireBridge, async (req:Request,res:Response):Promise<void>=>{
- if(process.env.NODE_ENV==='production'||process.env.APP_ENV==='production') {res.status(404).json({error:'DEV_ONLY'});return;}
+ if(process.env.AI_TASK_DEV_OPENCLAW_QUEUE_ENABLED!=='true'||process.env.APP_ENV==='production') {res.status(404).json({error:'DEV_ONLY'});return;}
  const batchId=req.query.batchId;
  if(typeof batchId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(batchId)){res.status(400).json({error:'INVALID_BATCH_UUID'});return;}
  try{
