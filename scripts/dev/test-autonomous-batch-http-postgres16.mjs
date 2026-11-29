@@ -69,6 +69,37 @@ try {
  const queued=await bridgeCall(`/dev/openclaw-batch-queue?batchId=${id}`,'GET');
  // Queue discovery is tenant scoped to default; company-a must not leak.
  assert.equal(queued.status,200,JSON.stringify(queued));assert.equal(queued.data.jobs.length,0);
+
+ // Outbox dispatch is authorized only after verified predecessor PASS.
+ // Create the synthetic intent using the same database function as production code.
+ const dispatchSql=(statement)=>run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-At','-c',statement).trim();
+ assert.equal(dispatchSql(`SELECT autonomous_batch_enqueue_verified_successor('${id}','J01','J02')`),'t');
+ const leaseClaim=await bridgeCall(`/dev/batches/${id}/jobs/B001-02/dispatch-claim`,'POST',{leaseSeconds:180});
+ assert.equal(leaseClaim.status,409,JSON.stringify(leaseClaim)); // wrong canonical key must fail closed
+
+ // Canonical BNNN-NN key: a separate disposable batch with a verified predecessor.
+ const canonical=await call('POST','','super_admin','company-a',{label:'Canonical Dispatch',jobs:[{jobKey:'B001-01',title:'Verified predecessor'},{jobKey:'B001-02',title:'Dispatch target'}]});
+ assert.equal(canonical.status,201);
+ const canonicalId=canonical.data.batchId;
+ const marked=await call('PATCH',`/${canonicalId}/jobs/B001-01`,'super_admin','company-a',{status:'PASS',evidence:['synthetic-predecessor-proof']});
+ assert.equal(marked.status,200);
+ assert.equal(dispatchSql(`SELECT autonomous_batch_enqueue_verified_successor('${canonicalId}','B001-01','B001-02')`),'t');
+ const canonicalExternal=`batch:${canonicalId}:job:B001-02`;
+ const canonicalRegistered=await bridgeCall('/jobs','POST',{source:'OPENCLAW',externalId:canonicalExternal,idempotencyKey:`canonical:${canonicalId}:B001-02`,title:'Dispatch target'});
+ assert.equal(canonicalRegistered.status,201,JSON.stringify(canonicalRegistered));
+ const canonicalLinked=await call('POST',`/${canonicalId}/jobs/B001-02/bridge-link`,'super_admin','company-a',{bridgeJobId:canonicalRegistered.data.task.id,callbackId:'synthetic-canonical-callback'});
+ assert.equal(canonicalLinked.status,200);
+ const canonicalClaim=await bridgeCall(`/dev/batches/${canonicalId}/jobs/B001-02/dispatch-claim`,'POST',{leaseSeconds:180});
+ assert.equal(canonicalClaim.status,200,JSON.stringify(canonicalClaim));
+ const wrongConfirm=await bridgeCall(`/dev/batches/${canonicalId}/jobs/B001-02/dispatch-confirm`,'POST',{leaseToken:'33333333-3333-4333-8333-333333333333'});
+ assert.equal(wrongConfirm.status,409);
+ const goodConfirm=await bridgeCall(`/dev/batches/${canonicalId}/jobs/B001-02/dispatch-confirm`,'POST',{leaseToken:canonicalClaim.data.leaseToken});
+ assert.equal(goodConfirm.status,200,JSON.stringify(goodConfirm));
+ const replayConfirm=await bridgeCall(`/dev/batches/${canonicalId}/jobs/B001-02/dispatch-confirm`,'POST',{leaseToken:canonicalClaim.data.leaseToken});
+ assert.equal(replayConfirm.status,409);
+ console.log('BATCH_DISPATCH_HTTP_PASS: VERIFIED_SUCCESSOR CLAIM_200 WRONG_TOKEN_409 CONFIRM_200 REPLAY_409');
+ const queueKey=await bridgeCall(`/dev/batches/${id}/jobs/J02/dispatch-claim`,'POST',{leaseSeconds:180});
+ assert.equal(queueKey.status,400,JSON.stringify(queueKey)); // only BNNN-NN keys admitted
  const claimed=await bridgeCall(`/jobs/${bridgeId}/claim`,'POST',{owner:'synthetic-openclaw-worker',leaseSeconds:180});
  assert.equal(claimed.status,200,JSON.stringify(claimed));
  const lease=claimed.data.task.lease_token;
