@@ -113,6 +113,14 @@ if [ "$TARGET" = "development" ]; then
   BUILD_ARGS+=(--build-arg "AI_TASK_DEV_BUILD_SHA=$AI_TASK_DEV_EXPECTED_SHA")
 fi
 
+# DEV-only: use the verified locally imported Node 24 base if Docker Hub TLS is unavailable.
+# Classic Docker builder honors local FROM images; BuildKit may still query registry metadata.
+# This does not change production builds or Docker daemon configuration.
+if [ "$TARGET" = "development" ] &&
+   [ "$(docker image inspect node:24-bookworm-slim --format '{{.Id}}' 2>/dev/null || true)" = "sha256:54fd1466908ea9171d0428d28601c3e8195c3481f30c194c1d03560339b7a70c" ]; then
+  export DOCKER_BUILDKIT=0
+  echo "DEV verified local Node 24 base available; using classic builder to avoid registry metadata timeout."
+fi
 echo "Building AI Task Hub image (bounded to 12 minutes)..."
 if ! timeout --foreground --kill-after=30s 12m docker compose \
   --env-file "$COMPOSE_ENV" \
