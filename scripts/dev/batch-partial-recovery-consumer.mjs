@@ -13,6 +13,14 @@ if(!base||!/^https?:\/\//.test(base)||!env.AI_TASK_BRIDGE_TOKEN||!env.OPENCLAW_N
 const endpoint=new URL(base);if(endpoint.hostname==='localhost'&&env.AI_TASK_DEV_RECOVERY_ALLOW_LOOPBACK!=='true')throw Error('LOOPBACK_NOT_AUTHORIZED');
 const headers={Authorization:`Bearer ${env.AI_TASK_BRIDGE_TOKEN}`,'Content-Type':'application/json'};
 async function post(path,data){const r=await fetch(new URL(path,base),{method:'POST',headers,body:JSON.stringify(data),signal:AbortSignal.timeout(15000)});const body=await r.json();if(!r.ok)throw Error(`BRIDGE_HTTP_${r.status}:${body.error??'unknown'}`);return body;}
+// Fail closed before claiming: the selected runtime must actually expose gpt02-dev.
+const agentList=await new Promise((resolve,reject)=>{
+ const child=spawn(env.OPENCLAW_NODE_BIN,[env.OPENCLAW_CLI_PATH,'agents','list','--json'],{shell:false,windowsHide:true,stdio:['ignore','pipe','pipe']});
+ let output='';child.stdout.on('data',b=>{output+=b;if(output.length>1024*1024)child.kill()});
+ child.on('error',reject);child.on('close',code=>code===0?resolve(output):reject(Error('OPENCLAW_AGENT_DISCOVERY_FAILED')));
+});
+let agents;try{agents=JSON.parse(agentList)}catch{throw Error('OPENCLAW_AGENT_LIST_INVALID')}
+if(!Array.isArray(agents)||!agents.some(a=>a.id==='gpt02-dev'&&typeof a.model==='string'&&a.model.startsWith('openai/')))throw Error('GPT02_DEV_AGENT_NOT_AVAILABLE');
 const path=`/api/bridge/dev/batches/${batchId}/jobs/${jobKey}/recovery-claim`;
 const claim=await post(path,{owner,leaseSeconds:600});
 const task=claim.task;
