@@ -312,6 +312,32 @@ router.get("/bridge/dev/batches/:batchId/recovery-preflight", requireBridge, asy
   }))});
  }catch(e){queryError(res,e);}
 });
+// DEV recovery claim for an existing PARTIAL checkpoint. Does not change batch status,
+// erase evidence, synthesize a callback, or bypass the independent receiver ACK.
+router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/recovery-claim", requireBridge, async(req:Request,res:Response):Promise<void>=>{
+ if(process.env.AI_TASK_DEV_BATCH_RECOVERY_ENABLED!=="true"||process.env.APP_ENV==='production'){res.status(404).json({error:'DEV_ONLY'});return;}
+ const batchId=req.params.batchId,jobKey=req.params.jobKey;
+ const owner=requiredString(req.body?.owner,120),seconds=validLeaseSeconds(req.body?.leaseSeconds);
+ if(typeof batchId!=='string'||!safeUuid(batchId)||typeof jobKey!=='string'||!/^B[0-9]{3}-[0-9]{2}$/.test(jobKey)||!owner||seconds===null){res.status(400).json({error:'INVALID_RECOVERY_CLAIM'});return;}
+ try{
+  const result=await pool.query(`WITH claimed AS (
+   UPDATE ${schema}.jobs b SET owner=$3,lease_token=gen_random_uuid(),lease_until=now()+($4 * interval '1 second'),status='RUNNING',updated_at=now()
+   FROM autonomous_batch_jobs j JOIN autonomous_batches a ON a.id=j.batch_id
+   WHERE a.id=$1 AND a.company_id='default' AND j.job_key=$2 AND j.status='PARTIAL'
+    AND b.source='OPENCLAW' AND b.external_id=('batch:' || j.batch_id::text || ':job:' || j.job_key)
+    AND b.status IN ('QUEUED','WAITING_FOR_WORKER','RUNNING','SUSPECTED_STALL')
+    AND (b.lease_until IS NULL OR b.lease_until<=now())
+    AND b.callback_id IS NULL AND b.result_verified_at IS NULL
+   RETURNING b.id,b.owner,b.lease_token,b.lease_until,b.status
+  ), recorded AS (
+   INSERT INTO ${schema}.job_events(job_id,event_id,kind,sender,payload)
+   SELECT id,'recovery-claimed:' || lease_token::text,'JOB_CLAIMED',owner,jsonb_build_object('batchId',$1::text,'jobKey',$2::text,'recovery',true) FROM claimed
+   RETURNING id
+  ) SELECT claimed.* FROM claimed JOIN recorded ON true`,[batchId,jobKey,owner,seconds]);
+  if(!result.rows[0]){res.status(409).json({error:'RECOVERY_NOT_CLAIMABLE'});return;}
+  res.json({accepted:true,recovery:true,task:result.rows[0]});
+ }catch(e){queryError(res,e);}
+});
 // Atomic leasing. A stale worker cannot update a job after another owner takes its lease.
 router.post("/bridge/jobs/:id/claim", requireBridge, async (req: Request, res: Response): Promise<void> => {
   const id = uuidParam(req);
