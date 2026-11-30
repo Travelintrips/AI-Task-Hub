@@ -290,6 +290,28 @@ router.get("/bridge/dev/openclaw-batch-queue", requireBridge, async (req:Request
   res.json({jobs:result.rows});
  }catch(e){queryError(res,e);}
 });
+// Read-only DEV recovery preflight: no lease claim, queue promotion, or fabricated ACK.
+router.get("/bridge/dev/batches/:batchId/recovery-preflight", requireBridge, async(req:Request,res:Response):Promise<void>=>{
+ if(process.env.APP_ENV==='production'){res.status(404).json({error:'DEV_ONLY'});return;}
+ const batchId=req.params.batchId;
+ if(typeof batchId!=='string'||!safeUuid(batchId)){res.status(400).json({error:'INVALID_BATCH_UUID'});return;}
+ try{
+  const result=await pool.query(`SELECT j.job_key,j.status AS batch_status,j.bridge_job_id AS linked_bridge_job_id,b.id AS bridge_job_id,b.status AS bridge_status,
+   b.lease_until,b.callback_id,b.result_verified_at,o.status AS outbox_status,
+   (b.id IS NOT NULL AND b.source='OPENCLAW' AND b.external_id=('batch:' || j.batch_id::text || ':job:' || j.job_key)) AS identity_valid
+   FROM autonomous_batch_jobs j JOIN autonomous_batches a ON a.id=j.batch_id AND a.company_id='default'
+   LEFT JOIN ${schema}.jobs b ON b.id=j.bridge_job_id OR (b.source='OPENCLAW' AND b.external_id=('batch:' || j.batch_id::text || ':job:' || j.job_key))
+   LEFT JOIN autonomous_batch_dispatch_outbox o ON o.batch_id=j.batch_id AND o.job_key=j.job_key
+   WHERE j.batch_id=$1 ORDER BY j.job_key`,[batchId]);
+  res.json({batchId,jobs:result.rows.map((j:{job_key:string;batch_status:string;linked_bridge_job_id:string|null;bridge_job_id:string|null;bridge_status:string|null;lease_until:Date|null;callback_id:string|null;result_verified_at:Date|null;outbox_status:string|null;identity_valid:boolean})=>({
+   jobKey:j.job_key,batchStatus:j.batch_status,bridgeStatus:j.bridge_status,
+   bridgeJobPresent:!!j.bridge_job_id,bridgeLinked:!!j.linked_bridge_job_id && j.linked_bridge_job_id===j.bridge_job_id,identityValid:j.identity_valid===true,
+   leaseExpired:!!j.lease_until && new Date(j.lease_until).getTime()<=Date.now(),
+   callbackRecorded:!!j.callback_id,verified:!!j.result_verified_at,outboxStatus:j.outbox_status,
+   recoveryRequired:j.batch_status==='PARTIAL' && (!j.result_verified_at || j.bridge_status!=='COMPLETED')
+  }))});
+ }catch(e){queryError(res,e);}
+});
 // Atomic leasing. A stale worker cannot update a job after another owner takes its lease.
 router.post("/bridge/jobs/:id/claim", requireBridge, async (req: Request, res: Response): Promise<void> => {
   const id = uuidParam(req);
