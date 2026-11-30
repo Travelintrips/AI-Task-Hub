@@ -34,7 +34,7 @@ const text=report?.result?.payloads?.map(x=>x.text).filter(Boolean).join('\n')??
 if(typeof text!=='string'||text.trim().length<50)throw Error('OPENCLAW_EVIDENCE_INSUFFICIENT');
 // An agent narrative alone is not an independently verified completion receipt.
 // Explicit blockers and partial outcomes must never be submitted as a successful result.
-if(report.status!=='ok'||/\b(PARTIAL|BLOCKED|incomplete|not verified|unverified|remaining blockers|requires authorization|timeout)\b/i.test(text)){
+if(report.status!=='ok'||/\b(PARTIAL|BLOCKED|PENDING|FAILED|incomplete|not verified|unverified|not yet|cannot|unable to|remaining blockers|requires authorization|timeout|no (?:receiver )?ACK|awaiting ACK)\b/i.test(text)){
  console.log(JSON.stringify({jobKey,status:'PARTIAL_EVIDENCE_ONLY',leaseClaimed:false,receiverAckRequired:true}));
  process.exit(2);
 }
