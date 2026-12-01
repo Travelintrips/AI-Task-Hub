@@ -4,6 +4,7 @@ import { requireAuth, getCompanyIdForWrite } from '../middleware/auth';
 import { supabasePool } from '../lib/supabase-db';
 import { assertBatchRecord, type BatchRecord } from '../lib/autonomous-batch-contract';
 import { matchServiceSecret } from '../lib/job-bridge-validation';
+import { evaluateVerifiedAutonomousBatchAcceptance } from '../lib/verified-autonomous-batch-accept.mjs';
 
 const router = Router();
 // Scoped DEV readback for OpenClaw; not an Owner JWT or a write credential.
@@ -86,6 +87,96 @@ router.post('/autonomous-batches/:id/jobs/:jobKey/bridge-link', requireAuth, asy
   await c.query('COMMIT');res.json({linked:true,job:updated.rows[0]});
  }catch(e){await c.query('ROLLBACK').catch(()=>undefined);res.status(503).json({error:'BRIDGE_LINK_UNAVAILABLE'});}finally{c.release();}
 });
+
+/**
+ * CST-DEV only: Owner acceptance of an independently verified original bridge.
+ * This action reuses existing worker result + receiver ACK, never synthesizes either.
+ */
+router.post('/autonomous-batches/:id/jobs/:jobKey/accept-verified-bridge', requireAuth, async(req:Request,res:Response):Promise<void>=>{
+ if(process.env.APP_ENV==='production'||process.env.NODE_ENV==='production'){
+  res.status(404).json({error:'DEV_ONLY'});return;
+ }
+ if(req.user?.role!=='super_admin'){res.status(403).json({error:'OWNER_SCOPE_REQUIRED'});return;}
+ const batchId=req.params.id,jobKey=req.params.jobKey;
+ const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+ if(typeof batchId!=='string'||!uuid.test(batchId)||typeof jobKey!=='string'||!/^B[0-9]{3}-[0-9]{2}$/.test(jobKey)){
+  res.status(400).json({error:'INVALID_BATCH_JOB_ID'});return;
+ }
+ if(!supabasePool){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
+ const c=await supabasePool.connect().catch(()=>null);
+ if(!c){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
+ try{
+  await c.query('BEGIN');
+  const companyId=getCompanyIdForWrite(req);
+  const rows=await c.query(`SELECT j.job_key,j.title,j.status,j.checkpoint,j.evidence,j.assigned_worker,
+    j.bridge_job_id,j.bridge_callback_id,b.company_id
+    FROM autonomous_batch_jobs j JOIN autonomous_batches b ON b.id=j.batch_id
+    WHERE b.id=$1 AND b.company_id=$2 AND j.job_key=$3 FOR UPDATE OF j`,[batchId,companyId,jobKey]);
+  const job=rows.rows[0];
+  if(!job){await c.query('ROLLBACK');res.status(404).json({error:'JOB_NOT_FOUND'});return;}
+  if(!job.bridge_job_id || !job.bridge_callback_id){
+   await c.query('ROLLBACK');res.status(409).json({error:'VERIFIED_BRIDGE_LINK_REQUIRED'});return;
+  }
+  const found=await c.query(`SELECT id,source,external_id,status,owner,callback_id,
+    result_verified_at,callback_received_at,result_summary
+    FROM ai_task_bridge.jobs WHERE id=$1 FOR SHARE`,[job.bridge_job_id]);
+  const bridge=found.rows[0]??null;
+  if(!bridge){await c.query('ROLLBACK');res.status(409).json({error:'ORIGINAL_BRIDGE_NOT_FOUND'});return;}
+  const receipt=await c.query(`SELECT
+    COUNT(*) FILTER(WHERE kind='RESULT_RECORDED' AND payload->>'callbackId'=$2 AND sender=$3)::integer AS result_count,
+    COUNT(*) FILTER(WHERE kind='CALLBACK_ACK' AND payload->>'callbackId'=$2 AND sender<>$3)::integer AS ack_count,
+    COUNT(*) FILTER(WHERE kind='RESULT_RECORDED')::integer AS all_results,
+    COUNT(*) FILTER(WHERE kind='CALLBACK_ACK')::integer AS all_acks
+    FROM ai_task_bridge.job_events WHERE job_id=$1`,
+    [bridge.id,job.bridge_callback_id,bridge.owner]);
+  const counts=receipt.rows[0];
+  const events={resultCount:Number(counts?.result_count),ackCount:Number(counts?.ack_count),
+    receiverIndependent:counts?.ack_count===1 && counts?.all_acks===1 && counts?.all_results===1};
+  const verified=evaluateVerifiedAutonomousBatchAcceptance({
+   devOnly:true,batchId,jobKey,tenant:job.company_id,companyId,
+   batchStatus:job.status,evidence:job.evidence,bridgeJobId:job.bridge_job_id,
+   bridgeCallbackId:job.bridge_callback_id,bridge,events
+  });
+  // This specific audit must retain its original DELL run provenance; the
+  // historical PC worker probe cannot satisfy this acceptance.
+  if(!verified.allowed || (jobKey==='B001-01' && (
+     bridge.callback_id!=='b00101-dell-audit-48b344a8-e27f-4ec5-a67b-bda036229960' ||
+     typeof bridge.result_summary!=='string' ||
+     !bridge.result_summary.includes('AUDIT_COMPLETE') ||
+     !bridge.result_summary.includes('48b344a8-e27f-4ec5-a67b-bda036229960')))){
+   await c.query('ROLLBACK');
+   res.status(409).json({error:'SOURCE_RECEIPT_NOT_VERIFIED',reason:verified.reason});return;
+  }
+  if(job.status==='PASS'){
+   await c.query('COMMIT');
+   res.json({accepted:true,alreadyAccepted:true,jobKey,status:'PASS'});return;
+  }
+  const historical=job.evidence as string[];
+  const when=new Date().toISOString();
+  const newEvidence=[
+   ...historical,
+   `[Verified ${when}] Original bridge ${bridge.id} COMPLETED, callback ${bridge.callback_id}; one real worker RESULT_RECORDED, one independently authenticated receiver CALLBACK_ACK.`,
+   `[Verified ${when}] Receiver result_verified_at=${new Date(bridge.result_verified_at).toISOString()}, callback_received_at=${new Date(bridge.callback_received_at).toISOString()}; worker findings remain in source report.`,
+   `[Owner ${when}] Accepted only audit deliverable through authenticated DEV Super Admin and guarded server receipt verification; historical evidence preserved. No PROD or other batch status changes.`
+  ];
+  const old=typeof job.checkpoint==='string'?job.checkpoint:'';
+  const checkpoint=`AUDIT_COMPLETE_WITH_FINDINGS accepted by Owner at ${when}; original bridge ${bridge.id}, callback ${bridge.callback_id}, verified receiver ACK. Operational findings remain open. Previous checkpoint: ${old}`;
+  const updated=await c.query(`UPDATE autonomous_batch_jobs SET status='PASS',checkpoint=$4,
+    evidence=$5::jsonb,updated_at=now() WHERE batch_id=$1 AND job_key=$2 AND status='PARTIAL'
+    AND bridge_job_id=$3 RETURNING job_key,status,updated_at`,
+    [batchId,jobKey,bridge.id,checkpoint,JSON.stringify(newEvidence)]);
+  if(updated.rowCount!==1){
+   await c.query('ROLLBACK');res.status(409).json({error:'BATCH_STATE_CHANGED'});return;
+  }
+  await c.query('COMMIT');
+  res.json({accepted:true,alreadyAccepted:false,jobKey,status:'PASS',
+   evidenceCount:newEvidence.length,receiptVerified:true,updatedAt:updated.rows[0].updated_at});
+ }catch(e){
+  await c.query('ROLLBACK').catch(()=>undefined);
+  res.status(503).json({error:'VERIFIED_ACCEPTANCE_UNAVAILABLE'});
+ }finally{c.release();}
+});
+
 router.patch('/autonomous-batches/:id/jobs/:jobKey', requireAuth, async (req: Request, res: Response): Promise<void> => {
   if (req.user?.role !== 'super_admin') {res.status(403).json({error:'OWNER_SCOPE_REQUIRED'});return;}
   const batchId=req.params.id, jobKey=req.params.jobKey;
