@@ -76,6 +76,8 @@ jobs:
         run: node --test artifacts/api-server/tests/dev-openclaw-batch-queue-route.test.mjs
       - name: Verify authenticated bridge link route safety gates
         run: node --test artifacts/api-server/tests/autonomous-batch-bridge-link-route.test.mjs
+      - name: Verify DEV Owner acceptance requires independent bridge result and receiver ACK
+        run: node --test artifacts/api-server/tests/verified-autonomous-batch-accept.test.mjs artifacts/api-server/tests/verified-autonomous-batch-accept-route.test.mjs
       - name: Verify durable DEV batch dispatch outbox on disposable PostgreSQL 16
         run: node scripts/dev/test-autonomous-batch-dispatch-outbox-postgres16.mjs
       - name: Verify DEV bridge mapping constraints on disposable PostgreSQL 16
