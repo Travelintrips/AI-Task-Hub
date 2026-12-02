@@ -12,11 +12,13 @@ const env = {
   GITHUB_SHA: sha,
 };
 const correctRun = (changes = {}) => ({
-  id: 51, head_sha: sha, head_branch: 'develop', event: 'push',
-  name: 'AI Task DEV Verify', path: '.github/workflows/dev-verify.yml',
-  head_repository: { full_name: repo },
+  id: 987, head_sha: sha,
+  name: 'AI Task DEV test, typecheck, build',
+  app: { slug: 'github-actions' },
+  details_url: 'https://github.com/Travelintrips/AI-Task-Hub/actions/runs/51/job/987',
   status: 'completed', conclusion: 'success',
-  created_at: '2026-11-14T00:00:00Z', ...changes,
+  started_at: '2026-11-14T00:00:00Z', completed_at: '2026-11-14T00:01:00Z',
+  ...changes,
 });
 const reply = (body, status = 200) => ({
   ok: status >= 200 && status < 300,
@@ -38,35 +40,33 @@ function stub(runResponse, jobsResponse = goodJob) {
 }
 
 test('exact develop push SHA + trusted workflow + full verification job passes', async () => {
-  const s = stub({ workflow_runs: [correctRun()] });
+  const s = stub({ check_runs: [correctRun()] });
   const result = await requireFullDevRun({ env, fetchFn: s.fetchFn, maxAttempts: 1 });
   assert.equal(result.verifiedRunId, 51);
   assert.equal(result.sha, sha);
   assert.equal(s.calls.length, 2);
-  assert.match(s.calls[0].url, /head_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/);
+  assert.match(s.calls[0].url, /commits\/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\/check-runs/);
   assert.match(s.calls[1].url, /actions\/runs\/51\/jobs/);
 });
 
 test('rejects incorrect SHA, tenant repository, PR event, wrong workflow or branch', () => {
   for (const variant of [
     { head_sha: 'b'.repeat(40) },
-    { head_repository: { full_name: 'Other/Repo' } },
-    { event: 'pull_request' },
+    { app: { slug: 'other-app' } },
     { name: 'Lightweight verify' },
-    { path: '.github/workflows/hostinger-deploy.yml' },
-    { head_branch: 'main' },
+    { details_url: 'https://example.com/not-a-workflow-job' },
   ]) {
     assert.equal(
-      classifyFullDevRun({ workflow_runs: [correctRun(variant)] }, { sha }).kind,
+      classifyFullDevRun({ check_runs: [correctRun(variant)] }, { sha }).kind,
       'wait'
     );
   }
 });
 
 test('selects latest exact SHA run and rejects failed re-run', () => {
-  const result = classifyFullDevRun({ workflow_runs: [
-    correctRun({ id: 50, created_at: '2026-11-13T23:00:00Z' }),
-    correctRun({ id: 52, conclusion: 'failure', created_at: '2026-11-14T00:01:00Z' }),
+  const result = classifyFullDevRun({ check_runs: [
+    correctRun({ id: 50, completed_at: '2026-11-13T23:00:00Z' }),
+    correctRun({ id: 52, conclusion: 'failure', completed_at: '2026-11-14T00:01:00Z' }),
   ] }, { sha });
   assert.equal(result.kind, 'fail');
   assert.equal(result.code, 'DEV_VERIFY_FAILURE');
@@ -75,12 +75,12 @@ test('selects latest exact SHA run and rejects failed re-run', () => {
 test('requires completed SUCCESS, does not treat skipped/neutral/cancelled as success', () => {
   for (const conclusion of ['failure', 'cancelled', 'skipped', 'neutral', 'timed_out', null]) {
     assert.equal(
-      classifyFullDevRun({ workflow_runs: [correctRun({ conclusion })] }, { sha }).kind,
+      classifyFullDevRun({ check_runs: [correctRun({ conclusion })] }, { sha }).kind,
       'fail'
     );
   }
   assert.equal(
-    classifyFullDevRun({ workflow_runs: [correctRun({ status: 'in_progress', conclusion: null })] }, { sha }).kind,
+    classifyFullDevRun({ check_runs: [correctRun({ status: 'in_progress', conclusion: null })] }, { sha }).kind,
     'wait'
   );
 });
@@ -100,7 +100,7 @@ test('full DEV job must really be complete and successful', () => {
 
 test('fail closed on no exact SHA run after bounded wait', async () => {
   await assert.rejects(
-    requireFullDevRun({ env, fetchFn: async () => reply({ workflow_runs: [] }), maxAttempts: 1 }),
+    requireFullDevRun({ env, fetchFn: async () => reply({ check_runs: [] }), maxAttempts: 1 }),
     /DEV_VERIFY_EXACT_SHA_NOT_SUCCESSFUL_BEFORE_TIMEOUT/
   );
 });
@@ -127,7 +127,7 @@ test('rejects HTTP authorization or API errors without treating them as verifica
   await assert.rejects(
     requireFullDevRun({
       env,
-      fetchFn: async (url) => url.includes('/jobs') ? reply({}, 404) : reply({ workflow_runs: [correctRun()] }),
+      fetchFn: async (url) => url.includes('/jobs') ? reply({}, 404) : reply({ check_runs: [correctRun()] }),
       maxAttempts: 1,
     }),
     /DEV_VERIFY_JOBS_API_HTTP_404/
@@ -142,7 +142,7 @@ test('waits for the real full run rather than trusting earlier lightweight green
     fetchFn: async (url) => {
       if (url.includes('/jobs')) return reply(goodJob);
       count++;
-      return reply({ workflow_runs: [correctRun({
+      return reply({ check_runs: [correctRun({
         status: count < 3 ? 'in_progress' : 'completed',
         conclusion: count < 3 ? null : 'success',
       })] });
