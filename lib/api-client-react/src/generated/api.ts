@@ -22,12 +22,15 @@ import type {
 import type {
   ActivityItem,
   AdminNotification,
+  AutonomousBatchBridgeLinkRequest,
+  AutonomousBatchBridgeLinkResponse,
   CustomerContextRecord,
   CustomerContextUpdate,
   DashboardStats,
   Document,
   DocumentInput,
   HealthStatus,
+  LinkAutonomousBatchJobBridgeParams,
   ListMessagesParams,
   ListNotificationsParams,
   ListTasksParams,
@@ -2585,5 +2588,88 @@ export const useGenerateWhatsAppReply = <TError = ErrorType<void>,
         TContext
       > => {
       return useMutation(getGenerateWhatsAppReplyMutationOptions(options));
+    }
+
+export const getLinkAutonomousBatchJobBridgeUrl = (id: string,
+    jobKey: string,
+    params: LinkAutonomousBatchJobBridgeParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString())
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/autonomous-batches/${id}/jobs/${jobKey}/bridge-link?${stringifiedParams}` : `/api/autonomous-batches/${id}/jobs/${jobKey}/bridge-link`
+}
+
+/**
+ * @summary Owner-only link of an existing verified OpenClaw bridge job to an autonomous batch job
+ */
+export const linkAutonomousBatchJobBridge = async (id: string,
+    jobKey: string,
+    autonomousBatchBridgeLinkRequest: AutonomousBatchBridgeLinkRequest,
+    params: LinkAutonomousBatchJobBridgeParams, options?: RequestInit): Promise<AutonomousBatchBridgeLinkResponse> => {
+
+  return customFetch<AutonomousBatchBridgeLinkResponse>(getLinkAutonomousBatchJobBridgeUrl(id,jobKey,params),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      autonomousBatchBridgeLinkRequest,)
+  }
+);}
+
+
+
+
+export const getLinkAutonomousBatchJobBridgeMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof linkAutonomousBatchJobBridge>>, TError,{id: string;jobKey: string;data: BodyType<AutonomousBatchBridgeLinkRequest>;params: LinkAutonomousBatchJobBridgeParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof linkAutonomousBatchJobBridge>>, TError,{id: string;jobKey: string;data: BodyType<AutonomousBatchBridgeLinkRequest>;params: LinkAutonomousBatchJobBridgeParams}, TContext> => {
+
+const mutationKey = ['linkAutonomousBatchJobBridge'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof linkAutonomousBatchJobBridge>>, {id: string;jobKey: string;data: BodyType<AutonomousBatchBridgeLinkRequest>;params: LinkAutonomousBatchJobBridgeParams}> = (props) => {
+          const {id,jobKey,data,params} = props ?? {};
+
+          return  linkAutonomousBatchJobBridge(id,jobKey,data,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type LinkAutonomousBatchJobBridgeMutationResult = NonNullable<Awaited<ReturnType<typeof linkAutonomousBatchJobBridge>>>
+    export type LinkAutonomousBatchJobBridgeMutationBody = BodyType<AutonomousBatchBridgeLinkRequest>
+    export type LinkAutonomousBatchJobBridgeMutationError = ErrorType<void>
+
+    /**
+ * @summary Owner-only link of an existing verified OpenClaw bridge job to an autonomous batch job
+ */
+export const useLinkAutonomousBatchJobBridge = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof linkAutonomousBatchJobBridge>>, TError,{id: string;jobKey: string;data: BodyType<AutonomousBatchBridgeLinkRequest>;params: LinkAutonomousBatchJobBridgeParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof linkAutonomousBatchJobBridge>>,
+        TError,
+        {id: string;jobKey: string;data: BodyType<AutonomousBatchBridgeLinkRequest>;params: LinkAutonomousBatchJobBridgeParams},
+        TContext
+      > => {
+      return useMutation(getLinkAutonomousBatchJobBridgeMutationOptions(options));
     }
 

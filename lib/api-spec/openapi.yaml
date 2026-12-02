@@ -681,8 +681,87 @@ paths:
         "404":
           description: Audit not found
 
+  /autonomous-batches/{id}/jobs/{jobKey}/bridge-link:
+    post:
+      operationId: linkAutonomousBatchJobBridge
+      tags: [system]
+      summary: Owner-only link of an existing verified OpenClaw bridge job to an autonomous batch job
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: jobKey
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: companyId
+          required: true
+          schema:
+            type: string
+            enum: [default]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AutonomousBatchBridgeLinkRequest"
+      responses:
+        "200":
+          description: Existing bridge linked to the exact tenant-scoped batch job
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutonomousBatchBridgeLinkResponse"
+        "400":
+          description: Invalid bridge link request
+        "401":
+          description: Authentication required
+        "403":
+          description: Super Admin required
+        "404":
+          description: Batch job not found
+        "409":
+          description: Bridge identity mismatch or link already assigned
+        "503":
+          description: Database or bridge link unavailable
+
 components:
   schemas:
+    AutonomousBatchBridgeLinkRequest:
+      type: object
+      required: [bridgeJobId, callbackId]
+      additionalProperties: false
+      properties:
+        bridgeJobId:
+          type: string
+          format: uuid
+        callbackId:
+          type: string
+          minLength: 1
+          maxLength: 180
+
+    AutonomousBatchBridgeLinkResponse:
+      type: object
+      required: [linked, job]
+      properties:
+        linked:
+          type: boolean
+          const: true
+        job:
+          type: object
+          required: [job_key, bridge_job_id]
+          properties:
+            job_key:
+              type: string
+            bridge_job_id:
+              type: string
+              format: uuid
+
     VpsStorageItem:
       type: object
       required: [id, name, sizeDisplay, created, protected, reason]
