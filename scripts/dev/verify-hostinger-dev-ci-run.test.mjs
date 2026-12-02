@@ -46,6 +46,7 @@ test('exact develop push SHA + trusted workflow + full verification job passes',
   assert.equal(result.sha, sha);
   assert.equal(s.calls.length, 2);
   assert.match(s.calls[0].url, /commits\/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\/check-runs/);
+  assert.doesNotMatch(s.calls[0].url, /actions\/workflows\//);
   assert.match(s.calls[1].url, /actions\/runs\/51\/jobs/);
 });
 
