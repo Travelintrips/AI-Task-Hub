@@ -16,6 +16,7 @@ import {
   observeKind,
   verifyAndAckAiCoreSource,
 } from "../lib/ai-core-source-verifier";
+import { devBatchRecoveryConfigured, devBatchRecoveryCredentialMatches, devBatchRecoveryBatchAllowed, devBatchRecoveryWorkerId } from "../lib/dev-batch-recovery-auth";
 
 const router = Router();
 const schema = "ai_task_bridge";
@@ -40,6 +41,20 @@ function serviceAuth(envName: "AI_TASK_BRIDGE_TOKEN" | "AI_TASK_BRIDGE_ACK_TOKEN
 }
 const requireBridge = serviceAuth("AI_TASK_BRIDGE_TOKEN");
 const requireReceipt = serviceAuth("AI_TASK_BRIDGE_ACK_TOKEN");
+const requireDevBatchRecovery = (req: Request, res: Response, next: NextFunction): void => {
+  if (process.env.NODE_ENV === "production" || process.env.APP_ENV === "production") {
+    res.status(404).json({ error: "DEV_ONLY" }); return;
+  }
+  if (!devBatchRecoveryConfigured(process.env)) {
+    res.status(503).json({ error: "DEV_BATCH_RECOVERY_NOT_CONFIGURED" }); return;
+  }
+  const supplied = req.headers["x-ai-task-recovery-token"];
+  const candidate = typeof supplied === "string" ? supplied : undefined;
+  if (!devBatchRecoveryCredentialMatches(process.env, candidate)) {
+    res.status(401).json({ error: "DEV_BATCH_RECOVERY_AUTH_REQUIRED" }); return;
+  }
+  next();
+};
 const adminOnly = [requireAuth, requireRole("super_admin")];
 
 function queryError(res: Response, error: unknown): void {
@@ -290,6 +305,30 @@ router.get("/bridge/dev/openclaw-batch-queue", requireBridge, async (req:Request
   res.json({jobs:result.rows});
  }catch(e){queryError(res,e);}
 });
+// Narrow recovery credential: read-only preflight for exactly one configured DEV batch.
+router.get("/bridge/dev/recovery/batches/:batchId/preflight", requireDevBatchRecovery, async(req:Request,res:Response):Promise<void>=>{
+ const batchId=req.params.batchId;
+ if(typeof batchId!=="string"||!safeUuid(batchId)||!devBatchRecoveryBatchAllowed(process.env,batchId)){
+  res.status(404).json({error:"RECOVERY_BATCH_OUT_OF_SCOPE"});return;
+ }
+ try{
+  const result=await pool.query(`SELECT j.job_key,j.status AS batch_status,j.bridge_job_id AS linked_bridge_job_id,
+   b.id AS bridge_job_id,b.source,b.external_id,b.status AS bridge_status,b.lease_until,b.callback_id,b.result_verified_at,
+   o.status AS outbox_status
+   FROM autonomous_batch_jobs j JOIN autonomous_batches a ON a.id=j.batch_id AND a.company_id='default'
+   LEFT JOIN ${schema}.jobs b ON b.id=j.bridge_job_id
+   LEFT JOIN autonomous_batch_dispatch_outbox o ON o.batch_id=j.batch_id AND o.job_key=j.job_key
+   WHERE j.batch_id=$1 ORDER BY j.job_key`,[batchId]);
+  res.json({batchId,scope:"CST-DEV-BATCH-RECOVERY-READ-ONLY",jobs:result.rows.map((j:{job_key:string;batch_status:string;linked_bridge_job_id:string|null;bridge_job_id:string|null;source:string|null;external_id:string|null;bridge_status:string|null;lease_until:Date|null;callback_id:string|null;result_verified_at:Date|null;outbox_status:string|null})=>({
+   jobKey:j.job_key,batchStatus:j.batch_status,bridgeLinked:!!j.linked_bridge_job_id&&j.linked_bridge_job_id===j.bridge_job_id,
+   identityValid:!!j.bridge_job_id&&j.source==="OPENCLAW"&&j.external_id===`batch:${batchId}:job:${j.job_key}`,
+   bridgeStatus:j.bridge_status,leaseExpired:!!j.lease_until&&new Date(j.lease_until).getTime()<=Date.now(),
+   callbackRecorded:!!j.callback_id,verified:!!j.result_verified_at,outboxStatus:j.outbox_status,
+   recoveryEligible:j.batch_status==="PARTIAL"&&!!j.bridge_job_id&&["QUEUED","WAITING_FOR_WORKER","RUNNING","SUSPECTED_STALL"].includes(String(j.bridge_status))&&!j.callback_id&&!j.result_verified_at
+  }))});
+ }catch(e){queryError(res,e);}
+});
+
 // Read-only DEV recovery preflight: no lease claim, queue promotion, or fabricated ACK.
 router.get("/bridge/dev/batches/:batchId/recovery-preflight", requireBridge, async(req:Request,res:Response):Promise<void>=>{
  if(process.env.APP_ENV==='production'){res.status(404).json({error:'DEV_ONLY'});return;}
@@ -314,11 +353,11 @@ router.get("/bridge/dev/batches/:batchId/recovery-preflight", requireBridge, asy
 });
 // DEV recovery claim for an existing PARTIAL checkpoint. Does not change batch status,
 // erase evidence, synthesize a callback, or bypass the independent receiver ACK.
-router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/recovery-claim", requireBridge, async(req:Request,res:Response):Promise<void>=>{
+router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/recovery-claim", requireDevBatchRecovery, async(req:Request,res:Response):Promise<void>=>{
  if(process.env.AI_TASK_DEV_BATCH_RECOVERY_ENABLED!=="true"||process.env.APP_ENV==='production'){res.status(404).json({error:'DEV_ONLY'});return;}
  const batchId=req.params.batchId,jobKey=req.params.jobKey;
- const owner=requiredString(req.body?.owner,120),seconds=validLeaseSeconds(req.body?.leaseSeconds);
- if(typeof batchId!=='string'||!safeUuid(batchId)||typeof jobKey!=='string'||!/^B[0-9]{3}-[0-9]{2}$/.test(jobKey)||!owner||seconds===null){res.status(400).json({error:'INVALID_RECOVERY_CLAIM'});return;}
+ const owner=devBatchRecoveryWorkerId(process.env),seconds=validLeaseSeconds(req.body?.leaseSeconds);
+ if(typeof batchId!=='string'||!safeUuid(batchId)||!devBatchRecoveryBatchAllowed(process.env,batchId)||typeof jobKey!=='string'||!/^B[0-9]{3}-[0-9]{2}$/.test(jobKey)||!owner||seconds===null){res.status(400).json({error:'INVALID_RECOVERY_CLAIM'});return;}
  try{
   const result=await pool.query(`WITH claimed AS (
    UPDATE ${schema}.jobs b SET owner=$3,lease_token=gen_random_uuid(),lease_until=now()+($4 * interval '1 second'),status='RUNNING',updated_at=now()
@@ -328,16 +367,46 @@ router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/recovery-claim", requireB
     AND b.status IN ('QUEUED','WAITING_FOR_WORKER','RUNNING','SUSPECTED_STALL')
     AND (b.lease_until IS NULL OR b.lease_until<=now())
     AND b.callback_id IS NULL AND b.result_verified_at IS NULL
-   RETURNING b.id,b.owner,b.lease_token,b.lease_until,b.status
+   RETURNING b.id,b.owner,b.lease_token,b.lease_until,b.status,j.batch_id,j.job_key,j.title,j.checkpoint,j.evidence
   ), recorded AS (
    INSERT INTO ${schema}.job_events(job_id,event_id,kind,sender,payload)
    SELECT id,'recovery-claimed:' || lease_token::text,'JOB_CLAIMED',owner,jsonb_build_object('batchId',$1::text,'jobKey',$2::text,'recovery',true) FROM claimed
    RETURNING id
   ) SELECT claimed.* FROM claimed JOIN recorded ON true`,[batchId,jobKey,owner,seconds]);
   if(!result.rows[0]){res.status(409).json({error:'RECOVERY_NOT_CLAIMABLE'});return;}
-  res.json({accepted:true,recovery:true,task:result.rows[0]});
+  res.json({accepted:true,recovery:true,scope:"CST-DEV-BATCH-RECOVERY",task:result.rows[0]});
  }catch(e){queryError(res,e);}
 });
+// Recovery worker may submit only the result for its own fenced PARTIAL-job lease.
+// It cannot register jobs, dispatch other work, or issue the independent receiver ACK.
+router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/recovery-result", requireDevBatchRecovery, async(req:Request,res:Response):Promise<void>=>{
+ const batchId=req.params.batchId,jobKey=req.params.jobKey,input=req.body??{};
+ const eventId=requiredString(input.eventId,180),leaseToken=input.leaseToken,callbackId=requiredString(input.callbackId,180),summary=requiredString(input.resultSummary,2000);
+ const worker=devBatchRecoveryWorkerId(process.env);
+ if(typeof batchId!=="string"||!safeUuid(batchId)||!devBatchRecoveryBatchAllowed(process.env,batchId)||typeof jobKey!=="string"||!/^B[0-9]{3}-[0-9]{2}$/.test(jobKey)||!safeUuid(leaseToken)||!eventId||!callbackId||!summary||!worker){res.status(400).json({error:"INVALID_RECOVERY_RESULT"});return;}
+ const client=await pool.connect().catch(()=>null);
+ if(!client){res.status(503).json({error:"Job registry temporarily unavailable"});return;}
+ try{
+  await client.query("BEGIN");
+  const locked=await client.query(`SELECT b.id,b.status,b.owner,b.lease_token,b.lease_until,b.callback_id,b.result_verified_at
+   FROM ${schema}.jobs b JOIN autonomous_batch_jobs j ON j.bridge_job_id=b.id
+   JOIN autonomous_batches a ON a.id=j.batch_id
+   WHERE a.id=$1 AND a.company_id='default' AND j.job_key=$2 AND j.status='PARTIAL'
+    AND b.source='OPENCLAW' AND b.external_id=('batch:' || j.batch_id::text || ':job:' || j.job_key)
+   FOR UPDATE OF b`,[batchId,jobKey]);
+  const job=locked.rows[0];
+  if(!job||job.status!=="RUNNING"||job.owner!==worker||job.lease_token!==leaseToken||!job.lease_until||new Date(job.lease_until).getTime()<=Date.now()||job.callback_id||job.result_verified_at){await client.query("ROLLBACK");res.status(409).json({error:"RECOVERY_LEASE_NOT_VALID"});return;}
+  const previous=await client.query(`SELECT id,job_id FROM ${schema}.job_events WHERE event_id=$1`,[eventId]);
+  if(previous.rows[0]){await client.query("COMMIT");if(previous.rows[0].job_id!==job.id){res.status(409).json({error:"Event ID collision"});return;}res.json({accepted:true,duplicate:true,receiptId:previous.rows[0].id});return;}
+  const claimed=await client.query(`SELECT 1 FROM ${schema}.job_events WHERE job_id=$1 AND event_id=$2 AND kind='JOB_CLAIMED' AND sender=$3 AND payload->>'recovery'='true' AND payload->>'batchId'=$4 AND payload->>'jobKey'=$5`,[job.id,'recovery-claimed:'+leaseToken,worker,batchId,jobKey]);
+  if(claimed.rowCount!==1){await client.query("ROLLBACK");res.status(409).json({error:"RECOVERY_CLAIM_RECEIPT_REQUIRED"});return;}
+  const event=await client.query(`INSERT INTO ${schema}.job_events(job_id,event_id,kind,sender,payload) VALUES($1,$2,'RESULT_RECORDED',$3,jsonb_build_object('callbackId',$4::text,'recovery',true)) RETURNING id`,[job.id,eventId,worker,callbackId]);
+  await client.query(`UPDATE ${schema}.jobs SET status='WAITING_FOR_ACK',callback_id=$2,result_summary=$3,updated_at=now() WHERE id=$1`,[job.id,callbackId,summary]);
+  await client.query("COMMIT");res.status(202).json({accepted:true,status:"WAITING_FOR_ACK",receiptId:event.rows[0].id,callbackId});
+ }catch(error){await client.query("ROLLBACK").catch(()=>undefined);if((error as {code?:string}).code==="23505")res.status(409).json({error:"Event ID already used"});else queryError(res,error);}
+ finally{client.release();}
+});
+
 // Atomic leasing. A stale worker cannot update a job after another owner takes its lease.
 router.post("/bridge/jobs/:id/claim", requireBridge, async (req: Request, res: Response): Promise<void> => {
   const id = uuidParam(req);
