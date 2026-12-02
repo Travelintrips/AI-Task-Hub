@@ -81,9 +81,9 @@ export function AutonomousBatchDetailPage({params}:{params:{id:string}}){
    }}>{bridgeLink.isPending?'Menghubungkan…':'Hubungkan bridge asli B001-03 (Owner)'}</Button>
    <p className="text-xs text-muted-foreground">Hanya menghubungkan identitas bridge yang sudah ada melalui sesi super_admin. Tidak mengambil lease, menjalankan worker, atau membuat ACK.</p>
   </div>}
-  {owner&&j.job_key==='B001-03'&&j.bridge_job_id===B00103_BRIDGE_ID&&j.bridge_callback_id===B00103_CALLBACK_ID&&<p className="pt-2 text-xs text-green-700">Bridge asli B001-03 sudah terhubung. Worker result dan receiver ACK tetap harus diverifikasi terpisah.</p>}
-  {owner&&j.status==='PARTIAL'&&<div className="pt-2 space-y-1">
-   <Button size="sm" disabled={accept.isPending} onClick={()=>accept.mutate(j.job_key)}>Terima hasil terverifikasi (Owner)</Button>
+  {owner&&j.job_key==='B001-03'&&j.bridge_job_id===B00103_BRIDGE_ID&&j.bridge_callback_id===B00103_CALLBACK_ID&&<p className="pt-2 text-xs text-green-700">Bridge asli sudah terhubung. Tombol penerimaan Owner akan memverifikasi result dan ACK langsung dari sumber server.</p>}
+  {owner&&(j.status==='PENDING'||j.status==='PARTIAL')&&j.bridge_job_id&&j.bridge_callback_id&&<div className="pt-2 space-y-1">
+   <Button size="sm" disabled={accept.isPending} onClick={()=>accept.mutate(j.job_key)}>Verifikasi & terima hasil bridge (Owner)</Button>
    <p className="text-xs text-muted-foreground">Server memeriksa bridge asli, callback, hasil worker, dan ACK penerima. Tidak membuat hasil atau persetujuan palsu.</p>
   </div>}
   </CardContent>

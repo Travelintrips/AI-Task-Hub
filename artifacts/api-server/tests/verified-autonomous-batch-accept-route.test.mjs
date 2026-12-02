@@ -27,9 +27,9 @@ test('B001-01 exact audit provenance cannot be replaced by historical synthetic 
  assert.ok(route.includes("AUDIT_COMPLETE"));
  assert.ok(!route.includes("336385f8-9abd-4ee0-a5b7-a0d959dadd46"));
 });
-test('only one linked PARTIAL row is promoted and evidence is strictly append-only',()=>{
+test('only one linked PENDING or PARTIAL row with verified receipts is promoted and evidence is strictly append-only',()=>{
  assert.match(route,/status='PASS',checkpoint=\$4/);
- assert.match(route,/status='PARTIAL'/);
+ assert.match(route,/status IN \('PENDING','PARTIAL'\)/);
  assert.match(route,/AND bridge_job_id=\$3 RETURNING/);
  assert.ok(route.includes("const newEvidence=["));
  assert.ok(route.includes("...historical"));
@@ -37,6 +37,11 @@ test('only one linked PARTIAL row is promoted and evidence is strictly append-on
  assert.ok(route.includes("if(updated.rowCount!==1)"));
  assert.ok(route.includes("alreadyAccepted:true"));
  assert.ok(route.includes("ROLLBACK"));
+});
+test('Owner UI exposes verified acceptance for linked PENDING and PARTIAL jobs only',()=>{
+ const ui=readFileSync(new URL('../../ai-task-center/src/pages/autonomous-batches.tsx',import.meta.url),'utf8');
+ assert.match(ui,/owner&&\(j\.status==='PENDING'\|\|j\.status==='PARTIAL'\)&&j\.bridge_job_id&&j\.bridge_callback_id/);
+ assert.match(ui,/Verifikasi & terima hasil bridge \(Owner\)/);
 });
 test('no job creation, direct receipt mint, or PROD API is introduced in accept route',()=>{
  assert.doesNotMatch(route,/INSERT INTO ai_task_bridge|INSERT INTO ai_platform|POST \/api\/bridge\/jobs|AI_TASK_BRIDGE_ACK_TOKEN|AI_TASK_BRIDGE_TOKEN/);
