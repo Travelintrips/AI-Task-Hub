@@ -8,7 +8,7 @@ const WORKFLOW_NAME = 'AI Task DEV Verify';
 const WORKFLOW_PATH = '.github/workflows/dev-verify.yml';
 const REQUIRED_JOB = 'AI Task DEV test, typecheck, build';
 
-export function classifyFullDevRun(payload, { sha, repo = REPOSITORY }) {
+export function classifyFullDevRun(payload, { sha }) {
   if (!payload || !Array.isArray(payload.check_runs)) {
     throw new Error('DEV_VERIFY_API_RESPONSE_INVALID');
   }
@@ -77,6 +77,16 @@ export async function requireFullDevRun({
     const state = classifyFullDevRun(await response.json(), { sha, repo });
     if (state.kind === 'fail') throw new Error(state.code);
     if (state.kind === 'check_jobs') {
+      const runUrl = base + '/actions/runs/' + state.runId;
+      const runResponse = await fetchFn(runUrl, { headers });
+      if (!runResponse.ok) throw new Error('DEV_VERIFY_RUN_API_HTTP_' + runResponse.status);
+      const run = await runResponse.json();
+      if (run?.head_sha !== sha || run?.head_branch !== 'develop' ||
+          run?.event !== 'push' || run?.name !== WORKFLOW_NAME ||
+          run?.path !== WORKFLOW_PATH || run?.repository?.full_name !== repo ||
+          run?.status !== 'completed' || run?.conclusion !== 'success') {
+        throw new Error('DEV_VERIFY_RUN_PROVENANCE_MISMATCH');
+      }
       const jobsUrl = base + '/actions/runs/' + state.runId + '/jobs?filter=latest&per_page=100';
       const jobsResponse = await fetchFn(jobsUrl, { headers });
       if (!jobsResponse.ok) throw new Error('DEV_VERIFY_JOBS_API_HTTP_' + jobsResponse.status);

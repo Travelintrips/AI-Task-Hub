@@ -30,11 +30,16 @@ const goodJob = {
 };
 function stub(runResponse, jobsResponse = goodJob) {
   const calls = [];
+  const workflowRun = {
+    head_sha: sha, head_branch: 'develop', event: 'push',
+    name: 'AI Task DEV Verify', path: '.github/workflows/dev-verify.yml',
+    repository: { full_name: repo }, status: 'completed', conclusion: 'success',
+  };
   const fetchFn = async (url, options) => {
     calls.push({ url, options });
-    return url.includes('/actions/runs/51/jobs')
-      ? reply(jobsResponse)
-      : reply(runResponse);
+    if (url.includes('/actions/runs/51/jobs')) return reply(jobsResponse);
+    if (url.endsWith('/actions/runs/51')) return reply(workflowRun);
+    return reply(runResponse);
   };
   return { calls, fetchFn };
 }
@@ -44,10 +49,11 @@ test('exact develop push SHA + trusted workflow + full verification job passes',
   const result = await requireFullDevRun({ env, fetchFn: s.fetchFn, maxAttempts: 1 });
   assert.equal(result.verifiedRunId, 51);
   assert.equal(result.sha, sha);
-  assert.equal(s.calls.length, 2);
+  assert.equal(s.calls.length, 3);
   assert.match(s.calls[0].url, /commits\/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\/check-runs/);
   assert.doesNotMatch(s.calls[0].url, /actions\/workflows\//);
-  assert.match(s.calls[1].url, /actions\/runs\/51\/jobs/);
+  assert.match(s.calls[1].url, /actions\/runs\/51$/);
+  assert.match(s.calls[2].url, /actions\/runs\/51\/jobs/);
 });
 
 test('rejects incorrect SHA, tenant repository, PR event, wrong workflow or branch', () => {
@@ -84,6 +90,34 @@ test('requires completed SUCCESS, does not treat skipped/neutral/cancelled as su
     classifyFullDevRun({ check_runs: [correctRun({ status: 'in_progress', conclusion: null })] }, { sha }).kind,
     'wait'
   );
+});
+
+test('requires the linked run to be an exact develop push from the trusted workflow', async () => {
+  for (const mismatch of [
+    { event: 'workflow_dispatch' },
+    { head_branch: 'feature' },
+    { head_sha: 'b'.repeat(40) },
+    { name: 'Other workflow' },
+    { path: '.github/workflows/other.yml' },
+    { repository: { full_name: 'Other/Repo' } },
+  ]) {
+    const s = stub({ check_runs: [correctRun()] });
+    const fetchFn = async (url, options) => {
+      s.calls.push({url, options});
+      if (url.endsWith('/actions/runs/51/jobs')) return reply(goodJob);
+      if (url.endsWith('/actions/runs/51')) return reply({
+        head_sha: sha, head_branch: 'develop', event: 'push',
+        name: 'AI Task DEV Verify', path: '.github/workflows/dev-verify.yml',
+        repository: { full_name: repo }, status: 'completed', conclusion: 'success',
+        ...mismatch,
+      });
+      return reply({check_runs:[correctRun()]});
+    };
+    await assert.rejects(
+      requireFullDevRun({env,fetchFn,maxAttempts:1}),
+      /DEV_VERIFY_RUN_PROVENANCE_MISMATCH/
+    );
+  }
 });
 
 test('full DEV job must really be complete and successful', () => {
@@ -128,7 +162,12 @@ test('rejects HTTP authorization or API errors without treating them as verifica
   await assert.rejects(
     requireFullDevRun({
       env,
-      fetchFn: async (url) => url.includes('/jobs') ? reply({}, 404) : reply({ check_runs: [correctRun()] }),
+      fetchFn: async (url) => url.includes('/jobs') ? reply({}, 404) :
+        url.endsWith('/actions/runs/51') ? reply({
+          head_sha: sha, head_branch: 'develop', event: 'push',
+          name: 'AI Task DEV Verify', path: '.github/workflows/dev-verify.yml',
+          repository: { full_name: repo }, status: 'completed', conclusion: 'success',
+        }) : reply({ check_runs: [correctRun()] }),
       maxAttempts: 1,
     }),
     /DEV_VERIFY_JOBS_API_HTTP_404/
@@ -142,6 +181,11 @@ test('waits for the real full run rather than trusting earlier lightweight green
     env, maxAttempts: 3,
     fetchFn: async (url) => {
       if (url.includes('/jobs')) return reply(goodJob);
+      if (url.endsWith('/actions/runs/51')) return reply({
+        head_sha: sha, head_branch: 'develop', event: 'push',
+        name: 'AI Task DEV Verify', path: '.github/workflows/dev-verify.yml',
+        repository: { full_name: repo }, status: 'completed', conclusion: 'success',
+      });
       count++;
       return reply({ check_runs: [correctRun({
         status: count < 3 ? 'in_progress' : 'completed',
