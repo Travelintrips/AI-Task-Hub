@@ -61,7 +61,7 @@ router.get('/autonomous-batches/:id',requireAuth,async(req:Request,res:Response)
     const companyId=getCompanyIdForWrite(req);
     const batch=await supabasePool.query('SELECT id,label,company_id,created_at FROM autonomous_batches WHERE id=$1 AND company_id=$2',[batchId,companyId]);
     if(!batch.rowCount){res.status(404).json({error:'BATCH_NOT_FOUND'});return;}
-    const jobs=await supabasePool.query('SELECT job_key,title,status,assigned_worker,ai_task_id,core_task_id,checkpoint,evidence,updated_at FROM autonomous_batch_jobs WHERE batch_id=$1 ORDER BY job_key',[batchId]);
+    const jobs=await supabasePool.query('SELECT job_key,title,status,assigned_worker,ai_task_id,core_task_id,checkpoint,evidence,bridge_job_id,bridge_callback_id,updated_at FROM autonomous_batch_jobs WHERE batch_id=$1 ORDER BY job_key',[batchId]);
     res.json({batch:batch.rows[0],jobs:jobs.rows});
   }catch{res.status(503).json({error:'BATCH_REGISTRY_NOT_READY'});}
 });
