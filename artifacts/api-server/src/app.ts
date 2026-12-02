@@ -150,8 +150,17 @@ if (process.env.DISABLE_BACKGROUND_SCHEDULERS !== "true") {
   // Sprint 5E: Intelligence Readiness Layer — nightly refresh at 00:30
   startIntelScheduler();
 
-  // Sprint 7D: Fleet Scheduler — risk, cost, maintenance, fuel anomaly
-  startFleetScheduler();
+  // Fleet automation in this AI Task runtime is opt-in outside production.
+  // The standalone Fleet service remains separate; avoid duplicate DEV scans
+  // against CST-DEV until Fleet jobs are intentionally enabled here.
+  const fleetSchedulerEnabled =
+    process.env.FLEET_SCHEDULER_ENABLED === "true" ||
+    (process.env.FLEET_SCHEDULER_ENABLED !== "false" && process.env.NODE_ENV === "production");
+  if (fleetSchedulerEnabled) {
+    startFleetScheduler();
+  } else {
+    logger.info("Fleet Scheduler disabled for this runtime");
+  }
 
   // Sprint 10A-5: Executive Daily Briefing — 07:00 WIB
   startExecutiveBriefingScheduler();
