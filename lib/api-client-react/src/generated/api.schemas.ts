@@ -5,6 +5,25 @@
  * AI Task Center API specification
  * OpenAPI spec version: 0.1.0
  */
+export interface AutonomousBatchBridgeLinkRequest {
+  bridgeJobId: string;
+  /**
+     * @minLength 1
+     * @maxLength 180
+     */
+  callbackId: string;
+}
+
+export type AutonomousBatchBridgeLinkResponseJob = {
+  job_key: string;
+  bridge_job_id: string;
+};
+
+export interface AutonomousBatchBridgeLinkResponse {
+  linked: true;
+  job: AutonomousBatchBridgeLinkResponseJob;
+}
+
 export interface VpsStorageItem {
   id: string;
   name: string;
@@ -469,4 +488,15 @@ export type ListNotificationsParams = {
 unreadOnly?: boolean;
 limit?: number;
 };
+
+export type LinkAutonomousBatchJobBridgeParams = {
+companyId: LinkAutonomousBatchJobBridgeCompanyId;
+};
+
+export type LinkAutonomousBatchJobBridgeCompanyId = typeof LinkAutonomousBatchJobBridgeCompanyId[keyof typeof LinkAutonomousBatchJobBridgeCompanyId];
+
+
+export const LinkAutonomousBatchJobBridgeCompanyId = {
+  default: 'default',
+} as const;
 

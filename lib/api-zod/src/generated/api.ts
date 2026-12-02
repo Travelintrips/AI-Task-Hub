@@ -655,3 +655,33 @@ export const GenerateWhatsAppReplyResponse = zod.object({
 })
 
 
+/**
+ * @summary Owner-only link of an existing verified OpenClaw bridge job to an autonomous batch job
+ */
+export const LinkAutonomousBatchJobBridgeParams = zod.object({
+  "id": zod.coerce.string().uuid(),
+  "jobKey": zod.coerce.string()
+})
+
+export const LinkAutonomousBatchJobBridgeQueryParams = zod.object({
+  "companyId": zod.enum(['default'])
+})
+
+export const linkAutonomousBatchJobBridgeBodyCallbackIdMax = 180;
+
+
+
+export const LinkAutonomousBatchJobBridgeBody = zod.object({
+  "bridgeJobId": zod.string().uuid(),
+  "callbackId": zod.string().min(1).max(linkAutonomousBatchJobBridgeBodyCallbackIdMax)
+})
+
+export const LinkAutonomousBatchJobBridgeResponse = zod.object({
+  "linked": zod.boolean(),
+  "job": zod.object({
+  "job_key": zod.string(),
+  "bridge_job_id": zod.string().uuid()
+})
+})
+
+

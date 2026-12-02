@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'wouter';
 import { getStoredToken, getStoredUser } from '@/lib/auth-api';
+import { useLinkAutonomousBatchJobBridge } from '@workspace/api-client-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 
@@ -19,19 +20,6 @@ const B00103_BATCH_ID = "cca69bba-0582-474b-aec8-1c478afbf09e";
 const B00103_BRIDGE_ID = "82d36717-b041-4891-8b17-83ab903db9cb";
 const B00103_CALLBACK_ID = "b00103-owner-" + B00103_BRIDGE_ID;
 
-async function linkExistingBridge(batchId:string,jobKey:string,bridgeJobId:string):Promise<{linked:boolean}>{
- const token=getStoredToken();
- if(!token)throw new Error('OWNER_SESSION_REQUIRED');
- if(batchId!==B00103_BATCH_ID||jobKey!=='B001-03'||bridgeJobId!==B00103_BRIDGE_ID)throw new Error('BRIDGE_IDENTITY_NOT_ALLOWED');
- const response=await fetch(`/api/autonomous-batches/${encodeURIComponent(batchId)}/jobs/${encodeURIComponent(jobKey)}/bridge-link`,{
-  method:'POST',
-  headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},
-  body:JSON.stringify({bridgeJobId,callbackId:B00103_CALLBACK_ID})
- });
- const body=await response.json().catch(()=>({error:'BRIDGE_LINK_UNAVAILABLE'})) as {linked?:boolean;error?:string};
- if(!response.ok||body.linked!==true)throw new Error(body.error??`HTTP ${response.status}`);
- return {linked:true};
-}
 async function acceptVerifiedBridge(batchId:string,jobKey:string):Promise<Accepted>{
  const token=getStoredToken();
  if(!token)throw new Error('OWNER_SESSION_REQUIRED');
@@ -67,10 +55,11 @@ export function AutonomousBatchDetailPage({params}:{params:{id:string}}){
    ]);
   }
  });
- const bridgeLink=useMutation({
-  mutationFn:(jobKey:string)=>linkExistingBridge(params.id,jobKey,B00103_BRIDGE_ID),
-  onSuccess:async()=>{
-   await client.invalidateQueries({queryKey:['autonomous-batch',params.id]});
+ const bridgeLink=useLinkAutonomousBatchJobBridge({
+  mutation:{
+   onSuccess:async()=>{
+    await client.invalidateQueries({queryKey:['autonomous-batch',params.id]});
+   }
   }
  });
  return <div className="space-y-4 p-6"><Link href="/autonomous-batches">Kembali ke daftar batch</Link><h1 className="text-2xl font-semibold">{detail.data?.batch.label??'Detail Batch'}</h1>
@@ -83,7 +72,12 @@ export function AutonomousBatchDetailPage({params}:{params:{id:string}}){
   <CardContent className="space-y-1"><p>Status: <strong>{j.status}</strong></p><p>PIC: {j.assigned_worker??'Belum ditugaskan'}</p><p>Checkpoint: {j.checkpoint??'Belum ada'}</p><p>Bukti: {j.evidence.length} catatan</p>
   {owner&&params.id===B00103_BATCH_ID&&j.job_key==='B001-03'&&j.bridge_job_id===null&&<div className="pt-2 space-y-1">
    <Button size="sm" disabled={bridgeLink.isPending} onClick={()=>{
-    if(window.confirm('Hubungkan bridge B001-03 yang sudah ada ke batch DEV? Tindakan ini tidak menjalankan worker dan tidak membuat ACK.')) bridgeLink.mutate(j.job_key);
+    if(window.confirm('Hubungkan bridge B001-03 yang sudah ada ke batch DEV? Tindakan ini tidak menjalankan worker dan tidak membuat ACK.')) bridgeLink.mutate({
+     id:params.id,
+     jobKey:j.job_key,
+     data:{bridgeJobId:B00103_BRIDGE_ID,callbackId:B00103_CALLBACK_ID},
+     params:{companyId:'default'}
+    });
    }}>{bridgeLink.isPending?'Menghubungkan…':'Hubungkan bridge asli B001-03 (Owner)'}</Button>
    <p className="text-xs text-muted-foreground">Hanya menghubungkan identitas bridge yang sudah ada melalui sesi super_admin. Tidak mengambil lease, menjalankan worker, atau membuat ACK.</p>
   </div>}
