@@ -257,6 +257,12 @@ export default function BridgeJobsPage() {
                         <p className="font-semibold">Riwayat event — {j.title}</p>
                         {isPassiveBridgeEvent(j) && <p className="text-xs text-muted-foreground">EVENT_BINDING pasif; status registry tetap QUEUED. Tidak menyatakan notifikasi atau ACK berhasil.</p>}
                         <p className="text-xs text-muted-foreground break-all">Job ID: {j.id} · Sumber: {j.external_id}</p>
+                        {j.source === "OPENCLAW" && j.external_id === "batch:cca69bba-0582-474b-aec8-1c478afbf09e:job:B001-03" && (
+                          <Link href="/autonomous-batches/cca69bba-0582-474b-aec8-1c478afbf09e" className="inline-block text-sm text-blue-700 underline">
+                            Buka tindakan Owner untuk B001-03
+                          </Link>
+                        )}
+
                         {j.status === "FAILED" && events.data?.failureDiagnostic && (
                           <div className="border rounded-md p-3 text-xs space-y-1 bg-white dark:bg-slate-900">
                             <p className="font-semibold">Diagnostik kegagalan dari AI Core</p>
