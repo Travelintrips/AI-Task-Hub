@@ -131,8 +131,18 @@ if (process.env.DISABLE_BACKGROUND_SCHEDULERS !== "true") {
   // Start background services
   startFollowUpScheduler();
 
-  // Auto-import transaksi/pesanan dari Supabase logistic_orders → ai_tasks (real-time)
-  startOrderSyncScheduler();
+  // Logistic Orders integration is opt-in outside production. CST-DEV currently
+  // does not use this feed; polling it every 30 seconds wastes database I/O and
+  // repeatedly retries during upstream incidents. Set LOGISTIC_ORDER_SYNC_ENABLED=true
+  // only when the integration is intentionally enabled in a non-production runtime.
+  const logisticOrderSyncEnabled =
+    process.env.LOGISTIC_ORDER_SYNC_ENABLED === "true" ||
+    (process.env.LOGISTIC_ORDER_SYNC_ENABLED !== "false" && process.env.NODE_ENV === "production");
+  if (logisticOrderSyncEnabled) {
+    startOrderSyncScheduler();
+  } else {
+    logger.info("Logistic Order Sync disabled for this runtime");
+  }
 
   // Governance: escalation rules + approval timeout scanner
   startEscalationScheduler();
