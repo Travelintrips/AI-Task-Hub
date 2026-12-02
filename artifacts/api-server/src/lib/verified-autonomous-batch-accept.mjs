@@ -7,7 +7,7 @@ export function evaluateVerifiedAutonomousBatchAcceptance(input){
  if(!UUID.test(input.batchId||'')||!/^B[0-9]{3}-[0-9]{2}$/.test(input.jobKey||''))
   return deny('INVALID_BATCH_JOB_ID');
  if(input.tenant!=='default'||input.companyId!=='default')return deny('TENANT_MISMATCH');
- if(input.batchStatus!=='PARTIAL'&&input.batchStatus!=='PASS')
+ if(!['PENDING','PARTIAL','PASS'].includes(input.batchStatus))
   return deny('BATCH_STATUS_NOT_ELIGIBLE');
  if(!Array.isArray(input.evidence)||input.evidence.length<1||
     input.evidence.some(x=>typeof x!=='string'))return deny('AUDIT_EVIDENCE_REQUIRED');

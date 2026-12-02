@@ -162,7 +162,7 @@ router.post('/autonomous-batches/:id/jobs/:jobKey/accept-verified-bridge', requi
   const old=typeof job.checkpoint==='string'?job.checkpoint:'';
   const checkpoint=`AUDIT_COMPLETE_WITH_FINDINGS accepted by Owner at ${when}; original bridge ${bridge.id}, callback ${bridge.callback_id}, verified receiver ACK. Operational findings remain open. Previous checkpoint: ${old}`;
   const updated=await c.query(`UPDATE autonomous_batch_jobs SET status='PASS',checkpoint=$4,
-    evidence=$5::jsonb,updated_at=now() WHERE batch_id=$1 AND job_key=$2 AND status='PARTIAL'
+    evidence=$5::jsonb,updated_at=now() WHERE batch_id=$1 AND job_key=$2 AND status IN ('PENDING','PARTIAL')
     AND bridge_job_id=$3 RETURNING job_key,status,updated_at`,
     [batchId,jobKey,bridge.id,checkpoint,JSON.stringify(newEvidence)]);
   if(updated.rowCount!==1){

@@ -15,6 +15,11 @@ const valid=()=>({
 test('accept exact verified original bridge and independent ACK',()=>{
  const r=verify(valid());assert.equal(r.allowed,true);assert.equal(r.reason,'ORIGINAL_BRIDGE_RESULT_AND_RECEIVER_VERIFIED');
 });
+test('accept an originally PENDING job only when the original bridge and independent receiver proof are complete',()=>{
+ const a=valid();a.batchStatus='PENDING';
+ assert.equal(verify(a).allowed,true);
+ a.events.ackCount=0;assert.equal(verify(a).allowed,false);
+});
 test('idempotent already PASS is acceptable only with the same real proof',()=>{
  const a=valid();a.batchStatus='PASS';assert.equal(verify(a).allowed,true);
  a.events.ackCount=0;assert.equal(verify(a).allowed,false);
@@ -23,8 +28,7 @@ const bad=[
  ['production is always blocked',a=>a.devOnly=false],
  ['invalid job',a=>a.jobKey='../../B001-01'],
  ['wrong tenant',a=>a.companyId='another-company'],
- ['pending job cannot be promoted',a=>a.batchStatus='PENDING'],
- ['missing historical evidence',a=>a.evidence=[]],
+  ['missing historical evidence',a=>a.evidence=[]],
  ['unknown bridge id',a=>a.bridgeJobId='ffffffff-ffff-4fff-8fff-ffffffffffff'],
  ['wrong external id',a=>a.bridge.external_id='batch:'+id+':job:B001-02'],
  ['different source',a=>a.bridge.source='AI_CORE'],
