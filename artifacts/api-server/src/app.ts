@@ -131,8 +131,18 @@ if (process.env.DISABLE_BACKGROUND_SCHEDULERS !== "true") {
   // Start background services
   startFollowUpScheduler();
 
-  // Auto-import transaksi/pesanan dari Supabase logistic_orders → ai_tasks (real-time)
-  startOrderSyncScheduler();
+  // Logistic Orders integration is opt-in outside production. CST-DEV currently
+  // does not use this feed; polling it every 30 seconds wastes database I/O and
+  // repeatedly retries during upstream incidents. Set LOGISTIC_ORDER_SYNC_ENABLED=true
+  // only when the integration is intentionally enabled in a non-production runtime.
+  const logisticOrderSyncEnabled =
+    process.env.LOGISTIC_ORDER_SYNC_ENABLED === "true" ||
+    (process.env.LOGISTIC_ORDER_SYNC_ENABLED !== "false" && process.env.NODE_ENV === "production");
+  if (logisticOrderSyncEnabled) {
+    startOrderSyncScheduler();
+  } else {
+    logger.info("Logistic Order Sync disabled for this runtime");
+  }
 
   // Governance: escalation rules + approval timeout scanner
   startEscalationScheduler();
@@ -140,8 +150,17 @@ if (process.env.DISABLE_BACKGROUND_SCHEDULERS !== "true") {
   // Sprint 5E: Intelligence Readiness Layer — nightly refresh at 00:30
   startIntelScheduler();
 
-  // Sprint 7D: Fleet Scheduler — risk, cost, maintenance, fuel anomaly
-  startFleetScheduler();
+  // Fleet automation in this AI Task runtime is opt-in outside production.
+  // The standalone Fleet service remains separate; avoid duplicate DEV scans
+  // against CST-DEV until Fleet jobs are intentionally enabled here.
+  const fleetSchedulerEnabled =
+    process.env.FLEET_SCHEDULER_ENABLED === "true" ||
+    (process.env.FLEET_SCHEDULER_ENABLED !== "false" && process.env.NODE_ENV === "production");
+  if (fleetSchedulerEnabled) {
+    startFleetScheduler();
+  } else {
+    logger.info("Fleet Scheduler disabled for this runtime");
+  }
 
   // Sprint 10A-5: Executive Daily Briefing — 07:00 WIB
   startExecutiveBriefingScheduler();
