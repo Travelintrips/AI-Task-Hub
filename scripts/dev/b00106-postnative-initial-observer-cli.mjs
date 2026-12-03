@@ -2,7 +2,7 @@
 // Independent DELL post-native INITIAL observation. Default INERT.
 // May execute ONLY a previously completed, cached QA child and measure
 // its actual OS exit (65). NEVER invokes OpenClaw, a bridge, result or ACK.
-import {spawnSync} from 'node:child_process';
+import {spawnSync,execFileSync} from 'node:child_process';
 import {constants} from 'node:fs';
 import {lstat,open,readdir,mkdir} from 'node:fs/promises';
 import {join,win32} from 'node:path';
@@ -67,6 +67,26 @@ function parseProbeResult(p,files,dir) {
    artifactSha256:report.artifactSha256,originalSha256:report.originalSha256,
    filesUnchanged:true,measurementSource:'INDEPENDENT_DELL_PROCESS',
    generationId:report.generationId};
+}
+// POSIX mode does not enforce Windows permissions. On actual DELL Windows,
+ // grant ONLY the current OS principal and SYSTEM full access to the newly
+ // generated evidence directory/file. Fail closed if the ACL cannot be sealed.
+function restrictObservationAcl(path,{directory=false}={}) {
+ if(process.platform!=='win32')return;
+ const sid=execFileSync('powershell.exe',[
+   '-NoProfile','-NonInteractive','-Command',
+   '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value'
+ ],{encoding:'utf8',timeout:10000,windowsHide:true,stdio:['ignore','pipe','ignore']}).trim();
+ if(!/^S-1-5-(?:[0-9]+-)+[0-9]+$/.test(sid))
+   fail('WINDOWS_CURRENT_OWNER_UNVERIFIED');
+ const grant=directory?'(OI)(CI)(F)':'(F)';
+ const args=[path,'/inheritance:r','/grant:r','*'+sid+':'+grant,
+    '*S-1-5-18:'+grant];
+ try{
+   execFileSync('icacls.exe',args,{
+      timeout:12000,windowsHide:true,stdio:['ignore','pipe','ignore']
+   });
+ }catch{fail('WINDOWS_PRIVATE_ACL_REQUIRED');}
 }
 export async function realCachedQaProbe({instruction,operationDir,env=process.env},{spawnImpl=spawnSync}={}) {
  const c=instruction.qaCommand;
@@ -140,10 +160,13 @@ export async function observePostnativeInitial({
   await mkdir(outputRoot,{recursive:true,mode:0o700});
   const o=await lstat(outputRoot);
   if(!o.isDirectory()||o.isSymbolicLink())fail('OBSERVATION_ROOT_UNTRUSTED');
+  if(process.platform==='win32')restrictObservationAcl(outputRoot,{directory:true});
+  else if((o.mode&0o777)!==0o700)fail('OBSERVATION_ROOT_PRIVATE_MODE_REQUIRED');
   const target=join(outputRoot,generationId+'.json');
   const b=canonicalBytes(proof);
   const h=await open(target,'wx',0o600);
   try{await h.writeFile(b);await h.sync();}finally{await h.close();}
+  restrictObservationAcl(target);
  }
  return {stage:'B00106_POSTNATIVE_INDEPENDENT_QA_OBSERVED',
    generationId,priorRunPreserved:true,newNativeRunId:proof.newNativeRunId,

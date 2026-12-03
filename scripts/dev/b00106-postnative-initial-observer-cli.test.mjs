@@ -5,6 +5,7 @@ import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,readdirSync,statSync,
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import {observePostnativeInitial} from './b00106-postnative-initial-observer-cli.mjs';
 import {fixtureEvidence} from './b00106-postnative-observer-fixture.mjs';
 import {POSTNATIVE_OBSERVED_FILES} from './b00106-postnative-initial-observer.mjs';
@@ -66,7 +67,15 @@ test('independent observer measures cached QA OS 65 and seals a single NO_GO rec
   assert.equal(j.releaseDecision,'NO_GO');
   assert.equal(j.nativeToolChildExitVerified,false);
   assert.equal(j.actualIndependentQaExitCode,65);
-  assert.equal(statSync(receipt).mode&0o777,0o600);
+  if(process.platform==='win32'){
+    const acl=execFileSync('icacls.exe',[receipt],{encoding:'utf8'});
+    assert.doesNotMatch(acl,/CodexSandboxUsers|BUILTIN\\Users|Everyone|Authenticated Users/i);
+    const protectedAcl=execFileSync('powershell.exe',[
+      '-NoProfile','-NonInteractive','-Command',
+      '(Get-Acl -LiteralPath '+JSON.stringify(receipt)+').AreAccessRulesProtected'
+    ],{encoding:'utf8'}).trim();
+    assert.equal(protectedAcl.toLowerCase(),'true');
+  }else assert.equal(statSync(receipt).mode&0o777,0o600);
   assert.deepEqual(readdirSync(t.op).sort(),POSTNATIVE_OBSERVED_FILES.slice().sort());
   for(const [n,h] of Object.entries(t.old))assert.equal(sha(readFileSync(join(t.op,n))),h);
   await assert.rejects(observePostnativeInitial(t.opts),/EEXIST|B00106_INDEPENDENT_OBSERVER_/);
