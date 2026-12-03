@@ -53,9 +53,10 @@ export function classifyPostnativeOpenClawExec({toolResult,artifactExitCode=65}=
    fail('STRUCTURED_TOOL_RESULT_REQUIRED');
  const code=toolResult.exitCode;
  const explicit=Number.isInteger(code)&&code>=0&&code<=255;
- const status=explicit&&toolResult.exitReason==='exit'&&toolResult.status==='completed'?
-   code===65?'STRUCTURED_TOOL_EXIT65':'CHILD_AND_TOOL_EXIT_MISMATCH':
-   'NATIVE_TOOL_EXIT_UNAVAILABLE';
+ const status=!explicit?'NATIVE_TOOL_EXIT_UNAVAILABLE':
+   toolResult.exitReason!=='exit'||toolResult.status!=='completed'?
+     'UNEXPECTED_TOOL_TERMINATION':
+     code===65?'STRUCTURED_TOOL_EXIT65':'CHILD_AND_TOOL_EXIT_MISMATCH';
  return Object.freeze({
    kind:'B00106_OPENCLAW_EXEC_RESULT_CLASSIFIED',
    observedStatus:toolResult.status,
