@@ -13,6 +13,7 @@ SELECT current_user AS current_role,session_user AS login_role,
            WHERE pid=pg_catalog.pg_backend_pid()),false) AS tls_active,
  r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreaterole,
  r.rolcreatedb,r.rolreplication,
+ EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members am WHERE am.member=r.oid) AS has_role_membership,
  has_schema_privilege(current_user,'public','USAGE') AS public_usage,
  has_schema_privilege(current_user,'public','CREATE') AS public_create,
  has_schema_privilege(current_user,'ai_task_bridge','USAGE') AS bridge_usage,
@@ -59,24 +60,40 @@ SELECT current_user AS current_role,session_user AS login_role,
  has_table_privilege(current_user,'public.autonomous_batches','TRUNCATE') AS batches_truncate,
  has_table_privilege(current_user,'public.autonomous_batches','REFERENCES') AS batches_references,
  has_table_privilege(current_user,'public.autonomous_batches','TRIGGER') AS batches_trigger,
+ has_table_privilege(current_user,'public.autonomous_batches','MAINTAIN') AS batches_maintain,
+ has_any_column_privilege(current_user,'public.autonomous_batches','INSERT') AS batches_column_insert,
+ has_any_column_privilege(current_user,'public.autonomous_batches','UPDATE') AS batches_column_update,
+ has_any_column_privilege(current_user,'public.autonomous_batches','REFERENCES') AS batches_column_references,
  has_table_privilege(current_user,'public.autonomous_batch_jobs','INSERT') AS batch_jobs_insert,
  has_table_privilege(current_user,'public.autonomous_batch_jobs','UPDATE') AS batch_jobs_update,
  has_table_privilege(current_user,'public.autonomous_batch_jobs','DELETE') AS batch_jobs_delete,
  has_table_privilege(current_user,'public.autonomous_batch_jobs','TRUNCATE') AS batch_jobs_truncate,
  has_table_privilege(current_user,'public.autonomous_batch_jobs','REFERENCES') AS batch_jobs_references,
  has_table_privilege(current_user,'public.autonomous_batch_jobs','TRIGGER') AS batch_jobs_trigger,
+ has_table_privilege(current_user,'public.autonomous_batch_jobs','MAINTAIN') AS batch_jobs_maintain,
+ has_any_column_privilege(current_user,'public.autonomous_batch_jobs','INSERT') AS batch_jobs_column_insert,
+ has_any_column_privilege(current_user,'public.autonomous_batch_jobs','UPDATE') AS batch_jobs_column_update,
+ has_any_column_privilege(current_user,'public.autonomous_batch_jobs','REFERENCES') AS batch_jobs_column_references,
  has_table_privilege(current_user,'ai_task_bridge.jobs','INSERT') AS bridge_jobs_insert,
  has_table_privilege(current_user,'ai_task_bridge.jobs','UPDATE') AS bridge_jobs_update,
  has_table_privilege(current_user,'ai_task_bridge.jobs','DELETE') AS bridge_jobs_delete,
  has_table_privilege(current_user,'ai_task_bridge.jobs','TRUNCATE') AS bridge_jobs_truncate,
  has_table_privilege(current_user,'ai_task_bridge.jobs','REFERENCES') AS bridge_jobs_references,
  has_table_privilege(current_user,'ai_task_bridge.jobs','TRIGGER') AS bridge_jobs_trigger,
+ has_table_privilege(current_user,'ai_task_bridge.jobs','MAINTAIN') AS bridge_jobs_maintain,
+ has_any_column_privilege(current_user,'ai_task_bridge.jobs','INSERT') AS bridge_jobs_column_insert,
+ has_any_column_privilege(current_user,'ai_task_bridge.jobs','UPDATE') AS bridge_jobs_column_update,
+ has_any_column_privilege(current_user,'ai_task_bridge.jobs','REFERENCES') AS bridge_jobs_column_references,
  has_table_privilege(current_user,'ai_task_bridge.job_events','INSERT') AS events_insert,
  has_table_privilege(current_user,'ai_task_bridge.job_events','UPDATE') AS events_update,
  has_table_privilege(current_user,'ai_task_bridge.job_events','DELETE') AS events_delete,
  has_table_privilege(current_user,'ai_task_bridge.job_events','TRUNCATE') AS events_truncate,
  has_table_privilege(current_user,'ai_task_bridge.job_events','REFERENCES') AS events_references,
- has_table_privilege(current_user,'ai_task_bridge.job_events','TRIGGER') AS events_trigger
+ has_table_privilege(current_user,'ai_task_bridge.job_events','TRIGGER') AS events_trigger,
+ has_table_privilege(current_user,'ai_task_bridge.job_events','MAINTAIN') AS events_maintain,
+ has_any_column_privilege(current_user,'ai_task_bridge.job_events','INSERT') AS events_column_insert,
+ has_any_column_privilege(current_user,'ai_task_bridge.job_events','UPDATE') AS events_column_update,
+ has_any_column_privilege(current_user,'ai_task_bridge.job_events','REFERENCES') AS events_column_references
  FROM pg_catalog.pg_roles r
  WHERE r.rolname=current_user`.trim();
 const positive=['rolcanlogin','tls_active','public_usage','bridge_usage',
@@ -84,19 +101,20 @@ const positive=['rolcanlogin','tls_active','public_usage','bridge_usage',
  'batches_rls','batch_jobs_rls','bridge_jobs_rls','events_rls',
  'batches_scoped_policy','batch_jobs_scoped_policy','bridge_jobs_scoped_policy','events_scoped_policy'];
 const negative=['rolsuper','rolbypassrls','rolcreaterole','rolcreatedb','rolreplication',
- 'public_create','bridge_create',
- 'batches_insert','batches_update','batches_delete','batches_truncate','batches_references','batches_trigger',
- 'batch_jobs_insert','batch_jobs_update','batch_jobs_delete','batch_jobs_truncate','batch_jobs_references','batch_jobs_trigger',
- 'bridge_jobs_insert','bridge_jobs_update','bridge_jobs_delete','bridge_jobs_truncate','bridge_jobs_references','bridge_jobs_trigger',
- 'events_insert','events_update','events_delete','events_truncate','events_references','events_trigger'];
+ 'public_create','bridge_create','has_role_membership',
+ 'batches_insert','batches_update','batches_delete','batches_truncate','batches_references','batches_trigger','batches_maintain','batches_column_insert','batches_column_update','batches_column_references',
+ 'batch_jobs_insert','batch_jobs_update','batch_jobs_delete','batch_jobs_truncate','batch_jobs_references','batch_jobs_trigger','batch_jobs_maintain','batch_jobs_column_insert','batch_jobs_column_update','batch_jobs_column_references',
+ 'bridge_jobs_insert','bridge_jobs_update','bridge_jobs_delete','bridge_jobs_truncate','bridge_jobs_references','bridge_jobs_trigger','bridge_jobs_maintain','bridge_jobs_column_insert','bridge_jobs_column_update','bridge_jobs_column_references',
+ 'events_insert','events_update','events_delete','events_truncate','events_references','events_trigger','events_maintain','events_column_insert','events_column_update','events_column_references'];
 
 /**
  * Fail closed unless session_user and current_user are the SAME pinned login
  * and the effective DB role has exactly the minimum direct table privileges.
  * This is a prerequisite, not a verified producer, custodian or Owner receipt.
  * RLS and a dedicated non-trivial SELECT policy on all four tables are REQUIRED
- * but are not sufficient to prove row isolation. Other permissive policies,
- * role inheritance and SECURITY DEFINER functions require separate DBA audit.
+ * but are not sufficient to prove row isolation. Column-level mutation,
+ * MAINTAIN privileges and all role memberships are denied. Other permissive
+ * policies and SECURITY DEFINER functions still require separate DBA audit.
  * No policy is created or changed by this code.
  */
 export async function requireB00106DedicatedReaderPrincipal(client){
