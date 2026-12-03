@@ -20,7 +20,7 @@ test('only recovery preflight, recovery claim and recovery result use the restri
 });
 test('recovery result requires the exact live recovery lease and claim receipt',()=>{
  const r=route.slice(route.indexOf('router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/recovery-result"'),route.indexOf('// Atomic leasing.'));
- for(const rule of ["j.status='PARTIAL'",`job.status!=="RUNNING"`,"job.owner!==worker","job.lease_token!==leaseToken","job.lease_until","recovery-claimed:","payload->>'recovery'='true'","'RESULT_RECORDED'","WAITING_FOR_ACK"])assert.ok(r.includes(rule),rule);
+ for(const rule of [`job.batch_status!=="PARTIAL"`,`job.status!=="RUNNING"`,"job.owner!==worker","job.lease_token!==leaseToken","job.lease_until","recovery-claimed:","payload->>'recovery'='true'","'RESULT_RECORDED'","WAITING_FOR_ACK"])assert.ok(r.includes(rule),rule);
  assert.doesNotMatch(r,/CALLBACK_ACK|status='COMPLETED'|status='PASS'/);
 });
 test('recovery credential never replaces receiver ACK credential',()=>{
