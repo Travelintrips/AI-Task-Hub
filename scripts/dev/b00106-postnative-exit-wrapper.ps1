@@ -69,12 +69,7 @@ try {
   if (Test-Path -LiteralPath $witnessPath) { throw 'B00106_POSTNATIVE_WITNESS_DUPLICATE' }
   $null=New-Item -ItemType Directory -Path $witnessRoot -Force -ErrorAction Stop
   $sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-  if ($sid -notmatch '^S-1-5-(?:[0-9]+-)+[0-9]+
-} catch {
-  [Console]::Error.WriteLine('B00106_POSTNATIVE_QA_WRAPPER_BLOCKED')
-  exit 70
-}
-) {
+  if ($sid -notmatch '^S-1-5-(?:[0-9]+-)+[0-9]+$') {
     throw 'B00106_POSTNATIVE_WITNESS_OWNER_UNVERIFIED'
   }
   & icacls.exe $witnessRoot '/inheritance:r' '/grant:r' ('*{0}:(OI)(CI)(F)' -f $sid) '*S-1-5-18:(OI)(CI)(F)' | Out-Null
