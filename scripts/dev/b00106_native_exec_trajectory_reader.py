@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 from contextlib import closing
 
+BATCH = "cca69bba-0582-474b-aec8-1c478afbf09e"
 BRIDGE = "978fd789-c82f-487a-8a6c-ba5039f0bf5c"
 ORIGINAL_RUN = "3974e24f-803f-44d5-8f92-94632e1ed161"
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.I)
@@ -77,7 +78,7 @@ def inspect_store(store, *, session_id, session_key, run_id, generation_id, qa_c
     if (not UUID.fullmatch(generation_id or "") or generation_id == BRIDGE
             or not UUID.fullmatch(run_id or "") or run_id == ORIGINAL_RUN
             or not UUID.fullmatch(session_id or "")
-            or not isinstance(session_key, str) or generation_id not in session_key
+            or session_key != f"batch-{BATCH}-B001-06-postnative-initial-{generation_id}"
             or not DIGEST.fullmatch(qa_command_sha256 or "")):
         deny("UNBOUND_FUTURE_GENERATION")
     original_path = Path(store).expanduser()
