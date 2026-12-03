@@ -13,7 +13,7 @@ from b00106_native_exec_trajectory_reader import inspect_store, Denied, ORIGINAL
 G = "11111111-1111-4111-8111-111111111111"
 R = "22222222-2222-4222-8222-222222222222"
 S = "33333333-3333-4333-8333-333333333333"
-KEY = f"batch-cca69bba-0582-474b-aec8-1c478afbf09e:B001-06:{G}"
+KEY = f"batch-cca69bba-0582-474b-aec8-1c478afbf09e-B001-06-postnative-initial-{G}"
 COMMAND = "synthetic-only-qa-command-no-io"
 H = hashlib.sha256(COMMAND.encode()).hexdigest()
 
@@ -120,6 +120,10 @@ class ReadbackTest(unittest.TestCase):
     def test_wrong_generation_rejected(self):
         with self.assertRaises(Denied):
             self.run_check(generation_id="44444444-4444-4444-8444-444444444444")
+
+    def test_foreign_session_key_even_with_generation_is_denied(self):
+        with self.assertRaises(Denied):
+            self.run_check(session_key=f"foreign-session-{G}")
 
     def test_historical_run_denied(self):
         with self.assertRaises(Denied):
