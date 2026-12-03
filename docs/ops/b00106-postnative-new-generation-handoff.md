@@ -196,3 +196,62 @@ structured tool results. It never grants claim, worker result, execution,
 ACK, or Owner approval. OpenClaw source/runtime on DELL was **not**
 patched or invoked; no fourth lease, live QA, database mutation, or
 PROD deployment followed from the forensic test.
+
+
+## Passive native OpenClaw SQLite tool event readback (source only, NO_GO)
+
+An independent investigation on DELL's installed OpenClaw 2026.11.13 confirmed
+that the agent-local SQLite database contains trajectory_runtime_events
+for genuine tool calls. In the existing unrelated main agent store, 67
+exec tool calls paired 1:1 with results by sessionId, runId, and toolCallId;
+61 contained a numeric exit code in data.result.details.exitCode.
+Nonzero exit may still have status "completed". The original B001-06
+run was not found in any available agent store and must remain BLOCKED.
+
+The DEV-only Python standard-library reader
+scripts/dev/b00106_native_exec_trajectory_reader.py uses SQLite
+mode=ro, PRAGMA query_only=ON, and a bounded exact session/run query.
+It requires a future distinct generation UUID, a separately pinned
+session ID/key, distinct OpenClaw run ID, and SHA-256 of the already
+sealed fixed QA command. It accepts exactly one exec tool call whose
+argument command hashes to that QA command, followed by exactly one
+correlated tool result in the same runtime trace, with an explicit
+numeric exitCode 65, exitReason "exit", exitSignal null and status
+"completed". Missing or duplicate events, model text saying "65"
+while numeric code is 0, wrong tool call ID, wrong run or session,
+reordered events, and unknown/running status deny.
+
+For a future properly approved generation only, an independent
+observer can run the reader as a separate read-only process on DELL
+using the exact owner-reviewed pinned parameters:
+
+    python scripts/dev/b00106_native_exec_trajectory_reader.py \
+      --store "<DELL path to gpt02-dev/agent/openclaw-agent.sqlite>" \
+      --generation-id "<new approved generation UUID>" \
+      --session-id "<independently captured OpenClaw session UUID>" \
+      --session-key "<sealed new-generation OpenClaw session key>" \
+      --run-id "<new independently captured OpenClaw run UUID>" \
+      --qa-command-sha256 "<SHA-256 of sealed QA command>"
+
+The output contains only source event hashes, a hashed toolCallId, and a
+non-authorizing classification. No raw tool arguments, stdout, credentials
+or lease tokens are included. The reader does not launch OpenClaw,
+make a fourth claim, create new session events, post a result, or issue
+ACK. It must not be run against the historical original run as a way
+to reclassify the old BLOCKED receipt.
+
+Important trust limit: A SQLite record read as a local OS user is not
+itself a cryptographically authenticated producer or custodian
+attestation. The output explicitly has
+nativeToolReceiptAuthenticated:false,
+nativeToolChildExitVerified:false, and releaseDecision:NO_GO.
+Independently sealed OS exit witness and immutable event-hash custody,
+matching the actual authorized lease, dedicated TLS read-only database
+observer, a fresh independent custodian decision, and explicit Owner
+approval remain separate mandatory gates. Neither the code's presence
+nor a passing disposable regression test enables any post-native
+feature flag.
+
+Run regressions with:
+
+    python3 -m unittest discover -s scripts/dev -p "test_b00106_native_exec_trajectory_reader.py" -v
