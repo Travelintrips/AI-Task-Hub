@@ -130,6 +130,18 @@ async function noNativeProcesses(){
   if(r!=='0')fail('NATIVE_ALREADY_RUNNING');
  }catch(e){if(e?.message?.startsWith('B00106_POSTNATIVE_DELL_'))throw e;fail('PROCESS_PROBE_FAILED');}
 }
+async function checkReviewedTool(instruction) {
+ try {
+  const get=(...args)=>execFileSync('git',['-C',POSTNATIVE_TOOL_ROOT,...args],
+   {encoding:'utf8',timeout:10000,stdio:['ignore','pipe','ignore']}).trim();
+  if(get('rev-parse','HEAD')!==instruction.toolCommit||
+    get('status','--porcelain=v1','--untracked-files=no')!=='')
+   fail('REVIEWED_GENERATION_TOOL_CHANGED');
+ }catch(e){
+  if(e?.message?.startsWith('B00106_POSTNATIVE_DELL_'))throw e;
+  fail('REVIEWED_GENERATION_TOOL_UNVERIFIED');
+ }
+}
 async function checkFrozenSources(plan) {
  const source=win32.join('C:\\Users\\user\\AppData\\Local\\AI-Core\\b00106-source',
   POSTNATIVE_SOURCE);
@@ -151,6 +163,7 @@ async function writeOnce(p,b){
 export async function stagePostnativeDell({
  incomingDir,oldDir=ORIGINAL,targetParent=POSTNATIVE_DELL_GENERATIONS,
  now=Date.now(),checkProcess=noNativeProcesses,checkSource=checkFrozenSources,
+ checkTool=checkReviewedTool,
  expectedOldHashes=names
 }={}) {
  if(typeof incomingDir!=='string'||!incomingDir||
@@ -173,6 +186,7 @@ export async function stagePostnativeDell({
    fail('EXPECTED_OLD_SNAPSHOT_CHANGED');
  await checkProcess();
  const instruction=parse(data);
+ await checkTool(instruction);
  await checkSource(instruction.sourcePlan);
  if(process.platform==='win32'&&targetParent===POSTNATIVE_DELL_GENERATIONS&&
    join(targetParent,instruction.generationId)!==instruction.operationDir)

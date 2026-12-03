@@ -54,7 +54,7 @@ test('disposable DELL staging creates only a new folder, preserving all seven pr
    writeFileSync(join(old,name),b);previous[name]=b;hashes[name]=sha(b);
   }
   const p={incomingDir:incoming,oldDir:old,targetParent:newParent,now,
-    checkProcess:async()=>{},checkSource:async()=>{},expectedOldHashes:hashes};
+    checkProcess:async()=>{},checkSource:async()=>{},checkTool:async()=>{},expectedOldHashes:hashes};
   const result=await stagePostnativeDell(p);
   assert.equal(result.kind,'B00106_POSTNATIVE_DELL_STAGED_ONLY');
   assert.equal(result.workerInvocations,0);
@@ -79,8 +79,30 @@ test('staging rejects newly added repair output in prior operation even when oth
   }
   writeFileSync(join(old,'repaired.json'),'tampered');
   await assert.rejects(stagePostnativeDell({incomingDir:incoming,oldDir:old,
-    targetParent:newParent,now,checkProcess:async()=>{},checkSource:async()=>{},
+    targetParent:newParent,now,checkProcess:async()=>{},checkSource:async()=>{},checkTool:async()=>{},
     expectedOldHashes:hashes}),/B00106_POSTNATIVE_DELL_OLD_NATIVE_ALREADY_ADVANCED/);
+  assert.deepEqual(readdirSync(newParent),[]);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('DELL refuses a reviewed tool checkout that changed after the root release',async()=>{
+ const v=input(),dir=mkdtempSync(join(tmpdir(),'b006-postnative-tool-pin-')),
+  incoming=join(dir,'handoff'),old=join(dir,'old'),newParent=join(dir,'generations');
+ try{
+  for(const p of [incoming,old,newParent])mkdirSync(p,{mode:0o700});
+  writeFileSync(join(incoming,'initial-instruction.json'),v.instructionBytes);
+  writeFileSync(join(incoming,'handoff-seal.json'),v.sealBytes);
+  const hashes={};
+  for(const name of Object.keys(POSTNATIVE_OLD_FILE_HASHES)){
+   const b=Buffer.from('disposable fixture '+name+'\n');
+   writeFileSync(join(old,name),b);hashes[name]=sha(b);
+  }
+  await assert.rejects(stagePostnativeDell({
+   incomingDir:incoming,oldDir:old,targetParent:newParent,now,
+   checkProcess:async()=>{},checkSource:async()=>{},
+   checkTool:async()=>{throw Error('REVIEWED_TOOL_SHA_CHANGED')},
+   expectedOldHashes:hashes
+  }),/REVIEWED_TOOL_SHA_CHANGED/);
   assert.deepEqual(readdirSync(newParent),[]);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
