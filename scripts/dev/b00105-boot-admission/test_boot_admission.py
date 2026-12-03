@@ -25,7 +25,7 @@ def load(name, path):
     spec.loader.exec_module(module)
     return module
 
-BASE_PATH = HERE.parent / 'b00104-boot-admission/gpt02-1782-failclosed-boot-precheck.candidate.py'
+BASE_PATH = HERE / 'installed-precheck.window-baseline.py'
 BASE = load('b004_admitted_precheck', BASE_PATH)
 CANDIDATE = load('b005_proposed_precheck', HERE / 'gpt02-1782-failclosed-boot-precheck.candidate.py')
 MANIFEST = json.loads((HERE / 'admission-manifest.PROPOSED.json').read_text())
@@ -54,7 +54,7 @@ class B005BootAdmission(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.active, self.backup, self.snippet4, self.snippet5 = (self.root / name for name in ('active.conf', 'backup.conf', 'b004.conf', 'b005.conf'))
         self.closed4, self.closed5 = INPUTS or (SYNTHETIC4, SYNTHETIC5)
-        for path, data, mode in ((self.active, self.closed5, 0o600), (self.backup, LEGACY, 0o600), (self.snippet4, SNIPPET4, 0o644), (self.snippet5, SNIPPET5, 0o644)):
+        for path, data, mode in ((self.active, self.closed5, 0o600), (self.snippet4, SNIPPET4, 0o644), (self.snippet5, SNIPPET5, 0o644)):
             path.write_bytes(data)
             path.chmod(mode)
         for module in (BASE, CANDIDATE):
@@ -70,16 +70,18 @@ class B005BootAdmission(unittest.TestCase):
         return CANDIDATE.guarded(self.active, self.backup, self.snippet4, self.snippet5)
 
     def denied_without_writes(self):
-        active, backup = self.active.read_bytes(), self.backup.read_bytes()
+        def snapshot(path):
+            return (os.path.lexists(path), path.read_bytes() if path.is_file() else None)
+        active, backup = snapshot(self.active), snapshot(self.backup)
         self.assertNotEqual(self.guarded()[1], 0)
-        self.assertEqual(self.active.read_bytes(), active)
-        self.assertEqual(self.backup.read_bytes(), backup)
+        self.assertEqual(snapshot(self.active), active)
+        self.assertEqual(snapshot(self.backup), backup)
 
     def test_exact_b005_vhost_requires_both_pins_and_preserves_closed_gate(self):
         self.assertFalse(BASE.canonical_closed(self.closed5, self.snippet4))
         self.assertEqual(self.guarded(), ('PASS_GATE_CLOSED', 0))
         self.assertEqual(self.active.read_bytes(), self.closed5)
-        self.assertEqual(self.backup.read_bytes(), LEGACY)
+        self.assertFalse(os.path.lexists(self.backup))
 
     def test_existing_b004_closed_state_does_not_depend_on_b005_snippet(self):
         self.active.write_bytes(self.closed4)
@@ -94,6 +96,8 @@ class B005BootAdmission(unittest.TestCase):
         self.snippet5.unlink()
         self.active.write_bytes(LEGACY)
         self.assertEqual(self.guarded(), ('PASS_GATE_CLOSED', 0))
+        self.backup.write_bytes(LEGACY)
+        self.backup.chmod(0o600)
         self.active.write_bytes(LEGACY.replace(BASE.GATE, BASE.COMMENT, 1))
         self.assertEqual(self.guarded(), ('PASS_RESTORED_GATE', 0))
         self.assertEqual(self.active.read_bytes(), LEGACY)
@@ -101,6 +105,8 @@ class B005BootAdmission(unittest.TestCase):
         self.assertEqual(self.backup.read_bytes(), LEGACY)
 
     def test_untrusted_legacy_backup_remains_denied(self):
+        self.backup.write_bytes(LEGACY)
+        self.backup.chmod(0o600)
         self.active.write_bytes(LEGACY.replace(BASE.GATE, BASE.COMMENT, 1))
         for mode in (0o644, 0o666):
             self.backup.chmod(mode)
@@ -209,6 +215,55 @@ class B005BootAdmission(unittest.TestCase):
                     self.assertTrue(module.canonical_closed(data))
                 self.assertFalse(module.canonical_closed(original + b'\n# unknown'))
 
+    def test_closed_snapshots_reject_mismatched_current_window_in_both_directions(self):
+        for active, window in ((LEGACY, self.closed4), (self.closed4, LEGACY),
+                               (LEGACY, self.closed5), (self.closed5, LEGACY),
+                               (self.closed4, self.closed5), (self.closed5, self.closed4)):
+            with self.subTest(active=digest(active), window=digest(window)):
+                self.active.write_bytes(active)
+                self.backup.write_bytes(window)
+                self.backup.chmod(0o600)
+                self.assertEqual(self.guarded(), ('BLOCK_WINDOW_BASELINE_MISMATCH', 2))
+                self.denied_without_writes()
+        # The two installed-baseline directions are unchanged by B005 admission.
+        for active, window in ((LEGACY, self.closed4), (self.closed4, LEGACY)):
+            self.active.write_bytes(active)
+            self.backup.write_bytes(window)
+            self.assertEqual(BASE.guarded(self.active, self.backup, self.snippet4),
+                             ('BLOCK_WINDOW_BASELINE_MISMATCH', 2))
+
+    def test_matching_windows_accept_closed_and_restore_only_their_exact_open_snapshot(self):
+        for module in (BASE, CANDIDATE):
+            snapshots = (LEGACY, self.closed4) if module is BASE else (LEGACY, self.closed4, self.closed5)
+            for closed in snapshots:
+                with self.subTest(module=module.__name__, snapshot=digest(closed)):
+                    self.active.write_bytes(closed)
+                    self.backup.write_bytes(closed)
+                    self.backup.chmod(0o600)
+                    args = (self.active, self.backup, self.snippet4) if module is BASE else (self.active, self.backup, self.snippet4, self.snippet5)
+                    self.assertEqual(module.guarded(*args), ('PASS_GATE_CLOSED', 0))
+                    self.active.write_bytes(closed.replace(BASE.GATE, BASE.COMMENT, 1))
+                    self.assertEqual(module.guarded(*args), ('PASS_RESTORED_GATE', 0))
+                    self.assertEqual(self.active.read_bytes(), closed)
+                    self.assertEqual(self.backup.read_bytes(), closed)
+                    self.assertEqual(stat.S_IMODE(self.active.stat().st_mode), 0o600)
+
+    def test_present_window_is_never_ignored_even_when_active_is_closed(self):
+        self.backup.write_bytes(self.closed5)
+        self.backup.chmod(0o644)
+        self.assertEqual(self.guarded(), ('BLOCK_UNTRUSTED_BACKUP', 2))
+        self.denied_without_writes()
+        self.backup.chmod(0o600)
+        self.backup.write_bytes(self.closed5 + b'\n# unreviewed window')
+        self.assertEqual(self.guarded(), ('BLOCK_INVALID_BASELINE', 2))
+        self.denied_without_writes()
+        self.backup.unlink()
+        self.backup.symlink_to(self.root / 'missing-window.conf')
+        self.assertTrue(os.path.lexists(self.backup))
+        self.assertEqual(self.guarded(), ('BLOCK_MISSING_BACKUP', 2))
+        self.denied_without_writes()
+        self.assertTrue(self.backup.is_symlink())
+
 class ImmutableProvenance(unittest.TestCase):
     def test_manifest_pins_exact_source_and_both_snippets(self):
         self.assertEqual(digest(BASE_PATH.read_bytes()), MANIFEST['baselineGateSha256'])
@@ -220,6 +275,9 @@ class ImmutableProvenance(unittest.TestCase):
         self.assertEqual(len(SNIPPET4), CANDIDATE.B00104_SNIPPET_SIZE)
         self.assertEqual(len(SNIPPET5), CANDIDATE.B00105_SNIPPET_SIZE)
         self.assertEqual(str(CANDIDATE.B00105_SNIPPET), MANIFEST['proposedInstalledSnippetPath'])
+        self.assertEqual(str(CANDIDATE.BACKUP), MANIFEST['windowBackupPath'])
+        self.assertEqual(str(CANDIDATE.BACKUP), '/etc/nginx/dev-ai-task.gpt02-1782-window-backup.conf')
+        self.assertNotEqual(str(CANDIDATE.BACKUP), MANIFEST['historicalBackupPath'])
         self.assertEqual(MANIFEST['deltaBytes'], len(b'\n' + CANDIDATE.B00105_INCLUDE))
         self.assertNotIn(b'include ', SNIPPET5)
 

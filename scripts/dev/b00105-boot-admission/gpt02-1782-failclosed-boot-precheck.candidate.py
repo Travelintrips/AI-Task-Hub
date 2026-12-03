@@ -60,7 +60,9 @@ PR254_SOURCE_EVENT_BLOCK = b"""        # Only the canonical UUID-shaped result o
             proxy_pass http://127.0.0.1:18181;
         }"""
 ACTIVE = Path("/etc/nginx/sites-enabled/dev-ai-task.cstlogistic.co.id")
-BACKUP = Path("/etc/nginx/dev-ai-task.gpt02-1782-guard-backup.conf")
+# Keep the historical PR254 backup immutable. A bounded window snapshots the
+# CURRENT reviewed closed vhost here, including the independently approved PR280 include.
+BACKUP = Path("/etc/nginx/dev-ai-task.gpt02-1782-window-backup.conf")
 
 # Recorded independent AI Task DEV releases: 17:05:43 UTC default cutover;
 # 17:51:29 UTC three read-only bridge-admin routes. The approved values are
@@ -187,7 +189,8 @@ def guarded(active=ACTIVE, backup=BACKUP, snippet=B00104_SNIPPET, failed_snippet
     data = active.read_bytes()
     if len(data) > 200000:
         return "BLOCK_ACTIVE_SIZE", 2
-    if canonical_closed(data, snippet, failed_snippet):
+    active_closed = canonical_closed(data, snippet, failed_snippet)
+    if active_closed and not os.path.lexists(backup):
         return "PASS_GATE_CLOSED", 0
     if backup.is_symlink() or not backup.is_file():
         return "BLOCK_MISSING_BACKUP", 2
@@ -199,6 +202,13 @@ def guarded(active=ACTIVE, backup=BACKUP, snippet=B00104_SNIPPET, failed_snippet
     original = backup.read_bytes()
     if not canonical_closed(original, snippet, failed_snippet):
         return "BLOCK_INVALID_BASELINE", 2
+    if active_closed:
+        # A window snapshot binds both directions: never silently boot an older
+        # closed snapshot that dropped the independently approved current include.
+        if ((B00104_INCLUDE in data or B00104_INCLUDE in original) and
+                data != original):
+            return "BLOCK_WINDOW_BASELINE_MISMATCH", 2
+        return "PASS_GATE_CLOSED", 0
     if data != original.replace(GATE, COMMENT, 1):
         return "BLOCK_UNEXPECTED_ACTIVE_CHANGE", 2
     mode = stat.S_IMODE(active.stat().st_mode)
