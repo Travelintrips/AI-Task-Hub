@@ -1,0 +1,68 @@
+// CST-DEV B001-06: explicit dedicated PostgreSQL principal admission.
+// No role creation, credentials, DDL, claims, results, or ACKs.
+// This guard checks an already connected client; it cannot create a trusted connection.
+export const B00106_POSTNATIVE_READER_ROLE='ai_task_b00106_observer_dev';
+const deny=x=>{throw Error('B00106_POSTNATIVE_READER_PRINCIPAL_'+x)};
+
+// Fully pinned server-side SQL. Never parameterize the expected role from
+// request headers, JWT user_metadata, model output, or agent text.
+export const B00106_POSTNATIVE_READER_PRINCIPAL_SQL=String.raw`
+SELECT current_user AS current_role,session_user AS login_role,
+ current_setting('transaction_read_only') AS transaction_read_only,
+ COALESCE((SELECT ssl FROM pg_catalog.pg_stat_ssl
+           WHERE pid=pg_catalog.pg_backend_pid()),false) AS tls_active,
+ r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreaterole,
+ r.rolcreatedb,r.rolreplication,
+ has_schema_privilege(current_user,'public','USAGE') AS public_usage,
+ has_schema_privilege(current_user,'ai_task_bridge','USAGE') AS bridge_usage,
+ has_table_privilege(current_user,'public.autonomous_batches','SELECT') AS batches_select,
+ has_table_privilege(current_user,'public.autonomous_batch_jobs','SELECT') AS batch_jobs_select,
+ has_table_privilege(current_user,'ai_task_bridge.jobs','SELECT') AS bridge_jobs_select,
+ has_table_privilege(current_user,'ai_task_bridge.job_events','SELECT') AS events_select,
+ has_table_privilege(current_user,'public.autonomous_batches','INSERT') AS batches_insert,
+ has_table_privilege(current_user,'public.autonomous_batches','UPDATE') AS batches_update,
+ has_table_privilege(current_user,'public.autonomous_batches','DELETE') AS batches_delete,
+ has_table_privilege(current_user,'public.autonomous_batch_jobs','INSERT') AS batch_jobs_insert,
+ has_table_privilege(current_user,'public.autonomous_batch_jobs','UPDATE') AS batch_jobs_update,
+ has_table_privilege(current_user,'public.autonomous_batch_jobs','DELETE') AS batch_jobs_delete,
+ has_table_privilege(current_user,'ai_task_bridge.jobs','INSERT') AS bridge_jobs_insert,
+ has_table_privilege(current_user,'ai_task_bridge.jobs','UPDATE') AS bridge_jobs_update,
+ has_table_privilege(current_user,'ai_task_bridge.jobs','DELETE') AS bridge_jobs_delete,
+ has_table_privilege(current_user,'ai_task_bridge.job_events','INSERT') AS events_insert,
+ has_table_privilege(current_user,'ai_task_bridge.job_events','UPDATE') AS events_update,
+ has_table_privilege(current_user,'ai_task_bridge.job_events','DELETE') AS events_delete
+ FROM pg_catalog.pg_roles r
+ WHERE r.rolname=current_user`.trim();
+const positive=['rolcanlogin','tls_active','public_usage','bridge_usage',
+ 'batches_select','batch_jobs_select','bridge_jobs_select','events_select'];
+const negative=['rolsuper','rolbypassrls','rolcreaterole','rolcreatedb','rolreplication',
+ 'batches_insert','batches_update','batches_delete',
+ 'batch_jobs_insert','batch_jobs_update','batch_jobs_delete',
+ 'bridge_jobs_insert','bridge_jobs_update','bridge_jobs_delete',
+ 'events_insert','events_update','events_delete'];
+
+/**
+ * Fail closed unless session_user and current_user are the SAME pinned login
+ * and the effective DB role has exactly the minimum direct table privileges.
+ * This is a prerequisite, not a verified producer, custodian or Owner receipt.
+ * A role with SECURITY DEFINER execution capabilities elsewhere cannot be
+ * ruled out by this table-privilege check; separate DBA review is required.
+ */
+export async function requireB00106DedicatedReaderPrincipal(client){
+ if(!client||typeof client.query!=='function')deny('DB_CLIENT_REQUIRED');
+ const result=await client.query(B00106_POSTNATIVE_READER_PRINCIPAL_SQL);
+ if(result?.rowCount!==1||result.rows?.length!==1)deny('UNIQUE_ROLE_REQUIRED');
+ const role=result.rows[0];
+ if(role.current_role!==B00106_POSTNATIVE_READER_ROLE||
+    role.login_role!==B00106_POSTNATIVE_READER_ROLE)
+   deny('DEDICATED_LOGIN_REQUIRED');
+ if(role.transaction_read_only!=='on')deny('READ_ONLY_TRANSACTION_REQUIRED');
+ if(positive.some(k=>role[k]!==true))deny('SELECT_SCOPE_OR_TLS_UNVERIFIED');
+ if(negative.some(k=>role[k]!==false))deny('EXCESS_DATABASE_PRIVILEGE');
+ return Object.freeze({
+  role:B00106_POSTNATIVE_READER_ROLE,readOnly:true,tlsVerified:true,
+  tableAccessVerified:true,dbEventProofVerified:false,
+  grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false,
+  releaseDecision:'NO_GO'
+ });
+}
