@@ -53,6 +53,29 @@ export async function readB00106PostnativeDbFacts(client,{now=Date.now()}={}) {
  if(events?.rowCount!==11||events.rows?.length!==11)
    deny('EXACT_11_EVENTS_REQUIRED');
  const es=events.rows;
+ const historic=[
+  ['JOB_CREATED','OPENCLAW'],
+  ['JOB_CLAIMED','gpt02-dev'],
+  ['B00106_NO_EFFECT_VERIFIED','cst-dev-independent-source-verifier'],
+  ['B00106_NO_EFFECT_OWNER_APPROVED','OWNER'],
+  ['JOB_CLAIMED','gpt02-dev'],
+  ['B00106_NO_EFFECT_RETRY1_VERIFIED','cst-dev-independent-source-verifier'],
+  ['B00106_NO_EFFECT_RETRY1_OWNER_APPROVED','OWNER'],
+  ['JOB_CLAIMED','gpt02-dev']
+ ];
+ if(es.some((e,i)=>!uuid(e.id)||typeof e.event_id!=='string'||!e.event_id||
+    !Number.isFinite(Date.parse(e.received_at))||
+    (i>0&&Date.parse(e.received_at)<Date.parse(es[i-1].received_at)))||
+    new Set(es.map(e=>e.id)).size!==11||
+    new Set(es.map(e=>e.event_id)).size!==11||
+    historic.some(([kind,sender],i)=>es[i].kind!==kind||es[i].sender!==sender)||
+    es[0].event_id!=='created:'+B006_RECLAIM_BRIDGE||
+    ![1,4,7].every(i=>es[i].event_id.startsWith('claimed:')&&
+      uuid(es[i].event_id.slice(8)))||
+    es[8].payload?.thirdClaimReceiptId!==es[7].id||
+    es[8].payload?.thirdFenceSha256!==sha(es[7].event_id.slice(8))||
+    es[9].payload?.evidenceSha256!==es[8].payload?.evidenceSha256)
+   deny('HISTORIC_EVENT_LINEAGE_CHANGED');
  if(es[8].kind!==POSTNATIVE_CUSTODIAN||
     es[8].sender!=='cst-dev-independent-source-verifier'||
     es[9].kind!==POSTNATIVE_OWNER||es[9].sender!=='OWNER'||
