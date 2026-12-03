@@ -64,7 +64,7 @@ try {
       $artifact.failureCode -cne 'JSON_PARSE_ERROR') {
     throw 'B00106_POSTNATIVE_WITNESS_SCOPE_CHANGED'
   }
-  $witnessRoot=Join-Path (Join-Path 'C:\Users\user\AppData\Local\AI-Core\b00106-postnative-exit-witnesses' $bridge) ''
+  $witnessRoot=Join-Path 'C:\Users\user\AppData\Local\AI-Core\b00106-postnative-exit-witnesses' $bridge
   $witnessPath=Join-Path $witnessRoot ($GenerationId+'.json')
   if (Test-Path -LiteralPath $witnessPath) { throw 'B00106_POSTNATIVE_WITNESS_DUPLICATE' }
   $null=New-Item -ItemType Directory -Path $witnessRoot -Force -ErrorAction Stop
