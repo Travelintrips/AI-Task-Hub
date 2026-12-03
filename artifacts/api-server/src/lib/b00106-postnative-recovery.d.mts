@@ -5,7 +5,7 @@ export const POSTNATIVE_SOURCE:string;
 export const POSTNATIVE_IMMUTABLE:Readonly<{
  instructionSha256:string;intentSha256:string;stdoutSha256:string;captureSha256:string;
  receiptSha256:string;originalSha256:string;qaArtifactSha256:string;
- protectedReadbackSha256:string;retry1JournalSha256:string;
+ protectedReadbackSha256:string;retry1JournalSha256:string;postnativeJournalSha256:string;
 }>;
 export function enabledPostnative(env:Record<string,string|undefined>):boolean;
 export function basePostnative(row:any,events:any[],at:number,opts?:{allowUnexpired?:boolean}):{

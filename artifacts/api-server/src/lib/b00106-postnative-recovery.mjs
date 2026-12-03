@@ -25,6 +25,7 @@ export const POSTNATIVE_IMMUTABLE=Object.freeze({
   qaArtifactSha256:'75f0e37892c9f893b291006f2e68aa54cd72a58867d278458fea39a9cef0de2d',
   protectedReadbackSha256:'3e3dbef2b9d7f74893e9c2647aff4b3574ae5f37b8f294840e67b36e181289d1',
   retry1JournalSha256:'39a3d06b4f3ca60e4aadfaae4c8e8623d1c24cff91b86a4b2b2d4a62e50068a1',
+  postnativeJournalSha256:'dc9aae63fa228ca3d0da05c8cd34d1107466b64bcd17aad896f4598967a839f8',
 });
 const history=[
  ['JOB_CREATED','OPENCLAW'],

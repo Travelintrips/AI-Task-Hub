@@ -41,7 +41,7 @@ test('immutable evidence SHA list is pinned; post-native claim flag is OFF by de
  assert.match(code,/AI_TASK_DEV_B00106_SOURCE_COMMIT===POSTNATIVE_SOURCE/);
  assert.match(code,/POSTNATIVE_IMMUTABLE/);
  for(const part of ['instructionSha256','intentSha256','stdoutSha256','captureSha256',
-  'receiptSha256','qaArtifactSha256','protectedReadbackSha256','retry1JournalSha256'])
+  'receiptSha256','qaArtifactSha256','protectedReadbackSha256','retry1JournalSha256','postnativeJournalSha256'])
   assert.ok(code.includes(part),part);
  assert.match(docs,/DO NOT|NOT delivered|NOT/);
  assert.match(docs,/two.*separate default-OFF flags/i);
