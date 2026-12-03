@@ -17,6 +17,38 @@ SELECT current_user AS current_role,session_user AS login_role,
  has_schema_privilege(current_user,'public','CREATE') AS public_create,
  has_schema_privilege(current_user,'ai_task_bridge','USAGE') AS bridge_usage,
  has_schema_privilege(current_user,'ai_task_bridge','CREATE') AS bridge_create,
+ COALESCE((SELECT c.relrowsecurity FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname='public' AND c.relname='autonomous_batches' AND c.relkind IN ('r','p')),false) AS batches_rls,
+ EXISTS(SELECT 1 FROM pg_catalog.pg_policies p
+  WHERE p.schemaname='public' AND p.tablename='autonomous_batches'
+  AND p.cmd IN ('SELECT','ALL')
+  AND 'ai_task_b00106_observer_dev'::name=ANY(p.roles)
+  AND p.qual IS NOT NULL AND lower(btrim(p.qual)) <> 'true') AS batches_scoped_policy,
+ COALESCE((SELECT c.relrowsecurity FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname='public' AND c.relname='autonomous_batch_jobs' AND c.relkind IN ('r','p')),false) AS batch_jobs_rls,
+ EXISTS(SELECT 1 FROM pg_catalog.pg_policies p
+  WHERE p.schemaname='public' AND p.tablename='autonomous_batch_jobs'
+  AND p.cmd IN ('SELECT','ALL')
+  AND 'ai_task_b00106_observer_dev'::name=ANY(p.roles)
+  AND p.qual IS NOT NULL AND lower(btrim(p.qual)) <> 'true') AS batch_jobs_scoped_policy,
+ COALESCE((SELECT c.relrowsecurity FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname='ai_task_bridge' AND c.relname='jobs' AND c.relkind IN ('r','p')),false) AS bridge_jobs_rls,
+ EXISTS(SELECT 1 FROM pg_catalog.pg_policies p
+  WHERE p.schemaname='ai_task_bridge' AND p.tablename='jobs'
+  AND p.cmd IN ('SELECT','ALL')
+  AND 'ai_task_b00106_observer_dev'::name=ANY(p.roles)
+  AND p.qual IS NOT NULL AND lower(btrim(p.qual)) <> 'true') AS bridge_jobs_scoped_policy,
+ COALESCE((SELECT c.relrowsecurity FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname='ai_task_bridge' AND c.relname='job_events' AND c.relkind IN ('r','p')),false) AS events_rls,
+ EXISTS(SELECT 1 FROM pg_catalog.pg_policies p
+  WHERE p.schemaname='ai_task_bridge' AND p.tablename='job_events'
+  AND p.cmd IN ('SELECT','ALL')
+  AND 'ai_task_b00106_observer_dev'::name=ANY(p.roles)
+  AND p.qual IS NOT NULL AND lower(btrim(p.qual)) <> 'true') AS events_scoped_policy,
  has_table_privilege(current_user,'public.autonomous_batches','SELECT') AS batches_select,
  has_table_privilege(current_user,'public.autonomous_batch_jobs','SELECT') AS batch_jobs_select,
  has_table_privilege(current_user,'ai_task_bridge.jobs','SELECT') AS bridge_jobs_select,
@@ -48,7 +80,9 @@ SELECT current_user AS current_role,session_user AS login_role,
  FROM pg_catalog.pg_roles r
  WHERE r.rolname=current_user`.trim();
 const positive=['rolcanlogin','tls_active','public_usage','bridge_usage',
- 'batches_select','batch_jobs_select','bridge_jobs_select','events_select'];
+ 'batches_select','batch_jobs_select','bridge_jobs_select','events_select',
+ 'batches_rls','batch_jobs_rls','bridge_jobs_rls','events_rls',
+ 'batches_scoped_policy','batch_jobs_scoped_policy','bridge_jobs_scoped_policy','events_scoped_policy'];
 const negative=['rolsuper','rolbypassrls','rolcreaterole','rolcreatedb','rolreplication',
  'public_create','bridge_create',
  'batches_insert','batches_update','batches_delete','batches_truncate','batches_references','batches_trigger',
@@ -60,8 +94,10 @@ const negative=['rolsuper','rolbypassrls','rolcreaterole','rolcreatedb','rolrepl
  * Fail closed unless session_user and current_user are the SAME pinned login
  * and the effective DB role has exactly the minimum direct table privileges.
  * This is a prerequisite, not a verified producer, custodian or Owner receipt.
- * A role with SECURITY DEFINER execution capabilities elsewhere cannot be
- * ruled out by this table-privilege check; separate DBA review is required.
+ * RLS and a dedicated non-trivial SELECT policy on all four tables are REQUIRED
+ * but are not sufficient to prove row isolation. Other permissive policies,
+ * role inheritance and SECURITY DEFINER functions require separate DBA audit.
+ * No policy is created or changed by this code.
  */
 export async function requireB00106DedicatedReaderPrincipal(client){
  if(!client||typeof client.query!=='function')deny('DB_CLIENT_REQUIRED');
@@ -72,7 +108,7 @@ export async function requireB00106DedicatedReaderPrincipal(client){
     role.login_role!==B00106_POSTNATIVE_READER_ROLE)
    deny('DEDICATED_LOGIN_REQUIRED');
  if(role.transaction_read_only!=='on')deny('READ_ONLY_TRANSACTION_REQUIRED');
- if(positive.some(k=>role[k]!==true))deny('SELECT_SCOPE_OR_TLS_UNVERIFIED');
+ if(positive.some(k=>role[k]!==true))deny('SELECT_RLS_POLICY_OR_TLS_UNVERIFIED');
  if(negative.some(k=>role[k]!==false))deny('EXCESS_DATABASE_PRIVILEGE');
  return Object.freeze({
   role:B00106_POSTNATIVE_READER_ROLE,readOnly:true,tlsVerified:true,
