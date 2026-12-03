@@ -106,6 +106,8 @@ jobs:
         run: node --test artifacts/api-server/tests/b00105-failed-recovery.test.mjs scripts/dev/b00105-controlled-recovery-probe.test.mjs scripts/dev/batch-failed-recovery-consumer.test.mjs scripts/dev/b00105-initial-orchestration.test.mjs scripts/dev/b00105-initial-cli.test.mjs scripts/dev/b00105-no-effect-reconciliation.test.mjs
       - name: Verify proposed B001-05 exact boot admission pair remains fail closed
         run: python3 -B scripts/dev/b00105-boot-admission/test_boot_admission.py
+      - name: Verify B001-06 no-effect reclaim independent principals and atomic fence guards
+        run: node --test artifacts/api-server/tests/b00106-noeffect-reclaim.test.mjs
       - name: Verify B001-06 bounded OpenAI solution, durable orchestration and native capture
         run: node --test artifacts/api-server/tests/b00106-openai-solution.test.mjs scripts/dev/b00106-qa-operation.test.mjs scripts/dev/b00106-openai-solution-orchestration.test.mjs scripts/dev/b00106-openai-solution-worker.test.mjs scripts/dev/b00106-openai-solution-cli.test.mjs
       - name: Verify B001-06 delivered dispatch reconciliation remains read-only and once-only
@@ -120,6 +122,7 @@ jobs:
           node scripts/dev/test-b00104-functional-http-postgres16.mjs
           node scripts/dev/test-b00105-failed-recovery-http-postgres16.mjs
           node scripts/dev/test-b00106-openai-solution-http-postgres16.mjs
+          node scripts/dev/test-b00106-noeffect-reclaim-postgres16.mjs
       - name: Verify autonomous batch 12-job PostgreSQL 16 disposable registry
         run: bash scripts/dev/test-autonomous-batch-postgres16.sh
       - name: Verify autonomous batch anonymous HTTP gate in isolated runtime

@@ -1,0 +1,11 @@
+export const B006_RECLAIM_BATCH:string;
+export const B006_RECLAIM_JOB:string;
+export const B006_RECLAIM_BRIDGE:string;
+export const B006_RECLAIM_CALLBACK:string;
+export const B006_RECLAIM_SOURCE:string;
+export const B006_RECLAIM_INSTRUCTION_SHA:string;
+export function enabledB006Reclaim(env:Record<string,string|undefined>):boolean;
+export function baseB006Reclaim(row:any,events:any[],at:number):{claim:any;oldFenceSha256:string};
+export function verifyCustodianIntent(row:any,events:any[],body:any,at:number):{claim:any;oldFenceSha256:string;evidenceSha256:string};
+export function verifyOwnerIntent(row:any,events:any[],body:any,at:number):{claim:any;custodian:any};
+export function verifyReclaimIntent(row:any,events:any[],body:any,at:number):{claim:any;custodian:any;owner:any;evidenceSha256:string;oldLeaseToken:string;oldLeaseUntil:string};

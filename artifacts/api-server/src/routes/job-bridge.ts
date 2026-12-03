@@ -2,6 +2,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { createHash } from "node:crypto";
 import { attachB005WorkerRoutes } from "./b00105-failed-recovery";
 import { attachB006WorkerRoutes } from "./b00106-openai-solution";
+import { attachB006NoEffectReclaimRoutes } from "./b00106-noeffect-reclaim";
 import { B006_BATCH, B006_JOB, b006Admission } from "../lib/b00106-openai-solution.mjs";
 import { isB00104, B00104_RECOVERY_WORKER, readCheckpointProof, validateFunctionalSummary } from "../lib/b00104-worker-evidence.mjs";
 import { pool } from "@workspace/db";
@@ -860,4 +861,5 @@ attachBridgeDashboardVisibilityRoutes(router);
 
 attachB005WorkerRoutes(router,requireDevBatchRecovery);
 attachB006WorkerRoutes(router,requireBridge);
+attachB006NoEffectReclaimRoutes(router,{requireProducer:requireBridge,requireCustodian:requireDevBatchRecovery});
 export default router;
