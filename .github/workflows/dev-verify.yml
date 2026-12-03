@@ -97,7 +97,7 @@ jobs:
       - name: Verify B001-04 controlled checkpoint, functional lineage and child credential isolation
         run: node --test artifacts/api-server/tests/b00104-worker-evidence.test.mjs
       - name: Verify proposed B001-05 failed recovery admission, evidence and idempotent local probe
-        run: node --test artifacts/api-server/tests/b00105-failed-recovery.test.mjs scripts/dev/b00105-controlled-recovery-probe.test.mjs scripts/dev/batch-failed-recovery-consumer.test.mjs scripts/dev/b00105-initial-orchestration.test.mjs scripts/dev/b00105-initial-cli.test.mjs
+        run: node --test artifacts/api-server/tests/b00105-failed-recovery.test.mjs scripts/dev/b00105-controlled-recovery-probe.test.mjs scripts/dev/batch-failed-recovery-consumer.test.mjs scripts/dev/b00105-initial-orchestration.test.mjs scripts/dev/b00105-initial-cli.test.mjs scripts/dev/b00105-no-effect-reconciliation.test.mjs
       - name: Verify proposed B001-05 exact boot admission pair remains fail closed
         run: python3 -B scripts/dev/b00105-boot-admission/test_boot_admission.py
       - name: Verify autonomous batch HTTP registration and recovery on disposable PostgreSQL 16
