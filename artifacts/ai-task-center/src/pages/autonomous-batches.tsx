@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button';
 import { B00104OwnerCheckpoint } from '@/components/b00104-owner-checkpoint';
 import { B00105OwnerRecovery } from '@/components/b00105-owner-recovery';
 import { B00105_JOB_KEY, isB00105Target } from '@/lib/b00105-owner-recovery';
+import { B00106OwnerSolution } from '@/components/b00106-owner-solution';
+import { B00106_JOB_KEY, isB00106Job } from '@/lib/b00106-owner-solution';
 import { isB00104FunctionalAcceptance, isB00104FunctionalTarget } from '@/lib/b00104-worker-checkpoint';
 
 type Batch = {id:string;label:string;created_at:string;job_count:number;pass_count:number};
@@ -26,6 +28,7 @@ const B00103_BRIDGE_ID = "82d36717-b041-4891-8b17-83ab903db9cb";
 const B00103_CALLBACK_ID = "b00103-owner-" + B00103_BRIDGE_ID;
 
 async function acceptVerifiedBridge(batchId:string,jobKey:string):Promise<Accepted>{
+ if(isB00106Job(batchId,jobKey))throw new Error('B001-06 memerlukan penerimaan fungsional melalui alur solusi OpenAI.');
  const token=getStoredToken();
  if(!token)throw new Error('OWNER_SESSION_REQUIRED');
  // The server, not this client, verifies tenant, original bridge, result and
@@ -151,8 +154,9 @@ export function AutonomousBatchDetailPage({params}:{params:{id:string}}){
   </div>}
   {j.job_key===B00104_JOB_KEY&&!detail.isError&&<B00104OwnerCheckpoint key={`${params.id}:${j.bridge_job_id}:${j.bridge_callback_id}`} batchId={params.id} jobKey={j.job_key} status={j.status} bridgeJobId={j.bridge_job_id} callbackId={j.bridge_callback_id} updatedAt={j.updated_at} />}
   {j.job_key===B00105_JOB_KEY&&!detail.isError&&<B00105OwnerRecovery key={params.id+":"+j.job_key} batchId={params.id} jobKey={j.job_key} status={j.status} bridgeJobId={j.bridge_job_id} callbackId={j.bridge_callback_id} updatedAt={j.updated_at} />}
+  {j.job_key===B00106_JOB_KEY&&!detail.isError&&<B00106OwnerSolution key={params.id+":"+j.job_key} batchId={params.id} jobKey={j.job_key} status={j.status} bridgeJobId={j.bridge_job_id} callbackId={j.bridge_callback_id} updatedAt={j.updated_at} checkpoint={j.checkpoint} />}
   {owner&&j.job_key==='B001-03'&&j.bridge_job_id===B00103_BRIDGE_ID&&j.bridge_callback_id===B00103_CALLBACK_ID&&<p className="pt-2 text-xs text-green-700">Bridge asli sudah terhubung. Tombol penerimaan Owner akan memverifikasi result dan ACK langsung dari sumber server.</p>}
-  {owner&&(!functional||!detail.isError)&&(functional?j.status==='PARTIAL':(j.status==='PENDING'||j.status==='PARTIAL'))&&j.bridge_job_id&&j.bridge_callback_id&&!isB00105Target(window.location.hostname,params.id,j.job_key)&&<div className="pt-2 space-y-1">
+  {owner&&(!functional||!detail.isError)&&(functional?j.status==='PARTIAL':(j.status==='PENDING'||j.status==='PARTIAL'))&&j.bridge_job_id&&j.bridge_callback_id&&!isB00105Target(window.location.hostname,params.id,j.job_key)&&!isB00106Job(params.id,j.job_key)&&<div className="pt-2 space-y-1">
    <Button size="sm" disabled={accept.isPending} onClick={()=>accept.mutate(j.job_key)}>{functional?'Verifikasi & terima auto-resume (Owner)':'Verifikasi & terima hasil bridge (Owner)'}</Button>
    <p className="text-xs text-muted-foreground">{functional?'Server memeriksa checkpoint awal, hasil recovery, dan ACK penerima untuk memverifikasi penyelesaian fungsional.':'Server memeriksa bridge asli, callback, hasil worker, dan ACK penerima. Tidak membuat hasil atau persetujuan palsu.'}</p>
   </div>}

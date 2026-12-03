@@ -1,6 +1,8 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { createHash } from "node:crypto";
 import { attachB005WorkerRoutes } from "./b00105-failed-recovery";
+import { attachB006WorkerRoutes } from "./b00106-openai-solution";
+import { B006_BATCH, B006_JOB, b006Admission } from "../lib/b00106-openai-solution.mjs";
 import { isB00104, B00104_RECOVERY_WORKER, readCheckpointProof, validateFunctionalSummary } from "../lib/b00104-worker-evidence.mjs";
 import { pool } from "@workspace/db";
 import { requireAuth, requireRole } from "../middleware/auth";
@@ -455,6 +457,17 @@ router.post("/bridge/jobs/:id/claim", requireBridge, async (req: Request, res: R
     res.status(400).json({ error: "Invalid job ID, owner or leaseSeconds" }); return;
   }
   try {
+    const identity = (await pool.query(`SELECT source,external_id FROM ${schema}.jobs WHERE id=$1`,[id])).rows[0];
+    const b006 = identity?.source==='OPENCLAW' && identity.external_id===`batch:${B006_BATCH}:job:${B006_JOB}`;
+    // Non-B006 claims retain their original query and do not require the batch registry.
+    const b006Guard = b006 ? `AND $4::boolean AND $2='gpt02-dev' AND status IN ('QUEUED','WAITING_FOR_WORKER')
+      AND NOT EXISTS(SELECT 1 FROM ${schema}.job_events e WHERE e.job_id=${schema}.jobs.id AND e.kind='JOB_CLAIMED')
+      AND EXISTS(SELECT 1 FROM autonomous_batch_jobs j JOIN autonomous_batch_dispatch_outbox o ON o.batch_id=j.batch_id AND o.job_key=j.job_key
+        WHERE j.batch_id=$5::uuid AND j.job_key=$6 AND j.bridge_job_id=${schema}.jobs.id AND j.status='PENDING'
+        AND j.bridge_callback_id=('b00106-owner-' || ${schema}.jobs.id::text) AND o.status='DELIVERED')
+      AND EXISTS(SELECT 1 FROM autonomous_batch_jobs p WHERE p.batch_id=$5::uuid AND p.job_key='B001-05' AND p.status='PASS'
+        AND p.checkpoint LIKE 'FUNCTIONAL_COMPLETE_B00105 %' AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(p.evidence) e
+          WHERE e LIKE '%"kind":"B00105_FUNCTIONAL_ACCEPTANCE"%'))` : '';
     const result = await pool.query(
       `WITH claimed AS (
          UPDATE ${schema}.jobs
@@ -462,13 +475,14 @@ router.post("/bridge/jobs/:id/claim", requireBridge, async (req: Request, res: R
              status='RUNNING', updated_at=now()
          WHERE id=$1 AND status IN ('QUEUED','WAITING_FOR_WORKER','RUNNING','SUSPECTED_STALL')
            AND (lease_until IS NULL OR lease_until <= now())
+           ${b006Guard}
          RETURNING id, owner, lease_token, lease_until, status
        ), recorded AS (
          INSERT INTO ${schema}.job_events (job_id,event_id,kind,sender)
          SELECT id,'claimed:' || lease_token::text,'JOB_CLAIMED',owner FROM claimed
          RETURNING id
        ) SELECT * FROM claimed`,
-      [id, owner, seconds],
+      b006 ? [id,owner,seconds,!!b006Admission(process.env),B006_BATCH,B006_JOB] : [id,owner,seconds],
     );
     if (!result.rows[0]) { res.status(409).json({ error: "Job owned by another worker or in terminal stage" }); return; }
     res.json({ accepted: true, task: result.rows[0] });
@@ -487,8 +501,9 @@ router.post("/bridge/jobs/:id/renew", requireBridge, async (req: Request, res: R
     const result = await pool.query(
       `UPDATE ${schema}.jobs SET lease_until=now()+($4 * interval '1 second'),
        updated_at=now() WHERE id=$1 AND owner=$2 AND lease_token=$3
-       AND status='RUNNING' AND lease_until>now() RETURNING id,lease_until`,
-      [id,owner,req.body.leaseToken,seconds],
+        AND status='RUNNING' AND lease_until>now()
+        AND NOT(source='OPENCLAW' AND external_id=$5) RETURNING id,lease_until`,
+      [id,owner,req.body.leaseToken,seconds,`batch:${B006_BATCH}:job:${B006_JOB}`],
     );
     if (!result.rows[0]) { res.status(409).json({ error: "Lease no longer owned by worker" }); return; }
     res.json({ accepted: true, lease: result.rows[0] });
@@ -520,9 +535,12 @@ router.post("/bridge/jobs/:id/result", requireBridge, async (req: Request, res: 
       res.json({ accepted: true, duplicate: true, receiptId: previous.rows[0].id }); return;
     }
     const locked = await client.query(
-      `SELECT id, status, owner, lease_token, lease_until FROM ${schema}.jobs WHERE id=$1 FOR UPDATE`, [id],
+      `SELECT id, source, external_id, status, owner, lease_token, lease_until FROM ${schema}.jobs WHERE id=$1 FOR UPDATE`, [id],
     );
     const job = locked.rows[0];
+    if (job?.source === 'OPENCLAW' && job.external_id === `batch:${B006_BATCH}:job:${B006_JOB}`) {
+      await client.query('ROLLBACK'); res.status(409).json({error:'B00106_GUARDED_RESULT_REQUIRED'}); return;
+    }
     if (!job || isTerminal(job.status) || job.status === "WAITING_FOR_ACK" ||
         job.owner !== owner || job.lease_token !== input.leaseToken ||
         !job.lease_until || new Date(job.lease_until).getTime() <= Date.now()) {
@@ -614,9 +632,12 @@ router.post("/bridge/jobs/:id/fail", requireBridge, async (req: Request, res: Re
           { error: "Event ID collision" }); return;
     }
     const current = await client.query(
-      `SELECT status,owner,lease_token,lease_until FROM ${schema}.jobs WHERE id=$1 FOR UPDATE`, [id],
+      `SELECT source,external_id,status,owner,lease_token,lease_until FROM ${schema}.jobs WHERE id=$1 FOR UPDATE`, [id],
     );
     const job = current.rows[0];
+    if (job?.source === 'OPENCLAW' && job.external_id === `batch:${B006_BATCH}:job:${B006_JOB}`) {
+      await client.query('ROLLBACK'); res.status(409).json({error:'B00106_GUARDED_FAILURE_REQUIRED'}); return;
+    }
     if (!job || isTerminal(job.status) || job.status === "WAITING_FOR_ACK" ||
         job.owner !== owner || job.lease_token !== req.body.leaseToken ||
         !job.lease_until || new Date(job.lease_until).getTime() <= Date.now()) {
@@ -838,4 +859,5 @@ attachBridgeCleanupRoutes(router);
 attachBridgeDashboardVisibilityRoutes(router);
 
 attachB005WorkerRoutes(router,requireDevBatchRecovery);
+attachB006WorkerRoutes(router,requireBridge);
 export default router;
