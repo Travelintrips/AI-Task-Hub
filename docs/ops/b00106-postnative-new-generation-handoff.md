@@ -37,3 +37,19 @@ node --test \
 Disposable tests use fake root/DELL directories and a stubbed OpenClaw runner, plus the unchanged original QA function running inside a **new** temporary operation directory (no live B001-06 invocation). The test checks a genuine parser exit 65, cached QA invariance, sealed one-shot native intent, rejected duplicate native call, source and release mismatches, and token-free cross-device handoff.
 
 No PROD, no schema migration, no new model/provider, no credential exchange, no password reset, no automatic scheduling and no direct DB mutation. Release decision for actual B001-06 remains **NO_GO** until the missing independent proof/receiver stages and new two-party approvals are complete.
+
+
+## Independent observer after a future actual native turn (new source, NO_GO)
+
+A separate, default-inert DELL observer is supplied by the next source-only change:
+
+- `scripts/dev/b00106-postnative-initial-observer.mjs` validates the exact nine new-generation files: root-sealed instruction + handoff seal; distinct `initial-native-intent.json`; native raw stdout, capture and projected receipt; frozen QA initial intent, original BOM input and `attempt1.json`. The observer independently calls the existing native projection contract and compares every byte hash, release ID, model provenance, new session/run ID, original old run ID, actual failure chronology and exact model JSON schema.
+- `scripts/dev/b00106-postnative-initial-observer-cli.mjs` is **disabled** unless `AI_TASK_DEV_B00106_INDEPENDENT_OBSERVER_EXECUTE=true` is set for an authorized one-shot DELL invocation. It first requires all nine native/QA files to exist. Only then may it execute the PINNED PowerShell `qaCommand` in **cached QA mode** as a separate OS process and check its true child exit 65. It compares before/after file hashes and names, proving the diagnostic process did not rewrite any native or QA file. It never invokes OpenClaw, queries live Postgres, or sends ACK.
+- Only one new `B00106_POSTNATIVE_INITIAL_EVIDENCE_OBSERVED` JSON observation may be created outside the generation's operation directory, beneath the dedicated DELL observation folder. It contains source/file hashes and disposition `NO_GO`, not a producer token. An existing observation, malformed or changing file, stale lease, masked wrapper exit 0, mismatched model hash, missing independent process measurement, wrong old native hash, or unexpected solver/repair output fails closed.
+- The model's `B00106_POSTNATIVE_INITIAL_REPORT` **must have exact fields** for new generation ID, old native run, new OpenClaw session, root release SHA, fixed QA command SHA, actual attempt1 SHA and exit code. A model-report `BLOCKED` remains `BLOCKED` even if a separate cached QA process returns exit 65. A model report `FAILED` is still only a **provisional** candidate: the native tool's own OS child exit is marked `nativeToolChildExitVerified:false`, and the independent observer **never** grants server result, a lease, ACK or functional acceptance.
+
+The observation is not a worker-result authorization. A later distinct, reviewed **server-side verifier and independent receiver** must validate the observation against its own DB lease/receipt fence and native tool provenance, then accept only genuine worker/result and ACK proof. All prior source/QA/native bytes remain immutable.
+
+```sh
+node --test scripts/dev/b00106-postnative-initial-observer.test.mjs              scripts/dev/b00106-postnative-initial-observer-cli.test.mjs
+```
