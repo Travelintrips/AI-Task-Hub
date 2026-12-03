@@ -16,10 +16,11 @@ function dedicatedPrincipal(){
  const positive=['rolcanlogin','tls_active','public_usage','bridge_usage',
   'batches_select','batch_jobs_select','bridge_jobs_select','events_select'];
  const negative=['rolsuper','rolbypassrls','rolcreaterole','rolcreatedb','rolreplication',
-  'batches_insert','batches_update','batches_delete',
-  'batch_jobs_insert','batch_jobs_update','batch_jobs_delete',
-  'bridge_jobs_insert','bridge_jobs_update','bridge_jobs_delete',
-  'events_insert','events_update','events_delete'];
+  'public_create','bridge_create',
+  'batches_insert','batches_update','batches_delete','batches_truncate','batches_references','batches_trigger',
+  'batch_jobs_insert','batch_jobs_update','batch_jobs_delete','batch_jobs_truncate','batch_jobs_references','batch_jobs_trigger',
+  'bridge_jobs_insert','bridge_jobs_update','bridge_jobs_delete','bridge_jobs_truncate','bridge_jobs_references','bridge_jobs_trigger',
+  'events_insert','events_update','events_delete','events_truncate','events_references','events_trigger'];
  return {current_role:B00106_POSTNATIVE_READER_ROLE,
   login_role:B00106_POSTNATIVE_READER_ROLE,transaction_read_only:'on',
   ...Object.fromEntries(positive.map(k=>[k,true])),
@@ -84,6 +85,11 @@ const cases=[
  ['service role spoofed as reader',f=>f.principal.login_role='postgres'],
  ['wrong dedicated reader',f=>f.principal.current_role='ai_task_hostinger'],
  ['TLS off',f=>f.principal.tls_active=false],
+ ['public schema create',f=>f.principal.public_create=true],
+ ['bridge schema create',f=>f.principal.bridge_create=true],
+ ['can truncate events',f=>f.principal.events_truncate=true],
+ ['can reference bridge jobs',f=>f.principal.bridge_jobs_references=true],
+ ['can create trigger on batches',f=>f.principal.batches_trigger=true],
  ['superuser',f=>f.principal.rolsuper=true],
  ['RLS bypass',f=>f.principal.rolbypassrls=true],
  ['cannot log in',f=>f.principal.rolcanlogin=false],
