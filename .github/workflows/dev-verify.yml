@@ -251,7 +251,7 @@ jobs:
       - name: Existing GPT02 privileged DEV writes reject legacy email-only JWT
         run: node --test artifacts/api-server/tests/gpt02-google-auth-gate.test.mjs
       - name: Existing GPT02 app Google session readiness is nonauthorizing
-        run: node --test artifacts/api-server/tests/gpt02-google-session-readiness.test.mjs
+        run: node --test artifacts/api-server/tests/gpt02-google-session-readiness.test.mjs artifacts/api-server/tests/gpt02-owner-ledger-session-readiness.test.mjs
       - name: Distinguish missing and expired Google JWT provenance without granting GPT02 authority
         run: node --test artifacts/api-server/tests/gpt02-google-session-status.test.mjs
       - name: Verify dedicated Core preparation connector and fail-closed identity
