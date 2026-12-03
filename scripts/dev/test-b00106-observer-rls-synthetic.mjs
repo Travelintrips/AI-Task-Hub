@@ -1,4 +1,4 @@
-// CST-DEV B001-06 observer RLS simulation, disposable PostgreSQL16 ONLY.
+// CST-DEV B001-06 observer RLS simulation, disposable PostgreSQL16/17 ONLY.
 // This script NEVER connects to hosted CST-DEV or PROD, and publishes no ports.
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
@@ -6,7 +6,10 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {postgresTcpArgs,waitForPostgresTcp} from './postgres-tcp-fixture.mjs';
 const repo=fileURLToPath(new URL('../../',import.meta.url));
-const db='b00106-observer-rls-synthetic-'+process.pid;
+const pgMajor=process.env.B00106_RLS_PG_MAJOR??'16';
+if(!['16','17'].includes(pgMajor))throw Error('B00106_RLS_DISPOSABLE_PG_VERSION_DENIED');
+const image='postgres:'+pgMajor+'-alpine';
+const db='b00106-observer-rls-synthetic-'+pgMajor+'-'+process.pid;
 const fixture=join(repo,'docs/ops/b00106/observer-rls-synthetic-only.sql');
 const run=(...args)=>execFileSync('docker',args,{encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']}).trim();
 const psql=(query,user='postgres')=>run('exec','-e','PGCONNECT_TIMEOUT=1',db,'psql','-X','-w','-h','127.0.0.1','-p','5432','-U',user,'-At','-v','ON_ERROR_STOP=1','-c',query);
@@ -21,9 +24,11 @@ const JOB='978fd789-c82f-487a-8a6c-ba5039f0bf5c', OTHER='bbbbbbbb-aaaa-4aaa-8aaa
 let started=false,checks=0;
 const check=(desc,fn)=>{fn();checks++;console.log('PASS '+desc)};
 try{
- run('image','inspect','postgres:16-alpine','--format','{{.Id}}');
- run('run','-d','--rm','--name',db,'--network','none','-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');started=true;
+ run('image','inspect',image,'--format','{{.Id}}');
+ run('run','-d','--rm','--name',db,'--network','none','-e','POSTGRES_HOST_AUTH_METHOD=trust',image);started=true;
  await waitForPostgresTcp(db);
+ const major=Number(last(psql("SELECT current_setting('server_version_num')::int/10000")));
+ assert.equal(major,Number(pgMajor),'Disposable PG major version mismatch');
  psql(`CREATE SCHEMA ai_task_bridge;
  CREATE TABLE public.autonomous_batches(id uuid primary key,company_id text not null);
  CREATE TABLE public.autonomous_batch_jobs(batch_id uuid not null,job_key text not null,primary key(batch_id,job_key));
@@ -78,7 +83,7 @@ try{
    assert.equal(last(psql('SET ROLE ai_task_hostinger; SELECT count(*) FROM public.autonomous_batches;')),'3');
    assert.equal(last(psql("select has_table_privilege('anon','public.autonomous_batches','SELECT')::text")),'false');
  });
- console.log(JSON.stringify({kind:'B00106_SYNTHETIC_ONLY_RLS_REVIEW',checks,passed:true,liveDatabaseContacted:false,readOnlyRoleLoginEnabled:false,hostedSchemaModified:false}));
+ console.log(JSON.stringify({kind:'B00106_SYNTHETIC_ONLY_RLS_REVIEW',pgMajor,checks,passed:true,liveDatabaseContacted:false,readOnlyRoleLoginEnabled:false,hostedSchemaModified:false}));
 }finally{
  if(started){try{run('rm','-f',db)}catch{}}
 }

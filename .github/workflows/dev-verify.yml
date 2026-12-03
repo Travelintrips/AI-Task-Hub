@@ -114,8 +114,11 @@ jobs:
         run: node --test artifacts/api-server/tests/b00106-noeffect-reclaim.test.mjs artifacts/api-server/tests/b00106-reclaim-retry1.test.mjs
       - name: Verify B001-06 post-native exit mismatch stays NO-GO without new custody
         run: node --test scripts/dev/b00106-native-exit-contract.test.mjs scripts/dev/b00106-postnative-proof.test.mjs scripts/dev/b00106-windows-exit65-probe.test.mjs scripts/dev/b00106-postnative-native-bytes.test.mjs
-      - name: Verify B001-06 observer RLS is narrow and preserves current DEV roles on disposable PostgreSQL
-        run: node scripts/dev/test-b00106-observer-rls-synthetic.mjs
+      - name: Verify B001-06 observer RLS is narrow on disposable PostgreSQL 16 and 17
+        run: |
+          node scripts/dev/test-b00106-observer-rls-synthetic.mjs
+          docker pull --quiet postgres:17-alpine
+          B00106_RLS_PG_MAJOR=17 node scripts/dev/test-b00106-observer-rls-synthetic.mjs
       - name: Verify B001-06 post-native new independent custodian Owner and one-shot CAS guards
         run: node --test artifacts/api-server/tests/b00106-postnative-recovery.test.mjs scripts/dev/b00106-postnative-entrypoint.test.mjs
       - name: Verify B001-06 post-native new root and DELL generation, one-shot worker and isolated QA
@@ -125,7 +128,9 @@ jobs:
       - name: Verify B001-06 server preflight stays NO-GO without authenticated native and DB proofs
         run: node --test artifacts/api-server/src/lib/b00106-postnative-server-preflight.test.mjs
       - name: Verify B001-06 independent read-only PostgreSQL fact reconstruction
-        run: node --test artifacts/api-server/src/lib/b00106-postnative-independent-db-reader.test.mjs
+        run: |
+          node --test artifacts/api-server/src/lib/b00106-postnative-independent-db-reader.test.mjs
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-reader-column-grants-postgres16.sh
       - name: Verify B001-06 bounded OpenAI solution, durable orchestration and native capture
         run: node --test artifacts/api-server/tests/b00106-openai-solution.test.mjs scripts/dev/b00106-qa-operation.test.mjs scripts/dev/b00106-openai-solution-orchestration.test.mjs scripts/dev/b00106-openai-solution-worker.test.mjs scripts/dev/b00106-openai-solution-cli.test.mjs
       - name: Verify B001-06 delivered dispatch reconciliation remains read-only and once-only
