@@ -66,13 +66,22 @@ test('OpenClaw completed status with code0 stays mismatch against QA artifact65'
 for(const input of [
  {status:'completed',exitReason:'exit'},
  {status:'completed',exitCode:null,exitReason:'exit'},
- {status:'completed',exitCode:'65',exitReason:'exit'},
- {status:'failed',exitCode:126,exitReason:'exit'},
- {status:'completed',exitCode:65,exitReason:'timeout'}
-])test('missing or unrelated native tool numeric status fails closed: '+JSON.stringify(input),()=>{
+ {status:'completed',exitCode:'65',exitReason:'exit'}
+])test('missing native tool numeric exit stays unknown: '+JSON.stringify(input),()=>{
  const r=classifyPostnativeOpenClawExec({toolResult:input});
  assert.equal(r.outcome,'NATIVE_TOOL_EXIT_UNAVAILABLE');
+ assert.equal(r.explicitToolExitCode,null);
  assert.equal(r.nativeToolChildExitVerified,false);
+ assert.equal(r.releaseDecision,'NO_GO');
+});
+for(const input of [
+ {status:'failed',exitCode:126,exitReason:'exit'},
+ {status:'completed',exitCode:65,exitReason:'timeout'}
+])test('explicit unrelated termination is not exit65 success: '+JSON.stringify(input),()=>{
+ const r=classifyPostnativeOpenClawExec({toolResult:input});
+ assert.equal(r.outcome,'UNEXPECTED_TOOL_TERMINATION');
+ assert.equal(r.nativeToolChildExitVerified,false);
+ assert.equal(r.grantsResult,false);
  assert.equal(r.releaseDecision,'NO_GO');
 });
 test('tool status alone or an altered QA artifact never permits classification',()=>{
