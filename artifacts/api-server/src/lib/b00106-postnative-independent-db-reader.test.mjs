@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+const sha=x=>createHash('sha256').update(x).digest('hex');
 import {readB00106PostnativeDbFacts as read} from './b00106-postnative-independent-db-reader.mjs';
 import {B006_RECLAIM_BATCH,B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_CUSTODIAN,POSTNATIVE_OWNER,POSTNATIVE_RUN} from './b00106-postnative-recovery.mjs';
@@ -11,9 +13,21 @@ const events=()=>Array.from({length:11},(_,i)=>({
 }));
 function fixture(){
  const e=events();
+ const historic=[
+  ['JOB_CREATED','OPENCLAW'],['JOB_CLAIMED','gpt02-dev'],
+  ['B00106_NO_EFFECT_VERIFIED','cst-dev-independent-source-verifier'],
+  ['B00106_NO_EFFECT_OWNER_APPROVED','OWNER'],
+  ['JOB_CLAIMED','gpt02-dev'],
+  ['B00106_NO_EFFECT_RETRY1_VERIFIED','cst-dev-independent-source-verifier'],
+  ['B00106_NO_EFFECT_RETRY1_OWNER_APPROVED','OWNER'],
+  ['JOB_CLAIMED','gpt02-dev']
+ ];
+ historic.forEach(([kind,sender],i)=>{e[i].kind=kind;e[i].sender=sender});
+ e[0].event_id='created:'+B006_RECLAIM_BRIDGE;
+ for(const i of [1,4,7])e[i].event_id='claimed:'+u(i+25);
  e[7].kind='JOB_CLAIMED';e[7].sender='gpt02-dev';
  e[8].kind=POSTNATIVE_CUSTODIAN;e[8].sender='cst-dev-independent-source-verifier';
- e[8].payload={thirdClaimReceiptId:e[7].id,evidenceSha256:'a'.repeat(64)};
+ e[8].payload={thirdClaimReceiptId:e[7].id,thirdFenceSha256:sha(u(32)),evidenceSha256:'a'.repeat(64)};
  e[9].kind=POSTNATIVE_OWNER;e[9].sender='OWNER';
  e[9].payload={thirdClaimReceiptId:e[7].id,custodianReceiptId:e[8].id,evidenceSha256:'a'.repeat(64)};
  e[10].kind='JOB_CLAIMED';e[10].sender='gpt02-dev';e[10].event_id='claimed:'+u(20);
@@ -58,6 +72,9 @@ const cases=[
  ['callback present',f=>f.job.callback_id=u(90)],
  ['evidence present',f=>f.job.evidence=['SPOOF']],
  ['only 10 events',f=>f.e.pop()],
+ ['historical event changed',f=>f.e[3].kind='OTHER'],
+ ['duplicate old event',f=>f.e[4].event_id=f.e[1].event_id],
+ ['wrong third claim fence',f=>f.e[8].payload.thirdFenceSha256='f'.repeat(64)],
  ['custodian swapped',f=>f.e[8].sender='OWNER'],
  ['owner replaced',f=>f.e[9].sender='AGENT'],
  ['fourth claim event mismatch',f=>f.e[10].event_id='claimed:'+u(21)],
