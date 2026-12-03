@@ -77,7 +77,7 @@ try {
 ) {
     throw 'B00106_POSTNATIVE_WITNESS_OWNER_UNVERIFIED'
   }
-  & icacls.exe $witnessRoot '/inheritance:r' '/grant:r' ('*'+$sid+':(OI)(CI)(F)') '*S-1-5-18:(OI)(CI)(F)' | Out-Null
+  & icacls.exe $witnessRoot '/inheritance:r' '/grant:r' ('*{0}:(OI)(CI)(F)' -f $sid) '*S-1-5-18:(OI)(CI)(F)' | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'B00106_POSTNATIVE_WITNESS_ACL_DENIED' }
   $payload=[ordered]@{
     kind='B00106_POSTNATIVE_DIRECT_CHILD_EXIT_WITNESS'
@@ -108,7 +108,7 @@ try {
     $stream.Write($bytes,0,$bytes.Length)
     $stream.Flush($true)
   } finally { $stream.Dispose() }
-  & icacls.exe $witnessPath '/inheritance:r' '/grant:r' ('*'+$sid+':(F)') '*S-1-5-18:(F)' | Out-Null
+  & icacls.exe $witnessPath '/inheritance:r' '/grant:r' ('*{0}:(F)' -f $sid) '*S-1-5-18:(F)' | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'B00106_POSTNATIVE_WITNESS_FILE_ACL_DENIED' }
   # Never let ACL/metadata operations mask the previously captured child 65.
   # No result, ACK, claim or OpenClaw call is made by this witness.
