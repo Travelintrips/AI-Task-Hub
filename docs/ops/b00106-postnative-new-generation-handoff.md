@@ -131,3 +131,33 @@ This is only a **source-level safeguard**: the table RLS inventory remains
 unresolved, the dedicated principal is absent, and no grant/password/DDL
 is authorized by this PR. Do not treat a simulated green regression
 as an authenticated live database observer.
+
+
+## Direct PowerShell child exit witness (new source; NO_GO)
+
+A future fresh and independently authorized generation may run the existing
+pinned `b00106-postnative-exit-wrapper.ps1`. After the frozen QA child exits,
+the wrapper captures `$LASTEXITCODE` **immediately**. Only exact exit `65`
+may proceed to one independent, create-new JSON witness beneath
+`C:\Users\user\AppData\Local\AI-Core\b00106-postnative-exit-witnesses\<bridgeId>\<generationId>.json`.
+The script denies duplicate witnesses and seals the directory/file ACL to
+the current Windows SID and SYSTEM. It preserves the child status using
+`exit $actualChildExit` after all witness I/O; unexpected child status or
+witness failures exit `70`.
+
+The witness carries the generation/session/old-native identity, frozen
+source commit, root-release hash, real QA artifact/original/instruction
+SHA-256, and directly observed child exit. It intentionally lives
+**outside** the immutable nine-file generation directory and never alters
+historical DELL files. The pure `b00106-postnative-exit-witness.mjs` verifies
+these fields against separately supplied bytes and ALWAYS returns
+`nativeToolExecExitVerified:false`, `releaseDecision:NO_GO`, and no claim,
+worker result, or ACK authority.
+
+This is a prerequisite for actual OpenClaw native-tool exit attribution,
+not proof of the native tool's reported exit. A future independent observer
+must still corroborate native-tool receipt provenance and server lease before
+using any witness operationally. **Do not run the pinned wrapper against the
+old B001-06 operation**, and do not stage or invoke a new generation without
+the required fresh Owner/custodian release. No existing password/role/provider
+changes are needed to review or merge this source-only code.
