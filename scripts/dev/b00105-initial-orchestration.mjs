@@ -195,11 +195,21 @@ export function createInitialOrchestration({env,plan,request,readPrivateState,wr
         state.normal = {status:'CLAIMED',task:structuredClone(task)}; await save();
       }
       if (state.failure || Date.parse(state.normal.task.lease_until) - now() < 450000) fail('B00105_INITIAL_TURN_NOT_READY');
-      if (state.normal.phase1Prepared) return {stage:'NORMAL_LEASE_ALREADY_HELD',plan:summary(scope),
-        leaseUntil:state.normal.task.lease_until,phase1AlreadyPrepared:true};
+      const instruction = initialPhase1Instruction(plan,scope.bridgeJobId), instructionHash = evidenceHash(instruction);
+      const original = () => ({stage:'NORMAL_LEASE_HELD',plan:summary(scope),leaseUntil:state.normal.task.lease_until,
+        phase1:structuredClone(state.normal.phase1Instruction)});
+      if (state.normal.phase1Prepared) {
+        if (!state.normal.phase1Instruction || state.normal.phase1InstructionHash !== instructionHash ||
+            evidenceHash(state.normal.phase1Instruction) !== instructionHash ||
+            canonicalJson(state.normal.phase1Instruction) !== canonicalJson(instruction)) fail('B00105_PHASE1_HANDOFF_RECONCILE');
+        return {stage:'NORMAL_LEASE_ALREADY_HELD',plan:summary(scope),leaseUntil:state.normal.task.lease_until,
+          phase1AlreadyPrepared:true,phase1Materialization:original()};
+      }
+      if (state.normal.phase1Instruction !== undefined || state.normal.phase1InstructionHash !== undefined) fail('B00105_PHASE1_HANDOFF_RECONCILE');
+      // Commit the exact non-secret handoff with its prepared marker, before any adapter artifact writes.
+      state.normal.phase1Instruction = instruction; state.normal.phase1InstructionHash = instructionHash;
       state.normal.phase1Prepared = true; await save();
-      return {stage:'NORMAL_LEASE_HELD',plan:summary(scope),leaseUntil:state.normal.task.lease_until,
-        phase1:initialPhase1Instruction(plan,scope.bridgeJobId)};
+      return original();
     }),
     reportFailure: ({workerRun,observedEvidence}) => stage(async (state,save) => {
       const scope = registered(state);

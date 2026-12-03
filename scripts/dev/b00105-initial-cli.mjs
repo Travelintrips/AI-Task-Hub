@@ -92,10 +92,11 @@ export async function openPrivateStore(directory,{owner={uid:0,gid:0}}={}){
     const handle=await open(directory,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
     try{await handle.sync();}finally{await handle.close();}
   }
-  async function read(name){
-    try{return parseJson(await readProtectedFile(resolveName(name),1048576,owner));}
-    catch(e){if(e.code==='ENOENT')return null;throw e;}
+  async function readEntry(name){
+    try{return {found:true,value:parseJson(await readProtectedFile(resolveName(name),1048576,owner))};}
+    catch(e){if(e.code==='ENOENT')return {found:false};throw e;}
   }
+  async function read(name){const entry=await readEntry(name);return entry.found?entry.value:null;}
   async function write(name,value){
     const target=resolveName(name),temp=join(directory,'.'+name+'.'+randomUUID()+'.tmp');
     const bytes=canonicalJson(value)+'\n';
@@ -126,7 +127,7 @@ export async function openPrivateStore(directory,{owner={uid:0,gid:0}}={}){
       await unlink(path);await syncDirectory();
     }
   }
-  return {read,write,withLock,readState:()=>read('state.json'),writeState:state=>write('state.json',state)};
+  return {read,readEntry,write,withLock,readState:()=>read('state.json'),writeState:state=>write('state.json',state)};
 }
 export async function assertApprovedCheckout(plan,{git=execFileSync,readSource=readFile}={}){
   try{
@@ -141,6 +142,37 @@ export async function assertApprovedCheckout(plan,{git=execFileSync,readSource=r
       if(!B005_SOURCE_FILES.includes(item.path)||createHash('sha256').update(bytes).digest('hex')!==item.sha256||gitBlob!==item.gitBlob)fail('B00105_REVIEWED_CHECKOUT_REQUIRED');
     }
   }catch{fail('B00105_REVIEWED_CHECKOUT_REQUIRED');}
+}
+// Called only inside the coordinator lock. Artifacts are immutable; replay repairs absence, never mismatch.
+export async function materializeInitialResult(store,stage,result){
+  const preserve=async(name,value)=>{
+    const entry=await store.readEntry(name);
+    if(entry.found){
+      if(canonicalJson(entry.value)!==canonicalJson(value))fail('B00105_PRIVATE_ARTIFACT_MISMATCH');
+      return;
+    }
+    await store.write(name,value);
+    const saved=await store.readEntry(name);
+    if(!saved.found||canonicalJson(saved.value)!==canonicalJson(value))fail('B00105_PRIVATE_ARTIFACT_UNCONFIRMED');
+  };
+  if(result.phase1||result.phase1Materialization){
+    if(stage!=='claim'||(result.phase1&&result.phase1Materialization))fail('B00105_HANDOFF_STAGE_MISMATCH');
+    const original=result.phase1?result:result.phase1Materialization;
+    if(original.stage!=='NORMAL_LEASE_HELD'||!original.phase1)fail('B00105_HANDOFF_STAGE_MISMATCH');
+    await preserve('claim-result.json',original);
+    await preserve('phase1-instruction.json',original.phase1);
+    const {phase1,phase1Materialization,...safe}=result;
+    return {...safe,phase1InstructionPath:join(B005_RUNTIME_DIRECTORY,'phase1-instruction.json')};
+  }
+  if(result.ownerCheckpointInput){
+    if(stage!=='fail')fail('B00105_HANDOFF_STAGE_MISMATCH');
+    await preserve('fail-result.json',result);
+    await preserve('owner-checkpoint-input.json',result.ownerCheckpointInput);
+    const {ownerCheckpointInput,...safe}=result;
+    return {...safe,ownerCheckpointPath:join(B005_RUNTIME_DIRECTORY,'owner-checkpoint-input.json')};
+  }
+  await store.write(stage+'-result.json',result);
+  return result;
 }
 export async function runInitialCli(args,localEnvironment=process.env){
   const stage=parseInitialStage(args);requireLocalExecution(stage,localEnvironment);
@@ -167,16 +199,7 @@ export async function runInitialCli(args,localEnvironment=process.env){
       const artifactBytes=await readProtectedFile(join(B005_RUNTIME_DIRECTORY,'attempt1.json'),32768);
       result=await coordinator.reportFailure({workerRun:parseJson(nativeBytes),observedEvidence:{...observation,bytes:artifactBytes}});
     }
-    await store.write(stage+'-result.json',result);
-    if(result.phase1){
-      await store.write('phase1-instruction.json',result.phase1);
-      const {phase1,...safe}=result;return {...safe,phase1InstructionPath:join(B005_RUNTIME_DIRECTORY,'phase1-instruction.json')};
-    }
-    if(result.ownerCheckpointInput){
-      await store.write('owner-checkpoint-input.json',result.ownerCheckpointInput);
-      const {ownerCheckpointInput,...safe}=result;return {...safe,ownerCheckpointPath:join(B005_RUNTIME_DIRECTORY,'owner-checkpoint-input.json')};
-    }
-    return result;
+    return materializeInitialResult(store,stage,result);
   });
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){

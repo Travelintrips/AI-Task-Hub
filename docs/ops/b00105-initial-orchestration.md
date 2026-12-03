@@ -52,7 +52,9 @@ Path runtime tetap, belum dibuat oleh pekerjaan source-only ini:
 | state.json | Journal private otomatis, termasuk private dispatch/normal leases; tidak diekspor |
 | coordinator.lock | Lock exclusive otomatis; tidak dihapus otomatis bila ditinggal proses lain |
 | register-result.json | Wrapper receipt registrasi resmi untuk Owner UI |
+| claim-result.json | Hasil handoff pertama NORMAL_LEASE_HELD yang dipertahankan; bukan status baru pada re-entry |
 | phase1-instruction.json | Prompt/plan tanpa credential yang boleh dipindahkan ke DELL |
+| fail-result.json | Receipt failure pertama beserta input checkpoint yang dipertahankan |
 | owner-checkpoint-input.json | Receipt UUID dan native projection actual untuk UI checkpoint |
 
 Seluruh file regular root:root 0600, satu hardlink, tanpa symlink. CLI menolak
@@ -67,6 +69,22 @@ directory. Tidak ada autounlock stale lock, penurunan permission, overwrite
 env, atau pemulihan state secara spekulatif. State menyimpan intent sebelum
 request dan memvalidasi planHash pada pembacaan ulang. Jangan mencetak state
 atau memindahkan seluruh runtime directory ke DELL.
+
+Payload phase1 yang tepat dan hash-nya disimpan bersama phase1Prepared dalam
+satu durable state write. Jika CLI berhenti sebelum atau di antara penulisan
+claim-result.json dan phase1-instruction.json, re-entry claim memvalidasi payload
+tersimpan terhadap plan/scope yang dipin, lalu melengkapi artifact yang belum ada
+di bawah lock yang sama. Respons tetap NORMAL_LEASE_ALREADY_HELD dengan
+phase1AlreadyPrepared=true; lease, session, command dan handoff pertama tetap
+sama. Tidak ada claim atau native launch kedua, dan sisa lease minimal tetap
+450 detik. State legacy yang sudah prepared tetapi tidak memiliki payload/hash,
+atau payload/hash yang berubah, memerlukan rekonsiliasi eksplisit.
+
+Artifact yang sudah ada harus memiliki konten canonical JSON yang sama; bytes
+file existing tidak ditulis ulang. Konten berbeda, termasuk JSON null, ditolak.
+Envelope materialisasi internal tidak dicetak ke stdout. Aturan yang sama
+menjaga fail-result.json dan owner-checkpoint-input.json: input/receipt yang sama
+dapat melengkapi file yang belum ada tanpa POST /fail baru atau menimpa bukti.
 
 CLI membaca hanya /etc/ai-task/development.env yang existing dan protected;
 compose.development.env bukan sumber credential. Hanya producer token serta
@@ -241,9 +259,10 @@ langkah managed Supabase terpisah. Tidak ada DB credential loader.
 6. **Normal claim sekali.** claim mengirim POST /api/bridge/jobs/<bridge>/claim
    dengan owner=gpt02-dev dan leaseSeconds=600. Validasi receipt aktual,
    normal owner, fencing token, status RUNNING, dan sisa lease minimal 450 detik.
-   Private token tidak menjadi bagian plan DELL. Modul mempersist intent
-   handoff sebelum mengembalikan phase1. Pemanggilan claim berikutnya tidak
-   mengirim claim baru atau mengeluarkan prompt phase1 lagi.
+   Private token tidak menjadi bagian plan DELL. Modul mempersist payload dan
+   hash handoff bersama prepared marker sebelum mengembalikan phase1. Re-entry
+   hanya dapat melengkapi artifact handoff pertama yang identik secara konten
+   canonical JSON; tidak mengambil lease baru atau mengizinkan launch kedua.
 
 7. **Jalankan fase 1 DELL berikut tepat sekali**, simpan raw native JSON tanpa
    rekonstruksi ID, lalu coordinator memverifikasi artefak dan laporan.
@@ -370,6 +389,8 @@ menyusun laporan worker dari fixture atau mengarang hash setelah teks worker.
 | Registrasi tidak pasti | Gunakan identitas/key yang sama; server idempotent. Jangan membuat key baru. |
 | Dispatch claim/confirm tidak pasti | Berhenti; intent private dipertahankan. Baca state outbox existing secara read-only sebelum tindakan lain. |
 | Normal claim tidak pasti | Jangan claim ulang. Rekonsiliasi lease/receipt existing tanpa mencetak token. |
+| CLI berhenti saat materialisasi handoff | Re-entry claim memulihkan artifact yang belum ada dari payload/hash durable, mempertahankan first claim-result dan syarat lease; tidak claim/launch ulang. |
+| Artifact handoff/checkpoint existing berbeda | Tolak dan rekonsiliasi; jangan overwrite atau menghapus file agar retry lolos. |
 | Native turn tidak pasti | Jangan jalankan probe/turn kedua. Periksa session/native receipt dan artefak yang ada. |
 | Probe exit selain 75 atau artifact lama | Jangan submit controlled failure. Simpan fakta BLOCKED untuk rekonsiliasi. |
 | Normal lease habis sebelum /fail | Modul menolak pengiriman. Jangan reset/renew/rekayasa expiry untuk menyelamatkan laporan. |
@@ -389,13 +410,17 @@ Perintah verifikasi modul ini:
 
     node --test scripts/dev/b00105-initial-orchestration.test.mjs scripts/dev/b00105-initial-cli.test.mjs
 
-Delapan belas test lokal (12 protocol +6 adapter/CLI) memakai state in-memory,
-directory sementara yang terisolasi, HTTP mock, native fixture dan credential palsu.
+Dua puluh tiga test lokal (16 protocol +7 adapter/CLI) PASS memakai state
+in-memory, directory sementara yang terisolasi, HTTP mock, native fixture dan
+credential palsu.
 Test tidak mengakses jaringan, hosted DB atau OpenClaw. Cakupan bermakna:
 default-off, exact source manifest, stable registration/callback, private
 lease isolation, durable intent, uncertain delivery tanpa claim ulang, actual
 artifact/exit correlation, expiry asli, replay failure, dan loopback-only
 transport tanpa redirect/ACK; protected bounded/stable read, special-mode/link
 rejection, lock exclusivity, atomic persistence, deletion race dan reviewed
-HEAD binding seluruh dependency. Kelulusan test bukan bukti aktivasi atau worker
-B005 live.
+HEAD binding seluruh dependency. Fault tests juga menguji interruption sebelum
+dan di antara artifact handoff, payload/hash durable yang hilang atau berubah,
+konten existing yang berbeda, JSON null, expiry lease, first receipt yang tetap,
+dan materialisasi Owner checkpoint tanpa POST baru. Kelulusan test bukan bukti
+aktivasi atau worker B005 live.

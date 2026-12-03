@@ -1,6 +1,7 @@
 // Local in-memory protocol tests only: no network, hosted DB, OpenClaw or real credentials.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {materializeInitialResult} from './b00105-initial-cli.mjs';
 import {
   B005_INTERNAL_BASE,B005_EXTERNAL_ID,B005_ENQUEUE_SQL,B005_SOURCE_FILES,buildInitialSourceManifest,
   initialSourcePlan,initialPhase1Instruction,verifyInitialFailure,internalProducerClient,createInitialOrchestration,
@@ -165,4 +166,88 @@ test('producer transport is fixed loopback, never follows redirects, retries, or
   assert.equal(attempts,1);
   const redirect=internalProducerClient(env,{fetchImpl:async()=>({ok:false,status:302})});
   await assert.rejects(redirect('POST','/api/bridge/jobs',{}),/HTTP_302/);
+});
+
+function artifactStore(fault=null){
+  const files=new Map(),writes=[];
+  const store={
+    readEntry:async name=>files.has(name)?{found:true,value:structuredClone(files.get(name))}:{found:false},
+    write:async(name,value)=>{
+      if(fault?.name===name&&fault.when==='before'){fault=null;throw Error('synthetic artifact write interruption');}
+      files.set(name,structuredClone(value));writes.push(name);
+      if(fault?.name===name&&fault.when==='after'){fault=null;throw Error('synthetic artifact durable-write interruption');}
+    },
+  };
+  return {files,writes,store};
+}
+test('prepared handoff is committed with exact payload/hash and refuses legacy or changed payload on replay',async()=>{
+  for(const change of [state=>delete state.normal.phase1Instruction,state=>delete state.normal.phase1InstructionHash,
+    state=>state.normal.phase1InstructionHash='f'.repeat(64),state=>{
+      state.normal.phase1Instruction.command.args[1]='90000000-0000-4000-8000-000000000005';
+      state.normal.phase1InstructionHash=evidenceHash(state.normal.phase1Instruction);
+    }]){
+    const f=fixture(),first=await claimed(f);
+    assert.deepEqual(f.journal.value.normal.phase1Instruction,first.phase1);
+    assert.equal(f.journal.value.normal.phase1InstructionHash,evidenceHash(first.phase1));
+    change(f.journal.value);
+    await assert.rejects(createInitialOrchestration(f.options).claim(),/PHASE1_HANDOFF_RECONCILE/);
+    assert.equal(f.calls.filter(x=>x.path.endsWith('/claim')).length,1);
+  }
+});
+test('phase-one artifact interruptions repair only the original handoff, preserving first receipt and one claim',async()=>{
+  for(const interruption of [null,{name:'claim-result.json',when:'before'},{name:'claim-result.json',when:'after'},
+    {name:'phase1-instruction.json',when:'before'},{name:'phase1-instruction.json',when:'after'}]){
+    const f=fixture(),first=await claimed(f),a=artifactStore(interruption);
+    // null simulates stopping immediately after the durable coordinator save, before adapter I/O.
+    if(interruption)await assert.rejects(materializeInitialResult(a.store,'claim',first),/synthetic artifact/);
+    f.setClock(at+1000);
+    const again=await createInitialOrchestration(f.options).claim();
+    assert.equal(again.stage,'NORMAL_LEASE_ALREADY_HELD');assert.equal(again.phase1AlreadyPrepared,true);
+    assert.equal(again.phase1,undefined);assert.deepEqual(again.phase1Materialization,first);
+    const output=await materializeInitialResult(a.store,'claim',again);
+    assert.deepEqual(a.files.get('claim-result.json'),first);
+    assert.deepEqual(a.files.get('phase1-instruction.json'),first.phase1);
+    assert.equal(output.stage,'NORMAL_LEASE_ALREADY_HELD');assert.equal(output.phase1AlreadyPrepared,true);
+    assert.equal(output.phase1,undefined);assert.equal(output.phase1Materialization,undefined);
+    assert.ok(output.phase1InstructionPath.endsWith('phase1-instruction.json'));
+    const writes=a.writes.length;
+    await materializeInitialResult(a.store,'claim',await createInitialOrchestration(f.options).claim());
+    assert.equal(a.writes.length,writes);assert.deepEqual(a.files.get('claim-result.json'),first);
+    assert.equal(f.calls.filter(x=>x.path.endsWith('/claim')).length,1);
+    for(const secret of [normalToken,dispatchToken,env.AI_TASK_BRIDGE_TOKEN])assert.ok(!JSON.stringify(output).includes(secret));
+  }
+});
+test('existing mismatching artifacts and expired handoff leases fail without overwrite or another claim',async()=>{
+  for(const name of ['claim-result.json','phase1-instruction.json'])for(const existing of [null,{changed:'unreviewed'}]){
+    const f=fixture(),first=await claimed(f),a=artifactStore();a.files.set(name,existing);
+    await assert.rejects(materializeInitialResult(a.store,'claim',first),/PRIVATE_ARTIFACT_MISMATCH/);
+    assert.deepEqual(a.files.get(name),existing);assert.ok(!a.writes.includes(name));
+    assert.equal(f.calls.filter(x=>x.path.endsWith('/claim')).length,1);
+  }
+  const f=fixture();await claimed(f);f.setClock(at+150001);
+  await assert.rejects(createInitialOrchestration(f.options).claim(),/INITIAL_TURN_NOT_READY/);
+  assert.equal(f.calls.filter(x=>x.path.endsWith('/claim')).length,1);
+});
+test('failure checkpoint artifacts repair from the original receipt without another fail POST or overwrite',async()=>{
+  for(const interruption of [null,{name:'fail-result.json',when:'before'},{name:'fail-result.json',when:'after'},
+    {name:'owner-checkpoint-input.json',when:'before'},{name:'owner-checkpoint-input.json',when:'after'}]){
+    const f=fixture();await claimed(f);const input=evidence(),first=await f.api.reportFailure(input),a=artifactStore(interruption);
+    if(interruption)await assert.rejects(materializeInitialResult(a.store,'fail',first),/synthetic artifact/);
+    const again=await createInitialOrchestration(f.options).reportFailure(input);
+    assert.deepEqual(again,first);
+    const output=await materializeInitialResult(a.store,'fail',again);
+    assert.deepEqual(a.files.get('fail-result.json'),first);
+    assert.deepEqual(a.files.get('owner-checkpoint-input.json'),first.ownerCheckpointInput);
+    assert.equal(output.ownerCheckpointInput,undefined);
+    assert.ok(output.ownerCheckpointPath.endsWith('owner-checkpoint-input.json'));
+    const writes=a.writes.length;await materializeInitialResult(a.store,'fail',again);assert.equal(a.writes.length,writes);
+    assert.equal(f.calls.filter(x=>x.path.endsWith('/fail')).length,1);
+  }
+  for(const name of ['fail-result.json','owner-checkpoint-input.json']){
+    const f=fixture();await claimed(f);const first=await f.api.reportFailure(evidence()),a=artifactStore();
+    a.files.set(name,{changed:'unreviewed'});
+    await assert.rejects(materializeInitialResult(a.store,'fail',first),/PRIVATE_ARTIFACT_MISMATCH/);
+    assert.deepEqual(a.files.get(name),{changed:'unreviewed'});assert.ok(!a.writes.includes(name));
+    assert.equal(f.calls.filter(x=>x.path.endsWith('/fail')).length,1);
+  }
 });

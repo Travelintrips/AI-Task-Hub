@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   parseInitialStage,requireLocalExecution,selectCanonicalEnvironment,openPrivateStore,
-  readProtectedFile,assertApprovedCheckout,runInitialCli,
+  readProtectedFile,assertApprovedCheckout,runInitialCli,materializeInitialResult,
 } from './b00105-initial-cli.mjs';
 import { B005_SOURCE_FILES,buildInitialSourceManifest,initialSourcePlan } from './b00105-initial-orchestration.mjs';
 import { B005_BATCH,b005Admission } from '../../artifacts/api-server/src/lib/b00105-failed-recovery.mjs';
@@ -128,3 +128,16 @@ test('reviewed checkout binds all worker dependencies and coordinator files to c
   const wrongBlob=structuredClone(plan);wrongBlob.manifest.files[0].gitBlob='b'.repeat(40);
   await assert.rejects(assertApprovedCheckout(wrongBlob,{git,readSource}),/REVIEWED_CHECKOUT_REQUIRED/);
 });
+
+test('artifact read distinguishes absence from an existing JSON null and never overwrites the latter',async()=>temporary(async directory=>{
+  const store=await openPrivateStore(directory,{owner});
+  assert.deepEqual(await store.readEntry('claim-result.json'),{found:false});
+  await store.write('claim-result.json',null);
+  assert.deepEqual(await store.readEntry('claim-result.json'),{found:true,value:null});
+  const file=join(directory,'claim-result.json'),before=await readFile(file,'utf8');
+  await assert.rejects(store.withLock(()=>materializeInitialResult(store,'claim',{
+    stage:'NORMAL_LEASE_HELD',phase1:{fixed:'synthetic instruction'},
+  })),/PRIVATE_ARTIFACT_MISMATCH/);
+  assert.equal(await readFile(file,'utf8'),before);
+  assert.deepEqual(await store.readEntry('phase1-instruction.json'),{found:false});
+}));
