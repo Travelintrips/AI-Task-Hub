@@ -10,7 +10,7 @@ import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import {verifyPostnativeInitialObservation,POSTNATIVE_OBSERVED_FILES} from
  './b00106-postnative-initial-observer.mjs';
-import {POSTNATIVE_DELL_GENERATIONS,canonicalBytes} from
+import {POSTNATIVE_DELL_GENERATIONS,POSTNATIVE_TOOL_ROOT,POSTNATIVE_FROZEN_NODE,canonicalBytes} from
  './b00106-postnative-generation-contract.mjs';
 import {checkTrustedSource,actualOldHashes} from './b00106-postnative-qa-child.mjs';
 
@@ -61,7 +61,9 @@ function parseProbeResult(p,files,dir) {
    report.artifact.failureCode!=='JSON_PARSE_ERROR'||
    report.artifactSha256!==sha(files.artifactBytes)||
    report.originalSha256!==sha(files.originalBytes)||
-   report.artifact.recordedAt!==qa.recordedAt)
+   report.artifact.recordedAt!==qa.recordedAt||
+   report.forensicCachedReadback!==true||report.noNewEffect!==true||
+   report.originalOperationDirUnchanged!==true)
    fail('INDEPENDENT_QA_CACHED_PROOF_INVALID');
  return {childExitCode:65,wrapperExitCode:p.status,cached:true,
    artifactSha256:report.artifactSha256,originalSha256:report.originalSha256,
@@ -91,18 +93,23 @@ function restrictObservationAcl(path,{directory=false}={}) {
 export async function realCachedQaProbe({instruction,operationDir,env=process.env},{spawnImpl=spawnSync}={}) {
  const c=instruction.qaCommand;
  if(c?.executable!=='powershell.exe'||!Array.isArray(c.args)||
-   c.args.length!==8||c.args[5]!==
-   win32.join('C:\\Users\\user\\ai-task-b00106-postnative-tools','scripts','dev',
-     'b00106-postnative-exit-wrapper.ps1')||
-   c.args[6]!=='-GenerationId'||c.args[7]!==instruction.generationId)
+   c.args.length!==8||c.args[5]!==win32.join(POSTNATIVE_TOOL_ROOT,'scripts',
+     'dev','b00106-postnative-exit-wrapper.ps1')||
+   c.args[6]!=='-GenerationId'||c.args[7]!==instruction.generationId||
+   instruction.sourcePlan?.config?.node!==POSTNATIVE_FROZEN_NODE)
    fail('QA_COMMAND_CHANGED');
- // These exact args are pinned in the root-sealed instruction. Shell is off.
+ const verifier=win32.join(POSTNATIVE_TOOL_ROOT,'scripts','dev',
+   'b00106-postnative-cached-qa-probe.mjs');
  const allowed=new Set(['PATH','PATHEXT','SYSTEMROOT','WINDIR','COMSPEC','USERPROFILE',
    'HOMEDRIVE','HOMEPATH','APPDATA','LOCALAPPDATA','TEMP','TMP','OS',
    'NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE','LANG','TZ']);
  const safeEnv=Object.fromEntries(Object.entries(env).filter(([k])=>allowed.has(k.toUpperCase())));
- const p=spawnImpl('powershell.exe',c.args,{
-   cwd:c.cwd,env:safeEnv,shell:false,windowsHide:true,
+ // Direct Node OS exit, not a PowerShell wrapper exit. This process only
+ // reads a PREEXISTING cached QA; no lease or root release is renewed.
+ safeEnv.AI_TASK_DEV_B00106_POSTNATIVE_CACHED_QA_OBSERVE='true';
+ const p=spawnImpl(POSTNATIVE_FROZEN_NODE,
+   [verifier,'initial',instruction.generationId],{
+   cwd:POSTNATIVE_TOOL_ROOT,env:safeEnv,shell:false,windowsHide:true,
    encoding:'utf8',timeout:30000,maxBuffer:131072
  });
  return p;

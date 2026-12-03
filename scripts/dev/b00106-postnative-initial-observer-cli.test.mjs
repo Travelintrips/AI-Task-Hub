@@ -44,7 +44,9 @@ async function disk(){
     artifact:{kind:'B00106_QA_FAILURE',failureCode:'JSON_PARSE_ERROR',
       recordedAt:qa.recordedAt},
     artifactSha256:sha(input.artifactBytes),
-    originalSha256:sha(input.originalBytes)
+    originalSha256:sha(input.originalBytes),
+    forensicCachedReadback:true,noNewEffect:true,
+    originalOperationDirUnchanged:true
    })+'\n'};
  };
  const opts={generationId:gen,operationDir:op,outputRoot:out,
@@ -141,8 +143,10 @@ test('independent cached QA probe uses only pinned PowerShell args and removes e
    OPENAI_API_KEY:'secret-provider-key',DANGEROUS_OVERRIDE:'bad'}
  },{spawnImpl:(command,args,opts)=>{
   calls++;
-  assert.equal(command,'powershell.exe');
-  assert.deepEqual(args,prepared.instruction.qaCommand.args);
+  assert.equal(command,prepared.instruction.sourcePlan.config.node);
+  assert.equal(args[1],'initial');
+  assert.equal(args[2],prepared.instruction.generationId);
+  assert.match(args[0],/b00106-postnative-cached-qa-probe\.mjs$/);
   assert.equal(opts.shell,false);
   assert.equal(opts.windowsHide,true);
   assert.equal(opts.timeout,30000);
@@ -151,6 +155,7 @@ test('independent cached QA probe uses only pinned PowerShell args and removes e
   assert.equal(opts.env.OPENAI_API_KEY,undefined);
   assert.equal(opts.env.DANGEROUS_OVERRIDE,undefined);
   assert.equal(opts.env.PATH,'C:\\Node');
+  assert.equal(opts.env.AI_TASK_DEV_B00106_POSTNATIVE_CACHED_QA_OBSERVE,'true');
   return {status:65,stdout:'synthetic probe'};
  }});
  assert.equal(output.status,65);assert.equal(calls,1);

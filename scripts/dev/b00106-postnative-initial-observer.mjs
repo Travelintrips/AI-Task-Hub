@@ -65,7 +65,7 @@ export function verifyPostnativeInitialObservation(input,{
  if(!Number.isFinite(observationAt)||!Number.isFinite(started)||
    !Number.isFinite(expiry)||!Number.isFinite(lease)||!Number.isFinite(at)||
    at<started-5000||at>=lease||at>=expiry||at>observationAt+5000||
-   observationAt<started-5000||observationAt>=lease)
+   observationAt<started-5000)
    fail('OBSERVATION_LEASE_CHRONOLOGY_INVALID');
  // The DELL handoff validator runs against the actual release snapshot,
  // not the forensic query clock. Its 600s budget is for execution gating;
@@ -155,6 +155,7 @@ export function verifyPostnativeInitialObservation(input,{
    nativeToolChildExitVerified:false,
    originalNativePreserved:true,
    evidenceHashes:hashes,observedAt:new Date(observationAt).toISOString(),
+   forensicReadbackAfterLease:observationAt>=lease,
    provisionalFailure:report.outcome==='FAILED',
    grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false,
    releaseDecision:'NO_GO'

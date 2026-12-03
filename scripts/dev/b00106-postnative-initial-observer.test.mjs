@@ -34,6 +34,14 @@ test('real frozen QA parser exit 65 and genuine native projection creates only N
    assert.equal(r[key],false);
  assert.equal(Object.keys(r.evidenceHashes).length,9);
 });
+test('forensic QA cache after lease expiry is read-only NO_GO and never renews authority',async()=>{
+ const f=await fixtureEvidence();
+ const r=verifyPostnativeInitialObservation(f.input,{observationAt:now+1800000});
+ assert.equal(r.forensicReadbackAfterLease,true);
+ assert.equal(r.releaseDecision,'NO_GO');
+ assert.equal(r.grantsClaim,false);
+ assert.equal(r.grantsResult,false);
+});
 test('real BLOCKED model report remains BLOCKED and cannot be silently promoted to FAILED',async()=>{
  const f=await fixtureEvidence({outcome:'BLOCKED'});
  const r=check(f);
@@ -58,7 +66,7 @@ const cases=[
  ['changed QA artifact hash',f=>f.input.measuredQa.artifactSha256='f'.repeat(64)],
  ['modified original BOM bytes',f=>f.input.originalBytes=Buffer.from('UNTRUSTED')],
  ['QA file tampered',f=>f.input.artifactBytes=Buffer.from('{}')],
- ['expired observation clock',f=>f.now=now+900100],
+ ['observation predates QA artifact',f=>f.now=now+10000],
  ['report outcome disguised as successful',f=>{
    const r=JSON.parse(f.input.rawBytes);
    const p=JSON.parse(r.result.payloads[0].text);p.outcome='PASS';
