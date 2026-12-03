@@ -54,3 +54,30 @@ The observation is not a worker-result authorization. A later distinct, reviewed
 node --test scripts/dev/b00106-postnative-initial-observer.test.mjs              scripts/dev/b00106-postnative-initial-observer-cli.test.mjs \
              scripts/dev/b00106-postnative-cached-qa-probe.test.mjs
 ```
+
+
+## Dedicated DB reader identity gate (future; no credentials created)
+
+Before the post-native server can consume independent DB facts, its PostgreSQL
+connection must be an actual distinct `session_user` and `current_user`
+`ai_task_b00106_observer_dev`. The new reader rejects a service or pooler
+connection with `SET ROLE` impersonation, a superuser or `BYPASSRLS` role,
+any mutation privileges on `public.autonomous_batches`,
+`public.autonomous_batch_jobs`, `ai_task_bridge.jobs`, and
+`ai_task_bridge.job_events`, missing `SELECT`/schema usage, plaintext
+connection or a non-read-only transaction.
+
+**This is a source-level prerequisite, not proof that the role is provisioned.**
+On 4 December 2026, a separate scoped read-only inventory of existing CST-DEV
+reader roles did not find a candidate with `SELECT` across all four required
+tables. PR source must remain inert until the DBA independently provisions the
+dedicated role and reviews its grants, SECURITY DEFINER functions, database
+identity, and read-only transaction behavior. Do not reuse the privileged
+Hostinger service role, issue credentials to DELL, reset a password, or toggle
+any worker/claim flags to bypass missing role privileges.
+
+The internal `claimEventId` in an independent server DB readback embeds a
+lease token. It must remain in root/server custody only; never send the
+readback to the web client, agent, DELL, or application logs. The independent
+reader cannot authenticate a native tool child exit, act as a custodian
+receipt, or authorize a result or ACK. Actual B001-06 remains `NO_GO`.
