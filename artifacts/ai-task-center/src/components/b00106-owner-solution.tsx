@@ -1,0 +1,116 @@
+import { useRef } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  getB00106OpenaiSolutionAdmission, acceptB00106FunctionalSolution,
+  getOwnerBridgeRegistry, getAutonomousBatchDetail, linkAutonomousBatchJobBridge,
+  type AutonomousBatchBridgeLinkRequest,
+} from '@workspace/api-client-react';
+import { getStoredUser } from '@/lib/auth-api';
+import {
+  B00106_BATCH_ID, B00106_JOB_KEY, isB00106Target, parseB00106Admission,
+  canLinkB00106Bridge, canAcceptB00106Solution, resolveB00106BridgeLink,
+  linkB00106ReviewedBridge, acceptB00106ReviewedSolution,
+  type B00106OwnerContext, type B00106OwnerReview,
+} from '@/lib/b00106-owner-solution';
+import { Button } from '@/components/ui/button';
+
+type Props = Omit<B00106OwnerContext, 'hostname' | 'owner'>;
+const requestOptions = () => ({ signal: AbortSignal.timeout(15000) });
+const readAdmission = () => getB00106OpenaiSolutionAdmission(B00106_BATCH_ID, { companyId: 'default' }, requestOptions());
+const readBatch = () => getAutonomousBatchDetail(B00106_BATCH_ID, { companyId: 'default' }, requestOptions());
+const readRegistry = () => getOwnerBridgeRegistry({ includeArchived: true }, requestOptions());
+
+export function B00106OwnerSolution(props: Props) {
+  const client = useQueryClient();
+  const context: B00106OwnerContext = { ...props, hostname: window.location.hostname, owner: getStoredUser()?.role === 'super_admin' };
+  const visible = context.owner && isB00106Target(context.hostname, props.batchId, props.jobKey);
+  const admission = useQuery({
+    queryKey: ['b00106-openai-admission', props.batchId], enabled: visible, retry: false, refetchOnWindowFocus: false,
+    queryFn: async () => parseB00106Admission(await readAdmission()),
+  });
+  const currentAdmission = admission.isError ? undefined : admission.data;
+  const review: B00106OwnerReview = { context, admission: currentAdmission };
+  const latest = useRef(review);
+  latest.current = review;
+  const current = (): B00106OwnerReview => ({
+    ...latest.current,
+    context: { ...latest.current.context, hostname: window.location.hostname, owner: getStoredUser()?.role === 'super_admin' },
+  });
+  const linkAllowed = canLinkB00106Bridge(context, currentAdmission);
+  const acceptAllowed = canAcceptB00106Solution(context, currentAdmission);
+  const registry = useQuery({
+    queryKey: ['b00106-owner-bridge', props.batchId, admission.data?.config?.releaseId, admission.data?.config?.sourceCommit],
+    enabled: visible && linkAllowed && !admission.isFetching, retry: false, refetchOnWindowFocus: false,
+    queryFn: async () => resolveB00106BridgeLink(await readRegistry()),
+  });
+  const invalidate = async () => {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ['autonomous-batch', props.batchId] }),
+      client.invalidateQueries({ queryKey: ['autonomous-batches'] }),
+      client.invalidateQueries({ queryKey: ['b00106-openai-admission', props.batchId] }),
+      client.invalidateQueries({ queryKey: ['b00106-owner-bridge', props.batchId] }),
+    ]);
+  };
+  const link = useMutation({
+    retry: false,
+    mutationFn: (input: { review: B00106OwnerReview; request: AutonomousBatchBridgeLinkRequest }) =>
+      linkB00106ReviewedBridge(input.review, input.request, {
+        current, readAdmission, readBatch, readRegistry,
+        link: request => linkAutonomousBatchJobBridge(B00106_BATCH_ID, B00106_JOB_KEY, request, { companyId: 'default' }, requestOptions()),
+      }),
+    onSettled: invalidate,
+  });
+  const accept = useMutation({
+    retry: false,
+    mutationFn: (snapshot: B00106OwnerReview) => acceptB00106ReviewedSolution(snapshot, {
+      current, readAdmission, readBatch,
+      accept: () => acceptB00106FunctionalSolution(B00106_BATCH_ID, { acceptanceKind: 'FUNCTIONAL' }, { companyId: 'default' }, requestOptions()),
+    }),
+    onSettled: invalidate,
+  });
+  const busy = link.isPending || accept.isPending;
+  const admitted = admission.data?.enabled === true && !admission.isError;
+  const complete = props.status === 'PASS' && props.checkpoint?.startsWith('FUNCTIONAL_COMPLETE_B00106 ');
+  if (!visible) return null;
+  return <section className="mt-4 space-y-3 rounded-lg border p-4" aria-labelledby="b00106-solution-title">
+    <h2 id="b00106-solution-title" className="font-semibold">Solusi otomatis OpenAI B001-06</h2>
+    <p className="text-sm text-muted-foreground">Alur memeriksa kegagalan JSON, meminta solusi OpenAI yang dibatasi, lalu menjalankan dan memverifikasi perbaikan pada pekerjaan yang sama. Bukti kegagalan awal tetap dipertahankan.</p>
+    {admission.isFetching && <p role="status" className="text-sm">Membaca kesiapan B001-06…</p>}
+    {admission.isError && <p role="alert" className="text-sm text-red-600">Kesiapan belum dapat dibaca. {admission.error.message}</p>}
+    {!admission.isFetching && !admission.isError && admission.data?.proposal && <p className="text-sm">B001-06 belum diaktifkan untuk eksekusi.</p>}
+    {!admission.isFetching && !admission.isError && admission.data?.proposal === false && !admission.data.predecessorReady &&
+      <p className="text-sm">Menunggu B001-05 diterima sebagai selesai secara fungsional.</p>}
+    <Button size="sm" variant="outline" disabled={busy || admission.isFetching || registry.isFetching} onClick={() => { void invalidate(); }}>
+      Muat ulang kesiapan
+    </Button>
+    {admitted && <p className="text-sm">Model OpenAI: <strong>{admission.data?.config?.model}</strong>.</p>}
+    {linkAllowed && <div className="space-y-2">
+      {registry.isFetching && <p role="status" className="text-sm">Memeriksa bridge terdaftar…</p>}
+      {registry.isError && <p role="alert" className="text-sm text-red-600">{registry.error.message}</p>}
+      {registry.data && !registry.isFetching && !registry.isError && <>
+        <p className="text-sm">Bridge B001-06 terdaftar: <code className="break-all">{registry.data.bridgeJobId}</code>.</p>
+        <Button size="sm" disabled={busy || admission.isFetching} onClick={() => {
+          if (registry.data) link.mutate({ review: current(), request: registry.data });
+        }}>{link.isPending ? 'Menghubungkan…' : 'Hubungkan bridge B001-06 (Owner)'}</Button>
+      </>}
+    </div>}
+    {props.bridgeJobId && props.callbackId && <details className="text-xs text-muted-foreground">
+      <summary>Identitas pekerjaan terhubung</summary>
+      <p className="mt-1 break-all">Bridge: {props.bridgeJobId}</p>
+      <p className="break-all">Callback: {props.callbackId}</p>
+    </details>}
+    {link.isSuccess && <p role="status" className="text-sm text-green-700">Bridge dan callback B001-06 telah cocok pada pembacaan ulang batch.</p>}
+    {link.isError && <p role="alert" className="text-sm text-red-600">{link.error.message}</p>}
+    {admitted && props.status === 'FAILED' && !acceptAllowed && <p className="text-sm">
+      Kegagalan awal sudah tercatat. Hasil solusi dan eksekusi akan muncul di job ini setelah diverifikasi.
+    </p>}
+    {acceptAllowed && <div className="space-y-2">
+      <p className="text-sm">Hasil eksekusi sudah tercatat. Penerimaan akan memeriksa rangkaian bukti dan ACK penerima independen langsung dari server.</p>
+      <Button size="sm" disabled={busy || admission.isFetching} onClick={() => accept.mutate(current())}>
+        {accept.isPending ? 'Memverifikasi hasil…' : 'Verifikasi & terima solusi B001-06 (Owner)'}
+      </Button>
+    </div>}
+    {accept.isError && <p role="alert" className="text-sm text-red-600">{accept.error.message} Muat ulang untuk membaca status terbaru.</p>}
+    {(complete || accept.isSuccess) && <p role="status" className="text-sm text-green-700">Server mengonfirmasi PASS fungsional B001-06 berdasarkan bukti solusi, eksekusi, dan ACK independen.</p>}
+  </section>;
+}

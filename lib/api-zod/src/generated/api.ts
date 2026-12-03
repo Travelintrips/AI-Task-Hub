@@ -942,3 +942,614 @@ export const RecordB00105FailedRecoveryResultBody = zod.object({
 export const RecordB00105FailedRecoveryResultResponse = zod.record(zod.string(), zod.unknown()).describe('Exact B005 admission scope; preflight includes recoveryEligible; claim includes the existing bridge task with lease_token and expected_callback_id; result includes receiptId and WAITING_FOR_ACK or COMPLETED.')
 
 
+/**
+ * @summary Read the existing tenant-scoped batch and current job records
+ */
+export const GetAutonomousBatchDetailParams = zod.object({
+  "id": zod.coerce.string().uuid()
+})
+
+export const GetAutonomousBatchDetailQueryParams = zod.object({
+  "companyId": zod.enum(['default'])
+})
+
+export const GetAutonomousBatchDetailResponse = zod.object({
+  "batch": zod.object({
+  "id": zod.string().uuid(),
+  "label": zod.string(),
+  "company_id": zod.string(),
+  "created_at": zod.coerce.date()
+}),
+  "jobs": zod.array(zod.object({
+  "job_key": zod.string(),
+  "title": zod.string(),
+  "status": zod.string(),
+  "assigned_worker": zod.string().nullable(),
+  "checkpoint": zod.string().nullable(),
+  "evidence": zod.array(zod.string()),
+  "bridge_job_id": zod.string().uuid().nullable(),
+  "bridge_callback_id": zod.string().nullable(),
+  "updated_at": zod.coerce.date()
+}))
+})
+
+
+/**
+ * Read-only existing registry. At most 100 latest rows; titles do not establish identity and this operation does not claim or dispatch.
+ * @summary Read existing canonical bridge identities for Super Admin review
+ */
+export const getOwnerBridgeRegistryQueryIncludeArchivedDefault = false;
+
+export const GetOwnerBridgeRegistryQueryParams = zod.object({
+  "includeArchived": zod.coerce.boolean().default(getOwnerBridgeRegistryQueryIncludeArchivedDefault)
+})
+
+export const getOwnerBridgeRegistryResponseJobsMax = 100;
+
+
+
+export const GetOwnerBridgeRegistryResponse = zod.object({
+  "jobs": zod.array(zod.object({
+  "id": zod.string().uuid(),
+  "source": zod.string(),
+  "external_id": zod.string().nullable(),
+  "status": zod.string(),
+  "owner": zod.string().nullable(),
+  "callback_received_at": zod.coerce.date().nullable(),
+  "result_verified_at": zod.coerce.date().nullable()
+})).max(getOwnerBridgeRegistryResponseJobsMax)
+})
+
+
+/**
+ * Default disabled. Enabled requires explicit scoped DEV configuration and a server-verified B001-05 functional acceptance. This response does not execute a worker.
+ * @summary Read B001-06 release readiness and the B001-05 predecessor gate
+ */
+export const GetB00106OpenaiSolutionAdmissionParams = zod.object({
+  "id": zod.enum(['cca69bba-0582-474b-aec8-1c478afbf09e'])
+})
+
+export const GetB00106OpenaiSolutionAdmissionQueryParams = zod.object({
+  "companyId": zod.enum(['default'])
+})
+
+export const getB00106OpenaiSolutionAdmissionResponseConfigOneReleaseIdMax = 120;
+
+
+export const getB00106OpenaiSolutionAdmissionResponseConfigOneReleaseIdRegExp = new RegExp('^[a-zA-Z0-9._:-]+$');
+export const getB00106OpenaiSolutionAdmissionResponseConfigOneSourceCommitRegExp = new RegExp('^[a-f0-9]{40}$');
+export const getB00106OpenaiSolutionAdmissionResponseConfigOneModelMax = 100;
+
+
+export const getB00106OpenaiSolutionAdmissionResponseConfigOneModelRegExp = new RegExp('^[a-zA-Z0-9._:-]+$');
+export const getB00106OpenaiSolutionAdmissionResponseConfigOneNodeMax = 260;
+
+
+
+export const GetB00106OpenaiSolutionAdmissionResponse = zod.object({
+  "enabled": zod.boolean(),
+  "proposal": zod.boolean(),
+  "predecessorReady": zod.boolean(),
+  "config": zod.union([zod.object({
+  "releaseId": zod.string().min(1).max(getB00106OpenaiSolutionAdmissionResponseConfigOneReleaseIdMax).regex(getB00106OpenaiSolutionAdmissionResponseConfigOneReleaseIdRegExp),
+  "sourceCommit": zod.string().regex(getB00106OpenaiSolutionAdmissionResponseConfigOneSourceCommitRegExp),
+  "provider": zod.enum(['openai']),
+  "model": zod.string().min(1).max(getB00106OpenaiSolutionAdmissionResponseConfigOneModelMax).regex(getB00106OpenaiSolutionAdmissionResponseConfigOneModelRegExp),
+  "node": zod.string().min(1).max(getB00106OpenaiSolutionAdmissionResponseConfigOneNodeMax).describe('Approved absolute Windows node.exe path')
+}),zod.null()])
+})
+
+
+/**
+ * Existing Owner authority only. The server validates failure, native OpenAI solution, bounded execution, current claim, result and independent ACK on the same operation. No intermediate failure form or worker execution is performed by this endpoint.
+ * @summary Accept the B001-06 functional solution after independent ACK
+ */
+export const AcceptB00106FunctionalSolutionParams = zod.object({
+  "id": zod.enum(['cca69bba-0582-474b-aec8-1c478afbf09e'])
+})
+
+export const AcceptB00106FunctionalSolutionQueryParams = zod.object({
+  "companyId": zod.enum(['default'])
+})
+
+export const AcceptB00106FunctionalSolutionBody = zod.object({
+  "acceptanceKind": zod.enum(['FUNCTIONAL'])
+})
+
+
+
+
+export const AcceptB00106FunctionalSolutionResponse = zod.object({
+  "accepted": zod.boolean(),
+  "alreadyAccepted": zod.boolean(),
+  "jobKey": zod.enum(['B001-06']),
+  "status": zod.enum(['PASS']),
+  "acceptanceKind": zod.enum(['FUNCTIONAL']),
+  "evidenceCount": zod.number().min(1).optional()
+})
+
+
+/**
+ * Source-only B001-06 capability, disabled by default. Existing bridge credential and scoped DEV release are required. No receiver ACK authority is granted.
+ * @summary Read the exact B001-06 lifecycle and proof chain
+ */
+export const GetB00106OpenaiSolutionPreflightParams = zod.object({
+  "batchId": zod.enum(['cca69bba-0582-474b-aec8-1c478afbf09e'])
+})
+
+export const getB00106OpenaiSolutionPreflightResponseCallbackIdMax = 180;
+
+export const getB00106OpenaiSolutionPreflightResponseConfigReleaseIdMax = 120;
+
+
+export const getB00106OpenaiSolutionPreflightResponseConfigReleaseIdRegExp = new RegExp('^[a-zA-Z0-9._:-]+$');
+export const getB00106OpenaiSolutionPreflightResponseConfigSourceCommitRegExp = new RegExp('^[a-f0-9]{40}$');
+export const getB00106OpenaiSolutionPreflightResponseConfigModelMax = 100;
+
+
+export const getB00106OpenaiSolutionPreflightResponseConfigModelRegExp = new RegExp('^[a-zA-Z0-9._:-]+$');
+export const getB00106OpenaiSolutionPreflightResponseConfigNodeMax = 260;
+
+export const getB00106OpenaiSolutionPreflightResponseProofsFailureCallbackIdMax = 180;
+
+export const getB00106OpenaiSolutionPreflightResponseProofsFailureSourceCommitRegExp = new RegExp('^[a-f0-9]{40}$');
+export const getB00106OpenaiSolutionPreflightResponseProofsFailureReleaseIdMax = 120;
+
+export const getB00106OpenaiSolutionPreflightResponseProofsFailureProofHashRegExp = new RegExp('^[a-f0-9]{64}$');
+export const getB00106OpenaiSolutionPreflightResponseProofsSolutionCallbackIdMax = 180;
+
+export const getB00106OpenaiSolutionPreflightResponseProofsSolutionSourceCommitRegExp = new RegExp('^[a-f0-9]{40}$');
+export const getB00106OpenaiSolutionPreflightResponseProofsSolutionReleaseIdMax = 120;
+
+export const getB00106OpenaiSolutionPreflightResponseProofsSolutionProofHashRegExp = new RegExp('^[a-f0-9]{64}$');
+export const getB00106OpenaiSolutionPreflightResponseProofsExecutionCallbackIdMax = 180;
+
+export const getB00106OpenaiSolutionPreflightResponseProofsExecutionSourceCommitRegExp = new RegExp('^[a-f0-9]{40}$');
+export const getB00106OpenaiSolutionPreflightResponseProofsExecutionReleaseIdMax = 120;
+
+export const getB00106OpenaiSolutionPreflightResponseProofsExecutionProofHashRegExp = new RegExp('^[a-f0-9]{64}$');
+
+
+export const GetB00106OpenaiSolutionPreflightResponse = zod.object({
+  "scope": zod.enum(['CST-DEV-B00106-OPENAI-SOLUTION']),
+  "batchId": zod.enum(['cca69bba-0582-474b-aec8-1c478afbf09e']),
+  "jobKey": zod.enum(['B001-06']),
+  "bridgeJobId": zod.string().uuid(),
+  "callbackId": zod.string().max(getB00106OpenaiSolutionPreflightResponseCallbackIdMax),
+  "operationId": zod.string().uuid(),
+  "config": zod.object({
+  "releaseId": zod.string().min(1).max(getB00106OpenaiSolutionPreflightResponseConfigReleaseIdMax).regex(getB00106OpenaiSolutionPreflightResponseConfigReleaseIdRegExp),
+  "sourceCommit": zod.string().regex(getB00106OpenaiSolutionPreflightResponseConfigSourceCommitRegExp),
+  "provider": zod.enum(['openai']),
+  "model": zod.string().min(1).max(getB00106OpenaiSolutionPreflightResponseConfigModelMax).regex(getB00106OpenaiSolutionPreflightResponseConfigModelRegExp),
+  "node": zod.string().min(1).max(getB00106OpenaiSolutionPreflightResponseConfigNodeMax).describe('Approved absolute Windows node.exe path')
+}),
+  "workerId": zod.enum(['gpt02-dev']),
+  "batchStatus": zod.string(),
+  "bridgeStatus": zod.string(),
+  "leaseExpiresAt": zod.coerce.date().nullable(),
+  "callbackRecorded": zod.boolean(),
+  "receiverVerified": zod.boolean(),
+  "recoveryEligible": zod.boolean(),
+  "proofs": zod.object({
+  "failure": zod.object({
+  "kind": zod.enum(['B00106_FAILURE_PROOF', 'B00106_SOLUTION_PROOF', 'B00106_EXECUTION_PROOF']),
+  "version": zod.literal(1),
+  "batchId": zod.enum(['cca69bba-0582-474b-aec8-1c478afbf09e']),
+  "jobKey": zod.enum(['B001-06']),
+  "bridgeJobId": zod.string().uuid(),
+  "callbackId": zod.string().max(getB00106OpenaiSolutionPreflightResponseProofsFailureCallbackIdMax),
+  "operationId": zod.string().uuid(),
+  "sourceCommit": zod.string().regex(getB00106OpenaiSolutionPreflightResponseProofsFailureSourceCommitRegExp),
+  "releaseId": zod.string().min(1).max(getB00106OpenaiSolutionPreflightResponseProofsFailureReleaseIdMax),
+  "recordedAt": zod.coerce.date(),
+  "proofHash": zod.string().regex(getB00106OpenaiSolutionPreflightResponseProofsFailureProofHashRegExp)
+}).optional().describe('Server-sealed phase proof with exact native report and observed bytes. Hash and lifecycle correlations are revalidated by the server.'),
+  "solution": zod.object({
+  "kind": zod.enum(['B00106_FAILURE_PROOF', 'B00106_SOLUTION_PROOF', 'B00106_EXECUTION_PROOF']),
+  "version": zod.literal(1),
+  "batchId": zod.enum(['cca69bba-0582-474b-aec8-1c478afbf09e']),
+  "jobKey": zod.enum(['B001-06']),
+  "bridgeJobId": zod.string().uuid(),
+  "callbackId": zod.string().max(getB00106OpenaiSolutionPreflightResponseProofsSolutionCallbackIdMax),
+  "operationId": zod.string().uuid(),
+  "sourceCommit": zod.string().regex(getB00106OpenaiSolutionPreflightResponseProofsSolutionSourceCommitRegExp),
+  "releaseId": zod.string().min(1).max(getB00106OpenaiSolutionPreflightResponseProofsSolutionReleaseIdMax),
+  "recordedAt": zod.coerce.date(),
+  "proofHash": zod.string().regex(getB00106OpenaiSolutionPreflightResponseProofsSolutionProofHashRegExp)
+}).optional().describe('Server-sealed phase proof with exact native report and observed bytes. Hash and lifecycle correlations are revalidated by the server.'),
+  "execution": zod.object({
+  "kind": zod.enum(['B00106_FAILURE_PROOF', 'B00106_SOLUTION_PROOF', 'B00106_EXECUTION_PROOF']),
+  "version": zod.literal(1),
+  "batchId": zod.enum(['cca69bba-0582-474b-aec8-1c478afbf09e']),
+  "jobKey": zod.enum(['B001-06']),
+  "bridgeJobId": zod.string().uuid(),
+  "callbackId": zod.string().max(getB00106OpenaiSolutionPreflightResponseProofsExecutionCallbackIdMax),
+  "operationId": zod.string().uuid(),
+  "sourceCommit": zod.string().regex(getB00106OpenaiSolutionPreflightResponseProofsExecutionSourceCommitRegExp),
+  "releaseId": zod.string().min(1).max(getB00106OpenaiSolutionPreflightResponseProofsExecutionReleaseIdMax),
+  "recordedAt": zod.coerce.date(),
+  "proofHash": zod.string().regex(getB00106OpenaiSolutionPreflightResponseProofsExecutionProofHashRegExp)
+}).optional().describe('Server-sealed phase proof with exact native report and observed bytes. Hash and lifecycle correlations are revalidated by the server.')
+})
+})
+
+
+/**
+ * Source-only B001-06 capability, disabled by default. Existing bridge credential and scoped DEV release are required. No receiver ACK authority is granted.
+ * @summary Atomically record the observed initial JSON failure and batch checkpoint
+ */
+export const RecordB00106OpenaiSolutionFailureParams = zod.object({
+  "batchId": zod.enum(['cca69bba-0582-474b-aec8-1c478afbf09e'])
+})
+
+export const recordB00106OpenaiSolutionFailureBodyWorkerRunResultPayloadsItemTextMax = 16000;
+
+export const recordB00106OpenaiSolutionFailureBodyWorkerRunResultPayloadsMax = 1;
+
+export const recordB00106OpenaiSolutionFailureBodyWorkerRunResultMetaAgentMetaModelMax = 100;
+
+export const recordB00106OpenaiSolutionFailureBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemMax = 100;
+
+
+export const recordB00106OpenaiSolutionFailureBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemRegExp = new RegExp('^[a-zA-Z0-9_.:\/-]+$');
+export const recordB00106OpenaiSolutionFailureBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesMax = 20;
+
+export const recordB00106OpenaiSolutionFailureBodyWorkerRunResultMetaAgentMetaTerminalReceiptRequestedModelMax = 100;
+
+export const recordB00106OpenaiSolutionFailureBodyWorkerRunResultMetaAgentMetaTerminalReceiptEffectiveOneModelMax = 100;
+
+export const recordB00106OpenaiSolutionFailureBodyWorkerRunResultMetaAgentMetaTerminalReceiptEffectiveTwoResponseModelMax = 100;
+
+export const recordB00106OpenaiSolutionFailureBodyObservationArtifactBytesMax = 32768;
+
+export const recordB00106OpenaiSolutionFailureBodyObservationOriginalSha256RegExp = new RegExp('^[a-f0-9]{64}$');
+
+
+export const RecordB00106OpenaiSolutionFailureBody = zod.object({
+  "leaseToken": zod.string().uuid(),
+  "workerRun": zod.object({
+  "status": zod.enum(['ok']),
+  "runId": zod.string().uuid(),
+  "result": zod.object({
+  "payloads": zod.array(zod.object({
+  "text": zod.string().min(1).max(recordB00106OpenaiSolutionFailureBodyWorkerRunResultPayloadsItemTextMax)
+})).min(1).max(recordB00106OpenaiSolutionFailureBodyWorkerRunResultPayloadsMax),
+  "meta": zod.object({
+  "agentMeta": zod.object({
+  "provider": zod.enum(['openai']),
+  "model": zod.string().min(1).max(recordB00106OpenaiSolutionFailureBodyWorkerRunResultMetaAgentMetaModelMax),
+  "terminalReceipt": zod.object({
+  "runId": zod.string().uuid(),
+  "turnId": zod.string().uuid(),
+  "sessionId": zod.string().uuid(),
+  "terminalDisposition": zod.enum(['visible']),
+  "rerouted": zod.boolean(),
+  "successfulToolNames": zod.array(zod.string().min(1).max(recordB00106OpenaiSolutionFailureBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemMax).regex(recordB00106OpenaiSolutionFailureBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemRegExp)).max(recordB00106OpenaiSolutionFailureBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesMax),
+  "requested": zod.object({
+  "provider": zod.enum(['openai']),
+  "model": zod.string().min(1).max(recordB00106OpenaiSolutionFailureBodyWorkerRunResultMetaAgentMetaTerminalReceiptRequestedModelMax)
+}),
+  "effective": zod.object({
+  "provider": zod.enum(['openai']),
+  "model": zod.string().min(1).max(recordB00106OpenaiSolutionFailureBodyWorkerRunResultMetaAgentMetaTerminalReceiptEffectiveOneModelMax)
+}).and(zod.object({
+  "responseModel": zod.string().min(1).max(recordB00106OpenaiSolutionFailureBodyWorkerRunResultMetaAgentMetaTerminalReceiptEffectiveTwoResponseModelMax)
+}))
+})
+})
+})
+})
+}).describe('Actual raw OpenClaw completion. Server binds all native provider\/model fields to the admitted existing OpenAI model; execute requires successful native exec. Worker text cannot supply model provenance.'),
+  "observation": zod.object({
+  "exitCode": zod.literal(65),
+  "artifactBytes": zod.string().min(1).max(recordB00106OpenaiSolutionFailureBodyObservationArtifactBytesMax),
+  "originalSha256": zod.string().regex(recordB00106OpenaiSolutionFailureBodyObservationOriginalSha256RegExp),
+  "outputAbsent": zod.boolean()
+})
+})
+
+export const recordB00106OpenaiSolutionFailureResponseProofCallbackIdMax = 180;
+
+export const recordB00106OpenaiSolutionFailureResponseProofSourceCommitRegExp = new RegExp('^[a-f0-9]{40}$');
+export const recordB00106OpenaiSolutionFailureResponseProofReleaseIdMax = 120;
+
+export const recordB00106OpenaiSolutionFailureResponseProofProofHashRegExp = new RegExp('^[a-f0-9]{64}$');
+
+
+export const RecordB00106OpenaiSolutionFailureResponse = zod.object({
+  "recorded": zod.boolean(),
+  "duplicate": zod.boolean(),
+  "status": zod.enum(['FAILED', 'PASS']),
+  "failureReceiptId": zod.string().uuid(),
+  "proof": zod.object({
+  "kind": zod.enum(['B00106_FAILURE_PROOF', 'B00106_SOLUTION_PROOF', 'B00106_EXECUTION_PROOF']),
+  "version": zod.literal(1),
+  "batchId": zod.enum(['cca69bba-0582-474b-aec8-1c478afbf09e']),
+  "jobKey": zod.enum(['B001-06']),
+  "bridgeJobId": zod.string().uuid(),
+  "callbackId": zod.string().max(recordB00106OpenaiSolutionFailureResponseProofCallbackIdMax),
+  "operationId": zod.string().uuid(),
+  "sourceCommit": zod.string().regex(recordB00106OpenaiSolutionFailureResponseProofSourceCommitRegExp),
+  "releaseId": zod.string().min(1).max(recordB00106OpenaiSolutionFailureResponseProofReleaseIdMax),
+  "recordedAt": zod.coerce.date(),
+  "proofHash": zod.string().regex(recordB00106OpenaiSolutionFailureResponseProofProofHashRegExp)
+}).describe('Server-sealed phase proof with exact native report and observed bytes. Hash and lifecycle correlations are revalidated by the server.')
+})
+
+
+/**
+ * Source-only B001-06 capability, disabled by default. Existing bridge credential and scoped DEV release are required. No receiver ACK authority is granted.
+ * @summary Claim the same failed operation after natural normal lease expiry
+ */
+export const ClaimB00106OpenaiSolutionParams = zod.object({
+  "batchId": zod.enum(['cca69bba-0582-474b-aec8-1c478afbf09e'])
+})
+
+export const claimB00106OpenaiSolutionBodyLeaseSecondsDefault = 900;
+export const claimB00106OpenaiSolutionBodyLeaseSecondsMin = 30;
+export const claimB00106OpenaiSolutionBodyLeaseSecondsMax = 900;
+export const claimB00106OpenaiSolutionBodyLeaseSecondsMultipleOf = 1;
+
+
+
+export const ClaimB00106OpenaiSolutionBody = zod.object({
+  "leaseSeconds": zod.number().min(claimB00106OpenaiSolutionBodyLeaseSecondsMin).max(claimB00106OpenaiSolutionBodyLeaseSecondsMax).multipleOf(claimB00106OpenaiSolutionBodyLeaseSecondsMultipleOf).default(claimB00106OpenaiSolutionBodyLeaseSecondsDefault)
+})
+
+export const claimB00106OpenaiSolutionResponseFailureProofCallbackIdMax = 180;
+
+export const claimB00106OpenaiSolutionResponseFailureProofSourceCommitRegExp = new RegExp('^[a-f0-9]{40}$');
+export const claimB00106OpenaiSolutionResponseFailureProofReleaseIdMax = 120;
+
+export const claimB00106OpenaiSolutionResponseFailureProofProofHashRegExp = new RegExp('^[a-f0-9]{64}$');
+export const claimB00106OpenaiSolutionResponseConfigReleaseIdMax = 120;
+
+
+export const claimB00106OpenaiSolutionResponseConfigReleaseIdRegExp = new RegExp('^[a-zA-Z0-9._:-]+$');
+export const claimB00106OpenaiSolutionResponseConfigSourceCommitRegExp = new RegExp('^[a-f0-9]{40}$');
+export const claimB00106OpenaiSolutionResponseConfigModelMax = 100;
+
+
+export const claimB00106OpenaiSolutionResponseConfigModelRegExp = new RegExp('^[a-zA-Z0-9._:-]+$');
+export const claimB00106OpenaiSolutionResponseConfigNodeMax = 260;
+
+
+
+export const ClaimB00106OpenaiSolutionResponse = zod.object({
+  "accepted": zod.boolean(),
+  "scope": zod.enum(['CST-DEV-B00106-OPENAI-SOLUTION']),
+  "task": zod.object({
+  "id": zod.string().uuid(),
+  "status": zod.enum(['RUNNING']),
+  "owner": zod.enum(['gpt02-dev']),
+  "lease_token": zod.string().uuid().describe('Private coordinator fence; never passed to the OpenClaw worker or Owner UI'),
+  "lease_until": zod.coerce.date()
+}),
+  "failureProof": zod.object({
+  "kind": zod.enum(['B00106_FAILURE_PROOF', 'B00106_SOLUTION_PROOF', 'B00106_EXECUTION_PROOF']),
+  "version": zod.literal(1),
+  "batchId": zod.enum(['cca69bba-0582-474b-aec8-1c478afbf09e']),
+  "jobKey": zod.enum(['B001-06']),
+  "bridgeJobId": zod.string().uuid(),
+  "callbackId": zod.string().max(claimB00106OpenaiSolutionResponseFailureProofCallbackIdMax),
+  "operationId": zod.string().uuid(),
+  "sourceCommit": zod.string().regex(claimB00106OpenaiSolutionResponseFailureProofSourceCommitRegExp),
+  "releaseId": zod.string().min(1).max(claimB00106OpenaiSolutionResponseFailureProofReleaseIdMax),
+  "recordedAt": zod.coerce.date(),
+  "proofHash": zod.string().regex(claimB00106OpenaiSolutionResponseFailureProofProofHashRegExp)
+}).describe('Server-sealed phase proof with exact native report and observed bytes. Hash and lifecycle correlations are revalidated by the server.'),
+  "config": zod.object({
+  "releaseId": zod.string().min(1).max(claimB00106OpenaiSolutionResponseConfigReleaseIdMax).regex(claimB00106OpenaiSolutionResponseConfigReleaseIdRegExp),
+  "sourceCommit": zod.string().regex(claimB00106OpenaiSolutionResponseConfigSourceCommitRegExp),
+  "provider": zod.enum(['openai']),
+  "model": zod.string().min(1).max(claimB00106OpenaiSolutionResponseConfigModelMax).regex(claimB00106OpenaiSolutionResponseConfigModelRegExp),
+  "node": zod.string().min(1).max(claimB00106OpenaiSolutionResponseConfigNodeMax).describe('Approved absolute Windows node.exe path')
+})
+})
+
+
+/**
+ * Source-only B001-06 capability, disabled by default. Existing bridge credential and scoped DEV release are required. No receiver ACK authority is granted.
+ * @summary Record an actual OpenAI solution from the bounded action allowlist
+ */
+export const RecordB00106OpenaiSolutionPlanParams = zod.object({
+  "batchId": zod.enum(['cca69bba-0582-474b-aec8-1c478afbf09e'])
+})
+
+export const recordB00106OpenaiSolutionPlanBodyWorkerRunResultPayloadsItemTextMax = 16000;
+
+export const recordB00106OpenaiSolutionPlanBodyWorkerRunResultPayloadsMax = 1;
+
+export const recordB00106OpenaiSolutionPlanBodyWorkerRunResultMetaAgentMetaModelMax = 100;
+
+export const recordB00106OpenaiSolutionPlanBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemMax = 100;
+
+
+export const recordB00106OpenaiSolutionPlanBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemRegExp = new RegExp('^[a-zA-Z0-9_.:\/-]+$');
+export const recordB00106OpenaiSolutionPlanBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesMax = 20;
+
+export const recordB00106OpenaiSolutionPlanBodyWorkerRunResultMetaAgentMetaTerminalReceiptRequestedModelMax = 100;
+
+export const recordB00106OpenaiSolutionPlanBodyWorkerRunResultMetaAgentMetaTerminalReceiptEffectiveOneModelMax = 100;
+
+export const recordB00106OpenaiSolutionPlanBodyWorkerRunResultMetaAgentMetaTerminalReceiptEffectiveTwoResponseModelMax = 100;
+
+export const recordB00106OpenaiSolutionPlanBodyObservationSolutionBytesMax = 32768;
+
+
+
+export const RecordB00106OpenaiSolutionPlanBody = zod.object({
+  "leaseToken": zod.string().uuid(),
+  "workerRun": zod.object({
+  "status": zod.enum(['ok']),
+  "runId": zod.string().uuid(),
+  "result": zod.object({
+  "payloads": zod.array(zod.object({
+  "text": zod.string().min(1).max(recordB00106OpenaiSolutionPlanBodyWorkerRunResultPayloadsItemTextMax)
+})).min(1).max(recordB00106OpenaiSolutionPlanBodyWorkerRunResultPayloadsMax),
+  "meta": zod.object({
+  "agentMeta": zod.object({
+  "provider": zod.enum(['openai']),
+  "model": zod.string().min(1).max(recordB00106OpenaiSolutionPlanBodyWorkerRunResultMetaAgentMetaModelMax),
+  "terminalReceipt": zod.object({
+  "runId": zod.string().uuid(),
+  "turnId": zod.string().uuid(),
+  "sessionId": zod.string().uuid(),
+  "terminalDisposition": zod.enum(['visible']),
+  "rerouted": zod.boolean(),
+  "successfulToolNames": zod.array(zod.string().min(1).max(recordB00106OpenaiSolutionPlanBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemMax).regex(recordB00106OpenaiSolutionPlanBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemRegExp)).max(recordB00106OpenaiSolutionPlanBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesMax),
+  "requested": zod.object({
+  "provider": zod.enum(['openai']),
+  "model": zod.string().min(1).max(recordB00106OpenaiSolutionPlanBodyWorkerRunResultMetaAgentMetaTerminalReceiptRequestedModelMax)
+}),
+  "effective": zod.object({
+  "provider": zod.enum(['openai']),
+  "model": zod.string().min(1).max(recordB00106OpenaiSolutionPlanBodyWorkerRunResultMetaAgentMetaTerminalReceiptEffectiveOneModelMax)
+}).and(zod.object({
+  "responseModel": zod.string().min(1).max(recordB00106OpenaiSolutionPlanBodyWorkerRunResultMetaAgentMetaTerminalReceiptEffectiveTwoResponseModelMax)
+}))
+})
+})
+})
+})
+}).describe('Actual raw OpenClaw completion. Server binds all native provider\/model fields to the admitted existing OpenAI model; execute requires successful native exec. Worker text cannot supply model provenance.'),
+  "observation": zod.object({
+  "solutionBytes": zod.string().min(1).max(recordB00106OpenaiSolutionPlanBodyObservationSolutionBytesMax)
+})
+})
+
+export const recordB00106OpenaiSolutionPlanResponseProofCallbackIdMax = 180;
+
+export const recordB00106OpenaiSolutionPlanResponseProofSourceCommitRegExp = new RegExp('^[a-f0-9]{40}$');
+export const recordB00106OpenaiSolutionPlanResponseProofReleaseIdMax = 120;
+
+export const recordB00106OpenaiSolutionPlanResponseProofProofHashRegExp = new RegExp('^[a-f0-9]{64}$');
+
+
+export const RecordB00106OpenaiSolutionPlanResponse = zod.object({
+  "recorded": zod.boolean(),
+  "duplicate": zod.boolean(),
+  "proof": zod.object({
+  "kind": zod.enum(['B00106_FAILURE_PROOF', 'B00106_SOLUTION_PROOF', 'B00106_EXECUTION_PROOF']),
+  "version": zod.literal(1),
+  "batchId": zod.enum(['cca69bba-0582-474b-aec8-1c478afbf09e']),
+  "jobKey": zod.enum(['B001-06']),
+  "bridgeJobId": zod.string().uuid(),
+  "callbackId": zod.string().max(recordB00106OpenaiSolutionPlanResponseProofCallbackIdMax),
+  "operationId": zod.string().uuid(),
+  "sourceCommit": zod.string().regex(recordB00106OpenaiSolutionPlanResponseProofSourceCommitRegExp),
+  "releaseId": zod.string().min(1).max(recordB00106OpenaiSolutionPlanResponseProofReleaseIdMax),
+  "recordedAt": zod.coerce.date(),
+  "proofHash": zod.string().regex(recordB00106OpenaiSolutionPlanResponseProofProofHashRegExp)
+}).describe('Server-sealed phase proof with exact native report and observed bytes. Hash and lifecycle correlations are revalidated by the server.')
+})
+
+
+/**
+ * Source-only B001-06 capability, disabled by default. Existing bridge credential and scoped DEV release are required. No receiver ACK authority is granted.
+ * @summary Record verified bounded execution while awaiting independent ACK
+ */
+export const RecordB00106OpenaiSolutionResultParams = zod.object({
+  "batchId": zod.enum(['cca69bba-0582-474b-aec8-1c478afbf09e'])
+})
+
+export const recordB00106OpenaiSolutionResultBodyWorkerRunResultPayloadsItemTextMax = 16000;
+
+export const recordB00106OpenaiSolutionResultBodyWorkerRunResultPayloadsMax = 1;
+
+export const recordB00106OpenaiSolutionResultBodyWorkerRunResultMetaAgentMetaModelMax = 100;
+
+export const recordB00106OpenaiSolutionResultBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemMax = 100;
+
+
+export const recordB00106OpenaiSolutionResultBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemRegExp = new RegExp('^[a-zA-Z0-9_.:\/-]+$');
+export const recordB00106OpenaiSolutionResultBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesMax = 20;
+
+export const recordB00106OpenaiSolutionResultBodyWorkerRunResultMetaAgentMetaTerminalReceiptRequestedModelMax = 100;
+
+export const recordB00106OpenaiSolutionResultBodyWorkerRunResultMetaAgentMetaTerminalReceiptEffectiveOneModelMax = 100;
+
+export const recordB00106OpenaiSolutionResultBodyWorkerRunResultMetaAgentMetaTerminalReceiptEffectiveTwoResponseModelMax = 100;
+
+export const recordB00106OpenaiSolutionResultBodyObservationArtifactBytesMax = 32768;
+
+export const recordB00106OpenaiSolutionResultBodyObservationOriginalSha256RegExp = new RegExp('^[a-f0-9]{64}$');
+export const recordB00106OpenaiSolutionResultBodyObservationOutputSha256RegExp = new RegExp('^[a-f0-9]{64}$');
+export const recordB00106OpenaiSolutionResultBodyObservationSolutionBytesMax = 32768;
+
+
+
+export const RecordB00106OpenaiSolutionResultBody = zod.object({
+  "leaseToken": zod.string().uuid(),
+  "workerRun": zod.object({
+  "status": zod.enum(['ok']),
+  "runId": zod.string().uuid(),
+  "result": zod.object({
+  "payloads": zod.array(zod.object({
+  "text": zod.string().min(1).max(recordB00106OpenaiSolutionResultBodyWorkerRunResultPayloadsItemTextMax)
+})).min(1).max(recordB00106OpenaiSolutionResultBodyWorkerRunResultPayloadsMax),
+  "meta": zod.object({
+  "agentMeta": zod.object({
+  "provider": zod.enum(['openai']),
+  "model": zod.string().min(1).max(recordB00106OpenaiSolutionResultBodyWorkerRunResultMetaAgentMetaModelMax),
+  "terminalReceipt": zod.object({
+  "runId": zod.string().uuid(),
+  "turnId": zod.string().uuid(),
+  "sessionId": zod.string().uuid(),
+  "terminalDisposition": zod.enum(['visible']),
+  "rerouted": zod.boolean(),
+  "successfulToolNames": zod.array(zod.string().min(1).max(recordB00106OpenaiSolutionResultBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemMax).regex(recordB00106OpenaiSolutionResultBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemRegExp)).max(recordB00106OpenaiSolutionResultBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesMax),
+  "requested": zod.object({
+  "provider": zod.enum(['openai']),
+  "model": zod.string().min(1).max(recordB00106OpenaiSolutionResultBodyWorkerRunResultMetaAgentMetaTerminalReceiptRequestedModelMax)
+}),
+  "effective": zod.object({
+  "provider": zod.enum(['openai']),
+  "model": zod.string().min(1).max(recordB00106OpenaiSolutionResultBodyWorkerRunResultMetaAgentMetaTerminalReceiptEffectiveOneModelMax)
+}).and(zod.object({
+  "responseModel": zod.string().min(1).max(recordB00106OpenaiSolutionResultBodyWorkerRunResultMetaAgentMetaTerminalReceiptEffectiveTwoResponseModelMax)
+}))
+})
+})
+})
+})
+}).describe('Actual raw OpenClaw completion. Server binds all native provider\/model fields to the admitted existing OpenAI model; execute requires successful native exec. Worker text cannot supply model provenance.'),
+  "observation": zod.object({
+  "exitCode": zod.literal(0),
+  "artifactBytes": zod.string().min(1).max(recordB00106OpenaiSolutionResultBodyObservationArtifactBytesMax),
+  "originalSha256": zod.string().regex(recordB00106OpenaiSolutionResultBodyObservationOriginalSha256RegExp),
+  "outputSha256": zod.string().regex(recordB00106OpenaiSolutionResultBodyObservationOutputSha256RegExp),
+  "solutionBytes": zod.string().min(1).max(recordB00106OpenaiSolutionResultBodyObservationSolutionBytesMax)
+})
+})
+
+export const recordB00106OpenaiSolutionResultResponseProofCallbackIdMax = 180;
+
+export const recordB00106OpenaiSolutionResultResponseProofSourceCommitRegExp = new RegExp('^[a-f0-9]{40}$');
+export const recordB00106OpenaiSolutionResultResponseProofReleaseIdMax = 120;
+
+export const recordB00106OpenaiSolutionResultResponseProofProofHashRegExp = new RegExp('^[a-f0-9]{64}$');
+
+
+export const RecordB00106OpenaiSolutionResultResponse = zod.object({
+  "recorded": zod.boolean(),
+  "duplicate": zod.boolean(),
+  "status": zod.enum(['WAITING_FOR_ACK', 'COMPLETED']),
+  "receiptId": zod.string().uuid(),
+  "proof": zod.object({
+  "kind": zod.enum(['B00106_FAILURE_PROOF', 'B00106_SOLUTION_PROOF', 'B00106_EXECUTION_PROOF']),
+  "version": zod.literal(1),
+  "batchId": zod.enum(['cca69bba-0582-474b-aec8-1c478afbf09e']),
+  "jobKey": zod.enum(['B001-06']),
+  "bridgeJobId": zod.string().uuid(),
+  "callbackId": zod.string().max(recordB00106OpenaiSolutionResultResponseProofCallbackIdMax),
+  "operationId": zod.string().uuid(),
+  "sourceCommit": zod.string().regex(recordB00106OpenaiSolutionResultResponseProofSourceCommitRegExp),
+  "releaseId": zod.string().min(1).max(recordB00106OpenaiSolutionResultResponseProofReleaseIdMax),
+  "recordedAt": zod.coerce.date(),
+  "proofHash": zod.string().regex(recordB00106OpenaiSolutionResultResponseProofProofHashRegExp)
+}).describe('Server-sealed phase proof with exact native report and observed bytes. Hash and lifecycle correlations are revalidated by the server.')
+})
+
+

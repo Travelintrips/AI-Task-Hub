@@ -21,10 +21,12 @@ import type {
 
 import type {
   AcceptB00105FunctionalRecoveryParams,
+  AcceptB00106FunctionalSolutionParams,
   ActivityItem,
   AdminNotification,
   AutonomousBatchBridgeLinkRequest,
   AutonomousBatchBridgeLinkResponse,
+  AutonomousBatchDetailResponse,
   AutonomousBatchWorkerCheckpointRequest,
   AutonomousBatchWorkerCheckpointResponse,
   B00105AdmissionResponse,
@@ -35,18 +37,34 @@ import type {
   B00105FunctionalAcceptanceResponse,
   B00105ResultRequest,
   B00105WorkerResponse,
+  B00106AdmissionResponse,
+  B00106ClaimRequest,
+  B00106ClaimResponse,
+  B00106FailureRequest,
+  B00106FailureResponse,
+  B00106FunctionalAcceptanceRequest,
+  B00106FunctionalAcceptanceResponse,
+  B00106PlanRequest,
+  B00106PlanResponse,
+  B00106PreflightResponse,
+  B00106ResultRequest,
+  B00106ResultResponse,
   CustomerContextRecord,
   CustomerContextUpdate,
   DashboardStats,
   Document,
   DocumentInput,
+  GetAutonomousBatchDetailParams,
   GetB00105FailedRecoveryAdmissionParams,
+  GetB00106OpenaiSolutionAdmissionParams,
+  GetOwnerBridgeRegistryParams,
   HealthStatus,
   LinkAutonomousBatchJobBridgeParams,
   ListMessagesParams,
   ListNotificationsParams,
   ListTasksParams,
   MessageProcessResult,
+  OwnerBridgeRegistryResponse,
   RecordAutonomousBatchWorkerCheckpointParams,
   RecordB00105FailureCheckpointParams,
   SendMessageInput,
@@ -3265,5 +3283,721 @@ export const useRecordB00105FailedRecoveryResult = <TError = ErrorType<void>,
         TContext
       > => {
       return useMutation(getRecordB00105FailedRecoveryResultMutationOptions(options));
+    }
+
+export const getGetAutonomousBatchDetailUrl = (id: string,
+    params: GetAutonomousBatchDetailParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString())
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/autonomous-batches/${id}?${stringifiedParams}` : `/api/autonomous-batches/${id}`
+}
+
+/**
+ * @summary Read the existing tenant-scoped batch and current job records
+ */
+export const getAutonomousBatchDetail = async (id: string,
+    params: GetAutonomousBatchDetailParams, options?: RequestInit): Promise<AutonomousBatchDetailResponse> => {
+
+  return customFetch<AutonomousBatchDetailResponse>(getGetAutonomousBatchDetailUrl(id,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAutonomousBatchDetailQueryKey = (id: string,
+    params?: GetAutonomousBatchDetailParams,) => {
+    return [
+    `/api/autonomous-batches/${id}`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetAutonomousBatchDetailQueryOptions = <TData = Awaited<ReturnType<typeof getAutonomousBatchDetail>>, TError = ErrorType<void>>(id: string,
+    params: GetAutonomousBatchDetailParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAutonomousBatchDetail>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAutonomousBatchDetailQueryKey(id,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAutonomousBatchDetail>>> = ({ signal }) => getAutonomousBatchDetail(id,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(id), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAutonomousBatchDetail>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAutonomousBatchDetailQueryResult = NonNullable<Awaited<ReturnType<typeof getAutonomousBatchDetail>>>
+export type GetAutonomousBatchDetailQueryError = ErrorType<void>
+
+
+/**
+ * @summary Read the existing tenant-scoped batch and current job records
+ */
+
+export function useGetAutonomousBatchDetail<TData = Awaited<ReturnType<typeof getAutonomousBatchDetail>>, TError = ErrorType<void>>(
+ id: string,
+    params: GetAutonomousBatchDetailParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAutonomousBatchDetail>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAutonomousBatchDetailQueryOptions(id,params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getGetOwnerBridgeRegistryUrl = (params?: GetOwnerBridgeRegistryParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString())
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/bridge/admin/jobs?${stringifiedParams}` : `/api/bridge/admin/jobs`
+}
+
+/**
+ * Read-only existing registry. At most 100 latest rows; titles do not establish identity and this operation does not claim or dispatch.
+ * @summary Read existing canonical bridge identities for Super Admin review
+ */
+export const getOwnerBridgeRegistry = async (params?: GetOwnerBridgeRegistryParams, options?: RequestInit): Promise<OwnerBridgeRegistryResponse> => {
+
+  return customFetch<OwnerBridgeRegistryResponse>(getGetOwnerBridgeRegistryUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetOwnerBridgeRegistryQueryKey = (params?: GetOwnerBridgeRegistryParams,) => {
+    return [
+    `/api/bridge/admin/jobs`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetOwnerBridgeRegistryQueryOptions = <TData = Awaited<ReturnType<typeof getOwnerBridgeRegistry>>, TError = ErrorType<void>>(params?: GetOwnerBridgeRegistryParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerBridgeRegistry>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetOwnerBridgeRegistryQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getOwnerBridgeRegistry>>> = ({ signal }) => getOwnerBridgeRegistry(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getOwnerBridgeRegistry>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetOwnerBridgeRegistryQueryResult = NonNullable<Awaited<ReturnType<typeof getOwnerBridgeRegistry>>>
+export type GetOwnerBridgeRegistryQueryError = ErrorType<void>
+
+
+/**
+ * @summary Read existing canonical bridge identities for Super Admin review
+ */
+
+export function useGetOwnerBridgeRegistry<TData = Awaited<ReturnType<typeof getOwnerBridgeRegistry>>, TError = ErrorType<void>>(
+ params?: GetOwnerBridgeRegistryParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerBridgeRegistry>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetOwnerBridgeRegistryQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getGetB00106OpenaiSolutionAdmissionUrl = (id: 'cca69bba-0582-474b-aec8-1c478afbf09e',
+    params: GetB00106OpenaiSolutionAdmissionParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString())
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/autonomous-batches/${id}/jobs/B001-06/openai-solution-admission?${stringifiedParams}` : `/api/autonomous-batches/${id}/jobs/B001-06/openai-solution-admission`
+}
+
+/**
+ * Default disabled. Enabled requires explicit scoped DEV configuration and a server-verified B001-05 functional acceptance. This response does not execute a worker.
+ * @summary Read B001-06 release readiness and the B001-05 predecessor gate
+ */
+export const getB00106OpenaiSolutionAdmission = async (id: 'cca69bba-0582-474b-aec8-1c478afbf09e',
+    params: GetB00106OpenaiSolutionAdmissionParams, options?: RequestInit): Promise<B00106AdmissionResponse> => {
+
+  return customFetch<B00106AdmissionResponse>(getGetB00106OpenaiSolutionAdmissionUrl(id,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetB00106OpenaiSolutionAdmissionQueryKey = (id: 'cca69bba-0582-474b-aec8-1c478afbf09e',
+    params?: GetB00106OpenaiSolutionAdmissionParams,) => {
+    return [
+    `/api/autonomous-batches/${id}/jobs/B001-06/openai-solution-admission`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetB00106OpenaiSolutionAdmissionQueryOptions = <TData = Awaited<ReturnType<typeof getB00106OpenaiSolutionAdmission>>, TError = ErrorType<void>>(id: 'cca69bba-0582-474b-aec8-1c478afbf09e',
+    params: GetB00106OpenaiSolutionAdmissionParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getB00106OpenaiSolutionAdmission>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetB00106OpenaiSolutionAdmissionQueryKey(id,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getB00106OpenaiSolutionAdmission>>> = ({ signal }) => getB00106OpenaiSolutionAdmission(id,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(id), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getB00106OpenaiSolutionAdmission>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetB00106OpenaiSolutionAdmissionQueryResult = NonNullable<Awaited<ReturnType<typeof getB00106OpenaiSolutionAdmission>>>
+export type GetB00106OpenaiSolutionAdmissionQueryError = ErrorType<void>
+
+
+/**
+ * @summary Read B001-06 release readiness and the B001-05 predecessor gate
+ */
+
+export function useGetB00106OpenaiSolutionAdmission<TData = Awaited<ReturnType<typeof getB00106OpenaiSolutionAdmission>>, TError = ErrorType<void>>(
+ id: 'cca69bba-0582-474b-aec8-1c478afbf09e',
+    params: GetB00106OpenaiSolutionAdmissionParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getB00106OpenaiSolutionAdmission>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetB00106OpenaiSolutionAdmissionQueryOptions(id,params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getAcceptB00106FunctionalSolutionUrl = (id: 'cca69bba-0582-474b-aec8-1c478afbf09e',
+    params: AcceptB00106FunctionalSolutionParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString())
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/autonomous-batches/${id}/jobs/B001-06/accept-verified-bridge?${stringifiedParams}` : `/api/autonomous-batches/${id}/jobs/B001-06/accept-verified-bridge`
+}
+
+/**
+ * Existing Owner authority only. The server validates failure, native OpenAI solution, bounded execution, current claim, result and independent ACK on the same operation. No intermediate failure form or worker execution is performed by this endpoint.
+ * @summary Accept the B001-06 functional solution after independent ACK
+ */
+export const acceptB00106FunctionalSolution = async (id: 'cca69bba-0582-474b-aec8-1c478afbf09e',
+    b00106FunctionalAcceptanceRequest: B00106FunctionalAcceptanceRequest,
+    params: AcceptB00106FunctionalSolutionParams, options?: RequestInit): Promise<B00106FunctionalAcceptanceResponse> => {
+
+  return customFetch<B00106FunctionalAcceptanceResponse>(getAcceptB00106FunctionalSolutionUrl(id,params),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      b00106FunctionalAcceptanceRequest,)
+  }
+);}
+
+
+
+
+export const getAcceptB00106FunctionalSolutionMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof acceptB00106FunctionalSolution>>, TError,{id: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106FunctionalAcceptanceRequest>;params: AcceptB00106FunctionalSolutionParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof acceptB00106FunctionalSolution>>, TError,{id: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106FunctionalAcceptanceRequest>;params: AcceptB00106FunctionalSolutionParams}, TContext> => {
+
+const mutationKey = ['acceptB00106FunctionalSolution'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof acceptB00106FunctionalSolution>>, {id: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106FunctionalAcceptanceRequest>;params: AcceptB00106FunctionalSolutionParams}> = (props) => {
+          const {id,data,params} = props ?? {};
+
+          return  acceptB00106FunctionalSolution(id,data,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AcceptB00106FunctionalSolutionMutationResult = NonNullable<Awaited<ReturnType<typeof acceptB00106FunctionalSolution>>>
+    export type AcceptB00106FunctionalSolutionMutationBody = BodyType<B00106FunctionalAcceptanceRequest>
+    export type AcceptB00106FunctionalSolutionMutationError = ErrorType<void>
+
+    /**
+ * @summary Accept the B001-06 functional solution after independent ACK
+ */
+export const useAcceptB00106FunctionalSolution = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof acceptB00106FunctionalSolution>>, TError,{id: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106FunctionalAcceptanceRequest>;params: AcceptB00106FunctionalSolutionParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof acceptB00106FunctionalSolution>>,
+        TError,
+        {id: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106FunctionalAcceptanceRequest>;params: AcceptB00106FunctionalSolutionParams},
+        TContext
+      > => {
+      return useMutation(getAcceptB00106FunctionalSolutionMutationOptions(options));
+    }
+
+export const getGetB00106OpenaiSolutionPreflightUrl = (batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e',) => {
+
+
+
+
+  return `/api/bridge/dev/batches/${batchId}/jobs/B001-06/openai-solution-preflight`
+}
+
+/**
+ * Source-only B001-06 capability, disabled by default. Existing bridge credential and scoped DEV release are required. No receiver ACK authority is granted.
+ * @summary Read the exact B001-06 lifecycle and proof chain
+ */
+export const getB00106OpenaiSolutionPreflight = async (batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e', options?: RequestInit): Promise<B00106PreflightResponse> => {
+
+  return customFetch<B00106PreflightResponse>(getGetB00106OpenaiSolutionPreflightUrl(batchId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetB00106OpenaiSolutionPreflightQueryKey = (batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e',) => {
+    return [
+    `/api/bridge/dev/batches/${batchId}/jobs/B001-06/openai-solution-preflight`
+    ] as const;
+    }
+
+
+export const getGetB00106OpenaiSolutionPreflightQueryOptions = <TData = Awaited<ReturnType<typeof getB00106OpenaiSolutionPreflight>>, TError = ErrorType<void>>(batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e', options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getB00106OpenaiSolutionPreflight>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetB00106OpenaiSolutionPreflightQueryKey(batchId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getB00106OpenaiSolutionPreflight>>> = ({ signal }) => getB00106OpenaiSolutionPreflight(batchId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(batchId), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getB00106OpenaiSolutionPreflight>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetB00106OpenaiSolutionPreflightQueryResult = NonNullable<Awaited<ReturnType<typeof getB00106OpenaiSolutionPreflight>>>
+export type GetB00106OpenaiSolutionPreflightQueryError = ErrorType<void>
+
+
+/**
+ * @summary Read the exact B001-06 lifecycle and proof chain
+ */
+
+export function useGetB00106OpenaiSolutionPreflight<TData = Awaited<ReturnType<typeof getB00106OpenaiSolutionPreflight>>, TError = ErrorType<void>>(
+ batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e', options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getB00106OpenaiSolutionPreflight>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetB00106OpenaiSolutionPreflightQueryOptions(batchId,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getRecordB00106OpenaiSolutionFailureUrl = (batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e',) => {
+
+
+
+
+  return `/api/bridge/dev/batches/${batchId}/jobs/B001-06/openai-solution-failure`
+}
+
+/**
+ * Source-only B001-06 capability, disabled by default. Existing bridge credential and scoped DEV release are required. No receiver ACK authority is granted.
+ * @summary Atomically record the observed initial JSON failure and batch checkpoint
+ */
+export const recordB00106OpenaiSolutionFailure = async (batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e',
+    b00106FailureRequest: B00106FailureRequest, options?: RequestInit): Promise<B00106FailureResponse> => {
+
+  return customFetch<B00106FailureResponse>(getRecordB00106OpenaiSolutionFailureUrl(batchId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      b00106FailureRequest,)
+  }
+);}
+
+
+
+
+export const getRecordB00106OpenaiSolutionFailureMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recordB00106OpenaiSolutionFailure>>, TError,{batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106FailureRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof recordB00106OpenaiSolutionFailure>>, TError,{batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106FailureRequest>}, TContext> => {
+
+const mutationKey = ['recordB00106OpenaiSolutionFailure'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof recordB00106OpenaiSolutionFailure>>, {batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106FailureRequest>}> = (props) => {
+          const {batchId,data} = props ?? {};
+
+          return  recordB00106OpenaiSolutionFailure(batchId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RecordB00106OpenaiSolutionFailureMutationResult = NonNullable<Awaited<ReturnType<typeof recordB00106OpenaiSolutionFailure>>>
+    export type RecordB00106OpenaiSolutionFailureMutationBody = BodyType<B00106FailureRequest>
+    export type RecordB00106OpenaiSolutionFailureMutationError = ErrorType<void>
+
+    /**
+ * @summary Atomically record the observed initial JSON failure and batch checkpoint
+ */
+export const useRecordB00106OpenaiSolutionFailure = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recordB00106OpenaiSolutionFailure>>, TError,{batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106FailureRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof recordB00106OpenaiSolutionFailure>>,
+        TError,
+        {batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106FailureRequest>},
+        TContext
+      > => {
+      return useMutation(getRecordB00106OpenaiSolutionFailureMutationOptions(options));
+    }
+
+export const getClaimB00106OpenaiSolutionUrl = (batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e',) => {
+
+
+
+
+  return `/api/bridge/dev/batches/${batchId}/jobs/B001-06/openai-solution-claim`
+}
+
+/**
+ * Source-only B001-06 capability, disabled by default. Existing bridge credential and scoped DEV release are required. No receiver ACK authority is granted.
+ * @summary Claim the same failed operation after natural normal lease expiry
+ */
+export const claimB00106OpenaiSolution = async (batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e',
+    b00106ClaimRequest: B00106ClaimRequest, options?: RequestInit): Promise<B00106ClaimResponse> => {
+
+  return customFetch<B00106ClaimResponse>(getClaimB00106OpenaiSolutionUrl(batchId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      b00106ClaimRequest,)
+  }
+);}
+
+
+
+
+export const getClaimB00106OpenaiSolutionMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof claimB00106OpenaiSolution>>, TError,{batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106ClaimRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof claimB00106OpenaiSolution>>, TError,{batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106ClaimRequest>}, TContext> => {
+
+const mutationKey = ['claimB00106OpenaiSolution'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof claimB00106OpenaiSolution>>, {batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106ClaimRequest>}> = (props) => {
+          const {batchId,data} = props ?? {};
+
+          return  claimB00106OpenaiSolution(batchId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ClaimB00106OpenaiSolutionMutationResult = NonNullable<Awaited<ReturnType<typeof claimB00106OpenaiSolution>>>
+    export type ClaimB00106OpenaiSolutionMutationBody = BodyType<B00106ClaimRequest>
+    export type ClaimB00106OpenaiSolutionMutationError = ErrorType<void>
+
+    /**
+ * @summary Claim the same failed operation after natural normal lease expiry
+ */
+export const useClaimB00106OpenaiSolution = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof claimB00106OpenaiSolution>>, TError,{batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106ClaimRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof claimB00106OpenaiSolution>>,
+        TError,
+        {batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106ClaimRequest>},
+        TContext
+      > => {
+      return useMutation(getClaimB00106OpenaiSolutionMutationOptions(options));
+    }
+
+export const getRecordB00106OpenaiSolutionPlanUrl = (batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e',) => {
+
+
+
+
+  return `/api/bridge/dev/batches/${batchId}/jobs/B001-06/openai-solution-plan`
+}
+
+/**
+ * Source-only B001-06 capability, disabled by default. Existing bridge credential and scoped DEV release are required. No receiver ACK authority is granted.
+ * @summary Record an actual OpenAI solution from the bounded action allowlist
+ */
+export const recordB00106OpenaiSolutionPlan = async (batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e',
+    b00106PlanRequest: B00106PlanRequest, options?: RequestInit): Promise<B00106PlanResponse> => {
+
+  return customFetch<B00106PlanResponse>(getRecordB00106OpenaiSolutionPlanUrl(batchId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      b00106PlanRequest,)
+  }
+);}
+
+
+
+
+export const getRecordB00106OpenaiSolutionPlanMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recordB00106OpenaiSolutionPlan>>, TError,{batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106PlanRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof recordB00106OpenaiSolutionPlan>>, TError,{batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106PlanRequest>}, TContext> => {
+
+const mutationKey = ['recordB00106OpenaiSolutionPlan'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof recordB00106OpenaiSolutionPlan>>, {batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106PlanRequest>}> = (props) => {
+          const {batchId,data} = props ?? {};
+
+          return  recordB00106OpenaiSolutionPlan(batchId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RecordB00106OpenaiSolutionPlanMutationResult = NonNullable<Awaited<ReturnType<typeof recordB00106OpenaiSolutionPlan>>>
+    export type RecordB00106OpenaiSolutionPlanMutationBody = BodyType<B00106PlanRequest>
+    export type RecordB00106OpenaiSolutionPlanMutationError = ErrorType<void>
+
+    /**
+ * @summary Record an actual OpenAI solution from the bounded action allowlist
+ */
+export const useRecordB00106OpenaiSolutionPlan = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recordB00106OpenaiSolutionPlan>>, TError,{batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106PlanRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof recordB00106OpenaiSolutionPlan>>,
+        TError,
+        {batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106PlanRequest>},
+        TContext
+      > => {
+      return useMutation(getRecordB00106OpenaiSolutionPlanMutationOptions(options));
+    }
+
+export const getRecordB00106OpenaiSolutionResultUrl = (batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e',) => {
+
+
+
+
+  return `/api/bridge/dev/batches/${batchId}/jobs/B001-06/openai-solution-result`
+}
+
+/**
+ * Source-only B001-06 capability, disabled by default. Existing bridge credential and scoped DEV release are required. No receiver ACK authority is granted.
+ * @summary Record verified bounded execution while awaiting independent ACK
+ */
+export const recordB00106OpenaiSolutionResult = async (batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e',
+    b00106ResultRequest: B00106ResultRequest, options?: RequestInit): Promise<B00106ResultResponse> => {
+
+  return customFetch<B00106ResultResponse>(getRecordB00106OpenaiSolutionResultUrl(batchId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      b00106ResultRequest,)
+  }
+);}
+
+
+
+
+export const getRecordB00106OpenaiSolutionResultMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recordB00106OpenaiSolutionResult>>, TError,{batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106ResultRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof recordB00106OpenaiSolutionResult>>, TError,{batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106ResultRequest>}, TContext> => {
+
+const mutationKey = ['recordB00106OpenaiSolutionResult'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof recordB00106OpenaiSolutionResult>>, {batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106ResultRequest>}> = (props) => {
+          const {batchId,data} = props ?? {};
+
+          return  recordB00106OpenaiSolutionResult(batchId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RecordB00106OpenaiSolutionResultMutationResult = NonNullable<Awaited<ReturnType<typeof recordB00106OpenaiSolutionResult>>>
+    export type RecordB00106OpenaiSolutionResultMutationBody = BodyType<B00106ResultRequest>
+    export type RecordB00106OpenaiSolutionResultMutationError = ErrorType<void>
+
+    /**
+ * @summary Record verified bounded execution while awaiting independent ACK
+ */
+export const useRecordB00106OpenaiSolutionResult = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recordB00106OpenaiSolutionResult>>, TError,{batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106ResultRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof recordB00106OpenaiSolutionResult>>,
+        TError,
+        {batchId: 'cca69bba-0582-474b-aec8-1c478afbf09e';data: BodyType<B00106ResultRequest>},
+        TContext
+      > => {
+      return useMutation(getRecordB00106OpenaiSolutionResultMutationOptions(options));
     }
 

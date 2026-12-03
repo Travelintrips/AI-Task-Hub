@@ -5,6 +5,502 @@
  * AI Task Center API specification
  * OpenAPI spec version: 0.1.0
  */
+export type AutonomousBatchDetailResponseBatch = {
+  id: string;
+  label: string;
+  company_id: string;
+  created_at: string;
+};
+
+export interface AutonomousBatchJobReadback {
+  job_key: string;
+  title: string;
+  status: string;
+  /** @nullable */
+  assigned_worker: string | null;
+  /** @nullable */
+  checkpoint: string | null;
+  evidence: string[];
+  /** @nullable */
+  bridge_job_id: string | null;
+  /** @nullable */
+  bridge_callback_id: string | null;
+  updated_at: string;
+}
+
+export interface AutonomousBatchDetailResponse {
+  batch: AutonomousBatchDetailResponseBatch;
+  jobs: AutonomousBatchJobReadback[];
+}
+
+export type OwnerBridgeRegistryResponseJobsItem = {
+  id: string;
+  source: string;
+  /** @nullable */
+  external_id: string | null;
+  status: string;
+  /** @nullable */
+  owner: string | null;
+  /** @nullable */
+  callback_received_at: string | null;
+  /** @nullable */
+  result_verified_at: string | null;
+  [key: string]: unknown;
+ };
+
+export interface OwnerBridgeRegistryResponse {
+  /** @maxItems 100 */
+  jobs: OwnerBridgeRegistryResponseJobsItem[];
+  [key: string]: unknown;
+ }
+
+export type B00106ConfigurationProvider = typeof B00106ConfigurationProvider[keyof typeof B00106ConfigurationProvider];
+
+
+export const B00106ConfigurationProvider = {
+  openai: 'openai',
+} as const;
+
+export interface B00106Configuration {
+  /**
+     * @minLength 1
+     * @maxLength 120
+     * @pattern ^[a-zA-Z0-9._:-]+$
+     */
+  releaseId: string;
+  /** @pattern ^[a-f0-9]{40}$ */
+  sourceCommit: string;
+  provider: B00106ConfigurationProvider;
+  /**
+     * @minLength 1
+     * @maxLength 100
+     * @pattern ^[a-zA-Z0-9._:-]+$
+     */
+  model: string;
+  /**
+     * Approved absolute Windows node.exe path
+     * @minLength 1
+     * @maxLength 260
+     */
+  node: string;
+}
+
+export interface B00106AdmissionResponse {
+  enabled: boolean;
+  proposal: boolean;
+  predecessorReady: boolean;
+  config: B00106Configuration | null;
+}
+
+export type B00106FunctionalAcceptanceRequestAcceptanceKind = typeof B00106FunctionalAcceptanceRequestAcceptanceKind[keyof typeof B00106FunctionalAcceptanceRequestAcceptanceKind];
+
+
+export const B00106FunctionalAcceptanceRequestAcceptanceKind = {
+  FUNCTIONAL: 'FUNCTIONAL',
+} as const;
+
+export interface B00106FunctionalAcceptanceRequest {
+  acceptanceKind: B00106FunctionalAcceptanceRequestAcceptanceKind;
+}
+
+export type B00106FunctionalAcceptanceResponseJobKey = typeof B00106FunctionalAcceptanceResponseJobKey[keyof typeof B00106FunctionalAcceptanceResponseJobKey];
+
+
+export const B00106FunctionalAcceptanceResponseJobKey = {
+  'B001-06': 'B001-06',
+} as const;
+
+export type B00106FunctionalAcceptanceResponseStatus = typeof B00106FunctionalAcceptanceResponseStatus[keyof typeof B00106FunctionalAcceptanceResponseStatus];
+
+
+export const B00106FunctionalAcceptanceResponseStatus = {
+  PASS: 'PASS',
+} as const;
+
+export type B00106FunctionalAcceptanceResponseAcceptanceKind = typeof B00106FunctionalAcceptanceResponseAcceptanceKind[keyof typeof B00106FunctionalAcceptanceResponseAcceptanceKind];
+
+
+export const B00106FunctionalAcceptanceResponseAcceptanceKind = {
+  FUNCTIONAL: 'FUNCTIONAL',
+} as const;
+
+export interface B00106FunctionalAcceptanceResponse {
+  accepted: true;
+  alreadyAccepted: boolean;
+  jobKey: B00106FunctionalAcceptanceResponseJobKey;
+  status: B00106FunctionalAcceptanceResponseStatus;
+  acceptanceKind: B00106FunctionalAcceptanceResponseAcceptanceKind;
+  /** @minimum 1 */
+  evidenceCount?: number;
+}
+
+export type B00106NativeModelProvider = typeof B00106NativeModelProvider[keyof typeof B00106NativeModelProvider];
+
+
+export const B00106NativeModelProvider = {
+  openai: 'openai',
+} as const;
+
+export interface B00106NativeModel {
+  provider: B00106NativeModelProvider;
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  model: string;
+  [key: string]: unknown;
+ }
+
+export type B00106NativeEffectiveModel = B00106NativeModel & {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  responseModel: string;
+};
+
+export type B00106NativeWorkerRunStatus = typeof B00106NativeWorkerRunStatus[keyof typeof B00106NativeWorkerRunStatus];
+
+
+export const B00106NativeWorkerRunStatus = {
+  ok: 'ok',
+} as const;
+
+export type B00106NativeWorkerRunResultPayloadsItem = {
+  /**
+     * @minLength 1
+     * @maxLength 16000
+     */
+  text: string;
+  [key: string]: unknown;
+ };
+
+export type B00106NativeWorkerRunResultMetaAgentMetaProvider = typeof B00106NativeWorkerRunResultMetaAgentMetaProvider[keyof typeof B00106NativeWorkerRunResultMetaAgentMetaProvider];
+
+
+export const B00106NativeWorkerRunResultMetaAgentMetaProvider = {
+  openai: 'openai',
+} as const;
+
+export type B00106NativeWorkerRunResultMetaAgentMetaTerminalReceiptTerminalDisposition = typeof B00106NativeWorkerRunResultMetaAgentMetaTerminalReceiptTerminalDisposition[keyof typeof B00106NativeWorkerRunResultMetaAgentMetaTerminalReceiptTerminalDisposition];
+
+
+export const B00106NativeWorkerRunResultMetaAgentMetaTerminalReceiptTerminalDisposition = {
+  visible: 'visible',
+} as const;
+
+export type B00106NativeWorkerRunResultMetaAgentMetaTerminalReceipt = {
+  runId: string;
+  turnId: string;
+  sessionId: string;
+  terminalDisposition: B00106NativeWorkerRunResultMetaAgentMetaTerminalReceiptTerminalDisposition;
+  rerouted: false;
+  /** @maxItems 20 */
+  successfulToolNames: string[];
+  requested: B00106NativeModel;
+  effective: B00106NativeEffectiveModel;
+  [key: string]: unknown;
+ };
+
+export type B00106NativeWorkerRunResultMetaAgentMeta = {
+  provider: B00106NativeWorkerRunResultMetaAgentMetaProvider;
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  model: string;
+  terminalReceipt: B00106NativeWorkerRunResultMetaAgentMetaTerminalReceipt;
+  [key: string]: unknown;
+ };
+
+export type B00106NativeWorkerRunResultMeta = {
+  agentMeta: B00106NativeWorkerRunResultMetaAgentMeta;
+  [key: string]: unknown;
+ };
+
+export type B00106NativeWorkerRunResult = {
+  /**
+     * @minItems 1
+     * @maxItems 1
+     */
+  payloads: B00106NativeWorkerRunResultPayloadsItem[];
+  meta: B00106NativeWorkerRunResultMeta;
+  [key: string]: unknown;
+ };
+
+/**
+ * Actual raw OpenClaw completion. Server binds all native provider/model fields to the admitted existing OpenAI model; execute requires successful native exec. Worker text cannot supply model provenance.
+ */
+export interface B00106NativeWorkerRun {
+  status: B00106NativeWorkerRunStatus;
+  runId: string;
+  result: B00106NativeWorkerRunResult;
+  [key: string]: unknown;
+ }
+
+export type B00106FailureObservationExitCode = typeof B00106FailureObservationExitCode[keyof typeof B00106FailureObservationExitCode];
+
+
+export const B00106FailureObservationExitCode = {
+  NUMBER_65: 65,
+} as const;
+
+export interface B00106FailureObservation {
+  exitCode: B00106FailureObservationExitCode;
+  /**
+     * @minLength 1
+     * @maxLength 32768
+     */
+  artifactBytes: string;
+  /** @pattern ^[a-f0-9]{64}$ */
+  originalSha256: string;
+  outputAbsent: true;
+}
+
+export interface B00106PlanObservation {
+  /**
+     * @minLength 1
+     * @maxLength 32768
+     */
+  solutionBytes: string;
+}
+
+export type B00106ExecutionObservationExitCode = typeof B00106ExecutionObservationExitCode[keyof typeof B00106ExecutionObservationExitCode];
+
+
+export const B00106ExecutionObservationExitCode = {
+  NUMBER_0: 0,
+} as const;
+
+export interface B00106ExecutionObservation {
+  exitCode: B00106ExecutionObservationExitCode;
+  /**
+     * @minLength 1
+     * @maxLength 32768
+     */
+  artifactBytes: string;
+  /** @pattern ^[a-f0-9]{64}$ */
+  originalSha256: string;
+  /** @pattern ^[a-f0-9]{64}$ */
+  outputSha256: string;
+  /**
+     * @minLength 1
+     * @maxLength 32768
+     */
+  solutionBytes: string;
+}
+
+export interface B00106FailureRequest {
+  leaseToken: string;
+  workerRun: B00106NativeWorkerRun;
+  observation: B00106FailureObservation;
+}
+
+export interface B00106PlanRequest {
+  leaseToken: string;
+  workerRun: B00106NativeWorkerRun;
+  observation: B00106PlanObservation;
+}
+
+export interface B00106ResultRequest {
+  leaseToken: string;
+  workerRun: B00106NativeWorkerRun;
+  observation: B00106ExecutionObservation;
+}
+
+export interface B00106ClaimRequest {
+  /**
+     * @minimum 30
+     * @maximum 900
+     */
+  leaseSeconds?: number;
+}
+
+export type B00106ProofKind = typeof B00106ProofKind[keyof typeof B00106ProofKind];
+
+
+export const B00106ProofKind = {
+  B00106_FAILURE_PROOF: 'B00106_FAILURE_PROOF',
+  B00106_SOLUTION_PROOF: 'B00106_SOLUTION_PROOF',
+  B00106_EXECUTION_PROOF: 'B00106_EXECUTION_PROOF',
+} as const;
+
+export type B00106ProofVersion = typeof B00106ProofVersion[keyof typeof B00106ProofVersion];
+
+
+export const B00106ProofVersion = {
+  NUMBER_1: 1,
+} as const;
+
+export type B00106ProofBatchId = typeof B00106ProofBatchId[keyof typeof B00106ProofBatchId];
+
+
+export const B00106ProofBatchId = {
+  'cca69bba-0582-474b-aec8-1c478afbf09e': 'cca69bba-0582-474b-aec8-1c478afbf09e',
+} as const;
+
+export type B00106ProofJobKey = typeof B00106ProofJobKey[keyof typeof B00106ProofJobKey];
+
+
+export const B00106ProofJobKey = {
+  'B001-06': 'B001-06',
+} as const;
+
+/**
+ * Server-sealed phase proof with exact native report and observed bytes. Hash and lifecycle correlations are revalidated by the server.
+ */
+export interface B00106Proof {
+  kind: B00106ProofKind;
+  version: B00106ProofVersion;
+  batchId: B00106ProofBatchId;
+  jobKey: B00106ProofJobKey;
+  bridgeJobId: string;
+  /** @maxLength 180 */
+  callbackId: string;
+  operationId: string;
+  /** @pattern ^[a-f0-9]{40}$ */
+  sourceCommit: string;
+  /**
+     * @minLength 1
+     * @maxLength 120
+     */
+  releaseId: string;
+  recordedAt: string;
+  /** @pattern ^[a-f0-9]{64}$ */
+  proofHash: string;
+  [key: string]: unknown;
+ }
+
+export type B00106PreflightResponseScope = typeof B00106PreflightResponseScope[keyof typeof B00106PreflightResponseScope];
+
+
+export const B00106PreflightResponseScope = {
+  'CST-DEV-B00106-OPENAI-SOLUTION': 'CST-DEV-B00106-OPENAI-SOLUTION',
+} as const;
+
+export type B00106PreflightResponseBatchId = typeof B00106PreflightResponseBatchId[keyof typeof B00106PreflightResponseBatchId];
+
+
+export const B00106PreflightResponseBatchId = {
+  'cca69bba-0582-474b-aec8-1c478afbf09e': 'cca69bba-0582-474b-aec8-1c478afbf09e',
+} as const;
+
+export type B00106PreflightResponseJobKey = typeof B00106PreflightResponseJobKey[keyof typeof B00106PreflightResponseJobKey];
+
+
+export const B00106PreflightResponseJobKey = {
+  'B001-06': 'B001-06',
+} as const;
+
+export type B00106PreflightResponseWorkerId = typeof B00106PreflightResponseWorkerId[keyof typeof B00106PreflightResponseWorkerId];
+
+
+export const B00106PreflightResponseWorkerId = {
+  'gpt02-dev': 'gpt02-dev',
+} as const;
+
+export type B00106PreflightResponseProofs = {
+  failure?: B00106Proof;
+  solution?: B00106Proof;
+  execution?: B00106Proof;
+};
+
+export interface B00106PreflightResponse {
+  scope: B00106PreflightResponseScope;
+  batchId: B00106PreflightResponseBatchId;
+  jobKey: B00106PreflightResponseJobKey;
+  bridgeJobId: string;
+  /** @maxLength 180 */
+  callbackId: string;
+  operationId: string;
+  config: B00106Configuration;
+  workerId: B00106PreflightResponseWorkerId;
+  batchStatus: string;
+  bridgeStatus: string;
+  /** @nullable */
+  leaseExpiresAt: string | null;
+  callbackRecorded: boolean;
+  receiverVerified: boolean;
+  recoveryEligible: boolean;
+  proofs: B00106PreflightResponseProofs;
+}
+
+export type B00106ClaimResponseScope = typeof B00106ClaimResponseScope[keyof typeof B00106ClaimResponseScope];
+
+
+export const B00106ClaimResponseScope = {
+  'CST-DEV-B00106-OPENAI-SOLUTION': 'CST-DEV-B00106-OPENAI-SOLUTION',
+} as const;
+
+export type B00106ClaimResponseTaskStatus = typeof B00106ClaimResponseTaskStatus[keyof typeof B00106ClaimResponseTaskStatus];
+
+
+export const B00106ClaimResponseTaskStatus = {
+  RUNNING: 'RUNNING',
+} as const;
+
+export type B00106ClaimResponseTaskOwner = typeof B00106ClaimResponseTaskOwner[keyof typeof B00106ClaimResponseTaskOwner];
+
+
+export const B00106ClaimResponseTaskOwner = {
+  'gpt02-dev': 'gpt02-dev',
+} as const;
+
+export type B00106ClaimResponseTask = {
+  id: string;
+  status: B00106ClaimResponseTaskStatus;
+  owner: B00106ClaimResponseTaskOwner;
+  /** Private coordinator fence; never passed to the OpenClaw worker or Owner UI */
+  lease_token: string;
+  lease_until: string;
+};
+
+export interface B00106ClaimResponse {
+  accepted: true;
+  scope: B00106ClaimResponseScope;
+  task: B00106ClaimResponseTask;
+  failureProof: B00106Proof;
+  config: B00106Configuration;
+}
+
+export type B00106FailureResponseStatus = typeof B00106FailureResponseStatus[keyof typeof B00106FailureResponseStatus];
+
+
+export const B00106FailureResponseStatus = {
+  FAILED: 'FAILED',
+  PASS: 'PASS',
+} as const;
+
+export interface B00106FailureResponse {
+  recorded: true;
+  duplicate: boolean;
+  status: B00106FailureResponseStatus;
+  failureReceiptId: string;
+  proof: B00106Proof;
+}
+
+export interface B00106PlanResponse {
+  recorded: true;
+  duplicate: boolean;
+  proof: B00106Proof;
+}
+
+export type B00106ResultResponseStatus = typeof B00106ResultResponseStatus[keyof typeof B00106ResultResponseStatus];
+
+
+export const B00106ResultResponseStatus = {
+  WAITING_FOR_ACK: 'WAITING_FOR_ACK',
+  COMPLETED: 'COMPLETED',
+} as const;
+
+export interface B00106ResultResponse {
+  recorded: true;
+  duplicate: boolean;
+  status: B00106ResultResponseStatus;
+  receiptId: string;
+  proof: B00106Proof;
+}
+
 export interface B00105AdmissionResponse {
   enabled: boolean;
   proposal: boolean;
@@ -765,6 +1261,43 @@ export type AcceptB00105FunctionalRecoveryCompanyId = typeof AcceptB00105Functio
 
 
 export const AcceptB00105FunctionalRecoveryCompanyId = {
+  default: 'default',
+} as const;
+
+export type GetAutonomousBatchDetailParams = {
+companyId: GetAutonomousBatchDetailCompanyId;
+};
+
+export type GetAutonomousBatchDetailCompanyId = typeof GetAutonomousBatchDetailCompanyId[keyof typeof GetAutonomousBatchDetailCompanyId];
+
+
+export const GetAutonomousBatchDetailCompanyId = {
+  default: 'default',
+} as const;
+
+export type GetOwnerBridgeRegistryParams = {
+includeArchived?: boolean;
+};
+
+export type GetB00106OpenaiSolutionAdmissionParams = {
+companyId: GetB00106OpenaiSolutionAdmissionCompanyId;
+};
+
+export type GetB00106OpenaiSolutionAdmissionCompanyId = typeof GetB00106OpenaiSolutionAdmissionCompanyId[keyof typeof GetB00106OpenaiSolutionAdmissionCompanyId];
+
+
+export const GetB00106OpenaiSolutionAdmissionCompanyId = {
+  default: 'default',
+} as const;
+
+export type AcceptB00106FunctionalSolutionParams = {
+companyId: AcceptB00106FunctionalSolutionCompanyId;
+};
+
+export type AcceptB00106FunctionalSolutionCompanyId = typeof AcceptB00106FunctionalSolutionCompanyId[keyof typeof AcceptB00106FunctionalSolutionCompanyId];
+
+
+export const AcceptB00106FunctionalSolutionCompanyId = {
   default: 'default',
 } as const;
 

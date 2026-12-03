@@ -980,8 +980,549 @@ paths:
         "409": {description: "Evidence, callback, state, lease or receipt conflict"}
         "503": {description: Database unavailable}
 
+  /autonomous-batches/{id}:
+    get:
+      operationId: getAutonomousBatchDetail
+      tags: [system]
+      summary: Read the existing tenant-scoped batch and current job records
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+        - in: query
+          name: companyId
+          required: true
+          schema: {type: string, enum: [default]}
+      responses:
+        "200":
+          description: Verified scoped response or identical replay
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AutonomousBatchDetailResponse"}
+        "400": {description: Invalid bounded request}
+        "401": {description: Existing authentication required}
+        "403": {description: Existing scoped authority required}
+        "404": {description: Scoped job unavailable or B001-06 disabled}
+        "409": {description: "State, predecessor, lease, evidence or receipt conflict"}
+        "503": {description: Source unavailable}
+
+  /bridge/admin/jobs:
+    get:
+      operationId: getOwnerBridgeRegistry
+      tags: [system]
+      summary: Read existing canonical bridge identities for Super Admin review
+      description: Read-only existing registry. At most 100 latest rows; titles do not establish identity and this operation does not claim or dispatch.
+      parameters:
+        - in: query
+          name: includeArchived
+          schema: {type: boolean, default: false}
+      responses:
+        "200":
+          description: Verified scoped response or identical replay
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OwnerBridgeRegistryResponse"}
+        "400": {description: Invalid bounded request}
+        "401": {description: Existing authentication required}
+        "403": {description: Existing scoped authority required}
+        "404": {description: Scoped job unavailable or B001-06 disabled}
+        "409": {description: "State, predecessor, lease, evidence or receipt conflict"}
+        "503": {description: Source unavailable}
+
+  /autonomous-batches/{id}/jobs/B001-06/openai-solution-admission:
+    get:
+      operationId: getB00106OpenaiSolutionAdmission
+      tags: [system]
+      summary: Read B001-06 release readiness and the B001-05 predecessor gate
+      description: Default disabled. Enabled requires explicit scoped DEV configuration and a server-verified B001-05 functional acceptance. This response does not execute a worker.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid, enum: [cca69bba-0582-474b-aec8-1c478afbf09e]}
+        - in: query
+          name: companyId
+          required: true
+          schema: {type: string, enum: [default]}
+      responses:
+        "200":
+          description: Verified scoped response or identical replay
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00106AdmissionResponse"}
+        "400": {description: Invalid bounded request}
+        "401": {description: Existing authentication required}
+        "403": {description: Existing scoped authority required}
+        "404": {description: Scoped job unavailable or B001-06 disabled}
+        "409": {description: "State, predecessor, lease, evidence or receipt conflict"}
+        "503": {description: Source unavailable}
+
+  /autonomous-batches/{id}/jobs/B001-06/accept-verified-bridge:
+    post:
+      operationId: acceptB00106FunctionalSolution
+      tags: [system]
+      summary: Accept the B001-06 functional solution after independent ACK
+      description: Existing Owner authority only. The server validates failure, native OpenAI solution, bounded execution, current claim, result and independent ACK on the same operation. No intermediate failure form or worker execution is performed by this endpoint.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid, enum: [cca69bba-0582-474b-aec8-1c478afbf09e]}
+        - in: query
+          name: companyId
+          required: true
+          schema: {type: string, enum: [default]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/B00106FunctionalAcceptanceRequest"}
+      responses:
+        "200":
+          description: Verified scoped response or identical replay
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00106FunctionalAcceptanceResponse"}
+        "400": {description: Invalid bounded request}
+        "401": {description: Existing authentication required}
+        "403": {description: Existing scoped authority required}
+        "404": {description: Scoped job unavailable or B001-06 disabled}
+        "409": {description: "State, predecessor, lease, evidence or receipt conflict"}
+        "503": {description: Source unavailable}
+
+  /bridge/dev/batches/{batchId}/jobs/B001-06/openai-solution-preflight:
+    get:
+      operationId: getB00106OpenaiSolutionPreflight
+      tags: [system]
+      summary: Read the exact B001-06 lifecycle and proof chain
+      description: Source-only B001-06 capability, disabled by default. Existing bridge credential and scoped DEV release are required. No receiver ACK authority is granted.
+      parameters:
+        - in: path
+          name: batchId
+          required: true
+          schema: {type: string, format: uuid, enum: [cca69bba-0582-474b-aec8-1c478afbf09e]}
+      responses:
+        "200":
+          description: Verified scoped response or identical replay
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00106PreflightResponse"}
+        "400": {description: Invalid bounded request}
+        "401": {description: Existing authentication required}
+        "403": {description: Existing scoped authority required}
+        "404": {description: Scoped job unavailable or B001-06 disabled}
+        "409": {description: "State, predecessor, lease, evidence or receipt conflict"}
+        "503": {description: Source unavailable}
+
+  /bridge/dev/batches/{batchId}/jobs/B001-06/openai-solution-failure:
+    post:
+      operationId: recordB00106OpenaiSolutionFailure
+      tags: [system]
+      summary: Atomically record the observed initial JSON failure and batch checkpoint
+      description: Source-only B001-06 capability, disabled by default. Existing bridge credential and scoped DEV release are required. No receiver ACK authority is granted.
+      parameters:
+        - in: path
+          name: batchId
+          required: true
+          schema: {type: string, format: uuid, enum: [cca69bba-0582-474b-aec8-1c478afbf09e]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/B00106FailureRequest"}
+      responses:
+        "200":
+          description: Verified scoped response or identical replay
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00106FailureResponse"}
+        "400": {description: Invalid bounded request}
+        "401": {description: Existing authentication required}
+        "403": {description: Existing scoped authority required}
+        "404": {description: Scoped job unavailable or B001-06 disabled}
+        "409": {description: "State, predecessor, lease, evidence or receipt conflict"}
+        "503": {description: Source unavailable}
+
+  /bridge/dev/batches/{batchId}/jobs/B001-06/openai-solution-claim:
+    post:
+      operationId: claimB00106OpenaiSolution
+      tags: [system]
+      summary: Claim the same failed operation after natural normal lease expiry
+      description: Source-only B001-06 capability, disabled by default. Existing bridge credential and scoped DEV release are required. No receiver ACK authority is granted.
+      parameters:
+        - in: path
+          name: batchId
+          required: true
+          schema: {type: string, format: uuid, enum: [cca69bba-0582-474b-aec8-1c478afbf09e]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/B00106ClaimRequest"}
+      responses:
+        "200":
+          description: Verified scoped response or identical replay
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00106ClaimResponse"}
+        "400": {description: Invalid bounded request}
+        "401": {description: Existing authentication required}
+        "403": {description: Existing scoped authority required}
+        "404": {description: Scoped job unavailable or B001-06 disabled}
+        "409": {description: "State, predecessor, lease, evidence or receipt conflict"}
+        "503": {description: Source unavailable}
+
+  /bridge/dev/batches/{batchId}/jobs/B001-06/openai-solution-plan:
+    post:
+      operationId: recordB00106OpenaiSolutionPlan
+      tags: [system]
+      summary: Record an actual OpenAI solution from the bounded action allowlist
+      description: Source-only B001-06 capability, disabled by default. Existing bridge credential and scoped DEV release are required. No receiver ACK authority is granted.
+      parameters:
+        - in: path
+          name: batchId
+          required: true
+          schema: {type: string, format: uuid, enum: [cca69bba-0582-474b-aec8-1c478afbf09e]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/B00106PlanRequest"}
+      responses:
+        "200":
+          description: Verified scoped response or identical replay
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00106PlanResponse"}
+        "400": {description: Invalid bounded request}
+        "401": {description: Existing authentication required}
+        "403": {description: Existing scoped authority required}
+        "404": {description: Scoped job unavailable or B001-06 disabled}
+        "409": {description: "State, predecessor, lease, evidence or receipt conflict"}
+        "503": {description: Source unavailable}
+
+  /bridge/dev/batches/{batchId}/jobs/B001-06/openai-solution-result:
+    post:
+      operationId: recordB00106OpenaiSolutionResult
+      tags: [system]
+      summary: Record verified bounded execution while awaiting independent ACK
+      description: Source-only B001-06 capability, disabled by default. Existing bridge credential and scoped DEV release are required. No receiver ACK authority is granted.
+      parameters:
+        - in: path
+          name: batchId
+          required: true
+          schema: {type: string, format: uuid, enum: [cca69bba-0582-474b-aec8-1c478afbf09e]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/B00106ResultRequest"}
+      responses:
+        "200":
+          description: Verified scoped response or identical replay
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00106ResultResponse"}
+        "400": {description: Invalid bounded request}
+        "401": {description: Existing authentication required}
+        "403": {description: Existing scoped authority required}
+        "404": {description: Scoped job unavailable or B001-06 disabled}
+        "409": {description: "State, predecessor, lease, evidence or receipt conflict"}
+        "503": {description: Source unavailable}
+
 components:
   schemas:
+    AutonomousBatchDetailResponse:
+      type: object
+      required: [batch, jobs]
+      properties:
+        batch:
+          type: object
+          required: [id, label, company_id, created_at]
+          properties:
+            id: {type: string, format: uuid}
+            label: {type: string}
+            company_id: {type: string}
+            created_at: {type: string, format: date-time}
+        jobs:
+          type: array
+          items: {$ref: "#/components/schemas/AutonomousBatchJobReadback"}
+    AutonomousBatchJobReadback:
+      type: object
+      required: [job_key, title, status, assigned_worker, checkpoint, evidence, bridge_job_id, bridge_callback_id, updated_at]
+      properties:
+        job_key: {type: string}
+        title: {type: string}
+        status: {type: string}
+        assigned_worker: {type: [string, "null"]}
+        checkpoint: {type: [string, "null"]}
+        evidence: {type: array, items: {type: string}}
+        bridge_job_id: {type: [string, "null"], format: uuid}
+        bridge_callback_id: {type: [string, "null"]}
+        updated_at: {type: string, format: date-time}
+    OwnerBridgeRegistryResponse:
+      type: object
+      required: [jobs]
+      additionalProperties: true
+      properties:
+        jobs:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [id, source, external_id, status, owner, callback_received_at, result_verified_at]
+            additionalProperties: true
+            properties:
+              id: {type: string, format: uuid}
+              source: {type: string}
+              external_id: {type: [string, "null"]}
+              status: {type: string}
+              owner: {type: [string, "null"]}
+              callback_received_at: {type: [string, "null"], format: date-time}
+              result_verified_at: {type: [string, "null"], format: date-time}
+    B00106Configuration:
+      type: object
+      additionalProperties: false
+      required: [releaseId, sourceCommit, provider, model, node]
+      properties:
+        releaseId: {type: string, minLength: 1, maxLength: 120, pattern: "^[a-zA-Z0-9._:-]+$"}
+        sourceCommit: {type: string, pattern: "^[a-f0-9]{40}$"}
+        provider: {type: string, enum: [openai]}
+        model: {type: string, minLength: 1, maxLength: 100, pattern: "^[a-zA-Z0-9._:-]+$"}
+        node: {type: string, minLength: 1, maxLength: 260, description: Approved absolute Windows node.exe path}
+    B00106AdmissionResponse:
+      type: object
+      additionalProperties: false
+      required: [enabled, proposal, predecessorReady, config]
+      properties:
+        enabled: {type: boolean}
+        proposal: {type: boolean}
+        predecessorReady: {type: boolean}
+        config:
+          anyOf:
+            - {$ref: "#/components/schemas/B00106Configuration"}
+            - {type: "null"}
+    B00106FunctionalAcceptanceRequest:
+      type: object
+      additionalProperties: false
+      required: [acceptanceKind]
+      properties:
+        acceptanceKind: {type: string, enum: [FUNCTIONAL]}
+    B00106FunctionalAcceptanceResponse:
+      type: object
+      required: [accepted, alreadyAccepted, jobKey, status, acceptanceKind]
+      properties:
+        accepted: {type: boolean, const: true}
+        alreadyAccepted: {type: boolean}
+        jobKey: {type: string, enum: [B001-06]}
+        status: {type: string, enum: [PASS]}
+        acceptanceKind: {type: string, enum: [FUNCTIONAL]}
+        evidenceCount: {type: integer, minimum: 1}
+    B00106NativeModel:
+      type: object
+      required: [provider, model]
+      additionalProperties: true
+      properties:
+        provider: {type: string, enum: [openai]}
+        model: {type: string, minLength: 1, maxLength: 100}
+    B00106NativeEffectiveModel:
+      allOf:
+        - {$ref: "#/components/schemas/B00106NativeModel"}
+        - type: object
+          required: [responseModel]
+          properties:
+            responseModel: {type: string, minLength: 1, maxLength: 100}
+    B00106NativeWorkerRun:
+      type: object
+      description: Actual raw OpenClaw completion. Server binds all native provider/model fields to the admitted existing OpenAI model; execute requires successful native exec. Worker text cannot supply model provenance.
+      required: [status, runId, result]
+      additionalProperties: true
+      properties:
+        status: {type: string, enum: [ok]}
+        runId: {type: string, format: uuid}
+        result:
+          type: object
+          required: [payloads, meta]
+          additionalProperties: true
+          properties:
+            payloads:
+              type: array
+              minItems: 1
+              maxItems: 1
+              items:
+                type: object
+                required: [text]
+                additionalProperties: true
+                properties:
+                  text: {type: string, minLength: 1, maxLength: 16000}
+            meta:
+              type: object
+              required: [agentMeta]
+              additionalProperties: true
+              properties:
+                agentMeta:
+                  type: object
+                  required: [provider, model, terminalReceipt]
+                  additionalProperties: true
+                  properties:
+                    provider: {type: string, enum: [openai]}
+                    model: {type: string, minLength: 1, maxLength: 100}
+                    terminalReceipt:
+                      type: object
+                      required: [runId, turnId, sessionId, terminalDisposition, rerouted, successfulToolNames, requested, effective]
+                      additionalProperties: true
+                      properties:
+                        runId: {type: string, format: uuid}
+                        turnId: {type: string, format: uuid}
+                        sessionId: {type: string, format: uuid}
+                        terminalDisposition: {type: string, enum: [visible]}
+                        rerouted: {type: boolean, const: false}
+                        successfulToolNames:
+                          type: array
+                          maxItems: 20
+                          items: {type: string, minLength: 1, maxLength: 100, pattern: "^[a-zA-Z0-9_.:/-]+$"}
+                        requested: {$ref: "#/components/schemas/B00106NativeModel"}
+                        effective: {$ref: "#/components/schemas/B00106NativeEffectiveModel"}
+    B00106FailureObservation:
+      type: object
+      additionalProperties: false
+      required: [exitCode, artifactBytes, originalSha256, outputAbsent]
+      properties:
+        exitCode: {type: integer, enum: [65]}
+        artifactBytes: {type: string, minLength: 1, maxLength: 32768}
+        originalSha256: {type: string, pattern: "^[a-f0-9]{64}$"}
+        outputAbsent: {type: boolean, const: true}
+    B00106PlanObservation:
+      type: object
+      additionalProperties: false
+      required: [solutionBytes]
+      properties:
+        solutionBytes: {type: string, minLength: 1, maxLength: 32768}
+    B00106ExecutionObservation:
+      type: object
+      additionalProperties: false
+      required: [exitCode, artifactBytes, originalSha256, outputSha256, solutionBytes]
+      properties:
+        exitCode: {type: integer, enum: [0]}
+        artifactBytes: {type: string, minLength: 1, maxLength: 32768}
+        originalSha256: {type: string, pattern: "^[a-f0-9]{64}$"}
+        outputSha256: {type: string, pattern: "^[a-f0-9]{64}$"}
+        solutionBytes: {type: string, minLength: 1, maxLength: 32768}
+    B00106FailureRequest:
+      type: object
+      additionalProperties: false
+      required: [leaseToken, workerRun, observation]
+      properties:
+        leaseToken: {type: string, format: uuid}
+        workerRun: {$ref: "#/components/schemas/B00106NativeWorkerRun"}
+        observation: {$ref: "#/components/schemas/B00106FailureObservation"}
+    B00106PlanRequest:
+      type: object
+      additionalProperties: false
+      required: [leaseToken, workerRun, observation]
+      properties:
+        leaseToken: {type: string, format: uuid}
+        workerRun: {$ref: "#/components/schemas/B00106NativeWorkerRun"}
+        observation: {$ref: "#/components/schemas/B00106PlanObservation"}
+    B00106ResultRequest:
+      type: object
+      additionalProperties: false
+      required: [leaseToken, workerRun, observation]
+      properties:
+        leaseToken: {type: string, format: uuid}
+        workerRun: {$ref: "#/components/schemas/B00106NativeWorkerRun"}
+        observation: {$ref: "#/components/schemas/B00106ExecutionObservation"}
+    B00106ClaimRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        leaseSeconds: {type: integer, minimum: 30, maximum: 900, multipleOf: 1, default: 900}
+    B00106Proof:
+      type: object
+      description: Server-sealed phase proof with exact native report and observed bytes. Hash and lifecycle correlations are revalidated by the server.
+      required: [kind, version, batchId, jobKey, bridgeJobId, callbackId, operationId, sourceCommit, releaseId, recordedAt, proofHash]
+      additionalProperties: true
+      properties:
+        kind: {type: string, enum: [B00106_FAILURE_PROOF, B00106_SOLUTION_PROOF, B00106_EXECUTION_PROOF]}
+        version: {type: integer, enum: [1]}
+        batchId: {type: string, enum: [cca69bba-0582-474b-aec8-1c478afbf09e]}
+        jobKey: {type: string, enum: [B001-06]}
+        bridgeJobId: {type: string, format: uuid}
+        callbackId: {type: string, maxLength: 180}
+        operationId: {type: string, format: uuid}
+        sourceCommit: {type: string, pattern: "^[a-f0-9]{40}$"}
+        releaseId: {type: string, minLength: 1, maxLength: 120}
+        recordedAt: {type: string, format: date-time}
+        proofHash: {type: string, pattern: "^[a-f0-9]{64}$"}
+    B00106PreflightResponse:
+      type: object
+      required: [scope, batchId, jobKey, bridgeJobId, callbackId, operationId, config, workerId, batchStatus, bridgeStatus, leaseExpiresAt, callbackRecorded, receiverVerified, recoveryEligible, proofs]
+      properties:
+        scope: {type: string, enum: [CST-DEV-B00106-OPENAI-SOLUTION]}
+        batchId: {type: string, enum: [cca69bba-0582-474b-aec8-1c478afbf09e]}
+        jobKey: {type: string, enum: [B001-06]}
+        bridgeJobId: {type: string, format: uuid}
+        callbackId: {type: string, maxLength: 180}
+        operationId: {type: string, format: uuid}
+        config: {$ref: "#/components/schemas/B00106Configuration"}
+        workerId: {type: string, enum: [gpt02-dev]}
+        batchStatus: {type: string}
+        bridgeStatus: {type: string}
+        leaseExpiresAt: {type: [string, "null"], format: date-time}
+        callbackRecorded: {type: boolean}
+        receiverVerified: {type: boolean}
+        recoveryEligible: {type: boolean}
+        proofs:
+          type: object
+          additionalProperties: false
+          properties:
+            failure: {$ref: "#/components/schemas/B00106Proof"}
+            solution: {$ref: "#/components/schemas/B00106Proof"}
+            execution: {$ref: "#/components/schemas/B00106Proof"}
+    B00106ClaimResponse:
+      type: object
+      required: [accepted, scope, task, failureProof, config]
+      properties:
+        accepted: {type: boolean, const: true}
+        scope: {type: string, enum: [CST-DEV-B00106-OPENAI-SOLUTION]}
+        task:
+          type: object
+          required: [id, status, owner, lease_token, lease_until]
+          properties:
+            id: {type: string, format: uuid}
+            status: {type: string, enum: [RUNNING]}
+            owner: {type: string, enum: [gpt02-dev]}
+            lease_token: {type: string, format: uuid, description: Private coordinator fence; never passed to the OpenClaw worker or Owner UI}
+            lease_until: {type: string, format: date-time}
+        failureProof: {$ref: "#/components/schemas/B00106Proof"}
+        config: {$ref: "#/components/schemas/B00106Configuration"}
+    B00106FailureResponse:
+      type: object
+      required: [recorded, duplicate, status, failureReceiptId, proof]
+      properties:
+        recorded: {type: boolean, const: true}
+        duplicate: {type: boolean}
+        status: {type: string, enum: [FAILED, PASS]}
+        failureReceiptId: {type: string, format: uuid}
+        proof: {$ref: "#/components/schemas/B00106Proof"}
+    B00106PlanResponse:
+      type: object
+      required: [recorded, duplicate, proof]
+      properties:
+        recorded: {type: boolean, const: true}
+        duplicate: {type: boolean}
+        proof: {$ref: "#/components/schemas/B00106Proof"}
+    B00106ResultResponse:
+      type: object
+      required: [recorded, duplicate, status, receiptId, proof]
+      properties:
+        recorded: {type: boolean, const: true}
+        duplicate: {type: boolean}
+        status: {type: string, enum: [WAITING_FOR_ACK, COMPLETED]}
+        receiptId: {type: string, format: uuid}
+        proof: {$ref: "#/components/schemas/B00106Proof"}
+
     B00105AdmissionResponse:
       type: object
       required: [enabled, proposal, admissionId]
