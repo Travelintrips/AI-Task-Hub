@@ -161,3 +161,38 @@ using any witness operationally. **Do not run the pinned wrapper against the
 old B001-06 operation**, and do not stage or invoke a new generation without
 the required fresh Owner/custodian release. No existing password/role/provider
 changes are needed to review or merge this source-only code.
+
+
+## OpenClaw exec status vs numeric exit code (4 December 2026)
+
+A **read-only inspection of the installed OpenClaw 2026.11.13 runtime**
+on DELL found `buildExecExitOutcome` in
+`dist/bash-tools.exec-output-Ci2XRgYO.mjs`. In a disposable synthetic
+test of the ACTUAL installed function:
+
+| Child process exit | OpenClaw tool status | Structured `exitCode` |
+|---|---|---|
+| 0 | `completed` | 0 |
+| 65 | `completed` | 65 |
+| 126 | `failed` | 126 |
+| 127 | `failed` | 127 |
+
+**Therefore `status: completed` is not evidence of exit 0.** The
+existing frozen QA returns 65 for `JSON_PARSE_ERROR`, but historical
+native model output reported tool exit 0. The synthetic result is a
+plausible explanation of that mismatch, NOT proof about the original
+run's tool transcript; never rewrite its immutable BLOCKED evidence.
+
+New post-native instructions must read the structured numeric tool
+`exitCode` independently of `status`. A missing numeric code must be
+represented as `outcome: BLOCKED, exitCode: null,
+failureCode: NATIVE_TOOL_EXIT_UNAVAILABLE`, not silently assumed to be
+zero. An explicit code 0 versus QA 65 remains a mismatch, and a
+structured code 65 remains only a **provisional** failure pending
+independently authenticated tool provenance and server-side acceptance.
+
+The new pure `classifyPostnativeOpenClawExec` classifies these
+structured tool results. It never grants claim, worker result, execution,
+ACK, or Owner approval. OpenClaw source/runtime on DELL was **not**
+patched or invoked; no fourth lease, live QA, database mutation, or
+PROD deployment followed from the forensic test.
