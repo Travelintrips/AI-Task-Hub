@@ -150,6 +150,8 @@ export function B00106OwnerSolution(props: Props) {
         </div>}
       {(reclaim.data.readiness === 'OWNER_APPROVED' || approveReclaim.isSuccess) &&
         <p role="status" className="text-sm text-green-700">Persetujuan Owner telah tercatat. Lease baru dan hasil worker harus diverifikasi secara terpisah.</p>}
+      {reclaim.data.readiness === 'LEASE_RECLAIMED' &&
+        <p role="status" className="text-sm text-green-700">Lease recovery sudah diterbitkan. Menunggu bukti eksekusi native dan ACK independen; B001-06 belum PASS.</p>}
       {(reclaim.data.readiness === 'IDENTITY_MISMATCH' || reclaim.data.readiness === 'RECONCILIATION_REQUIRED') &&
         <p role="alert" className="text-sm text-red-600">Identitas atau riwayat B001-06 perlu direkonsiliasi sebelum lanjut.</p>}
     </div>}

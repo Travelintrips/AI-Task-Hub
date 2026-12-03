@@ -81,6 +81,13 @@ export function attachB006NoEffectReclaimRoutes(router:Router,{requireProducer,r
       if(events.length===4&&events[3].kind==='B00106_NO_EFFECT_OWNER_APPROVED'&&events[3].sender==='OWNER'){
         return {enabled:true,readiness:'OWNER_APPROVED',bridgeJobId:row.id};
       }
+      if(events.length===5&&events[4].kind==='JOB_CLAIMED'&&events[4].sender==='gpt02-dev'&&
+          events[4].payload?.b006NoEffectReclaim===true&&
+          events[4].payload?.originalClaimReceiptId===events[1]?.id&&
+          events[4].payload?.custodianReceiptId===events[2]?.id&&
+          events[4].payload?.ownerReceiptId===events[3]?.id){
+        return {enabled:true,readiness:'LEASE_RECLAIMED',bridgeJobId:row.id};
+      }
       return {enabled:true,readiness:'RECONCILIATION_REQUIRED',bridgeJobId:row.id};
     });
   });

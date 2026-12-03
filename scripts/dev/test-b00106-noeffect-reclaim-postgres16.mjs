@@ -136,6 +136,8 @@ try{
   assert.ok(all.some(e=>e.event_id==='claimed:'+old));
   assert.ok(all.some(e=>e.event_id==='claimed:'+accepted.task.lease_token));
   assert.equal(sql("SELECT status FROM autonomous_batch_jobs WHERE job_key='B001-06'"),'PENDING');
+  const next=await call('GET',key+'/no-effect-reclaim-readiness',undefined,jwtOwner('super_admin'));
+  assert.equal(next.status,200);assert.equal(next.body.readiness,'LEASE_RECLAIMED');
  });
  console.log('ALL_DISPOSABLE_RECLAIM_GROUPS_PASS='+tests);
 } finally{

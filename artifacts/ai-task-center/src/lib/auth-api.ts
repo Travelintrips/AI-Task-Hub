@@ -68,7 +68,7 @@ async function authFetch<T>(path: string, options: RequestInit = {}): Promise<T>
 export type B00106NoEffectReadiness = {
   enabled: boolean;
   readiness: 'DISABLED' | 'WAITING_CUSTODIAN' | 'READY_OWNER_APPROVAL' |
-    'OWNER_APPROVED' | 'EVIDENCE_EXPIRED_OR_CHANGED' |
+    'OWNER_APPROVED' | 'LEASE_RECLAIMED' | 'EVIDENCE_EXPIRED_OR_CHANGED' |
     'IDENTITY_MISMATCH' | 'RECONCILIATION_REQUIRED';
   bridgeJobId?: string;
   originalClaimReceiptId?: string;
