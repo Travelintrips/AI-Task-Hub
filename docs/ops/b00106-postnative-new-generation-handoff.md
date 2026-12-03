@@ -81,3 +81,36 @@ lease token. It must remain in root/server custody only; never send the
 readback to the web client, agent, DELL, or application logs. The independent
 reader cannot authenticate a native tool child exit, act as a custodian
 receipt, or authorize a result or ACK. Actual B001-06 remains `NO_GO`.
+
+
+### Independent CST-DEV RLS inventory — 4 Dec 2026, read-only
+
+The database catalog readback showed:
+
+| Table | RLS enabled | Policy situation |
+|---|---|---|
+| `public.autonomous_batches` | No | 0 |
+| `public.autonomous_batch_jobs` | No | 0 |
+| `ai_task_bridge.jobs` | Yes | One existing `aicore_dev_runtime` read policy, `USING true`, **not** assigned to the proposed B001-06 reader |
+| `ai_task_bridge.job_events` | Yes | 0 |
+
+The dedicated `ai_task_b00106_observer_dev` role is **absent**. As a
+consequence, adding `GRANT SELECT` now would either expose unscoped batch
+rows on non-RLS tables or return no bridge-event rows. **Do not provision
+the login, grant base-table SELECT, copy privileged credentials, or
+enable existing code without a separate DBA migration/review.** Do not
+enable broad RLS changes on active DEV tables without assessing all
+existing application roles and regressions.
+
+The source-only principal gate now requires all four base tables to have
+RLS enabled and at least one role-specific nontrivial SELECT policy,
+in addition to the dedicated TLS login and no CREATE/INSERT/UPDATE/
+DELETE/TRUNCATE/REFERENCES/TRIGGER. Presence of a nontrivial policy
+alone **does not prove correct tenant/job scoping**. A DBA must confirm
+the exact predicates, effective role inheritance, permissive PUBLIC
+policies, SECURITY DEFINER paths and that the reader sees only the
+intended B001-06 rows. This source change **will deny** on the current
+CST-DEV database state by design; it does not change any live policy.
+
+Real operational state remains 8 events, 3 claims and zero result/ACK;
+a future 11-event test fixture is not a new live claim.
