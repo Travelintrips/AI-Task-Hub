@@ -12,7 +12,7 @@ type Row=Record<string,any>;
 const deny=(code:string,status=409):never=>{throw Object.assign(new Error('B00106_RECLAIM_'+code),{httpStatus:status});};
 const date=(v:any)=>v instanceof Date?v.toISOString():v===null?null:typeof v==='string'?v:null;
 
-async function inspect(c:PoolClient){
+export async function inspectB006(c:PoolClient){
   const at=(await c.query('SELECT clock_timestamp() AS at')).rows[0].at as Date;
   const rows=await c.query(
     "SELECT j.batch_id::text,j.job_key,j.status AS batch_status,j.evidence,j.bridge_callback_id AS expected_callback_id,"+
@@ -36,11 +36,11 @@ async function inspect(c:PoolClient){
     }))deny('PREDECESSOR_NOT_VERIFIED');
   const outbox=await c.query("SELECT status FROM autonomous_batch_dispatch_outbox WHERE batch_id=$1 AND job_key=$2",[B006_RECLAIM_BATCH,B006_RECLAIM_JOB]);
   if(outbox.rowCount!==1||outbox.rows[0].status!=='DELIVERED')deny('OUTBOX_NOT_VERIFIED');
-  const history=await c.query("SELECT id::text,event_id,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 ORDER BY received_at,id LIMIT 7",[B006_RECLAIM_BRIDGE]);
+  const history=await c.query("SELECT id::text,event_id,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 ORDER BY received_at,id LIMIT 9",[B006_RECLAIM_BRIDGE]);
   const events:Row[]=history.rows.map((e:Row)=>({...e,received_at:date(e.received_at)}));
   return {row,events,at:at.getTime()};
 }
-async function transaction(res:Response,handler:(c:PoolClient)=>Promise<unknown>){
+export async function b006Transaction(res:Response,handler:(c:PoolClient)=>Promise<unknown>){
   if(!enabledB006Reclaim(process.env)||!devBatchRecoveryBatchAllowed(process.env,B006_RECLAIM_BATCH)){res.status(404).json({error:'B00106_RECLAIM_DISABLED'});return;}
   const c=await pool.connect().catch(()=>null);
   if(!c){res.status(503).json({error:'B00106_DATABASE_UNAVAILABLE'});return;}
@@ -64,8 +64,8 @@ export function attachB006NoEffectReclaimRoutes(router:Router,{requireProducer,r
     if(!enabledB006Reclaim(process.env)||!devBatchRecoveryBatchAllowed(process.env,B006_RECLAIM_BATCH)){
       res.json({enabled:false,readiness:'DISABLED',bridgeJobId:B006_RECLAIM_BRIDGE});return;
     }
-    await transaction(res,async c=>{
-      const {row,events,at}=await inspect(c);
+    await b006Transaction(res,async c=>{
+      const {row,events,at}=await inspectB006(c);
       if(row.id!==B006_RECLAIM_BRIDGE)return {enabled:true,readiness:'IDENTITY_MISMATCH'};
       if(events.length===2)return {enabled:true,readiness:'WAITING_CUSTODIAN',bridgeJobId:row.id,checkedAt:new Date(at).toISOString()};
       if(events.length===3){
@@ -93,8 +93,8 @@ export function attachB006NoEffectReclaimRoutes(router:Router,{requireProducer,r
   });
   // Independent scoped credential. It attests a verified DELL observation; it cannot claim a lease.
   router.post(prefix+'/no-effect-verify',requireCustodian,async(req:Request,res:Response)=>{
-    await transaction(res,async c=>{
-      const {row,events,at}=await inspect(c);
+    await b006Transaction(res,async c=>{
+      const {row,events,at}=await inspectB006(c);
       const proof=verifyCustodianIntent(row,events,req.body,at);
       const inserted=await c.query(
         "INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload,received_at) "+
@@ -110,8 +110,8 @@ export function attachB006NoEffectReclaimRoutes(router:Router,{requireProducer,r
   router.post(ownerPrefix+'/no-effect-reclaim-approve',requireAuth,async(req:Request,res:Response)=>{
     if(req.user?.role!=='super_admin'){res.status(403).json({error:'OWNER_REQUIRED'});return;}
     if(getCompanyIdForWrite(req)!=='default'){res.status(404).json({error:'B00106_NOT_FOUND'});return;}
-    await transaction(res,async c=>{
-      const {row,events,at}=await inspect(c);
+    await b006Transaction(res,async c=>{
+      const {row,events,at}=await inspectB006(c);
       const {claim,custodian}=verifyOwnerIntent(row,events,req.body,at);
       const inserted=await c.query(
         "INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload,received_at) "+
@@ -124,8 +124,8 @@ export function attachB006NoEffectReclaimRoutes(router:Router,{requireProducer,r
   });
   // Producer may claim exactly one new fenced lease only after both approvals.
   router.post(prefix+'/no-effect-reclaim',requireProducer,async(req:Request,res:Response)=>{
-    await transaction(res,async c=>{
-      const {row,events,at}=await inspect(c);
+    await b006Transaction(res,async c=>{
+      const {row,events,at}=await inspectB006(c);
       const verified=verifyReclaimIntent(row,events,req.body,at);
       const updated=await c.query(
         "UPDATE ai_task_bridge.jobs SET lease_token=gen_random_uuid(),lease_until=clock_timestamp()+interval '600 seconds',"+

@@ -8,7 +8,10 @@ const SOURCE='3f4fd7d8bdfd9254e987b462eb93dc56da718299';
 const PLAN='bda2e03ba35aee8903cb4bf143ef6fe5e3b5ff5285bf381f3a2e65c618ed7c8a';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const object=x=>x&&typeof x==='object'&&!Array.isArray(x);
-export function deriveReclaimOverlay({original,claim,readback,rootRelease},now=Date.now()){
+export function deriveReclaimOverlay({original,claim,readback,rootRelease},now=Date.now(),
+ {expectedClaimScope='CST-DEV-B00106-NO-EFFECT-RECOVERY'}={}) {
+ if(!['CST-DEV-B00106-NO-EFFECT-RECOVERY','CST-DEV-B00106-RETRY1-NO-EFFECT'].includes(expectedClaimScope))
+   fail('UNSUPPORTED_CLAIM_SCOPE');
  const steps=original?.steps,scope=scopeFor(BRIDGE);
  if(original?.planHash!==PLAN||original.version!==1||!object(steps)||
   Object.keys(steps).sort().join('|')!=='dispatch-claim|dispatch-confirm|initial-claim|native-initial|register'||
@@ -17,9 +20,11 @@ export function deriveReclaimOverlay({original,claim,readback,rootRelease},now=D
   steps['initial-claim']?.result?.task?.owner!=='gpt02-dev'||steps['native-initial']?.intent!==true||
   Object.hasOwn(steps['native-initial'],'result')||steps.failure||steps.result)fail('ORIGINAL_JOURNAL_CHANGED');
  const old=steps['initial-claim'].result.task;
+ if(expectedClaimScope==='CST-DEV-B00106-RETRY1-NO-EFFECT'&&
+    steps['initial-claim']?.result?.reclaim!==true)fail('PRIOR_RECLAIM_LINEAGE_REQUIRED');
  if(typeof old.lease_token!=='string'||typeof old.lease_until!=='string'||Date.parse(old.lease_until)>=now)fail('OLD_LEASE_NOT_EXPIRED');
  const task=claim?.task;
- if(claim?.accepted!==true||claim.reclaim!==true||claim.scope!=='CST-DEV-B00106-NO-EFFECT-RECOVERY'||
+ if(claim?.accepted!==true||claim.reclaim!==true||claim.scope!==expectedClaimScope||
   task?.id!==BRIDGE||task.owner!=='gpt02-dev'||task.status!=='RUNNING'||
   typeof task.lease_token!=='string'||task.lease_token===old.lease_token||
   typeof task.lease_until!=='string'||Date.parse(task.lease_until)-now<360000||
