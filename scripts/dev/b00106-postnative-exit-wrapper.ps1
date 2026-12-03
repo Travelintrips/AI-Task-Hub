@@ -6,6 +6,18 @@ param([Parameter(Mandatory=$true)][string]$GenerationId)
 $ErrorActionPreference='Stop'
 $node='C:\Users\user\AppData\Local\OpenClaw\deps\node24-compatible\node-v24.22.1-win-x64\node.exe'
 $child='C:\Users\user\ai-task-b00106-postnative-tools\scripts\dev\b00106-postnative-qa-child.mjs'
+# icacls success alone is not proof that pre-existing explicit grants vanished.
+function Confirm-B00106PrivateAcl {
+  param([string]$Path,[string]$OwnerSid)
+  $acl=Get-Acl -LiteralPath $Path -ErrorAction Stop
+  foreach($rule in @($acl.Access)) {
+    $identity=$rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
+    if ($identity -notin @($OwnerSid,'S-1-5-18') -or
+        $rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) {
+      throw 'B00106_POSTNATIVE_WITNESS_ACL_UNEXPECTED_PRINCIPAL'
+    }
+  }
+}
 if ($GenerationId -cnotmatch '^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' -or
   $GenerationId -ceq '978fd789-c82f-487a-8a6c-ba5039f0bf5c') {
   [Console]::Error.WriteLine('B00106_POSTNATIVE_GENERATION_DENIED')
@@ -87,6 +99,7 @@ try {
   }
   & icacls.exe $witnessRoot '/inheritance:r' '/grant:r' ('*{0}:(OI)(CI)(F)' -f $sid) '*S-1-5-18:(OI)(CI)(F)' | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'B00106_POSTNATIVE_WITNESS_ACL_DENIED' }
+  Confirm-B00106PrivateAcl -Path $witnessRoot -OwnerSid $sid
   $payload=[ordered]@{
     kind='B00106_POSTNATIVE_DIRECT_CHILD_EXIT_WITNESS'
     version=1
@@ -118,6 +131,7 @@ try {
   } finally { $stream.Dispose() }
   & icacls.exe $witnessPath '/inheritance:r' '/grant:r' ('*{0}:(F)' -f $sid) '*S-1-5-18:(F)' | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'B00106_POSTNATIVE_WITNESS_FILE_ACL_DENIED' }
+  Confirm-B00106PrivateAcl -Path $witnessPath -OwnerSid $sid
   # Never let ACL/metadata operations mask the previously captured child 65.
   # No result, ACK, claim or OpenClaw call is made by this witness.
   exit $actualChildExit
