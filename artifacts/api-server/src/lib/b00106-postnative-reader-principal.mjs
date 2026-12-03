@@ -14,7 +14,9 @@ SELECT current_user AS current_role,session_user AS login_role,
  r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreaterole,
  r.rolcreatedb,r.rolreplication,
  has_schema_privilege(current_user,'public','USAGE') AS public_usage,
+ has_schema_privilege(current_user,'public','CREATE') AS public_create,
  has_schema_privilege(current_user,'ai_task_bridge','USAGE') AS bridge_usage,
+ has_schema_privilege(current_user,'ai_task_bridge','CREATE') AS bridge_create,
  has_table_privilege(current_user,'public.autonomous_batches','SELECT') AS batches_select,
  has_table_privilege(current_user,'public.autonomous_batch_jobs','SELECT') AS batch_jobs_select,
  has_table_privilege(current_user,'ai_task_bridge.jobs','SELECT') AS bridge_jobs_select,
@@ -22,24 +24,37 @@ SELECT current_user AS current_role,session_user AS login_role,
  has_table_privilege(current_user,'public.autonomous_batches','INSERT') AS batches_insert,
  has_table_privilege(current_user,'public.autonomous_batches','UPDATE') AS batches_update,
  has_table_privilege(current_user,'public.autonomous_batches','DELETE') AS batches_delete,
+ has_table_privilege(current_user,'public.autonomous_batches','TRUNCATE') AS batches_truncate,
+ has_table_privilege(current_user,'public.autonomous_batches','REFERENCES') AS batches_references,
+ has_table_privilege(current_user,'public.autonomous_batches','TRIGGER') AS batches_trigger,
  has_table_privilege(current_user,'public.autonomous_batch_jobs','INSERT') AS batch_jobs_insert,
  has_table_privilege(current_user,'public.autonomous_batch_jobs','UPDATE') AS batch_jobs_update,
  has_table_privilege(current_user,'public.autonomous_batch_jobs','DELETE') AS batch_jobs_delete,
+ has_table_privilege(current_user,'public.autonomous_batch_jobs','TRUNCATE') AS batch_jobs_truncate,
+ has_table_privilege(current_user,'public.autonomous_batch_jobs','REFERENCES') AS batch_jobs_references,
+ has_table_privilege(current_user,'public.autonomous_batch_jobs','TRIGGER') AS batch_jobs_trigger,
  has_table_privilege(current_user,'ai_task_bridge.jobs','INSERT') AS bridge_jobs_insert,
  has_table_privilege(current_user,'ai_task_bridge.jobs','UPDATE') AS bridge_jobs_update,
  has_table_privilege(current_user,'ai_task_bridge.jobs','DELETE') AS bridge_jobs_delete,
+ has_table_privilege(current_user,'ai_task_bridge.jobs','TRUNCATE') AS bridge_jobs_truncate,
+ has_table_privilege(current_user,'ai_task_bridge.jobs','REFERENCES') AS bridge_jobs_references,
+ has_table_privilege(current_user,'ai_task_bridge.jobs','TRIGGER') AS bridge_jobs_trigger,
  has_table_privilege(current_user,'ai_task_bridge.job_events','INSERT') AS events_insert,
  has_table_privilege(current_user,'ai_task_bridge.job_events','UPDATE') AS events_update,
- has_table_privilege(current_user,'ai_task_bridge.job_events','DELETE') AS events_delete
+ has_table_privilege(current_user,'ai_task_bridge.job_events','DELETE') AS events_delete,
+ has_table_privilege(current_user,'ai_task_bridge.job_events','TRUNCATE') AS events_truncate,
+ has_table_privilege(current_user,'ai_task_bridge.job_events','REFERENCES') AS events_references,
+ has_table_privilege(current_user,'ai_task_bridge.job_events','TRIGGER') AS events_trigger
  FROM pg_catalog.pg_roles r
  WHERE r.rolname=current_user`.trim();
 const positive=['rolcanlogin','tls_active','public_usage','bridge_usage',
  'batches_select','batch_jobs_select','bridge_jobs_select','events_select'];
 const negative=['rolsuper','rolbypassrls','rolcreaterole','rolcreatedb','rolreplication',
- 'batches_insert','batches_update','batches_delete',
- 'batch_jobs_insert','batch_jobs_update','batch_jobs_delete',
- 'bridge_jobs_insert','bridge_jobs_update','bridge_jobs_delete',
- 'events_insert','events_update','events_delete'];
+ 'public_create','bridge_create',
+ 'batches_insert','batches_update','batches_delete','batches_truncate','batches_references','batches_trigger',
+ 'batch_jobs_insert','batch_jobs_update','batch_jobs_delete','batch_jobs_truncate','batch_jobs_references','batch_jobs_trigger',
+ 'bridge_jobs_insert','bridge_jobs_update','bridge_jobs_delete','bridge_jobs_truncate','bridge_jobs_references','bridge_jobs_trigger',
+ 'events_insert','events_update','events_delete','events_truncate','events_references','events_trigger'];
 
 /**
  * Fail closed unless session_user and current_user are the SAME pinned login
