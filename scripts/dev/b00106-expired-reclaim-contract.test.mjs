@@ -17,10 +17,12 @@ function fixture(){
  const owner={kind:'B00106_OWNER_NO_EFFECT_APPROVAL',batchId:batch,bridgeId:bridge,claimReceiptId:receipt,rootReviewHash:sha(JSON.stringify(root)),approvedAt:'2026-12-03T11:35:55Z',nonce:'00000000-0000-4000-8000-000000000102'};
  return {observation,original,root,owner};
 }
+test('microsecond DB readback and millisecond original receipt remain observation-only',()=>{const f=fixture();f.observation.db.bridge.leaseUntil='2026-12-03T11:26:09.000516+00:00';f.observation.journal.steps['initial-claim'].result.task.lease_until='2026-12-03T11:26:09.000Z';f.original.leaseUntil='2026-12-03T11:26:09.000Z';const r=inspectReclaimCandidate(f,at);assert.equal(r.grantsClaim,false);assert.equal(r.grantsExecution,false);assert.equal(r.grantsAck,false)});
 test('eligible source evidence NEVER authorizes claim',()=>{const r=inspectReclaimCandidate(fixture(),at);assert.equal(r.grantsClaim,false);assert.equal(r.grantsExecution,false);assert.equal(r.grantsAck,false);assert.equal(r.serverCASRequired,true)});
 for(const [name,mutate] of [
 ['extra claim',f=>f.observation.db.events.push({...f.observation.db.events[1]})],
 ['original token mismatch',f=>f.original.token='00000000-0000-4000-8000-000000000199'],
+['one-millisecond original lease mismatch',f=>f.original.leaseUntil='2026-12-03T11:26:09.001Z'],
 ['wrong original receipt',f=>f.original.claimReceiptId='00000000-0000-4000-8000-000000000199'],
 ['root proof stale',f=>f.root.reviewedAt='2026-12-03T11:20:00Z'],
 ['bad root fence',f=>f.root.fenceHash='f'.repeat(64)],
