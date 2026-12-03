@@ -1,6 +1,7 @@
 // CST-DEV B001-06: server-side read-only preflight for the post-native observer.
 // This is NOT a producer verifier, result endpoint, or receiver ACK authority.
 // Do not import into a live route until independent native-child and DB proofs exist.
+import {createHash} from 'node:crypto';
 import {B006_RECLAIM_BATCH,B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_RUN,POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
 
@@ -81,9 +82,11 @@ export function verifyPostnativeServerPreflight({observation,dbReadback,now=Date
  const lease=Date.parse(dbReadback.leaseUntil),dbAt=Date.parse(dbReadback.observedAt);
  if(!Number.isFinite(lease)||!Number.isFinite(dbAt)||
     dbAt>now+5000||now-dbAt>30000||
-    dbReadback.claimEventId!=='claimed:'+dbReadback.leaseFenceSha256)
-   // A claim event ID contains the actual lease token, not its SHA-256.
-   // Never infer its token from a readback or accept a fence hash as a token.
+    typeof dbReadback.claimEventId!=='string'||
+    !uuid(dbReadback.claimEventId.slice(8))||
+    !dbReadback.claimEventId.startsWith('claimed:')||
+    createHash('sha256').update(dbReadback.claimEventId.slice(8)).digest('hex')!==dbReadback.leaseFenceSha256)
+   // The independent DB event must hash to the attested fence.
    deny('DB_READBACK_FRESHNESS_OR_CLAIM_PROOF');
  return Object.freeze({
   kind:'B00106_POSTNATIVE_SERVER_PREFLIGHT',bridgeJobId:B006_RECLAIM_BRIDGE,
