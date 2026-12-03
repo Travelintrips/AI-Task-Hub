@@ -53,7 +53,7 @@ test("read-only backend route never extracts or returns secrets, IDs, dates or p
  const end=source.indexOf("// ───────────────────────────────────────────────────────────────────────────────",start);
  assert.ok(start>0&&end>start);
  const route=source.slice(start,end);
- assert.match(route,/classifyExistingGpt02GoogleAppSession\(req\.user\)/);
+ assert.match(route,/classifyGpt02OwnerLedgerGoogleSession\(req\.user\)/);
  assert.match(route,/googleProofStatus,/);
  assert.match(route,/Cache-Control", "no-store"/);
  for(const forbidden of ["req.user.email","req.user.id","req.user.authSupabaseId",

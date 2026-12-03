@@ -11,3 +11,5 @@ export function classifyExistingGpt02GoogleAppSession(
   env?: NodeJS.ProcessEnv,
   nowMs?:number
 ): Gpt02GoogleSessionStatus;
+
+export const classifyGpt02OwnerLedgerGoogleSession: typeof classifyExistingGpt02GoogleAppSession;

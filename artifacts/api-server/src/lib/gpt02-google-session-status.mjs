@@ -29,3 +29,16 @@ export function classifyExistingGpt02GoogleAppSession(user,env=process.env,nowMs
     return "SIGNED_SESSION_GOOGLE_PROOF_EXPIRED";
   return "SIGNED_SESSION_GOOGLE_PROOF_INVALID";
 }
+
+/**
+ * Readiness consumed by the Owner UI must fit Core's five-minute proof window.
+ * This only narrows the diagnostic over the already authenticated app session;
+ * the existing ten-minute operator admission and its other callers are unchanged.
+ */
+export function classifyGpt02OwnerLedgerGoogleSession(user,env=process.env,nowMs=Date.now()) {
+  const status=classifyExistingGpt02GoogleAppSession(user,env,nowMs);
+  if(status!=="SIGNED_SESSION_GOOGLE_PROOF_FRESH") return status;
+  return nowMs-user.authVerifiedAt>5*60_000
+    ? "SIGNED_SESSION_GOOGLE_PROOF_EXPIRED"
+    : status;
+}

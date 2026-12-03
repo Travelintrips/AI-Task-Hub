@@ -17,7 +17,7 @@ test("DEV Google-session status requires existing app auth, no new raw access to
  assert.match(r,/NODE_ENV !== "development"/);
  assert.match(r,/APP_ENV !== "development"/);
  assert.match(r,/req\.user\?\.role !== "super_admin"/);
- assert.match(r,/hasRecentVerifiedGpt02DevGoogleOperator\(req\.user\)/);
+ assert.match(r,/classifyGpt02OwnerLedgerGoogleSession\(req\.user\)/);
  assert.match(r,/Cache-Control", "no-store"/);
  assert.doesNotMatch(r,/accessToken|req\.body|req\.query|auth\.getUser|jwt\.sign|signToken/);
 });

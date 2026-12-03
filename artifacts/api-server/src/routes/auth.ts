@@ -4,8 +4,7 @@ import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { recentGoogleOAuthEvidenceAt } from "../lib/vps-storage-google-session";
-import { hasRecentVerifiedGpt02DevGoogleOperator } from "../lib/gpt02-google-auth-gate.mjs";
-import { classifyExistingGpt02GoogleAppSession } from "../lib/gpt02-google-session-status.mjs";
+import { classifyGpt02OwnerLedgerGoogleSession } from "../lib/gpt02-google-session-status.mjs";
 import {
   selectUniqueActiveGoogleDevProfile,
   trustedGoogleDevProfilePin,
@@ -447,8 +446,8 @@ router.get("/auth/gpt02/operator-session-readiness", requireAuth,
         operatorApprovalRecorded:false,dispatchPermitted:false});
       return;
     }
-    const googleProofFresh=hasRecentVerifiedGpt02DevGoogleOperator(req.user);
-    const googleProofStatus=classifyExistingGpt02GoogleAppSession(req.user);
+    const googleProofStatus=classifyGpt02OwnerLedgerGoogleSession(req.user);
+    const googleProofFresh=googleProofStatus==="SIGNED_SESSION_GOOGLE_PROOF_FRESH";
     res.json({
       googleProofFresh,
       googleProofStatus,
