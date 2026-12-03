@@ -2,7 +2,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NAME="gpt02-inactive-role-test-$$"
-cleanup(){ docker rm -f "$NAME" >/dev/null 2>&1 || true; }
+cleanup(){ docker rm -fv "$NAME" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 # Exact `postgres` DB and superuser only inside disposable Postgres container.
 docker run -d --name "$NAME" --network none -e POSTGRES_PASSWORD=synthetic-only postgres:16-alpine >/dev/null
