@@ -8,13 +8,14 @@ import jwt from '../../artifacts/api-server/node_modules/jsonwebtoken/index.js';
 import {B006_BATCH,B006_JOB,B006_PROJECT,scopeFor,canonicalJson,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {CONFIG,initialFixture,solverFixture,executionFixture} from './b00106-evidence-fixture.mjs';
 import {receiverAck} from './b00106-openai-solution-orchestration.mjs';
+import {postgresTcpArgs,waitForPostgresTcp} from './postgres-tcp-fixture.mjs';
 const name='b00106-solution-fixture-'+process.pid,pgPort=randomInt(30000,39999),httpPort=randomInt(40000,49999);
 const batchId=B006_BATCH,jobKey=B006_JOB,secret='synthetic-b006-session-secret-never-hosted';
 const producer='synthetic-b006-producer-credential-never-real',receiver='synthetic-b006-receiver-credential-never-real';
 const base='http://127.0.0.1:'+httpPort+'/api',jobPath='/autonomous-batches/'+batchId+'/jobs/'+jobKey;
 const workerPath=suffix=>'/bridge/dev/batches/'+batchId+'/jobs/'+jobKey+'/'+suffix;
 const run=(...args)=>execFileSync('docker',args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30000});
-const sql=q=>run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-At','-c',q).trim();
+const sql=q=>run(...postgresTcpArgs(name,'-At','-c',q)).trim();
 const quote=value=>"'"+String(value).replaceAll("'","''")+"'";
 const rows=q=>JSON.parse(sql("SELECT coalesce(json_agg(t),'[]'::json) FROM ("+q+") t"));
 const owner=(role='super_admin')=>({Authorization:'Bearer '+jwt.sign({id:1,email:'fixture@example.invalid',name:'Synthetic Owner',role,companyId:'default'},secret,{expiresIn:'10m'})});
@@ -45,9 +46,10 @@ const rehashRelease=release=>{const {releaseHash,...unsigned}=release;release.re
 const setB5=(complete)=>sql("UPDATE autonomous_batch_jobs SET status='PASS',checkpoint="+quote(complete?'FUNCTIONAL_COMPLETE_B00105 synthetic fixture':'AUDIT_COMPLETE_WITH_FINDINGS')+",evidence="+quote(JSON.stringify(complete?['Preserved B5 history',JSON.stringify({kind:'B00105_FUNCTIONAL_ACCEPTANCE',synthetic:true})]:['Preserved B5 history']))+"::jsonb WHERE batch_id='"+batchId+"' AND job_key='B001-05'");
 try{
  run('image','inspect','postgres:16-alpine','--format','{{.Id}}');run('run','-d','--rm','--name',name,'-p','127.0.0.1:'+pgPort+':5432','-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
- let ready=false;for(let i=0;i<80;i++){try{sql('CREATE TABLE IF NOT EXISTS ai_tasks(id INTEGER PRIMARY KEY)');ready=true;break;}catch(e){if(!/connection to server|could not connect|starting up|server closed the connection/i.test(String(e.stderr)))throw e;await delay(150);}}assert.ok(ready);
+ await waitForPostgresTcp(name);
+ sql('CREATE TABLE IF NOT EXISTS ai_tasks(id INTEGER PRIMARY KEY)');
  for(const file of ['20261129_dev_autonomous_batches.sql','20261130_dev_batch_bridge_identity.sql','20261130_dev_batch_dispatch_outbox.sql']){
-  run('cp','artifacts/api-server/migrations/'+file,name+':/tmp/'+file);run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-f','/tmp/'+file);
+  run('cp','artifacts/api-server/migrations/'+file,name+':/tmp/'+file);run(...postgresTcpArgs(name,'-f','/tmp/'+file));
  }
  sql("CREATE SCHEMA ai_task_bridge; CREATE TABLE ai_task_bridge.jobs(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),source text NOT NULL,external_id text NOT NULL,idempotency_key text NOT NULL,title text NOT NULL,status text NOT NULL DEFAULT 'QUEUED',owner text,lease_token uuid,lease_until timestamptz,callback_id text,result_summary text,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),callback_received_at timestamptz,result_verified_at timestamptz,source_session_id text,UNIQUE(source,idempotency_key)); CREATE TABLE ai_task_bridge.job_events(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),job_id uuid NOT NULL REFERENCES ai_task_bridge.jobs(id),event_id text UNIQUE NOT NULL,kind text NOT NULL,sender text NOT NULL,payload jsonb,received_at timestamptz DEFAULT now());");
  sql("INSERT INTO autonomous_batches(id,company_id,label) VALUES('"+batchId+"','default','Disposable B006 solution fixture')");

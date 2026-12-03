@@ -104,6 +104,8 @@ jobs:
         run: python3 -B scripts/dev/b00105-boot-admission/test_boot_admission.py
       - name: Verify B001-06 bounded OpenAI solution, durable orchestration and native capture
         run: node --test artifacts/api-server/tests/b00106-openai-solution.test.mjs scripts/dev/b00106-qa-operation.test.mjs scripts/dev/b00106-openai-solution-orchestration.test.mjs scripts/dev/b00106-openai-solution-worker.test.mjs scripts/dev/b00106-openai-solution-cli.test.mjs
+      - name: Verify PostgreSQL fixture readiness rejects the temporary initdb server
+        run: node --test scripts/dev/postgres-tcp-fixture.test.mjs
       - name: Verify autonomous batch HTTP registration and recovery on disposable PostgreSQL 16
         run: |
           pnpm --filter @workspace/api-server build
