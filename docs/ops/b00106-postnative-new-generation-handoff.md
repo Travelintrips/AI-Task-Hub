@@ -114,3 +114,20 @@ CST-DEV database state by design; it does not change any live policy.
 
 Real operational state remains 8 events, 3 claims and zero result/ACK;
 a future 11-event test fixture is not a new live claim.
+
+
+### PR #307 review fix — column-scoped grants (4 Dec 2026)
+
+Security review identified that `has_table_privilege(...,'UPDATE')` alone
+does not detect an isolated `GRANT UPDATE (payload)`. PostgreSQL 17 provides
+`has_any_column_privilege`, which returns true for table-level **or any
+column-level** `INSERT`, `UPDATE` and `REFERENCES`. The DEV reader gate
+now explicitly rejects these three privileges on all four base tables,
+even when table-wide checks return false. It also denies `MAINTAIN`
+and any role membership. Synthetic fail-closed regressions cover isolated
+column grants, positive write privileges and otherwise valid reader facts.
+
+This is only a **source-level safeguard**: the table RLS inventory remains
+unresolved, the dedicated principal is absent, and no grant/password/DDL
+is authorized by this PR. Do not treat a simulated green regression
+as an authenticated live database observer.
