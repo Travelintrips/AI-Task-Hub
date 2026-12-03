@@ -1,6 +1,11 @@
 // Pure source-only evidence gate; must never issue a lease or worker call.
 const fail=s=>{throw Error('B00106_NO_EFFECT_'+s)};
 const validTime=t=>typeof t==='string'&&Number.isFinite(Date.parse(t));
+// PostgreSQL persists microsecond precision while the canonical producer receipt
+// records ISO milliseconds. This observation-only gate compares the recorded
+// instant at the receipts' shared millisecond precision. Reclaim still requires
+// the server's separate exact original fence and atomic compare-and-swap.
+export const sameLeaseMillisecond=(left,right)=>validTime(left)&&validTime(right)&&Date.parse(left)===Date.parse(right);
 export function verifyNoEffect({db,dell,journal},now=Date.now()){
  if(!validTime(db?.observedAt)||now-Date.parse(db.observedAt)>120000||Date.parse(db.observedAt)>now+5000)fail('STALE_DB');
  if(!validTime(dell?.observedAt)||now-Date.parse(dell.observedAt)>120000||Date.parse(dell.observedAt)>now+5000)fail('STALE_DELL');
@@ -14,7 +19,7 @@ export function verifyNoEffect({db,dell,journal},now=Date.now()){
     steps.register?.result?.task?.id!==id||steps['dispatch-confirm']?.result?.confirmed!==true||
     initial?.intent!==true||initial.result?.accepted!==true||
     initial.result.task?.id!==id||initial.result.task?.owner!=='gpt02-dev'||
-    initial.result.task?.status!=='RUNNING'||initial.result.task?.lease_until!==db.bridge.leaseUntil||
+    initial.result.task?.status!=='RUNNING'||!sameLeaseMillisecond(initial.result.task?.lease_until,db.bridge.leaseUntil)||
     native?.intent!==true||native.completed===true||Object.hasOwn(native,'result')||
     native.handoff?.pending!==true||native.handoff.phase!=='initial'||
     native.handoff.stage!=='DELL_HANDOFF_READY'||
