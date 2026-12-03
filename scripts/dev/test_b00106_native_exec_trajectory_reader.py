@@ -5,6 +5,7 @@ import json
 import sqlite3
 import tempfile
 from pathlib import Path
+from contextlib import closing
 import unittest
 
 from b00106_native_exec_trajectory_reader import inspect_store, Denied, ORIGINAL_RUN
@@ -44,16 +45,18 @@ class ReadbackTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.store = Path(self.temp.name) / "openclaw-agent.sqlite"
-        with sqlite3.connect(self.store) as db:
+        with closing(sqlite3.connect(self.store)) as db:
             db.execute("CREATE TABLE trajectory_runtime_events (session_id TEXT, run_id TEXT, seq INTEGER, event_json TEXT, created_at INTEGER)")
+            db.commit()
         self.events = [call(), result()]
 
     def run_check(self, **kwargs):
-        with sqlite3.connect(self.store) as db:
+        with closing(sqlite3.connect(self.store)) as db:
             db.execute("DELETE FROM trajectory_runtime_events")
             for e in self.events:
                 db.execute("INSERT INTO trajectory_runtime_events VALUES (?,?,?,?,0)",
                            (e["sessionId"], e["runId"], e["seq"], json.dumps(e)))
+            db.commit()
         params = {"session_id": S, "session_key": KEY, "run_id": R,
                   "generation_id": G, "qa_command_sha256": H}
         params.update(kwargs)
