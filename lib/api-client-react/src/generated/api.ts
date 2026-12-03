@@ -26,11 +26,18 @@ import type {
   AutonomousBatchBridgeLinkResponse,
   AutonomousBatchWorkerCheckpointRequest,
   AutonomousBatchWorkerCheckpointResponse,
+  B00105AdmissionResponse,
+  B00105ClaimRequest,
+  B00105FailureCheckpointRequest,
+  B00105FailureCheckpointResponse,
+  B00105ResultRequest,
+  B00105WorkerResponse,
   CustomerContextRecord,
   CustomerContextUpdate,
   DashboardStats,
   Document,
   DocumentInput,
+  GetB00105FailedRecoveryAdmissionParams,
   HealthStatus,
   LinkAutonomousBatchJobBridgeParams,
   ListMessagesParams,
@@ -38,6 +45,7 @@ import type {
   ListTasksParams,
   MessageProcessResult,
   RecordAutonomousBatchWorkerCheckpointParams,
+  RecordB00105FailureCheckpointParams,
   SendMessageInput,
   SendMessageResult,
   Task,
@@ -2758,5 +2766,417 @@ export const useRecordAutonomousBatchWorkerCheckpoint = <TError = ErrorType<void
         TContext
       > => {
       return useMutation(getRecordAutonomousBatchWorkerCheckpointMutationOptions(options));
+    }
+
+export const getGetB00105FailedRecoveryAdmissionUrl = (id: string,
+    jobKey: 'B001-05',
+    params: GetB00105FailedRecoveryAdmissionParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString())
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/autonomous-batches/${id}/jobs/${jobKey}/failed-recovery-admission?${stringifiedParams}` : `/api/autonomous-batches/${id}/jobs/${jobKey}/failed-recovery-admission`
+}
+
+/**
+ * PROPOSED B001-05 capability, default disabled until explicit narrow FAILED recovery admission. Does not grant producer or independent receiver authority.
+ * @summary Read whether proposed B005 FAILED recovery is explicitly admitted
+ */
+export const getB00105FailedRecoveryAdmission = async (id: string,
+    jobKey: 'B001-05',
+    params: GetB00105FailedRecoveryAdmissionParams, options?: RequestInit): Promise<B00105AdmissionResponse> => {
+
+  return customFetch<B00105AdmissionResponse>(getGetB00105FailedRecoveryAdmissionUrl(id,jobKey,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetB00105FailedRecoveryAdmissionQueryKey = (id: string,
+    jobKey: 'B001-05',
+    params?: GetB00105FailedRecoveryAdmissionParams,) => {
+    return [
+    `/api/autonomous-batches/${id}/jobs/${jobKey}/failed-recovery-admission`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetB00105FailedRecoveryAdmissionQueryOptions = <TData = Awaited<ReturnType<typeof getB00105FailedRecoveryAdmission>>, TError = ErrorType<void>>(id: string,
+    jobKey: 'B001-05',
+    params: GetB00105FailedRecoveryAdmissionParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getB00105FailedRecoveryAdmission>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetB00105FailedRecoveryAdmissionQueryKey(id,jobKey,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getB00105FailedRecoveryAdmission>>> = ({ signal }) => getB00105FailedRecoveryAdmission(id,jobKey,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(id && jobKey), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getB00105FailedRecoveryAdmission>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetB00105FailedRecoveryAdmissionQueryResult = NonNullable<Awaited<ReturnType<typeof getB00105FailedRecoveryAdmission>>>
+export type GetB00105FailedRecoveryAdmissionQueryError = ErrorType<void>
+
+
+/**
+ * @summary Read whether proposed B005 FAILED recovery is explicitly admitted
+ */
+
+export function useGetB00105FailedRecoveryAdmission<TData = Awaited<ReturnType<typeof getB00105FailedRecoveryAdmission>>, TError = ErrorType<void>>(
+ id: string,
+    jobKey: 'B001-05',
+    params: GetB00105FailedRecoveryAdmissionParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getB00105FailedRecoveryAdmission>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetB00105FailedRecoveryAdmissionQueryOptions(id,jobKey,params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getRecordB00105FailureCheckpointUrl = (id: string,
+    jobKey: 'B001-05',
+    params: RecordB00105FailureCheckpointParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString())
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/autonomous-batches/${id}/jobs/${jobKey}/failure-checkpoint?${stringifiedParams}` : `/api/autonomous-batches/${id}/jobs/${jobKey}/failure-checkpoint`
+}
+
+/**
+ * PROPOSED B001-05 capability, default disabled until explicit narrow FAILED recovery admission. Does not grant producer or independent receiver authority.
+ * @summary Owner records observed failed work and its official failure receipt
+ */
+export const recordB00105FailureCheckpoint = async (id: string,
+    jobKey: 'B001-05',
+    b00105FailureCheckpointRequest: B00105FailureCheckpointRequest,
+    params: RecordB00105FailureCheckpointParams, options?: RequestInit): Promise<B00105FailureCheckpointResponse> => {
+
+  return customFetch<B00105FailureCheckpointResponse>(getRecordB00105FailureCheckpointUrl(id,jobKey,params),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      b00105FailureCheckpointRequest,)
+  }
+);}
+
+
+
+
+export const getRecordB00105FailureCheckpointMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recordB00105FailureCheckpoint>>, TError,{id: string;jobKey: 'B001-05';data: BodyType<B00105FailureCheckpointRequest>;params: RecordB00105FailureCheckpointParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof recordB00105FailureCheckpoint>>, TError,{id: string;jobKey: 'B001-05';data: BodyType<B00105FailureCheckpointRequest>;params: RecordB00105FailureCheckpointParams}, TContext> => {
+
+const mutationKey = ['recordB00105FailureCheckpoint'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof recordB00105FailureCheckpoint>>, {id: string;jobKey: 'B001-05';data: BodyType<B00105FailureCheckpointRequest>;params: RecordB00105FailureCheckpointParams}> = (props) => {
+          const {id,jobKey,data,params} = props ?? {};
+
+          return  recordB00105FailureCheckpoint(id,jobKey,data,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RecordB00105FailureCheckpointMutationResult = NonNullable<Awaited<ReturnType<typeof recordB00105FailureCheckpoint>>>
+    export type RecordB00105FailureCheckpointMutationBody = BodyType<B00105FailureCheckpointRequest>
+    export type RecordB00105FailureCheckpointMutationError = ErrorType<void>
+
+    /**
+ * @summary Owner records observed failed work and its official failure receipt
+ */
+export const useRecordB00105FailureCheckpoint = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recordB00105FailureCheckpoint>>, TError,{id: string;jobKey: 'B001-05';data: BodyType<B00105FailureCheckpointRequest>;params: RecordB00105FailureCheckpointParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof recordB00105FailureCheckpoint>>,
+        TError,
+        {id: string;jobKey: 'B001-05';data: BodyType<B00105FailureCheckpointRequest>;params: RecordB00105FailureCheckpointParams},
+        TContext
+      > => {
+      return useMutation(getRecordB00105FailureCheckpointMutationOptions(options));
+    }
+
+export const getGetB00105FailedRecoveryPreflightUrl = (batchId: string,
+    jobKey: 'B001-05',) => {
+
+
+
+
+  return `/api/bridge/dev/batches/${batchId}/jobs/${jobKey}/failed-recovery-preflight`
+}
+
+/**
+ * PROPOSED B001-05 capability, default disabled until explicit narrow FAILED recovery admission. Does not grant producer or independent receiver authority.
+ * @summary Read exact original B005 FAILED recovery eligibility
+ */
+export const getB00105FailedRecoveryPreflight = async (batchId: string,
+    jobKey: 'B001-05', options?: RequestInit): Promise<B00105WorkerResponse> => {
+
+  return customFetch<B00105WorkerResponse>(getGetB00105FailedRecoveryPreflightUrl(batchId,jobKey),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetB00105FailedRecoveryPreflightQueryKey = (batchId: string,
+    jobKey: 'B001-05',) => {
+    return [
+    `/api/bridge/dev/batches/${batchId}/jobs/${jobKey}/failed-recovery-preflight`
+    ] as const;
+    }
+
+
+export const getGetB00105FailedRecoveryPreflightQueryOptions = <TData = Awaited<ReturnType<typeof getB00105FailedRecoveryPreflight>>, TError = ErrorType<void>>(batchId: string,
+    jobKey: 'B001-05', options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getB00105FailedRecoveryPreflight>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetB00105FailedRecoveryPreflightQueryKey(batchId,jobKey);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getB00105FailedRecoveryPreflight>>> = ({ signal }) => getB00105FailedRecoveryPreflight(batchId,jobKey, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(batchId && jobKey), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getB00105FailedRecoveryPreflight>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetB00105FailedRecoveryPreflightQueryResult = NonNullable<Awaited<ReturnType<typeof getB00105FailedRecoveryPreflight>>>
+export type GetB00105FailedRecoveryPreflightQueryError = ErrorType<void>
+
+
+/**
+ * @summary Read exact original B005 FAILED recovery eligibility
+ */
+
+export function useGetB00105FailedRecoveryPreflight<TData = Awaited<ReturnType<typeof getB00105FailedRecoveryPreflight>>, TError = ErrorType<void>>(
+ batchId: string,
+    jobKey: 'B001-05', options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getB00105FailedRecoveryPreflight>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetB00105FailedRecoveryPreflightQueryOptions(batchId,jobKey,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getClaimB00105FailedRecoveryUrl = (batchId: string,
+    jobKey: 'B001-05',) => {
+
+
+
+
+  return `/api/bridge/dev/batches/${batchId}/jobs/${jobKey}/failed-recovery-claim`
+}
+
+/**
+ * PROPOSED B001-05 capability, default disabled until explicit narrow FAILED recovery admission. Does not grant producer or independent receiver authority.
+ * @summary Claim an explicitly admitted failed job with a fresh fencing token
+ */
+export const claimB00105FailedRecovery = async (batchId: string,
+    jobKey: 'B001-05',
+    b00105ClaimRequest: B00105ClaimRequest, options?: RequestInit): Promise<B00105WorkerResponse> => {
+
+  return customFetch<B00105WorkerResponse>(getClaimB00105FailedRecoveryUrl(batchId,jobKey),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      b00105ClaimRequest,)
+  }
+);}
+
+
+
+
+export const getClaimB00105FailedRecoveryMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof claimB00105FailedRecovery>>, TError,{batchId: string;jobKey: 'B001-05';data: BodyType<B00105ClaimRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof claimB00105FailedRecovery>>, TError,{batchId: string;jobKey: 'B001-05';data: BodyType<B00105ClaimRequest>}, TContext> => {
+
+const mutationKey = ['claimB00105FailedRecovery'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof claimB00105FailedRecovery>>, {batchId: string;jobKey: 'B001-05';data: BodyType<B00105ClaimRequest>}> = (props) => {
+          const {batchId,jobKey,data} = props ?? {};
+
+          return  claimB00105FailedRecovery(batchId,jobKey,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ClaimB00105FailedRecoveryMutationResult = NonNullable<Awaited<ReturnType<typeof claimB00105FailedRecovery>>>
+    export type ClaimB00105FailedRecoveryMutationBody = BodyType<B00105ClaimRequest>
+    export type ClaimB00105FailedRecoveryMutationError = ErrorType<void>
+
+    /**
+ * @summary Claim an explicitly admitted failed job with a fresh fencing token
+ */
+export const useClaimB00105FailedRecovery = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof claimB00105FailedRecovery>>, TError,{batchId: string;jobKey: 'B001-05';data: BodyType<B00105ClaimRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof claimB00105FailedRecovery>>,
+        TError,
+        {batchId: string;jobKey: 'B001-05';data: BodyType<B00105ClaimRequest>},
+        TContext
+      > => {
+      return useMutation(getClaimB00105FailedRecoveryMutationOptions(options));
+    }
+
+export const getRecordB00105FailedRecoveryResultUrl = (batchId: string,
+    jobKey: 'B001-05',) => {
+
+
+
+
+  return `/api/bridge/dev/batches/${batchId}/jobs/${jobKey}/failed-recovery-result`
+}
+
+/**
+ * PROPOSED B001-05 capability, default disabled until explicit narrow FAILED recovery admission. Does not grant producer or independent receiver authority.
+ * @summary Record a structured fenced B005 worker result awaiting separate ACK
+ */
+export const recordB00105FailedRecoveryResult = async (batchId: string,
+    jobKey: 'B001-05',
+    b00105ResultRequest: B00105ResultRequest, options?: RequestInit): Promise<B00105WorkerResponse> => {
+
+  return customFetch<B00105WorkerResponse>(getRecordB00105FailedRecoveryResultUrl(batchId,jobKey),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      b00105ResultRequest,)
+  }
+);}
+
+
+
+
+export const getRecordB00105FailedRecoveryResultMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recordB00105FailedRecoveryResult>>, TError,{batchId: string;jobKey: 'B001-05';data: BodyType<B00105ResultRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof recordB00105FailedRecoveryResult>>, TError,{batchId: string;jobKey: 'B001-05';data: BodyType<B00105ResultRequest>}, TContext> => {
+
+const mutationKey = ['recordB00105FailedRecoveryResult'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof recordB00105FailedRecoveryResult>>, {batchId: string;jobKey: 'B001-05';data: BodyType<B00105ResultRequest>}> = (props) => {
+          const {batchId,jobKey,data} = props ?? {};
+
+          return  recordB00105FailedRecoveryResult(batchId,jobKey,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RecordB00105FailedRecoveryResultMutationResult = NonNullable<Awaited<ReturnType<typeof recordB00105FailedRecoveryResult>>>
+    export type RecordB00105FailedRecoveryResultMutationBody = BodyType<B00105ResultRequest>
+    export type RecordB00105FailedRecoveryResultMutationError = ErrorType<void>
+
+    /**
+ * @summary Record a structured fenced B005 worker result awaiting separate ACK
+ */
+export const useRecordB00105FailedRecoveryResult = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recordB00105FailedRecoveryResult>>, TError,{batchId: string;jobKey: 'B001-05';data: BodyType<B00105ResultRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof recordB00105FailedRecoveryResult>>,
+        TError,
+        {batchId: string;jobKey: 'B001-05';data: BodyType<B00105ResultRequest>},
+        TContext
+      > => {
+      return useMutation(getRecordB00105FailedRecoveryResultMutationOptions(options));
     }
 

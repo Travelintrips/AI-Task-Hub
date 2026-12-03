@@ -94,12 +94,15 @@ jobs:
         run: node --test artifacts/api-server/tests/dev-batch-recovery-auth.test.mjs artifacts/api-server/tests/dev-batch-partial-recovery-claim.test.mjs artifacts/api-server/tests/dev-batch-recovery-preflight.test.mjs scripts/dev/batch-partial-recovery-consumer.test.mjs
       - name: Verify B001-04 controlled checkpoint, functional lineage and child credential isolation
         run: node --test artifacts/api-server/tests/b00104-worker-evidence.test.mjs
+      - name: Verify proposed B001-05 failed recovery admission, evidence and idempotent local probe
+        run: node --test artifacts/api-server/tests/b00105-failed-recovery.test.mjs scripts/dev/b00105-controlled-recovery-probe.test.mjs scripts/dev/batch-failed-recovery-consumer.test.mjs
       - name: Verify autonomous batch HTTP registration and recovery on disposable PostgreSQL 16
         run: |
           pnpm --filter @workspace/api-server build
           node scripts/dev/test-autonomous-batch-http-postgres16.mjs
           node scripts/dev/test-batch-partial-recovery-http-postgres16.mjs
           node scripts/dev/test-b00104-functional-http-postgres16.mjs
+          node scripts/dev/test-b00105-failed-recovery-http-postgres16.mjs
       - name: Verify autonomous batch 12-job PostgreSQL 16 disposable registry
         run: bash scripts/dev/test-autonomous-batch-postgres16.sh
       - name: Verify autonomous batch anonymous HTTP gate in isolated runtime

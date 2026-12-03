@@ -1,0 +1,15 @@
+export const B005_BATCH:string,B005_JOB:string,B005_NORMAL:string,B005_RECOVERY:string,B005_SCENARIO:string,B005_EVIDENCE:string,B005_SOURCE:string;
+export function isB005(batchId:unknown,jobKey:unknown):boolean;
+export function b005Admission(env:NodeJS.ProcessEnv):string|null;
+export function canonicalJson(value:unknown):string;
+export function evidenceHash(value:unknown):string;
+export function b005Native(value:unknown):any;
+export function b005Command(input:any):any;
+export function parseB005Failure(value:unknown,scope:any):any;
+export function b005FailureReason(value:unknown,scope:any):string;
+export function b005InputHash(workerRun:unknown,scope:any,failureReceiptId:string):string;
+export function makeB005Proof(input:any):any;
+export function readB005Proof(evidence:unknown,scope:any,admissionId:string):any;
+export function parseB005Recovered(value:unknown,scope:any,proof:any):any;
+export function buildB005Summary(input:any):string;
+export function validateB005Summary(summary:string,proof:any):any;

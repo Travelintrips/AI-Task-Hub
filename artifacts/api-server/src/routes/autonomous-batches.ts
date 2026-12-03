@@ -1,4 +1,6 @@
 import { Router, type Request, type Response } from 'express';
+import { attachB005OwnerRoutes } from './b00105-failed-recovery';
+import { isB005 } from '../lib/b00105-failed-recovery.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { requireAuth, getCompanyIdForWrite } from '../middleware/auth';
 import { supabasePool } from '../lib/supabase-db';
@@ -8,6 +10,7 @@ import { evaluateVerifiedAutonomousBatchAcceptance } from '../lib/verified-auton
 import { isB00104, B00104_NORMAL_WORKER, B00104_RECOVERY_WORKER, parseControlledCheckpoint, checkpointInputHash, makeCheckpointProof, readCheckpointProof, validateFunctionalSummary } from '../lib/b00104-worker-evidence.mjs';
 
 const router = Router();
+attachB005OwnerRoutes(router);
 // Scoped DEV readback for OpenClaw; not an Owner JWT or a write credential.
 router.get('/autonomous-batches/dev/worker-readback/:id',async(req:Request,res:Response):Promise<void>=>{
  const id=req.params.id;
@@ -298,6 +301,7 @@ router.patch('/autonomous-batches/:id/jobs/:jobKey', requireAuth, async (req: Re
   if(typeof batchId!=='string'|| !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(batchId)||typeof jobKey!=='string'||!jobKey.trim()) {res.status(400).json({error:'INVALID_JOB_ID'});return;}
   // B004 progress and PASS require the dedicated source-proof paths; generic PATCH cannot erase proof history.
   if(isB00104(batchId,jobKey)){res.status(409).json({error:'B00104_GUARDED_PROGRESS_REQUIRED'});return;}
+  if(isB005(batchId,jobKey)){res.status(409).json({error:'B00105_GUARDED_PROGRESS_REQUIRED'});return;}
   const {status,checkpoint,evidence,assignedWorker}=req.body??{};
   if(!['PENDING','RUNNING','PARTIAL','FAILED','BLOCKED','PASS'].includes(status)||!Array.isArray(evidence)||evidence.some((e:unknown)=>typeof e!=='string')||(status==='PASS'&&evidence.length===0)|| (checkpoint!==undefined&&checkpoint!==null&&typeof checkpoint!=='string')||(assignedWorker!==undefined&&assignedWorker!==null&&typeof assignedWorker!=='string')) {res.status(400).json({error:'INVALID_JOB_PROGRESS'});return;}
   if(!supabasePool){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}

@@ -781,8 +781,221 @@ paths:
         "503":
           description: Database unavailable
 
+  /autonomous-batches/{id}/jobs/{jobKey}/failed-recovery-admission:
+    get:
+      operationId: getB00105FailedRecoveryAdmission
+      tags: [system]
+      summary: Read whether proposed B005 FAILED recovery is explicitly admitted
+      description: PROPOSED B001-05 capability, default disabled until explicit narrow FAILED recovery admission. Does not grant producer or independent receiver authority.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+        - in: path
+          name: jobKey
+          required: true
+          schema: {type: string, enum: [B001-05]}
+        - in: query
+          name: companyId
+          required: true
+          schema: {type: string, enum: [default]}
+      responses:
+        "200":
+          description: Scoped operation completed or read-only exact retry
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00105AdmissionResponse"}
+        "400": {description: Invalid structured evidence or command}
+        "401": {description: Existing authentication required}
+        "403": {description: Existing Owner authority required}
+        "404": {description: Admission disabled or scope unavailable}
+        "409": {description: "Evidence, callback, state, lease or receipt conflict"}
+        "503": {description: Database unavailable}
+
+  /autonomous-batches/{id}/jobs/{jobKey}/failure-checkpoint:
+    post:
+      operationId: recordB00105FailureCheckpoint
+      tags: [system]
+      summary: Owner records observed failed work and its official failure receipt
+      description: PROPOSED B001-05 capability, default disabled until explicit narrow FAILED recovery admission. Does not grant producer or independent receiver authority.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+        - in: path
+          name: jobKey
+          required: true
+          schema: {type: string, enum: [B001-05]}
+        - in: query
+          name: companyId
+          required: true
+          schema: {type: string, enum: [default]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/B00105FailureCheckpointRequest"}
+      responses:
+        "200":
+          description: Scoped operation completed or read-only exact retry
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00105FailureCheckpointResponse"}
+        "400": {description: Invalid structured evidence or command}
+        "401": {description: Existing authentication required}
+        "403": {description: Existing Owner authority required}
+        "404": {description: Admission disabled or scope unavailable}
+        "409": {description: "Evidence, callback, state, lease or receipt conflict"}
+        "503": {description: Database unavailable}
+
+  /bridge/dev/batches/{batchId}/jobs/{jobKey}/failed-recovery-preflight:
+    get:
+      operationId: getB00105FailedRecoveryPreflight
+      tags: [system]
+      summary: Read exact original B005 FAILED recovery eligibility
+      description: PROPOSED B001-05 capability, default disabled until explicit narrow FAILED recovery admission. Does not grant producer or independent receiver authority.
+      parameters:
+        - in: path
+          name: batchId
+          required: true
+          schema: {type: string, format: uuid}
+        - in: path
+          name: jobKey
+          required: true
+          schema: {type: string, enum: [B001-05]}
+      responses:
+        "200":
+          description: Scoped operation completed or read-only exact retry
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00105WorkerResponse"}
+        "400": {description: Invalid structured evidence or command}
+        "401": {description: Existing authentication required}
+        "403": {description: Existing Owner authority required}
+        "404": {description: Admission disabled or scope unavailable}
+        "409": {description: "Evidence, callback, state, lease or receipt conflict"}
+        "503": {description: Database unavailable}
+
+  /bridge/dev/batches/{batchId}/jobs/{jobKey}/failed-recovery-claim:
+    post:
+      operationId: claimB00105FailedRecovery
+      tags: [system]
+      summary: Claim an explicitly admitted failed job with a fresh fencing token
+      description: PROPOSED B001-05 capability, default disabled until explicit narrow FAILED recovery admission. Does not grant producer or independent receiver authority.
+      parameters:
+        - in: path
+          name: batchId
+          required: true
+          schema: {type: string, format: uuid}
+        - in: path
+          name: jobKey
+          required: true
+          schema: {type: string, enum: [B001-05]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/B00105ClaimRequest"}
+      responses:
+        "200":
+          description: Scoped operation completed or read-only exact retry
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00105WorkerResponse"}
+        "400": {description: Invalid structured evidence or command}
+        "401": {description: Existing authentication required}
+        "403": {description: Existing Owner authority required}
+        "404": {description: Admission disabled or scope unavailable}
+        "409": {description: "Evidence, callback, state, lease or receipt conflict"}
+        "503": {description: Database unavailable}
+
+  /bridge/dev/batches/{batchId}/jobs/{jobKey}/failed-recovery-result:
+    post:
+      operationId: recordB00105FailedRecoveryResult
+      tags: [system]
+      summary: Record a structured fenced B005 worker result awaiting separate ACK
+      description: PROPOSED B001-05 capability, default disabled until explicit narrow FAILED recovery admission. Does not grant producer or independent receiver authority.
+      parameters:
+        - in: path
+          name: batchId
+          required: true
+          schema: {type: string, format: uuid}
+        - in: path
+          name: jobKey
+          required: true
+          schema: {type: string, enum: [B001-05]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/B00105ResultRequest"}
+      responses:
+        "200":
+          description: Scoped operation completed or read-only exact retry
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00105WorkerResponse"}
+        "400": {description: Invalid structured evidence or command}
+        "401": {description: Existing authentication required}
+        "403": {description: Existing Owner authority required}
+        "404": {description: Admission disabled or scope unavailable}
+        "409": {description: "Evidence, callback, state, lease or receipt conflict"}
+        "503": {description: Database unavailable}
+
 components:
   schemas:
+    B00105AdmissionResponse:
+      type: object
+      required: [enabled, proposal, admissionId]
+      properties:
+        enabled: {type: boolean}
+        proposal: {type: boolean}
+        admissionId: {type: [string, "null"]}
+    B00105FailureCheckpointRequest:
+      type: object
+      additionalProperties: false
+      required: [bridgeJobId, callbackId, expectedUpdatedAt, failureReceiptId, workerRun]
+      properties:
+        bridgeJobId: {type: string, format: uuid}
+        callbackId: {type: string, minLength: 1, maxLength: 180}
+        expectedUpdatedAt: {type: string, format: date-time}
+        failureReceiptId: {type: string, format: uuid}
+        workerRun:
+          $ref: "#/components/schemas/AutonomousBatchNativeWorkerRun"
+    B00105FailureCheckpointResponse:
+      type: object
+      required: [recorded, duplicate, jobKey, status, runId, failureProofHash, evidenceCount, updatedAt, admissionId]
+      properties:
+        recorded: {type: boolean, const: true}
+        duplicate: {type: boolean}
+        jobKey: {type: string, enum: [B001-05]}
+        status: {type: string, enum: [FAILED]}
+        runId: {type: string, format: uuid}
+        failureProofHash: {type: string, pattern: "^[a-f0-9]{64}$"}
+        evidenceCount: {type: integer, minimum: 1}
+        updatedAt: {type: string, format: date-time}
+        admissionId: {type: string, minLength: 3, maxLength: 120}
+    B00105ClaimRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        leaseSeconds: {type: integer, minimum: 30, maximum: 900, default: 600}
+    B00105ResultRequest:
+      type: object
+      additionalProperties: false
+      required: [eventId, leaseToken, callbackId, resultSummary]
+      properties:
+        eventId: {type: string, minLength: 1, maxLength: 180}
+        leaseToken: {type: string, format: uuid}
+        callbackId: {type: string, minLength: 1, maxLength: 180}
+        resultSummary: {type: string, minLength: 1, maxLength: 2000}
+    B00105WorkerResponse:
+      type: object
+      description: Exact B005 admission scope; preflight includes recoveryEligible; claim includes the existing bridge task with lease_token and expected_callback_id; result includes receiptId and WAITING_FOR_ACK or COMPLETED.
+      additionalProperties: true
+
     AutonomousBatchWorkerCheckpointRequest:
       type: object
       additionalProperties: false
