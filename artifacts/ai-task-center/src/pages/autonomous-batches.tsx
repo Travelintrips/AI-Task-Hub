@@ -6,6 +6,8 @@ import { B00104_BATCH_ID, B00104_JOB_KEY, canLinkB00104Bridge, resolveB00104Brid
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { B00104OwnerCheckpoint } from '@/components/b00104-owner-checkpoint';
+import { B00105OwnerRecovery } from '@/components/b00105-owner-recovery';
+import { B00105_JOB_KEY, isB00105Target } from '@/lib/b00105-owner-recovery';
 import { isB00104FunctionalAcceptance, isB00104FunctionalTarget } from '@/lib/b00104-worker-checkpoint';
 
 type Batch = {id:string;label:string;created_at:string;job_count:number;pass_count:number};
@@ -148,8 +150,9 @@ export function AutonomousBatchDetailPage({params}:{params:{id:string}}){
    <p>Korelasi callback: <code className="break-all">{j.bridge_callback_id}</code></p>
   </div>}
   {j.job_key===B00104_JOB_KEY&&!detail.isError&&<B00104OwnerCheckpoint key={`${params.id}:${j.bridge_job_id}:${j.bridge_callback_id}`} batchId={params.id} jobKey={j.job_key} status={j.status} bridgeJobId={j.bridge_job_id} callbackId={j.bridge_callback_id} updatedAt={j.updated_at} />}
+  {j.job_key===B00105_JOB_KEY&&!detail.isError&&<B00105OwnerRecovery key={params.id+":"+j.job_key} batchId={params.id} jobKey={j.job_key} status={j.status} bridgeJobId={j.bridge_job_id} callbackId={j.bridge_callback_id} updatedAt={j.updated_at} />}
   {owner&&j.job_key==='B001-03'&&j.bridge_job_id===B00103_BRIDGE_ID&&j.bridge_callback_id===B00103_CALLBACK_ID&&<p className="pt-2 text-xs text-green-700">Bridge asli sudah terhubung. Tombol penerimaan Owner akan memverifikasi result dan ACK langsung dari sumber server.</p>}
-  {owner&&(!functional||!detail.isError)&&(functional?j.status==='PARTIAL':(j.status==='PENDING'||j.status==='PARTIAL'))&&j.bridge_job_id&&j.bridge_callback_id&&<div className="pt-2 space-y-1">
+  {owner&&(!functional||!detail.isError)&&(functional?j.status==='PARTIAL':(j.status==='PENDING'||j.status==='PARTIAL'))&&j.bridge_job_id&&j.bridge_callback_id&&!isB00105Target(window.location.hostname,params.id,j.job_key)&&<div className="pt-2 space-y-1">
    <Button size="sm" disabled={accept.isPending} onClick={()=>accept.mutate(j.job_key)}>{functional?'Verifikasi & terima auto-resume (Owner)':'Verifikasi & terima hasil bridge (Owner)'}</Button>
    <p className="text-xs text-muted-foreground">{functional?'Server memeriksa checkpoint awal, hasil recovery, dan ACK penerima untuk memverifikasi penyelesaian fungsional.':'Server memeriksa bridge asli, callback, hasil worker, dan ACK penerima. Tidak membuat hasil atau persetujuan palsu.'}</p>
   </div>}

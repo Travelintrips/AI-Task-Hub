@@ -1,5 +1,6 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { createHash } from "node:crypto";
+import { attachB005WorkerRoutes } from "./b00105-failed-recovery";
 import { isB00104, B00104_RECOVERY_WORKER, readCheckpointProof, validateFunctionalSummary } from "../lib/b00104-worker-evidence.mjs";
 import { pool } from "@workspace/db";
 import { requireAuth, requireRole } from "../middleware/auth";
@@ -836,4 +837,5 @@ router.get("/bridge/admin/jobs/:id/events", ...adminOnly, async (req: Request, r
 attachBridgeCleanupRoutes(router);
 attachBridgeDashboardVisibilityRoutes(router);
 
+attachB005WorkerRoutes(router,requireDevBatchRecovery);
 export default router;

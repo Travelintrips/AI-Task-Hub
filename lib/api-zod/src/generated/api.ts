@@ -755,3 +755,190 @@ export const RecordAutonomousBatchWorkerCheckpointResponse = zod.object({
 })
 
 
+/**
+ * PROPOSED B001-05 capability, default disabled until explicit narrow FAILED recovery admission. Does not grant producer or independent receiver authority.
+ * @summary Read whether proposed B005 FAILED recovery is explicitly admitted
+ */
+export const GetB00105FailedRecoveryAdmissionParams = zod.object({
+  "id": zod.coerce.string().uuid(),
+  "jobKey": zod.enum(['B001-05'])
+})
+
+export const GetB00105FailedRecoveryAdmissionQueryParams = zod.object({
+  "companyId": zod.enum(['default'])
+})
+
+export const GetB00105FailedRecoveryAdmissionResponse = zod.object({
+  "enabled": zod.boolean(),
+  "proposal": zod.boolean(),
+  "admissionId": zod.string().nullable()
+})
+
+
+/**
+ * PROPOSED B001-05 capability, default disabled until explicit narrow FAILED recovery admission. Does not grant producer or independent receiver authority.
+ * @summary Owner records observed failed work and its official failure receipt
+ */
+export const RecordB00105FailureCheckpointParams = zod.object({
+  "id": zod.coerce.string().uuid(),
+  "jobKey": zod.enum(['B001-05'])
+})
+
+export const RecordB00105FailureCheckpointQueryParams = zod.object({
+  "companyId": zod.enum(['default'])
+})
+
+export const recordB00105FailureCheckpointBodyCallbackIdMax = 180;
+
+export const recordB00105FailureCheckpointBodyWorkerRunResultPayloadsItemTextMax = 6000;
+
+export const recordB00105FailureCheckpointBodyWorkerRunResultPayloadsMax = 1;
+
+export const recordB00105FailureCheckpointBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemMax = 100;
+
+
+export const recordB00105FailureCheckpointBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemRegExp = new RegExp('^[a-zA-Z0-9_.:\/-]+$');
+export const recordB00105FailureCheckpointBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesMax = 20;
+
+
+
+export const RecordB00105FailureCheckpointBody = zod.object({
+  "bridgeJobId": zod.string().uuid(),
+  "callbackId": zod.string().min(1).max(recordB00105FailureCheckpointBodyCallbackIdMax),
+  "expectedUpdatedAt": zod.coerce.date(),
+  "failureReceiptId": zod.string().uuid(),
+  "workerRun": zod.object({
+  "status": zod.enum(['ok']),
+  "runId": zod.string().uuid(),
+  "result": zod.object({
+  "payloads": zod.array(zod.object({
+  "text": zod.string().min(1).max(recordB00105FailureCheckpointBodyWorkerRunResultPayloadsItemTextMax).describe('Unchanged actual B00104_CONTROLLED_CHECKPOINT JSON. PARTIAL; exact batch\/job\/bridge\/callback; actual sourceCommit 40hex; completedStep and remainingStep 1..500 chars; DELL b00104-evidence JSON file path and actual SHA256; 1..5 evidence references of 1..240 chars.')
+})).min(1).max(recordB00105FailureCheckpointBodyWorkerRunResultPayloadsMax),
+  "meta": zod.object({
+  "agentMeta": zod.object({
+  "terminalReceipt": zod.object({
+  "runId": zod.string().uuid(),
+  "sessionId": zod.string().uuid(),
+  "turnId": zod.string().uuid().describe('Must equal the actual top-level runId and receipt runId'),
+  "terminalDisposition": zod.enum(['visible']),
+  "rerouted": zod.boolean(),
+  "successfulToolNames": zod.array(zod.string().min(1).max(recordB00105FailureCheckpointBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemMax).regex(recordB00105FailureCheckpointBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemRegExp)).min(1).max(recordB00105FailureCheckpointBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesMax)
+})
+})
+})
+})
+})
+})
+
+export const recordB00105FailureCheckpointResponseFailureProofHashRegExp = new RegExp('^[a-f0-9]{64}$');
+
+export const recordB00105FailureCheckpointResponseAdmissionIdMin = 3;
+export const recordB00105FailureCheckpointResponseAdmissionIdMax = 120;
+
+
+
+export const RecordB00105FailureCheckpointResponse = zod.object({
+  "recorded": zod.boolean(),
+  "duplicate": zod.boolean(),
+  "jobKey": zod.enum(['B001-05']),
+  "status": zod.enum(['FAILED']),
+  "runId": zod.string().uuid(),
+  "failureProofHash": zod.string().regex(recordB00105FailureCheckpointResponseFailureProofHashRegExp),
+  "evidenceCount": zod.number().min(1),
+  "updatedAt": zod.coerce.date(),
+  "admissionId": zod.string().min(recordB00105FailureCheckpointResponseAdmissionIdMin).max(recordB00105FailureCheckpointResponseAdmissionIdMax)
+})
+
+
+/**
+ * Proposed B005 only. Existing Owner authority and explicit FAILED admission are required. The server checks the original normal claim and WORKER_FAILED receipt, preserved failure proof, fenced recovery claim, exact result and independent receiver ACK. This operation neither grants admission nor sends ACK.
+ * @summary Owner accepts the exact B005 functional failure recovery after independent ACK
+ */
+export const AcceptB00105FunctionalRecoveryParams = zod.object({
+  "id": zod.coerce.string().uuid(),
+  "jobKey": zod.enum(['B001-05'])
+})
+
+export const AcceptB00105FunctionalRecoveryQueryParams = zod.object({
+  "companyId": zod.enum(['default'])
+})
+
+export const AcceptB00105FunctionalRecoveryBody = zod.object({
+  "acceptanceKind": zod.enum(['FUNCTIONAL'])
+})
+
+
+
+
+export const AcceptB00105FunctionalRecoveryResponse = zod.object({
+  "accepted": zod.boolean(),
+  "alreadyAccepted": zod.boolean(),
+  "jobKey": zod.enum(['B001-05']),
+  "status": zod.enum(['PASS']),
+  "acceptanceKind": zod.enum(['FUNCTIONAL']),
+  "evidenceCount": zod.number().min(1).optional(),
+  "updatedAt": zod.coerce.date().optional()
+})
+
+
+/**
+ * PROPOSED B001-05 capability, default disabled until explicit narrow FAILED recovery admission. Does not grant producer or independent receiver authority.
+ * @summary Read exact original B005 FAILED recovery eligibility
+ */
+export const GetB00105FailedRecoveryPreflightParams = zod.object({
+  "batchId": zod.coerce.string().uuid(),
+  "jobKey": zod.enum(['B001-05'])
+})
+
+export const GetB00105FailedRecoveryPreflightResponse = zod.record(zod.string(), zod.unknown()).describe('Exact B005 admission scope; preflight includes recoveryEligible; claim includes the existing bridge task with lease_token and expected_callback_id; result includes receiptId and WAITING_FOR_ACK or COMPLETED.')
+
+
+/**
+ * PROPOSED B001-05 capability, default disabled until explicit narrow FAILED recovery admission. Does not grant producer or independent receiver authority.
+ * @summary Claim an explicitly admitted failed job with a fresh fencing token
+ */
+export const ClaimB00105FailedRecoveryParams = zod.object({
+  "batchId": zod.coerce.string().uuid(),
+  "jobKey": zod.enum(['B001-05'])
+})
+
+export const claimB00105FailedRecoveryBodyLeaseSecondsDefault = 600;
+export const claimB00105FailedRecoveryBodyLeaseSecondsMin = 30;
+export const claimB00105FailedRecoveryBodyLeaseSecondsMax = 900;
+
+
+
+export const ClaimB00105FailedRecoveryBody = zod.object({
+  "leaseSeconds": zod.number().min(claimB00105FailedRecoveryBodyLeaseSecondsMin).max(claimB00105FailedRecoveryBodyLeaseSecondsMax).default(claimB00105FailedRecoveryBodyLeaseSecondsDefault)
+})
+
+export const ClaimB00105FailedRecoveryResponse = zod.record(zod.string(), zod.unknown()).describe('Exact B005 admission scope; preflight includes recoveryEligible; claim includes the existing bridge task with lease_token and expected_callback_id; result includes receiptId and WAITING_FOR_ACK or COMPLETED.')
+
+
+/**
+ * PROPOSED B001-05 capability, default disabled until explicit narrow FAILED recovery admission. Does not grant producer or independent receiver authority.
+ * @summary Record a structured fenced B005 worker result awaiting separate ACK
+ */
+export const RecordB00105FailedRecoveryResultParams = zod.object({
+  "batchId": zod.coerce.string().uuid(),
+  "jobKey": zod.enum(['B001-05'])
+})
+
+export const recordB00105FailedRecoveryResultBodyEventIdMax = 180;
+
+export const recordB00105FailedRecoveryResultBodyCallbackIdMax = 180;
+
+export const recordB00105FailedRecoveryResultBodyResultSummaryMax = 2000;
+
+
+
+export const RecordB00105FailedRecoveryResultBody = zod.object({
+  "eventId": zod.string().min(1).max(recordB00105FailedRecoveryResultBodyEventIdMax),
+  "leaseToken": zod.string().uuid(),
+  "callbackId": zod.string().min(1).max(recordB00105FailedRecoveryResultBodyCallbackIdMax),
+  "resultSummary": zod.string().min(1).max(recordB00105FailedRecoveryResultBodyResultSummaryMax)
+})
+
+export const RecordB00105FailedRecoveryResultResponse = zod.record(zod.string(), zod.unknown()).describe('Exact B005 admission scope; preflight includes recoveryEligible; claim includes the existing bridge task with lease_token and expected_callback_id; result includes receiptId and WAITING_FOR_ACK or COMPLETED.')
+
+

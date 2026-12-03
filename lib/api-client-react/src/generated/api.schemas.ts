@@ -5,6 +5,13 @@
  * AI Task Center API specification
  * OpenAPI spec version: 0.1.0
  */
+export interface B00105AdmissionResponse {
+  enabled: boolean;
+  proposal: boolean;
+  /** @nullable */
+  admissionId: string | null;
+}
+
 export type AutonomousBatchNativeWorkerRunStatus = typeof AutonomousBatchNativeWorkerRunStatus[keyof typeof AutonomousBatchNativeWorkerRunStatus];
 
 
@@ -64,6 +71,125 @@ export interface AutonomousBatchNativeWorkerRun {
   runId: string;
   result: AutonomousBatchNativeWorkerRunResult;
 }
+
+export interface B00105FailureCheckpointRequest {
+  bridgeJobId: string;
+  /**
+     * @minLength 1
+     * @maxLength 180
+     */
+  callbackId: string;
+  expectedUpdatedAt: string;
+  failureReceiptId: string;
+  workerRun: AutonomousBatchNativeWorkerRun;
+}
+
+export type B00105FailureCheckpointResponseJobKey = typeof B00105FailureCheckpointResponseJobKey[keyof typeof B00105FailureCheckpointResponseJobKey];
+
+
+export const B00105FailureCheckpointResponseJobKey = {
+  'B001-05': 'B001-05',
+} as const;
+
+export type B00105FailureCheckpointResponseStatus = typeof B00105FailureCheckpointResponseStatus[keyof typeof B00105FailureCheckpointResponseStatus];
+
+
+export const B00105FailureCheckpointResponseStatus = {
+  FAILED: 'FAILED',
+} as const;
+
+export interface B00105FailureCheckpointResponse {
+  recorded: true;
+  duplicate: boolean;
+  jobKey: B00105FailureCheckpointResponseJobKey;
+  status: B00105FailureCheckpointResponseStatus;
+  runId: string;
+  /** @pattern ^[a-f0-9]{64}$ */
+  failureProofHash: string;
+  /** @minimum 1 */
+  evidenceCount: number;
+  updatedAt: string;
+  /**
+     * @minLength 3
+     * @maxLength 120
+     */
+  admissionId: string;
+}
+
+export type B00105FunctionalAcceptanceRequestAcceptanceKind = typeof B00105FunctionalAcceptanceRequestAcceptanceKind[keyof typeof B00105FunctionalAcceptanceRequestAcceptanceKind];
+
+
+export const B00105FunctionalAcceptanceRequestAcceptanceKind = {
+  FUNCTIONAL: 'FUNCTIONAL',
+} as const;
+
+export interface B00105FunctionalAcceptanceRequest {
+  acceptanceKind: B00105FunctionalAcceptanceRequestAcceptanceKind;
+}
+
+export type B00105FunctionalAcceptanceResponseJobKey = typeof B00105FunctionalAcceptanceResponseJobKey[keyof typeof B00105FunctionalAcceptanceResponseJobKey];
+
+
+export const B00105FunctionalAcceptanceResponseJobKey = {
+  'B001-05': 'B001-05',
+} as const;
+
+export type B00105FunctionalAcceptanceResponseStatus = typeof B00105FunctionalAcceptanceResponseStatus[keyof typeof B00105FunctionalAcceptanceResponseStatus];
+
+
+export const B00105FunctionalAcceptanceResponseStatus = {
+  PASS: 'PASS',
+} as const;
+
+export type B00105FunctionalAcceptanceResponseAcceptanceKind = typeof B00105FunctionalAcceptanceResponseAcceptanceKind[keyof typeof B00105FunctionalAcceptanceResponseAcceptanceKind];
+
+
+export const B00105FunctionalAcceptanceResponseAcceptanceKind = {
+  FUNCTIONAL: 'FUNCTIONAL',
+} as const;
+
+export interface B00105FunctionalAcceptanceResponse {
+  accepted: true;
+  alreadyAccepted: boolean;
+  jobKey: B00105FunctionalAcceptanceResponseJobKey;
+  status: B00105FunctionalAcceptanceResponseStatus;
+  acceptanceKind: B00105FunctionalAcceptanceResponseAcceptanceKind;
+  /** @minimum 1 */
+  evidenceCount?: number;
+  updatedAt?: string;
+}
+
+export interface B00105ClaimRequest {
+  /**
+     * @minimum 30
+     * @maximum 900
+     */
+  leaseSeconds?: number;
+}
+
+export interface B00105ResultRequest {
+  /**
+     * @minLength 1
+     * @maxLength 180
+     */
+  eventId: string;
+  leaseToken: string;
+  /**
+     * @minLength 1
+     * @maxLength 180
+     */
+  callbackId: string;
+  /**
+     * @minLength 1
+     * @maxLength 2000
+     */
+  resultSummary: string;
+}
+
+/**
+ * Exact B005 admission scope; preflight includes recoveryEligible; claim includes the existing bridge task with lease_token and expected_callback_id; result includes receiptId and WAITING_FOR_ACK or COMPLETED.
+ */
+export interface B00105WorkerResponse { [key: string]: unknown }
 
 export interface AutonomousBatchWorkerCheckpointRequest {
   bridgeJobId: string;
@@ -606,6 +732,39 @@ export type RecordAutonomousBatchWorkerCheckpointCompanyId = typeof RecordAutono
 
 
 export const RecordAutonomousBatchWorkerCheckpointCompanyId = {
+  default: 'default',
+} as const;
+
+export type GetB00105FailedRecoveryAdmissionParams = {
+companyId: GetB00105FailedRecoveryAdmissionCompanyId;
+};
+
+export type GetB00105FailedRecoveryAdmissionCompanyId = typeof GetB00105FailedRecoveryAdmissionCompanyId[keyof typeof GetB00105FailedRecoveryAdmissionCompanyId];
+
+
+export const GetB00105FailedRecoveryAdmissionCompanyId = {
+  default: 'default',
+} as const;
+
+export type RecordB00105FailureCheckpointParams = {
+companyId: RecordB00105FailureCheckpointCompanyId;
+};
+
+export type RecordB00105FailureCheckpointCompanyId = typeof RecordB00105FailureCheckpointCompanyId[keyof typeof RecordB00105FailureCheckpointCompanyId];
+
+
+export const RecordB00105FailureCheckpointCompanyId = {
+  default: 'default',
+} as const;
+
+export type AcceptB00105FunctionalRecoveryParams = {
+companyId: AcceptB00105FunctionalRecoveryCompanyId;
+};
+
+export type AcceptB00105FunctionalRecoveryCompanyId = typeof AcceptB00105FunctionalRecoveryCompanyId[keyof typeof AcceptB00105FunctionalRecoveryCompanyId];
+
+
+export const AcceptB00105FunctionalRecoveryCompanyId = {
   default: 'default',
 } as const;
 
