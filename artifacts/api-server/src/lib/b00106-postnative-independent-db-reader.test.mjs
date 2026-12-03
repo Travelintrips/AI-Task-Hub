@@ -5,12 +5,26 @@ const sha=x=>createHash('sha256').update(x).digest('hex');
 import {readB00106PostnativeDbFacts as read} from './b00106-postnative-independent-db-reader.mjs';
 import {B006_RECLAIM_BATCH,B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_CUSTODIAN,POSTNATIVE_OWNER,POSTNATIVE_RUN} from './b00106-postnative-recovery.mjs';
+import {B00106_POSTNATIVE_READER_ROLE} from './b00106-postnative-reader-principal.mjs';
 const u=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const now='2026-12-04T01:00:00.000Z';
 const events=()=>Array.from({length:11},(_,i)=>({
  id:u(i+1),event_id:'event-'+i,kind:'OTHER',sender:'OTHER',
  payload:{},received_at:now
 }));
+function dedicatedPrincipal(){
+ const positive=['rolcanlogin','tls_active','public_usage','bridge_usage',
+  'batches_select','batch_jobs_select','bridge_jobs_select','events_select'];
+ const negative=['rolsuper','rolbypassrls','rolcreaterole','rolcreatedb','rolreplication',
+  'batches_insert','batches_update','batches_delete',
+  'batch_jobs_insert','batch_jobs_update','batch_jobs_delete',
+  'bridge_jobs_insert','bridge_jobs_update','bridge_jobs_delete',
+  'events_insert','events_update','events_delete'];
+ return {current_role:B00106_POSTNATIVE_READER_ROLE,
+  login_role:B00106_POSTNATIVE_READER_ROLE,transaction_read_only:'on',
+  ...Object.fromEntries(positive.map(k=>[k,true])),
+  ...Object.fromEntries(negative.map(k=>[k,false]))};
+}
 function fixture(){
  const e=events();
  const historic=[
@@ -40,13 +54,14 @@ function fixture(){
   bridge_status:'RUNNING',owner:'gpt02-dev',lease_token:u(20),
   lease_until:'2026-12-04T01:10:00.000Z',
   callback_id:null,callback_received_at:null,result_verified_at:null};
- return {e,job,readonly:'on',now:Date.parse(now)+1000};
+ return {e,job,principal:dedicatedPrincipal(),readonly:'on',now:Date.parse(now)+1000};
 }
 function client(f){
  const calls=[];
  return {calls,async query(sql,params){
   calls.push({sql,params});
   if(sql==='SHOW transaction_read_only')return {rows:[{transaction_read_only:f.readonly}]};
+  if(sql.startsWith('SELECT current_user AS current_role'))return {rowCount:1,rows:[f.principal]};
   if(sql.includes('FROM autonomous_batches a'))return {rowCount:1,rows:[f.job]};
   if(sql.includes('FROM ai_task_bridge.job_events'))return {rowCount:f.e.length,rows:f.e};
   if(sql.startsWith('SELECT clock_timestamp()'))return {rows:[{observed_at:now}]};
@@ -61,11 +76,21 @@ test('independent DB readback is strictly read-only and internal, no result auth
  assert.equal(facts.resultRecorded,false);
  assert.equal(facts.ackRecorded,false);
  assert.equal(facts.leaseFenceSha256.length,64);
- assert.equal(c.calls.length,4);
+ assert.equal(c.calls.length,5);
  for(const q of c.calls)assert.match(q.sql,/^(SHOW|SELECT) /);
 });
 const cases=[
  ['transaction not read-only',f=>f.readonly='off'],
+ ['service role spoofed as reader',f=>f.principal.login_role='postgres'],
+ ['wrong dedicated reader',f=>f.principal.current_role='ai_task_hostinger'],
+ ['TLS off',f=>f.principal.tls_active=false],
+ ['superuser',f=>f.principal.rolsuper=true],
+ ['RLS bypass',f=>f.principal.rolbypassrls=true],
+ ['cannot log in',f=>f.principal.rolcanlogin=false],
+ ['cannot select bridge events',f=>f.principal.events_select=false],
+ ['can write bridge events',f=>f.principal.events_insert=true],
+ ['can update batch jobs',f=>f.principal.batch_jobs_update=true],
+ ['can delete bridge jobs',f=>f.principal.bridge_jobs_delete=true],
  ['wrong batch',f=>f.job.batch_id=u(99)],
  ['wrong source',f=>f.job.source='MANUAL'],
  ['job already completed',f=>f.job.batch_status='PASS'],
