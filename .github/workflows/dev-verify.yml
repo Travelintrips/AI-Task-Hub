@@ -114,6 +114,8 @@ jobs:
         run: node --test artifacts/api-server/tests/b00106-noeffect-reclaim.test.mjs artifacts/api-server/tests/b00106-reclaim-retry1.test.mjs
       - name: Verify B001-06 post-native exit mismatch stays NO-GO without new custody
         run: node --test scripts/dev/b00106-native-exit-contract.test.mjs scripts/dev/b00106-postnative-proof.test.mjs scripts/dev/b00106-windows-exit65-probe.test.mjs scripts/dev/b00106-postnative-native-bytes.test.mjs
+      - name: Verify B001-06 observer RLS is narrow and preserves current DEV roles on disposable PostgreSQL
+        run: node scripts/dev/test-b00106-observer-rls-synthetic.mjs
       - name: Verify B001-06 post-native new independent custodian Owner and one-shot CAS guards
         run: node --test artifacts/api-server/tests/b00106-postnative-recovery.test.mjs scripts/dev/b00106-postnative-entrypoint.test.mjs
       - name: Verify B001-06 post-native new root and DELL generation, one-shot worker and isolated QA
