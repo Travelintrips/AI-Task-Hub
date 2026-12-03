@@ -157,6 +157,9 @@ export function preparePostnativeGeneration({
     'The QA script imports the frozen B001-06 validator and writes only inside operationDir. It is an independent new generation; never replay the previous native intent.',
     'If QA reports exit 65 and JSON_PARSE_ERROR, return a structured factual outcome for this exact generation. If the native tool reports a different exit, respond BLOCKED and preserve the discrepancy.',
 
+    'On OpenClaw 2026.11.13, exec status completed can still have exitCode 65; the status label is not proof of exitCode 0 or QA success. Read and preserve the tool result numeric exitCode explicitly.',
+    'Treat absence of the tool numeric exitCode as UNKNOWN: report outcome BLOCKED, exitCode null, failureCode NATIVE_TOOL_EXIT_UNAVAILABLE. Never infer exit 0 from status completed or from a missing field.',
+    'If exec status is completed with explicit numeric exitCode 65 and QA artifact JSON_PARSE_ERROR, report that numeric 65 without claiming server WORKER_FAILED, result, ACK or Owner acceptance.',
     'Observe the actual child OS exit code; never rewrite the previous BLOCKED native report.',
     'Return ONLY a structured JSON B00106_POSTNATIVE_INITIAL_REPORT with exactly these keys: kind, phase, generationId, bridgeJobId, sourceCommit, outcome, exitCode, failureCode, commandHash, artifactSha256, originalNativeRunId, sessionKey, rootReleaseSha256.',
     'For actual new QA child exit 65 / JSON_PARSE_ERROR and unchanged output, use outcome FAILED with exitCode 65. Hash the frozen canonical qaCommand and actual attempt1.json bytes; never invent either hash.',
