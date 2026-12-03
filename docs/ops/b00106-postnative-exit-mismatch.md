@@ -43,3 +43,19 @@ Until a separately reviewed, integrated post-native service route and worker gen
 `node --test scripts/dev/b00106-native-exit-contract.test.mjs scripts/dev/b00106-postnative-proof.test.mjs scripts/dev/b00106-windows-exit65-probe.test.mjs`
 
 The Windows-specific process test runs on Windows only; Linux GitHub CI checks the script structure and uses platform-independent child-process behavior tests. Any Windows output must be compared to actual OS status (65) and not only synthetic JSON text.
+
+
+## Additional raw-byte native capture verification (PR #301)
+
+The existing source-only preflight compares the independent DELL file inventory against the protected root readback. A separate **raw-byte validator**, `scripts/dev/b00106-postnative-native-bytes.mjs`, additionally verifies:
+
+- The exact frozen and newly staged B001-06 instruction SHA-256, the already-recorded native one-shot intent and release hash.
+- Raw OpenClaw output hash against `initial-native.capture.json`, and the projected `initial-native.receipt.json` run identity and model message against that unmodified raw output.
+- The real `original.json` input hash against the QA `attempt1.json` with genuine parser failure exit 65, its chronology inside the original lease, and the immutable second-successor journal.
+- The root `NO_GO` diagnostic and actual model `BLOCKED` exit-0 mismatch remain unchanged; no repaired/solver/output files may be present.
+
+It returns **only** `NO_GO` and a set of byte hashes; no claim, execution, ACK or acceptance is possible. The validator is not an authorization API and does not touch the live CST-DEV database. Fixture tests include 19 tamper/fail-closed cases and the expected exit-65 masking rejection. The fixed original source, existing native intent, and Owner/custodian receipts remain untouched.
+
+```sh
+node --test scripts/dev/b00106-postnative-native-bytes.test.mjs
+```
