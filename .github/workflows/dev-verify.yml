@@ -80,6 +80,8 @@ jobs:
         run: node --test artifacts/api-server/tests/autonomous-batch-bridge-link-route.test.mjs
       - name: Verify scoped Owner bridge linking for B001-03 and B001-04
         run: node --experimental-strip-types --test artifacts/ai-task-center/tests/autonomous-batch-b00103-owner-link.test.mjs artifacts/ai-task-center/tests/autonomous-batch-b00104-owner-link.test.mjs artifacts/ai-task-center/tests/autonomous-batch-b00104-worker-checkpoint.test.mjs artifacts/ai-task-center/tests/autonomous-batch-b00105-owner-recovery.test.mjs
+      - name: Verify B001-06 expired claim recovery proof contract (source-only)
+        run: node --test scripts/dev/b00106-expired-reclaim-contract.test.mjs
       - name: Verify B001-06 expired lease no-effect gate is read-only and fail closed
         run: node --test scripts/dev/b00106-expired-noeffect-guard.test.mjs
       - name: Verify B001-06 Owner linking and generated functional contracts
