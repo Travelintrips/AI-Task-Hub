@@ -2,18 +2,25 @@
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {randomInt,createHash} from 'node:crypto';
+import {createServer} from 'node:net';
 import {setTimeout as delay} from 'node:timers/promises';
 import jwt from '../../artifacts/api-server/node_modules/jsonwebtoken/index.js';
 import {CONFIG} from './b00106-evidence-fixture.mjs';
 import {B006_RECLAIM_BATCH,B006_RECLAIM_BRIDGE,B006_RECLAIM_CALLBACK,B006_RECLAIM_INSTRUCTION_SHA,B006_RECLAIM_SOURCE} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
 import {postgresTcpArgs,waitForPostgresTcp} from './postgres-tcp-fixture.mjs';
 const name='b00106-noeffect-reclaim-fixture-'+process.pid;
-const pgPort=randomInt(30000,39999),httpPort=randomInt(40000,49999);
+const pgPort=randomInt(30000,39999);
+let httpPort,base;
 const producer='synthetic-b006-noeffect-producer-never-real';
 const ack='synthetic-b006-noeffect-ack-never-real';
 const recovery='synthetic-b006-noeffect-recovery-never-real';
 const session='synthetic-b006-noeffect-jwt-never-real';
-const base='http://127.0.0.1:'+httpPort+'/api';
+const findLoopbackPort=()=>new Promise((resolve,reject)=>{
+ const sock=createServer();sock.once('error',reject);
+ sock.listen(0,'127.0.0.1',()=>{const address=sock.address();
+   sock.close(err=>err?reject(err):resolve(address.port));
+ });
+});
 const key='/autonomous-batches/'+B006_RECLAIM_BATCH+'/jobs/B001-06';
 const worker='/bridge/dev/batches/'+B006_RECLAIM_BATCH+'/jobs/B001-06';
 const run=(...args)=>execFileSync('docker',args,{encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']});
@@ -30,7 +37,12 @@ async function call(method,path,data,headers={}){
  return {status:response.status,body};
 }
 async function start(on){
- logs='';
+ // GitHub runners may have another fixture on an arbitrary high port.
+ // Ask the OS for a currently free loopback port, then retry *only* on EADDRINUSE.
+ for(let bindAttempt=0;bindAttempt<4;bindAttempt++){
+  logs='';
+  httpPort=await findLoopbackPort();
+  base='http://127.0.0.1:'+httpPort+'/api';
  const env={PATH:process.env.PATH,NODE_ENV:'development',APP_ENV:'development',SESSION_SECRET:session,DB_SSL:'false',DB_POOL_MAX:'4',
  DISABLE_BACKGROUND_SCHEDULERS:'true',SUPABASE_DATABASE_URL_DEV:'postgres://postgres@127.0.0.1:'+pgPort+'/postgres',
  AI_TASK_BRIDGE_TOKEN:producer,AI_TASK_BRIDGE_ACK_TOKEN:ack,
@@ -45,9 +57,18 @@ async function start(on){
  server=spawn(process.execPath,['artifacts/api-server/dist/index.mjs'],{env,stdio:['ignore','pipe','pipe']});
  server.stdout.on('data',b=>logs=(logs+b.toString()).slice(-4000));
  server.stderr.on('data',b=>logs=(logs+b.toString()).slice(-4000));
- let online=false;
- for(let i=0;i<100;i++){if(server.exitCode!==null)throw Error('API terminated '+logs);try{if((await call('GET','/autonomous-batches')).status===401){online=true;break}}catch{}await delay(150)}
- assert.ok(online,'API failed readiness '+logs);
+  let online=false;
+  for(let i=0;i<100;i++){
+   if(server.exitCode!==null)break;
+   try{if((await call('GET','/autonomous-batches')).status===401){online=true;break}}catch{}
+   await delay(150);
+  }
+  if(online)return;
+  const collided=server.exitCode!==null&&/EADDRINUSE/.test(logs);
+  if(collided){server=null;continue;}
+  throw Error('API failed readiness '+logs);
+ }
+ throw Error('Isolated fixture could not bind loopback after four bounded attempts');
 }
 async function stop(){if(server){server.kill('SIGTERM');await delay(250);if(server.exitCode===null){server.kill('SIGKILL');await delay(100)}server=null}}
 let tests=0;
