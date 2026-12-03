@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { controlledFixture,proofFixture,functionalFixture,receiptFixture } from '../../../scripts/dev/b00104-evidence-fixture.mjs';
 import { parseControlledCheckpoint,readCheckpointProof,parseFunctionalWorkerRun,buildFunctionalSummary,validateFunctionalSummary } from '../src/lib/b00104-worker-evidence.mjs';
-import { executeRecovery,workerEnvironment,DELL_RECOVERY_WORKER } from '../../../scripts/dev/batch-partial-recovery-consumer.mjs';
+import { executeRecovery,workerEnvironment,DELL_RECOVERY_WORKER,b00104ContinuationPlan } from '../../../scripts/dev/batch-partial-recovery-consumer.mjs';
 
 const copy=x=>JSON.parse(JSON.stringify(x));
 const mutatePayload=(native,fn)=>{const payload=JSON.parse(native.result.payloads[0].text);fn(payload);native.result.payloads[0].text=JSON.stringify(payload);};
@@ -68,7 +68,9 @@ test('B004 consumer resumes exact proof and records actual native projection bef
   lease_token:'22222222-2222-4222-8222-222222222222',lease_until:new Date(Date.now()+600000).toISOString(),
   expected_callback_id:scope.callbackId,checkpoint:'actual stored fixture checkpoint',evidence:['prior evidence',JSON.stringify(f.proof)]};
  const proof=readCheckpointProof(task.evidence,scope),native=functionalFixture(proof,scope);
- const result=await executeRecovery({batchId:scope.batchId,jobKey:scope.jobKey,config:{owner:DELL_RECOVERY_WORKER},
+ const node='C:\\Program Files\\nodejs\\node.exe',sourceCommit='c'.repeat(40);
+ const continuationPlan=b00104ContinuationPlan({...scope,node,sourceCommit,sourceRoot:'C:\\Users\\user\\AppData\\Local\\AI-Core\\b00104-source\\'+sourceCommit});
+ const result=await executeRecovery({batchId:scope.batchId,jobKey:scope.jobKey,config:{owner:DELL_RECOVERY_WORKER,node,continuationPlan},
   request:async(method,path,body)=>{
    if(method==='GET'){events.push('preflight');return {batchId:scope.batchId,scope:'CST-DEV-BATCH-RECOVERY-READ-ONLY',workerId:DELL_RECOVERY_WORKER,jobs:[{jobKey:scope.jobKey,batchStatus:'PARTIAL',recoveryEligible:true}]};}
    if(path.endsWith('/recovery-claim')){events.push('claim');return {accepted:true,scope:'CST-DEV-BATCH-RECOVERY',task};}

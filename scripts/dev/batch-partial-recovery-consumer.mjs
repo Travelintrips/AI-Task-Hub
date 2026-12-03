@@ -8,6 +8,20 @@ import { isB00104, B00104_EVIDENCE_DIRECTORY, canonicalJson, evidenceHash, proje
 export const DELL_RECOVERY_WORKER = 'gpt02-dev-recovery';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+// Parent-approved source location and fixed local regression command; never arbitrary worker instructions.
+export function b00104ContinuationPlan({batchId,jobKey,sourceRoot,sourceCommit,node} = {}) {
+  if (!isB00104(batchId,jobKey)) throw Error('B00104_CONTINUATION_SCOPE_MISMATCH');
+  const directory = 'C:\\Users\\user\\AppData\\Local\\AI-Core\\b00104-source\\';
+  if (!/^[a-f0-9]{40}$/.test(sourceCommit ?? '') || sourceRoot !== directory + sourceCommit ||
+      typeof node !== 'string' || !/^[a-z]:\\[^\r\n"'<>|]*\\node\.exe$/i.test(node)) throw Error('B00104_APPROVED_CONTINUATION_REQUIRED');
+  const tests = ['scripts/dev/batch-partial-recovery-consumer.test.mjs','artifacts/api-server/tests/b00104-worker-evidence.test.mjs'];
+  return {kind:'B00104_APPROVED_CONTINUATION',batchId,jobKey,sourceRoot,sourceCommit,
+    manifest:sourceRoot+'\\source-manifest.json',
+    requiredFiles:['scripts/dev/batch-partial-recovery-consumer.mjs',...tests,
+      'artifacts/api-server/src/lib/b00104-worker-evidence.mjs','scripts/dev/b00104-evidence-fixture.mjs'],
+    command:{executable:node,args:['--test',...tests],cwd:sourceRoot}};
+}
+
 export function recoveryConfiguration(env, batchId, jobKey) {
   if (!UUID.test(batchId ?? '') || !/^B[0-9]{3}-[0-9]{2}$/.test(jobKey ?? '')) throw Error('INVALID_BATCH_IDENTITY');
   if (env.NODE_ENV === 'production' || env.APP_ENV === 'production' || env.AI_TASK_DEV_RECOVERY_EXECUTE !== 'true') throw Error('RECOVERY_EXECUTION_NOT_ENABLED');
@@ -23,7 +37,9 @@ export function recoveryConfiguration(env, batchId, jobKey) {
   if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
       !(endpoint.protocol === 'https:' && endpoint.hostname === 'dev-ai-task.cstlogistic.co.id') &&
       !(loopback && env.AI_TASK_DEV_RECOVERY_ALLOW_LOOPBACK === 'true' && ['http:', 'https:'].includes(endpoint.protocol))) throw Error('RECOVERY_ENDPOINT_NOT_AUTHORIZED');
-  return { base: endpoint.origin, token, node: env.OPENCLAW_NODE_BIN, cli: env.OPENCLAW_CLI_PATH, owner: DELL_RECOVERY_WORKER };
+  const continuationPlan = isB00104(batchId,jobKey) ? b00104ContinuationPlan({batchId,jobKey,
+    sourceRoot:env.AI_TASK_DEV_RECOVERY_SOURCE_ROOT,sourceCommit:env.AI_TASK_DEV_RECOVERY_SOURCE_COMMIT,node:env.OPENCLAW_NODE_BIN}) : undefined;
+  return { base: endpoint.origin, token, node: env.OPENCLAW_NODE_BIN, cli: env.OPENCLAW_CLI_PATH, owner: DELL_RECOVERY_WORKER,continuationPlan };
 }
 
 // Receipt proves which OpenClaw run produced the report, not that its findings are verified.
@@ -45,6 +61,9 @@ export function parseRecoveryReport(report) {
 }
 
 export async function executeRecovery({ batchId, jobKey, config, request, runOpenClaw, recordNativeReceipt = saveNativeReceipt, now = Date.now }) {
+  const controlled = isB00104(batchId,jobKey);
+  // Validate before preflight/claim, including injected adapters. Rebuild fixed command fields.
+  const continuationPlan = controlled ? b00104ContinuationPlan({...config.continuationPlan,node:config.node}) : null;
   const prefix = '/api/bridge/dev/batches/' + batchId + '/jobs/' + jobKey;
   const preflight = await request('GET', '/api/bridge/dev/recovery/batches/' + batchId + '/preflight');
   if (preflight?.batchId !== batchId || preflight?.scope !== 'CST-DEV-BATCH-RECOVERY-READ-ONLY' || preflight?.workerId !== config.owner) throw Error('RECOVERY_WORKER_IDENTITY_NOT_AUTHORIZED');
@@ -63,21 +82,21 @@ export async function executeRecovery({ batchId, jobKey, config, request, runOpe
       task.expected_callback_id.length > 180 ||
       !Number.isFinite(Date.parse(task?.lease_until)) || Date.parse(task.lease_until) - now() < 450000) throw Error('INVALID_RECOVERY_CLAIM_RECEIPT');
   const scope = { batchId, jobKey, bridgeJobId: task.id, callbackId: task.expected_callback_id };
-  const controlled = isB00104(batchId, jobKey);
   const proof = controlled ? readCheckpointProof(task.evidence, scope) : null;
   const prompt = JSON.stringify({
     scope: 'CST-DEV ONLY', batchId, jobKey, bridgeJobId: task.id,
     callbackId: task.expected_callback_id, title: task.title,
     checkpoint: task.checkpoint, existingEvidence: task.evidence,
-    ...(controlled ? { functionalResultContract: {
+    ...(controlled ? { continuationPlan, functionalResultContract: {
       kind:'B00104_FUNCTIONAL_RESULT',outcome:'PASS',...scope,
       checkpointProofHash:proof.checkpointProofHash,initialSourceCommit:proof.report.sourceCommit,
-      sourceCommit:'actual 40hex commit of resumed code tested',completedStep:'actual continuation, <=300 characters',
+      sourceCommit:continuationPlan.sourceCommit,completedStep:'actual continuation, <=300 characters',
       evidenceFile:{path:B00104_EVIDENCE_DIRECTORY+'a-new-phase2-file.json',sha256:'actual SHA256 of actual file bytes'},
       checks:{checkpointRead:true,priorEvidenceSha256:proof.report.evidenceFile.sha256,continuationExitCode:0,passedTests:'actual positive count',failedTests:0}
     }, controlledResumeInstructions:[
       'Read the persisted checkpoint and phase1 evidence file, recompute its SHA256 and compare with the stored proof before continuing.',
-      'Run only the remaining bounded regression work. Record actual command, exit code, counts, source commit and measured initial file hash in a new phase2 JSON evidence file.',
+      'Use continuationPlan.sourceRoot only. Read its source-manifest.json and verify the declared commit and required file hashes. If anything differs or is missing, return BLOCKED; do not fetch or substitute another source.',
+      'Run exactly continuationPlan.command using the supplied executable, args and cwd. This is the remaining bounded local regression work. Record actual command, exit code, counts, source commit and measured initial file hash in a new phase2 JSON evidence file.',
       'Return the functionalResultContract with actual measured values only if all checks succeed. Do not invent a run/session ID; the runtime receipt supplies those.',
       'The template is a required shape, not an observation. Missing authority, a failed command or hash mismatch must produce BLOCKED or FAILED, never PASS.'
     ] } : {}),
@@ -101,6 +120,7 @@ export async function executeRecovery({ batchId, jobKey, config, request, runOpe
       return { jobKey, bridgeJobId:task.id,runId:result.runId,status:'PARTIAL_EVIDENCE_ONLY',workerOutcome:result.outcome,leaseClaimed:true,recorded:false,receiverAckRequired:true };
     }
     const parsed = parseFunctionalWorkerRun(native, proof, scope);
+    if (parsed.result.sourceCommit !== continuationPlan.sourceCommit) throw Error('B00104_CONTINUATION_SOURCE_MISMATCH');
     const nativeReceiptFile = await recordNativeReceipt(parsed.workerRun);
     summary = buildFunctionalSummary({...parsed,proof,nativeReceiptFile});
     result = {runId:native.runId};
