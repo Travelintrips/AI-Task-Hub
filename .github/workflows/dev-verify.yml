@@ -76,6 +76,8 @@ jobs:
         run: node --test artifacts/api-server/tests/dev-openclaw-batch-queue-route.test.mjs
       - name: Verify authenticated bridge link route safety gates
         run: node --test artifacts/api-server/tests/autonomous-batch-bridge-link-route.test.mjs
+      - name: Verify scoped Owner bridge linking for B001-03 and B001-04
+        run: node --experimental-strip-types --test artifacts/ai-task-center/tests/autonomous-batch-b00103-owner-link.test.mjs artifacts/ai-task-center/tests/autonomous-batch-b00104-owner-link.test.mjs
       - name: Verify DEV Owner acceptance requires independent bridge result and receiver ACK
         run: node --test artifacts/api-server/tests/verified-autonomous-batch-accept.test.mjs artifacts/api-server/tests/verified-autonomous-batch-accept-route.test.mjs
       - name: Verify durable DEV batch dispatch outbox on disposable PostgreSQL 16
@@ -88,10 +90,13 @@ jobs:
         run: node --experimental-strip-types --test artifacts/api-server/tests/autonomous-batch-next.test.mjs
       - name: Verify autonomous batch DEV migration fails closed without explicit admission
         run: node --test scripts/dev/test-autonomous-batch-migration-admission.mjs
-      - name: Verify autonomous batch HTTP registration and readback on disposable PostgreSQL 16
+      - name: Verify scoped PARTIAL recovery and DELL worker receipt guards
+        run: node --test artifacts/api-server/tests/dev-batch-recovery-auth.test.mjs artifacts/api-server/tests/dev-batch-partial-recovery-claim.test.mjs artifacts/api-server/tests/dev-batch-recovery-preflight.test.mjs scripts/dev/batch-partial-recovery-consumer.test.mjs
+      - name: Verify autonomous batch HTTP registration and recovery on disposable PostgreSQL 16
         run: |
           pnpm --filter @workspace/api-server build
           node scripts/dev/test-autonomous-batch-http-postgres16.mjs
+          node scripts/dev/test-batch-partial-recovery-http-postgres16.mjs
       - name: Verify autonomous batch 12-job PostgreSQL 16 disposable registry
         run: bash scripts/dev/test-autonomous-batch-postgres16.sh
       - name: Verify autonomous batch anonymous HTTP gate in isolated runtime

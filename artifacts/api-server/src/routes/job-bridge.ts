@@ -1,4 +1,5 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
+import { createHash } from "node:crypto";
 import { pool } from "@workspace/db";
 import { requireAuth, requireRole } from "../middleware/auth";
 import {
@@ -313,19 +314,25 @@ router.get("/bridge/dev/recovery/batches/:batchId/preflight", requireDevBatchRec
  }
  try{
   const result=await pool.query(`SELECT j.job_key,j.status AS batch_status,j.bridge_job_id AS linked_bridge_job_id,
+   j.bridge_callback_id AS expected_callback_id,
    b.id AS bridge_job_id,b.source,b.external_id,b.status AS bridge_status,b.lease_until,b.callback_id,b.result_verified_at,
    o.status AS outbox_status
    FROM autonomous_batch_jobs j JOIN autonomous_batches a ON a.id=j.batch_id AND a.company_id='default'
    LEFT JOIN ${schema}.jobs b ON b.id=j.bridge_job_id
    LEFT JOIN autonomous_batch_dispatch_outbox o ON o.batch_id=j.batch_id AND o.job_key=j.job_key
    WHERE j.batch_id=$1 ORDER BY j.job_key`,[batchId]);
-  res.json({batchId,scope:"CST-DEV-BATCH-RECOVERY-READ-ONLY",jobs:result.rows.map((j:{job_key:string;batch_status:string;linked_bridge_job_id:string|null;bridge_job_id:string|null;source:string|null;external_id:string|null;bridge_status:string|null;lease_until:Date|null;callback_id:string|null;result_verified_at:Date|null;outbox_status:string|null})=>({
-   jobKey:j.job_key,batchStatus:j.batch_status,bridgeLinked:!!j.linked_bridge_job_id&&j.linked_bridge_job_id===j.bridge_job_id,
-   identityValid:!!j.bridge_job_id&&j.source==="OPENCLAW"&&j.external_id===`batch:${batchId}:job:${j.job_key}`,
-   bridgeStatus:j.bridge_status,leaseExpired:!!j.lease_until&&new Date(j.lease_until).getTime()<=Date.now(),
-   callbackRecorded:!!j.callback_id,verified:!!j.result_verified_at,outboxStatus:j.outbox_status,
-   recoveryEligible:j.batch_status==="PARTIAL"&&!!j.bridge_job_id&&["QUEUED","WAITING_FOR_WORKER","RUNNING","SUSPECTED_STALL"].includes(String(j.bridge_status))&&!j.callback_id&&!j.result_verified_at
-  }))});
+  res.json({batchId,scope:"CST-DEV-BATCH-RECOVERY-READ-ONLY",workerId:devBatchRecoveryWorkerId(process.env),jobs:result.rows.map((j:{job_key:string;batch_status:string;linked_bridge_job_id:string|null;expected_callback_id:string|null;bridge_job_id:string|null;source:string|null;external_id:string|null;bridge_status:string|null;lease_until:Date|null;callback_id:string|null;result_verified_at:Date|null;outbox_status:string|null})=>{
+   const linked=!!j.linked_bridge_job_id&&j.linked_bridge_job_id===j.bridge_job_id;
+   const identity=!!j.bridge_job_id&&j.source==="OPENCLAW"&&j.external_id===`batch:${batchId}:job:${j.job_key}`;
+   const leaseAvailable=!j.lease_until||new Date(j.lease_until).getTime()<=Date.now();
+   return {
+    jobKey:j.job_key,batchStatus:j.batch_status,bridgeLinked:linked,identityValid:identity,
+    bridgeStatus:j.bridge_status,leaseExpired:!!j.lease_until&&leaseAvailable,
+    callbackRecorded:!!j.callback_id,verified:!!j.result_verified_at,outboxStatus:j.outbox_status,
+    recoveryEligible:j.batch_status==="PARTIAL"&&linked&&identity&&!!requiredString(j.expected_callback_id,180)&&leaseAvailable&&
+     ["QUEUED","WAITING_FOR_WORKER","RUNNING","SUSPECTED_STALL"].includes(String(j.bridge_status))&&!j.callback_id&&!j.result_verified_at
+   };
+  })});
  }catch(e){queryError(res,e);}
 });
 
@@ -363,11 +370,14 @@ router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/recovery-claim", requireD
    UPDATE ${schema}.jobs b SET owner=$3,lease_token=gen_random_uuid(),lease_until=now()+($4 * interval '1 second'),status='RUNNING',updated_at=now()
    FROM autonomous_batch_jobs j JOIN autonomous_batches a ON a.id=j.batch_id
    WHERE a.id=$1 AND a.company_id='default' AND j.job_key=$2 AND j.status='PARTIAL'
+    AND j.bridge_job_id=b.id AND j.bridge_callback_id IS NOT NULL
+    AND length(j.bridge_callback_id) BETWEEN 1 AND 180 AND btrim(j.bridge_callback_id)<>''
     AND b.source='OPENCLAW' AND b.external_id=('batch:' || j.batch_id::text || ':job:' || j.job_key)
     AND b.status IN ('QUEUED','WAITING_FOR_WORKER','RUNNING','SUSPECTED_STALL')
     AND (b.lease_until IS NULL OR b.lease_until<=now())
     AND b.callback_id IS NULL AND b.result_verified_at IS NULL
-   RETURNING b.id,b.owner,b.lease_token,b.lease_until,b.status,j.batch_id,j.job_key,j.title,j.checkpoint,j.evidence
+   RETURNING b.id,b.owner,b.lease_token,b.lease_until,b.status,j.batch_id,j.job_key,j.title,j.checkpoint,j.evidence,
+    j.bridge_callback_id AS expected_callback_id
   ), recorded AS (
    INSERT INTO ${schema}.job_events(job_id,event_id,kind,sender,payload)
    SELECT id,'recovery-claimed:' || lease_token::text,'JOB_CLAIMED',owner,jsonb_build_object('batchId',$1::text,'jobKey',$2::text,'recovery',true) FROM claimed
@@ -388,19 +398,38 @@ router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/recovery-result", require
  if(!client){res.status(503).json({error:"Job registry temporarily unavailable"});return;}
  try{
   await client.query("BEGIN");
-  const locked=await client.query(`SELECT b.id,b.status,b.owner,b.lease_token,b.lease_until,b.callback_id,b.result_verified_at
+  // Lock the exact linked batch row as well, so callback linkage cannot change
+  // between validation and result insertion. An exact persisted retry is read-only.
+  const locked=await client.query(`SELECT b.id,b.status,b.owner,b.lease_token,b.lease_until,b.callback_id,b.result_verified_at,
+    b.result_summary,j.status AS batch_status,j.bridge_callback_id AS expected_callback_id
    FROM ${schema}.jobs b JOIN autonomous_batch_jobs j ON j.bridge_job_id=b.id
    JOIN autonomous_batches a ON a.id=j.batch_id
-   WHERE a.id=$1 AND a.company_id='default' AND j.job_key=$2 AND j.status='PARTIAL'
+   WHERE a.id=$1 AND a.company_id='default' AND j.job_key=$2
     AND b.source='OPENCLAW' AND b.external_id=('batch:' || j.batch_id::text || ':job:' || j.job_key)
-   FOR UPDATE OF b`,[batchId,jobKey]);
+   FOR UPDATE OF j,b`,[batchId,jobKey]);
   const job=locked.rows[0];
-  if(!job||job.status!=="RUNNING"||job.owner!==worker||job.lease_token!==leaseToken||!job.lease_until||new Date(job.lease_until).getTime()<=Date.now()||job.callback_id||job.result_verified_at){await client.query("ROLLBACK");res.status(409).json({error:"RECOVERY_LEASE_NOT_VALID"});return;}
-  const previous=await client.query(`SELECT id,job_id FROM ${schema}.job_events WHERE event_id=$1`,[eventId]);
-  if(previous.rows[0]){await client.query("COMMIT");if(previous.rows[0].job_id!==job.id){res.status(409).json({error:"Event ID collision"});return;}res.json({accepted:true,duplicate:true,receiptId:previous.rows[0].id});return;}
+  if(!job){await client.query("ROLLBACK");res.status(409).json({error:"RECOVERY_LEASE_NOT_VALID"});return;}
+  if(!requiredString(job.expected_callback_id,180)||job.expected_callback_id!==callbackId){
+   await client.query("ROLLBACK");res.status(409).json({error:"RECOVERY_CALLBACK_MISMATCH"});return;
+  }
+  const resultHash=createHash("sha256").update(JSON.stringify([batchId,jobKey,worker,leaseToken,callbackId,summary])).digest("hex");
+  const previous=await client.query(`SELECT id,job_id,kind,sender,payload FROM ${schema}.job_events WHERE event_id=$1`,[eventId]);
+  const prior=previous.rows[0];
+  if(prior){
+   const exact=prior.job_id===job.id&&prior.kind==="RESULT_RECORDED"&&prior.sender===worker&&
+    prior.payload?.recovery===true&&prior.payload?.callbackId===callbackId&&prior.payload?.resultHash===resultHash&&
+    job.owner===worker&&job.lease_token===leaseToken&&job.callback_id===callbackId&&job.result_summary===summary&&
+    ["WAITING_FOR_ACK","COMPLETED"].includes(job.status)&&["PARTIAL","PASS"].includes(job.batch_status);
+   if(!exact){await client.query("ROLLBACK");res.status(409).json({error:"RECOVERY_RESULT_REPLAY_MISMATCH"});return;}
+   await client.query("COMMIT");
+   res.json({accepted:true,duplicate:true,status:job.status,receiptId:prior.id,callbackId});return;
+  }
+  if(job.batch_status!=="PARTIAL"||job.status!=="RUNNING"||job.owner!==worker||job.lease_token!==leaseToken||!job.lease_until||new Date(job.lease_until).getTime()<=Date.now()||job.callback_id||job.result_verified_at){
+   await client.query("ROLLBACK");res.status(409).json({error:"RECOVERY_LEASE_NOT_VALID"});return;
+  }
   const claimed=await client.query(`SELECT 1 FROM ${schema}.job_events WHERE job_id=$1 AND event_id=$2 AND kind='JOB_CLAIMED' AND sender=$3 AND payload->>'recovery'='true' AND payload->>'batchId'=$4 AND payload->>'jobKey'=$5`,[job.id,'recovery-claimed:'+leaseToken,worker,batchId,jobKey]);
   if(claimed.rowCount!==1){await client.query("ROLLBACK");res.status(409).json({error:"RECOVERY_CLAIM_RECEIPT_REQUIRED"});return;}
-  const event=await client.query(`INSERT INTO ${schema}.job_events(job_id,event_id,kind,sender,payload) VALUES($1,$2,'RESULT_RECORDED',$3,jsonb_build_object('callbackId',$4::text,'recovery',true)) RETURNING id`,[job.id,eventId,worker,callbackId]);
+  const event=await client.query(`INSERT INTO ${schema}.job_events(job_id,event_id,kind,sender,payload) VALUES($1,$2,'RESULT_RECORDED',$3,jsonb_build_object('callbackId',$4::text,'recovery',true,'resultHash',$5::text)) RETURNING id`,[job.id,eventId,worker,callbackId,resultHash]);
   await client.query(`UPDATE ${schema}.jobs SET status='WAITING_FOR_ACK',callback_id=$2,result_summary=$3,updated_at=now() WHERE id=$1`,[job.id,callbackId,summary]);
   await client.query("COMMIT");res.status(202).json({accepted:true,status:"WAITING_FOR_ACK",receiptId:event.rows[0].id,callbackId});
  }catch(error){await client.query("ROLLBACK").catch(()=>undefined);if((error as {code?:string}).code==="23505")res.status(409).json({error:"Event ID already used"});else queryError(res,error);}
