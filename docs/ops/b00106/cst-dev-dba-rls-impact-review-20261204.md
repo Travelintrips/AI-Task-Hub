@@ -46,3 +46,16 @@ Run `node scripts/dev/test-b00106-observer-rls-synthetic.mjs` on an isolated Doc
 A future production-independent live rollout must have a reversible, root/DBA-approved migration snapshot. To revert this **candidate only**, and only if no intervening changes have occurred: remove the four named `b00106_observer_*` SELECT policies and the two named `b00106_keep_existing_core_*` compatibility policies; restore the two batch relations' **previous RLS OFF** state; revoke the observer's SELECT/USAGE grants; remove the new role after confirming zero dependencies and no login. Preserve all original policies, ownership, GRANTs, functions, rows, and audit events. Never run this rollback blindly or against PROD.
 
 **Decision:** safe for SOURCE REVIEW / synthetic test. **LIVE RLS CHANGE = NO_GO** until PostgreSQL 17, existing-role compatibility and independent security gates pass. No active services changed by this PR.
+
+## 4 Dec 2026: PostgreSQL 17 synthetic TLS compatibility extension
+
+The fixture now supports an explicit allowlisted `postgres:17-alpine` image. A second CI step runs the same isolation checks and, only inside the disposable `--network none` PostgreSQL 17 container, generates an ephemeral one-day self-signed server certificate with a localhost SAN, enables PostgreSQL TLS, and uses **libpq `sslmode=verify-full`** with the isolated temporary root certificate. The fixture first verifies the observer identity is `NOLOGIN`. Then it changes that *synthetic only* identity to `LOGIN` (there is no real credential and the container is disconnected from any network) and verifies `session_user=current_user=ai_task_b00106_observer_dev`, `pg_stat_ssl.ssl=true`, `transaction_read_only=on`, exact four-table row isolation and refusal of writes. Temporary certificate/key and Docker container are destroyed. No live Supabase password, token, or role is created or contacted.
+
+Updated local PostgreSQL 17 result: **11/11 PASS**, including 9 base checks and 2 TLS/direct-session checks. PostgreSQL16 base regression remains **9/9 PASS**. Both suites explicitly exercise existing `aicore_dev_runtime` SELECT/INSERT/UPDATE/DELETE compatibility on the two batch tables. These tests verify the RLS design on a matching major PostgreSQL version but do **not** prove the hosted CST-DEV authentication path, actual SSL trust chain, production application workflows, actual tenant data drift or SECURITY DEFINER / policy inheritance beyond the tested tables. The existing **LIVE DDL NO_GO** release decision remains unchanged.
+
+To reproduce on an authorized isolated machine:
+
+```bash
+node scripts/dev/test-b00106-observer-rls-synthetic.mjs
+B00106_SYNTHETIC_PG_IMAGE=postgres:17-alpine B00106_SYNTHETIC_PG17_TLS_TEST=true node scripts/dev/test-b00106-observer-rls-synthetic.mjs
+```
