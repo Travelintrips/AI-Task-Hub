@@ -11,7 +11,7 @@ function fixture(){
  outbox:{status:'DELIVERED',triggerJobKey:'B001-05'},
  events:[{kind:'JOB_CREATED',sender:'OPENCLAW'},{kind:'JOB_CLAIMED',sender:'gpt02-dev',id:receipt,eventId:'claimed:'+token}]},
  dell:{observedAt:'2026-12-03T11:35:50Z',bridgeJobId:bridge,nativeProcessCount:0,files:[{name:'initial-instruction.json',sha256:'a'.repeat(64)}],vpsInstructionSha256:'a'.repeat(64),verifiedAbsent:[...absent]},
- journal:{steps:{'initial-claim':{completed:true},'native-initial':{intent:true,completed:false}}}};
+ journal:{steps:{register:{result:{task:{id:bridge}}},'dispatch-claim':{intent:true},'dispatch-confirm':{result:{confirmed:true}},'initial-claim':{intent:true,result:{accepted:true,task:{id:bridge,owner:'gpt02-dev',status:'RUNNING',lease_until:'2026-12-03T11:26:09Z'}}},'native-initial':{intent:true,handoff:{pending:true,phase:'initial',stage:'DELL_HANDOFF_READY',instructionHash:'a'.repeat(64)}}}}};
  const original={bridgeId:bridge,sourceCommit:'3f4fd7d8bdfd9254e987b462eb93dc56da718299',worker:'gpt02-dev',claimReceiptId:receipt,token,leaseUntil:observation.db.bridge.leaseUntil};
  const root={kind:'B00106_ROOT_NO_EFFECT_REVIEW',originalClaimReceiptId:receipt,fenceHash:sha(token),instructionSha256:'a'.repeat(64),journalSha256:'b'.repeat(64),dbEvidenceSha256:'c'.repeat(64),reviewedAt:'2026-12-03T11:35:53Z'};
  const owner={kind:'B00106_OWNER_NO_EFFECT_APPROVAL',batchId:batch,bridgeId:bridge,claimReceiptId:receipt,rootReviewHash:sha(JSON.stringify(root)),approvedAt:'2026-12-03T11:35:55Z',nonce:'00000000-0000-4000-8000-000000000102'};
@@ -32,5 +32,6 @@ for(const [name,mutate] of [
 ['native intent exists',f=>f.observation.dell.files.push({name:'initial-native-intent.json'})],
 ['active process',f=>f.observation.dell.nativeProcessCount=1],
 ['batch already pass',f=>f.observation.db.batch.status='PASS'],
-['callback present',f=>f.observation.db.bridge.callbackId='unexpected']
+['callback present',f=>f.observation.db.bridge.callbackId='unexpected'],
+['original journal receipt not accepted',f=>f.observation.journal.steps['initial-claim'].result.accepted=false]
 ])test('fail closed '+name,()=>{const f=fixture();mutate(f);assert.throws(()=>inspectReclaimCandidate(f,at),/B00106_/)});
