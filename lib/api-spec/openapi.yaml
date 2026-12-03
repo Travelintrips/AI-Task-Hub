@@ -850,6 +850,42 @@ paths:
         "409": {description: "Evidence, callback, state, lease or receipt conflict"}
         "503": {description: Database unavailable}
 
+  /autonomous-batches/{id}/jobs/{jobKey}/accept-verified-bridge:
+    post:
+      operationId: acceptB00105FunctionalRecovery
+      tags: [system]
+      summary: Owner accepts the exact B005 functional failure recovery after independent ACK
+      description: Proposed B005 only. Existing Owner authority and explicit FAILED admission are required. The server checks the original normal claim and WORKER_FAILED receipt, preserved failure proof, fenced recovery claim, exact result and independent receiver ACK. This operation neither grants admission nor sends ACK.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+        - in: path
+          name: jobKey
+          required: true
+          schema: {type: string, enum: [B001-05]}
+        - in: query
+          name: companyId
+          required: true
+          schema: {type: string, enum: [default]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/B00105FunctionalAcceptanceRequest"}
+      responses:
+        "200":
+          description: Exact functional acceptance or an already accepted identical receipt chain
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00105FunctionalAcceptanceResponse"}
+        "401": {description: Existing authentication required}
+        "403": {description: Existing Owner authority required}
+        "404": {description: Admission disabled or scope unavailable}
+        "409": {description: "Original failure, recovery result or independent receiver proof incomplete"}
+        "503": {description: Database unavailable}
+
   /bridge/dev/batches/{batchId}/jobs/{jobKey}/failed-recovery-preflight:
     get:
       operationId: getB00105FailedRecoveryPreflight
@@ -977,6 +1013,23 @@ components:
         evidenceCount: {type: integer, minimum: 1}
         updatedAt: {type: string, format: date-time}
         admissionId: {type: string, minLength: 3, maxLength: 120}
+    B00105FunctionalAcceptanceRequest:
+      type: object
+      additionalProperties: false
+      required: [acceptanceKind]
+      properties:
+        acceptanceKind: {type: string, enum: [FUNCTIONAL]}
+    B00105FunctionalAcceptanceResponse:
+      type: object
+      required: [accepted, alreadyAccepted, jobKey, status, acceptanceKind]
+      properties:
+        accepted: {type: boolean, const: true}
+        alreadyAccepted: {type: boolean}
+        jobKey: {type: string, enum: [B001-05]}
+        status: {type: string, enum: [PASS]}
+        acceptanceKind: {type: string, enum: [FUNCTIONAL]}
+        evidenceCount: {type: integer, minimum: 1}
+        updatedAt: {type: string, format: date-time}
     B00105ClaimRequest:
       type: object
       additionalProperties: false

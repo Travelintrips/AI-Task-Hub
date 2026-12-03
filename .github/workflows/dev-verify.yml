@@ -79,7 +79,7 @@ jobs:
       - name: Verify authenticated bridge link route safety gates
         run: node --test artifacts/api-server/tests/autonomous-batch-bridge-link-route.test.mjs
       - name: Verify scoped Owner bridge linking for B001-03 and B001-04
-        run: node --experimental-strip-types --test artifacts/ai-task-center/tests/autonomous-batch-b00103-owner-link.test.mjs artifacts/ai-task-center/tests/autonomous-batch-b00104-owner-link.test.mjs artifacts/ai-task-center/tests/autonomous-batch-b00104-worker-checkpoint.test.mjs
+        run: node --experimental-strip-types --test artifacts/ai-task-center/tests/autonomous-batch-b00103-owner-link.test.mjs artifacts/ai-task-center/tests/autonomous-batch-b00104-owner-link.test.mjs artifacts/ai-task-center/tests/autonomous-batch-b00104-worker-checkpoint.test.mjs artifacts/ai-task-center/tests/autonomous-batch-b00105-owner-recovery.test.mjs
       - name: Verify DEV Owner acceptance requires independent bridge result and receiver ACK
         run: node --test artifacts/api-server/tests/verified-autonomous-batch-accept.test.mjs artifacts/api-server/tests/verified-autonomous-batch-accept-route.test.mjs
       - name: Verify durable DEV batch dispatch outbox on disposable PostgreSQL 16
@@ -97,7 +97,9 @@ jobs:
       - name: Verify B001-04 controlled checkpoint, functional lineage and child credential isolation
         run: node --test artifacts/api-server/tests/b00104-worker-evidence.test.mjs
       - name: Verify proposed B001-05 failed recovery admission, evidence and idempotent local probe
-        run: node --test artifacts/api-server/tests/b00105-failed-recovery.test.mjs scripts/dev/b00105-controlled-recovery-probe.test.mjs scripts/dev/batch-failed-recovery-consumer.test.mjs
+        run: node --test artifacts/api-server/tests/b00105-failed-recovery.test.mjs scripts/dev/b00105-controlled-recovery-probe.test.mjs scripts/dev/batch-failed-recovery-consumer.test.mjs scripts/dev/b00105-initial-orchestration.test.mjs scripts/dev/b00105-initial-cli.test.mjs
+      - name: Verify proposed B001-05 exact boot admission pair remains fail closed
+        run: python3 -B scripts/dev/b00105-boot-admission/test_boot_admission.py
       - name: Verify autonomous batch HTTP registration and recovery on disposable PostgreSQL 16
         run: |
           pnpm --filter @workspace/api-server build

@@ -20,6 +20,7 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  AcceptB00105FunctionalRecoveryParams,
   ActivityItem,
   AdminNotification,
   AutonomousBatchBridgeLinkRequest,
@@ -30,6 +31,8 @@ import type {
   B00105ClaimRequest,
   B00105FailureCheckpointRequest,
   B00105FailureCheckpointResponse,
+  B00105FunctionalAcceptanceRequest,
+  B00105FunctionalAcceptanceResponse,
   B00105ResultRequest,
   B00105WorkerResponse,
   CustomerContextRecord,
@@ -2945,6 +2948,90 @@ export const useRecordB00105FailureCheckpoint = <TError = ErrorType<void>,
         TContext
       > => {
       return useMutation(getRecordB00105FailureCheckpointMutationOptions(options));
+    }
+
+export const getAcceptB00105FunctionalRecoveryUrl = (id: string,
+    jobKey: 'B001-05',
+    params: AcceptB00105FunctionalRecoveryParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString())
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/autonomous-batches/${id}/jobs/${jobKey}/accept-verified-bridge?${stringifiedParams}` : `/api/autonomous-batches/${id}/jobs/${jobKey}/accept-verified-bridge`
+}
+
+/**
+ * Proposed B005 only. Existing Owner authority and explicit FAILED admission are required. The server checks the original normal claim and WORKER_FAILED receipt, preserved failure proof, fenced recovery claim, exact result and independent receiver ACK. This operation neither grants admission nor sends ACK.
+ * @summary Owner accepts the exact B005 functional failure recovery after independent ACK
+ */
+export const acceptB00105FunctionalRecovery = async (id: string,
+    jobKey: 'B001-05',
+    b00105FunctionalAcceptanceRequest: B00105FunctionalAcceptanceRequest,
+    params: AcceptB00105FunctionalRecoveryParams, options?: RequestInit): Promise<B00105FunctionalAcceptanceResponse> => {
+
+  return customFetch<B00105FunctionalAcceptanceResponse>(getAcceptB00105FunctionalRecoveryUrl(id,jobKey,params),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      b00105FunctionalAcceptanceRequest,)
+  }
+);}
+
+
+
+
+export const getAcceptB00105FunctionalRecoveryMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof acceptB00105FunctionalRecovery>>, TError,{id: string;jobKey: 'B001-05';data: BodyType<B00105FunctionalAcceptanceRequest>;params: AcceptB00105FunctionalRecoveryParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof acceptB00105FunctionalRecovery>>, TError,{id: string;jobKey: 'B001-05';data: BodyType<B00105FunctionalAcceptanceRequest>;params: AcceptB00105FunctionalRecoveryParams}, TContext> => {
+
+const mutationKey = ['acceptB00105FunctionalRecovery'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof acceptB00105FunctionalRecovery>>, {id: string;jobKey: 'B001-05';data: BodyType<B00105FunctionalAcceptanceRequest>;params: AcceptB00105FunctionalRecoveryParams}> = (props) => {
+          const {id,jobKey,data,params} = props ?? {};
+
+          return  acceptB00105FunctionalRecovery(id,jobKey,data,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AcceptB00105FunctionalRecoveryMutationResult = NonNullable<Awaited<ReturnType<typeof acceptB00105FunctionalRecovery>>>
+    export type AcceptB00105FunctionalRecoveryMutationBody = BodyType<B00105FunctionalAcceptanceRequest>
+    export type AcceptB00105FunctionalRecoveryMutationError = ErrorType<void>
+
+    /**
+ * @summary Owner accepts the exact B005 functional failure recovery after independent ACK
+ */
+export const useAcceptB00105FunctionalRecovery = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof acceptB00105FunctionalRecovery>>, TError,{id: string;jobKey: 'B001-05';data: BodyType<B00105FunctionalAcceptanceRequest>;params: AcceptB00105FunctionalRecoveryParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof acceptB00105FunctionalRecovery>>,
+        TError,
+        {id: string;jobKey: 'B001-05';data: BodyType<B00105FunctionalAcceptanceRequest>;params: AcceptB00105FunctionalRecoveryParams},
+        TContext
+      > => {
+      return useMutation(getAcceptB00105FunctionalRecoveryMutationOptions(options));
     }
 
 export const getGetB00105FailedRecoveryPreflightUrl = (batchId: string,

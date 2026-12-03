@@ -851,6 +851,37 @@ export const RecordB00105FailureCheckpointResponse = zod.object({
 
 
 /**
+ * Proposed B005 only. Existing Owner authority and explicit FAILED admission are required. The server checks the original normal claim and WORKER_FAILED receipt, preserved failure proof, fenced recovery claim, exact result and independent receiver ACK. This operation neither grants admission nor sends ACK.
+ * @summary Owner accepts the exact B005 functional failure recovery after independent ACK
+ */
+export const AcceptB00105FunctionalRecoveryParams = zod.object({
+  "id": zod.coerce.string().uuid(),
+  "jobKey": zod.enum(['B001-05'])
+})
+
+export const AcceptB00105FunctionalRecoveryQueryParams = zod.object({
+  "companyId": zod.enum(['default'])
+})
+
+export const AcceptB00105FunctionalRecoveryBody = zod.object({
+  "acceptanceKind": zod.enum(['FUNCTIONAL'])
+})
+
+
+
+
+export const AcceptB00105FunctionalRecoveryResponse = zod.object({
+  "accepted": zod.boolean(),
+  "alreadyAccepted": zod.boolean(),
+  "jobKey": zod.enum(['B001-05']),
+  "status": zod.enum(['PASS']),
+  "acceptanceKind": zod.enum(['FUNCTIONAL']),
+  "evidenceCount": zod.number().min(1).optional(),
+  "updatedAt": zod.coerce.date().optional()
+})
+
+
+/**
  * PROPOSED B001-05 capability, default disabled until explicit narrow FAILED recovery admission. Does not grant producer or independent receiver authority.
  * @summary Read exact original B005 FAILED recovery eligibility
  */

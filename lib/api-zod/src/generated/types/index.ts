@@ -6,6 +6,8 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from './acceptB00105FunctionalRecoveryCompanyId';
+export * from './acceptB00105FunctionalRecoveryParams';
 export * from './activityItem';
 export * from './activityItemType';
 export * from './adminNotification';
@@ -31,6 +33,12 @@ export * from './b00105FailureCheckpointRequest';
 export * from './b00105FailureCheckpointResponse';
 export * from './b00105FailureCheckpointResponseJobKey';
 export * from './b00105FailureCheckpointResponseStatus';
+export * from './b00105FunctionalAcceptanceRequest';
+export * from './b00105FunctionalAcceptanceRequestAcceptanceKind';
+export * from './b00105FunctionalAcceptanceResponse';
+export * from './b00105FunctionalAcceptanceResponseAcceptanceKind';
+export * from './b00105FunctionalAcceptanceResponseJobKey';
+export * from './b00105FunctionalAcceptanceResponseStatus';
 export * from './b00105ResultRequest';
 export * from './b00105WorkerResponse';
 export * from './customerContextRecord';

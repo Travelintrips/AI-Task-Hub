@@ -155,5 +155,42 @@ try{
   assert.equal(sql("SELECT count(*) FROM ai_task_bridge.job_events WHERE kind='WORKER_FAILED'"),'1');
   assert.equal(sql("SELECT count(*) FROM ai_task_bridge.job_events WHERE kind='RESULT_RECORDED'"),'1');assert.equal(sql("SELECT count(*) FROM ai_task_bridge.job_events WHERE kind='CALLBACK_ACK'"),'1');
  });
+ await check('a claim begun before the checkpoint commit uses post-lock DB time and can record its actual result',async()=>{
+  // Reset only this disposable case after the full chain above was verified. No live rows are touched.
+  sql("DELETE FROM ai_task_bridge.job_events WHERE job_id='"+bridgeId+"' AND (kind IN ('RESULT_RECORDED','CALLBACK_ACK') OR payload->>'failedRecovery'='true')");
+  sql("UPDATE autonomous_batch_jobs SET status='PENDING',checkpoint='overlap fixture checkpoint',evidence='[\"overlap fixture history\"]',assigned_worker=NULL,updated_at=now() WHERE batch_id='"+batchId+"' AND job_key='"+jobKey+"'");
+  sql("UPDATE ai_task_bridge.jobs SET status='FAILED',owner='gpt02-dev',lease_token="+quote(normal.data.task.lease_token)+",lease_until=now()-interval '1 second',callback_id=NULL,callback_received_at=NULL,result_verified_at=NULL,result_summary="+quote(b005FailureReason(initial.workerRun,initial.scope))+" WHERE id='"+bridgeId+"'");
+  const changed=(await call('GET','/autonomous-batches/'+batchId+'?companyId=default')).data.jobs.find(j=>j.job_key===jobKey);
+  const overlapBody={...body,expectedUpdatedAt:changed.updated_at};
+  const holder=spawn('docker',['exec','-i',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-Atq'],{stdio:['pipe','pipe','pipe']});
+  let output='',holderError='';holder.stdout.on('data',b=>{output+=b;});holder.stderr.on('data',b=>{holderError+=b;});
+  const exited=new Promise(resolve=>holder.on('exit',resolve));
+  holder.stdin.write("BEGIN; SELECT 1 FROM autonomous_batch_jobs WHERE batch_id='"+batchId+"' AND job_key='"+jobKey+"' FOR UPDATE; SELECT 'B00105_LOCK_READY';\n");
+  async function until(predicate){for(let i=0;i<100;i++){if(await predicate())return;await delay(20);}throw Error('Overlap fixture synchronization timed out');}
+  let checkpointPromise,claimPromise;
+  try{
+   await until(()=>output.includes('B00105_LOCK_READY'));
+   const waiting=()=>Number(sql("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE 'SELECT j.status AS batch_status%'"));
+   checkpointPromise=call('POST',endpoint,overlapBody);
+   await until(()=>waiting()===1);
+   claimPromise=call('POST',recover('failed-recovery-claim'),{leaseSeconds:600},recoveryHeader);
+   await until(()=>waiting()===2);
+   // Both HTTP transactions have begun; the checkpoint is first in the row-lock wait queue.
+   holder.stdin.end('COMMIT;\n');assert.equal(await exited,0,holderError);
+   const [checkpointResponse,claimResponse]=await Promise.all([checkpointPromise,claimPromise]);
+   assert.equal(checkpointResponse.status,200,JSON.stringify(checkpointResponse));assert.equal(claimResponse.status,200,JSON.stringify(claimResponse));
+   const overlapProof=readB005Proof(batchRows().find(j=>j.job_key===jobKey).evidence,initial.scope,ADMISSION),overlapTask=claimResponse.data.task;
+   const claimEvent=rows("SELECT received_at FROM ai_task_bridge.job_events WHERE event_id="+quote('b00105-recovery-claimed:'+overlapTask.lease_token))[0];
+   assert.ok(Date.parse(claimEvent.received_at)>=Date.parse(overlapProof.recordedAt),'claim time cannot precede its persisted checkpoint');
+   assert.equal(Date.parse(overlapTask.lease_until)-Date.parse(claimEvent.received_at),600000);
+   const nextNative=recoveredFixture(overlapProof),nextParsed=parseB005Recovered(nextNative,initial.scope,overlapProof);
+   const nextSummary=buildB005Summary({...nextParsed,proof:overlapProof,nativeReceiptFile:nativeFileFixture(nextNative)});
+   const delivered=await call('POST',recover('failed-recovery-result'),{eventId:'b00105-recovery-result:'+nextNative.runId,leaseToken:overlapTask.lease_token,callbackId:callback,resultSummary:nextSummary},recoveryHeader);
+   assert.equal(delivered.status,200,JSON.stringify(delivered));assert.equal(delivered.data.status,'WAITING_FOR_ACK');
+  }finally{
+   if(holder.exitCode===null){holder.stdin.end('ROLLBACK;\n');await exited;}
+   await Promise.allSettled([checkpointPromise,claimPromise].filter(Boolean));
+  }
+ });
  console.log('B00105_FAILED_RECOVERY_HTTP_POSTGRES16_FIXTURE_PASS checks='+checks+' liveBatchTouched=false realOpenClawExecuted=false runtimeAdmissionGranted=false');
 }finally{await stop();try{run('rm','-f',name);}catch{}}

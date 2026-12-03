@@ -116,6 +116,49 @@ export interface B00105FailureCheckpointResponse {
   admissionId: string;
 }
 
+export type B00105FunctionalAcceptanceRequestAcceptanceKind = typeof B00105FunctionalAcceptanceRequestAcceptanceKind[keyof typeof B00105FunctionalAcceptanceRequestAcceptanceKind];
+
+
+export const B00105FunctionalAcceptanceRequestAcceptanceKind = {
+  FUNCTIONAL: 'FUNCTIONAL',
+} as const;
+
+export interface B00105FunctionalAcceptanceRequest {
+  acceptanceKind: B00105FunctionalAcceptanceRequestAcceptanceKind;
+}
+
+export type B00105FunctionalAcceptanceResponseJobKey = typeof B00105FunctionalAcceptanceResponseJobKey[keyof typeof B00105FunctionalAcceptanceResponseJobKey];
+
+
+export const B00105FunctionalAcceptanceResponseJobKey = {
+  'B001-05': 'B001-05',
+} as const;
+
+export type B00105FunctionalAcceptanceResponseStatus = typeof B00105FunctionalAcceptanceResponseStatus[keyof typeof B00105FunctionalAcceptanceResponseStatus];
+
+
+export const B00105FunctionalAcceptanceResponseStatus = {
+  PASS: 'PASS',
+} as const;
+
+export type B00105FunctionalAcceptanceResponseAcceptanceKind = typeof B00105FunctionalAcceptanceResponseAcceptanceKind[keyof typeof B00105FunctionalAcceptanceResponseAcceptanceKind];
+
+
+export const B00105FunctionalAcceptanceResponseAcceptanceKind = {
+  FUNCTIONAL: 'FUNCTIONAL',
+} as const;
+
+export interface B00105FunctionalAcceptanceResponse {
+  accepted: true;
+  alreadyAccepted: boolean;
+  jobKey: B00105FunctionalAcceptanceResponseJobKey;
+  status: B00105FunctionalAcceptanceResponseStatus;
+  acceptanceKind: B00105FunctionalAcceptanceResponseAcceptanceKind;
+  /** @minimum 1 */
+  evidenceCount?: number;
+  updatedAt?: string;
+}
+
 export interface B00105ClaimRequest {
   /**
      * @minimum 30
@@ -711,6 +754,17 @@ export type RecordB00105FailureCheckpointCompanyId = typeof RecordB00105FailureC
 
 
 export const RecordB00105FailureCheckpointCompanyId = {
+  default: 'default',
+} as const;
+
+export type AcceptB00105FunctionalRecoveryParams = {
+companyId: AcceptB00105FunctionalRecoveryCompanyId;
+};
+
+export type AcceptB00105FunctionalRecoveryCompanyId = typeof AcceptB00105FunctionalRecoveryCompanyId[keyof typeof AcceptB00105FunctionalRecoveryCompanyId];
+
+
+export const AcceptB00105FunctionalRecoveryCompanyId = {
   default: 'default',
 } as const;
 

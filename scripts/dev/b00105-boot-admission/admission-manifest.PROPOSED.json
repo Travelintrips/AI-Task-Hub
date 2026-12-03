@@ -1,0 +1,14 @@
+{
+  "phase": "SOURCE_ONLY_NOT_INSTALLED",
+  "baselineGateSha256": "a1c5d978e7dd73175141c0ab9dd9d7406ad65393b20ffc7d1182e502d043d899",
+  "candidateGateSha256": "39d8f353ea24ed54a45178cc698d32aacc6ab37415d2ea3e070a6edecbe51457",
+  "activeB004VhostSha256": "bdefed9bf4f35c6dc12a5c1bcb0d51dc7960c22fa02f843603fef6396a97ba60",
+  "proposedB005VhostSha256": "65279449b8db413e3ff2f23c33290a87d4d47077235cdf1375cf119ed98e3e1c",
+  "activeB004VhostBytes": 50740,
+  "proposedB005VhostBytes": 50813,
+  "deltaBytes": 73,
+  "b004SnippetSha256": "dbdd62263288ad8e7738924a7f8097cf43910ed1e9e7657de70a9fc88c9fd6e7",
+  "b005SnippetSha256": "f79c2640e992f44dc94d3860232ed8d8943a968f5e3eb2d3d6185a9bf92b4f95",
+  "b005SnippetBytes": 3348,
+  "proposedInstalledSnippetPath": "/etc/nginx/snippets/ai-task-dev-b00105-failed-recovery.conf"
+}

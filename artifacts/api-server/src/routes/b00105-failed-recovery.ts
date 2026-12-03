@@ -142,8 +142,11 @@ export function attachB005WorkerRoutes(router:Router,authentication:RequestHandl
    const j=await snapshot(c,true),proof=readB005Proof(j.evidence,scope(j),admissionId),events=await receipts(c,j,proof);eligible(j,events,proof,admissionId);
    if(events.filter(e=>e.kind==='JOB_CLAIMED'&&e.payload?.failedRecovery===true).length>=2)deny('B00105_RECOVERY_ATTEMPT_LIMIT');
    const lease=randomUUID();
-   const updated=await c.query("UPDATE ai_task_bridge.jobs SET status='RUNNING',owner=$2,lease_token=$3,lease_until=now()+($4 * interval '1 second'),updated_at=now() WHERE id=$1 RETURNING id,status,owner,lease_token,lease_until",[j.id,B005_RECOVERY,lease,seconds]);
-   await c.query("INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload) VALUES($1,$2,'JOB_CLAIMED',$3,$4::jsonb)",[j.id,'b00105-recovery-claimed:'+lease,B005_RECOVERY,JSON.stringify({failedRecovery:true,batchId:B005_BATCH,jobKey:B005_JOB,admissionId,failureProofHash:proof.failureProofHash})]);
+   // BEGIN may predate a checkpoint while this transaction waits for its row locks.
+   // One post-lock DB timestamp orders the accepted lease and claim after the proof.
+   const stamp=await c.query("SELECT clock_timestamp() AS at"),claimedAt=stamp.rows[0].at;
+   const updated=await c.query("UPDATE ai_task_bridge.jobs SET status='RUNNING',owner=$2,lease_token=$3,lease_until=$5::timestamptz+($4 * interval '1 second'),updated_at=$5::timestamptz WHERE id=$1 RETURNING id,status,owner,lease_token,lease_until",[j.id,B005_RECOVERY,lease,seconds,claimedAt]);
+   await c.query("INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload,received_at) VALUES($1,$2,'JOB_CLAIMED',$3,$4::jsonb,$5::timestamptz)",[j.id,'b00105-recovery-claimed:'+lease,B005_RECOVERY,JSON.stringify({failedRecovery:true,batchId:B005_BATCH,jobKey:B005_JOB,admissionId,failureProofHash:proof.failureProofHash}),claimedAt]);
    return {accepted:true,scope:'CST-DEV-B00105-FAILED-RECOVERY',admissionId,task:{...updated.rows[0],batch_id:B005_BATCH,job_key:B005_JOB,expected_callback_id:j.expected_callback_id,checkpoint:j.checkpoint,evidence:j.evidence}};
   });
  });
