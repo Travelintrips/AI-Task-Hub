@@ -7,6 +7,8 @@ const script=fileURLToPath(new URL('./b00106-windows-exit65-probe.ps1',import.me
 const source=readFileSync(script,'utf8');
 test('PowerShell proof invokes only a synthetic child, no original B001-06 worker',()=>{
  assert.match(source,/ValidateSet\('Synthetic65'\)/);
+ assert.match(source,/Select-Object -First 1 -ExpandProperty Source/);
+ assert.match(source,/Test-Path -LiteralPath \$node -PathType Leaf/);
  assert.match(source,/& \$node -e 'process\.exit\(65\)'/);
  assert.doesNotMatch(source.split('\n').filter(line=>!line.trimStart().startsWith('#')).join('\n'),/openclaw|b00106-qa-operation|AI_TASK_BRIDGE_TOKEN|database|curl|Invoke-RestMethod/i);
 });
