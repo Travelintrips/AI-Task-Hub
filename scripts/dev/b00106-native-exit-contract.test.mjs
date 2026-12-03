@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {
-  inspectNativeExitEvidence,reconcileChildExit,observeChildProcessExit
+  inspectNativeExitEvidence,reconcileChildExit,observeChildProcessExit,classifyPostnativeOpenClawExec
 } from './b00106-native-exit-contract.mjs';
 const h=s=>createHash('sha256').update(s).digest('hex');
 const blocked=()=>({
@@ -40,6 +40,44 @@ for(const [name,key,val] of [
  ['no original input','qaOriginalPresent',false],
 ])test('BLOCKED readback fails closed: '+name,()=>{
   assert.throws(()=>inspectNativeExitEvidence({...blocked(),[key]:val}),/B00106_EXIT_/);
+});
+test('installed OpenClaw 2026.11.13 completed status with explicit exit65 is not exit zero',()=>{
+ const r=classifyPostnativeOpenClawExec({toolResult:{
+  status:'completed',exitCode:65,exitReason:'exit',durationMs:9,
+  aggregated:'synthetic-only\\n\\n(Command exited with code 65)'
+ }});
+ assert.equal(r.observedStatus,'completed');
+ assert.equal(r.explicitToolExitCode,65);
+ assert.equal(r.outcome,'STRUCTURED_TOOL_EXIT65');
+ assert.equal(r.reportsZeroFromCompletedStatus,false);
+ assert.equal(r.nativeToolChildExitVerified,false);
+ assert.equal(r.releaseDecision,'NO_GO');
+ for(const key of ['grantsClaim','grantsExecution','grantsResult','grantsAck'])
+  assert.equal(r[key],false);
+});
+test('OpenClaw completed status with code0 stays mismatch against QA artifact65',()=>{
+ const r=classifyPostnativeOpenClawExec({toolResult:{
+  status:'completed',exitCode:0,exitReason:'exit'
+ }});
+ assert.equal(r.outcome,'CHILD_AND_TOOL_EXIT_MISMATCH');
+ assert.equal(r.explicitToolExitCode,0);
+ assert.equal(r.releaseDecision,'NO_GO');
+});
+for(const input of [
+ {status:'completed',exitReason:'exit'},
+ {status:'completed',exitCode:null,exitReason:'exit'},
+ {status:'completed',exitCode:'65',exitReason:'exit'},
+ {status:'failed',exitCode:126,exitReason:'exit'},
+ {status:'completed',exitCode:65,exitReason:'timeout'}
+])test('missing or unrelated native tool numeric status fails closed: '+JSON.stringify(input),()=>{
+ const r=classifyPostnativeOpenClawExec({toolResult:input});
+ assert.equal(r.outcome,'NATIVE_TOOL_EXIT_UNAVAILABLE');
+ assert.equal(r.nativeToolChildExitVerified,false);
+ assert.equal(r.releaseDecision,'NO_GO');
+});
+test('tool status alone or an altered QA artifact never permits classification',()=>{
+ assert.throws(()=>classifyPostnativeOpenClawExec({toolResult:{status:'ok'}}),/B00106_EXIT_/);
+ assert.throws(()=>classifyPostnativeOpenClawExec({toolResult:{status:'completed',exitCode:65,exitReason:'exit'},artifactExitCode:0}),/B00106_EXIT_/);
 });
 const exitInput=()=>({childExitCode:65,execToolExitCode:65,agentReportedExitCode:65,
  artifactExitCode:65,childStdoutSha256:h('exit65'),workerReceiptSha256:h('sample')});
