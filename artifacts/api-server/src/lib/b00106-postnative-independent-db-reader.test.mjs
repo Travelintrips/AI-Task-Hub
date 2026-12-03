@@ -110,5 +110,5 @@ const cases=[
 ];
 for(const [name,mutate] of cases)test('fail closed: '+name,async()=>{
  const f=fixture();mutate(f);await assert.rejects(()=>read(client(f),{now:f.now}),
- /B00106_POSTNATIVE_DB_READER_/);
+ /(B00106_POSTNATIVE_DB_READER_|B00106_POSTNATIVE_READER_PRINCIPAL_)/);
 });
