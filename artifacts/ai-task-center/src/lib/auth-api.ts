@@ -124,6 +124,32 @@ export function approveB00106Retry1(body: {
   });
 }
 
+export type B00106PostnativeReadiness = {
+  enabled:boolean;
+  readiness: 'POSTNATIVE_DISABLED' | 'WAITING_POSTNATIVE_CUSTODIAN' |
+    'POSTNATIVE_EVIDENCE_EXPIRED_OR_CHANGED' | 'READY_POSTNATIVE_OWNER' |
+    'POSTNATIVE_OWNER_APPROVED' | 'POSTNATIVE_LEASE_CLAIMED' |
+    'POSTNATIVE_LEASE_EXPIRED';
+  bridgeJobId?:string;
+  thirdClaimReceiptId?:string;
+  custodianReceiptId?:string;
+  evidenceSha256?:string;
+};
+
+export function readB00106PostnativeReadiness(): Promise<B00106PostnativeReadiness> {
+  return authFetch<B00106PostnativeReadiness>(B006_OWNER_PATH + '/postnative-readiness',{
+    method:'GET',signal:AbortSignal.timeout(15000)
+  });
+}
+
+export function approveB00106PostnativeOwner(body:{
+  thirdClaimReceiptId:string;custodianReceiptId:string;evidenceSha256:string;
+}): Promise<{recorded:boolean;receiptId:string;bridgeJobId:string}> {
+  return authFetch(B006_OWNER_PATH + '/postnative-owner-approve',{
+    method:'POST',body:JSON.stringify(body),signal:AbortSignal.timeout(15000)
+  });
+}
+
 export async function apiGoogleLogin(accessToken: string): Promise<{ token: string; user: AuthUser }> {
   return authFetch("/api/auth/google", {
     method: "POST",

@@ -7,6 +7,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import jwt from '../../artifacts/api-server/node_modules/jsonwebtoken/index.js';
 import {CONFIG} from './b00106-evidence-fixture.mjs';
 import {B006_RECLAIM_BATCH,B006_RECLAIM_BRIDGE,B006_RECLAIM_CALLBACK,B006_RECLAIM_INSTRUCTION_SHA,B006_RECLAIM_SOURCE} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
+import {POSTNATIVE_IMMUTABLE,POSTNATIVE_RUN} from '../../artifacts/api-server/src/lib/b00106-postnative-recovery.mjs';
 import {postgresTcpArgs,waitForPostgresTcp} from './postgres-tcp-fixture.mjs';
 const name='b00106-noeffect-reclaim-fixture-'+process.pid;
 const pgPort=randomInt(30000,39999);
@@ -53,7 +54,7 @@ async function start(on){
  AI_TASK_DEV_B00106_ENABLED:'true',AI_TASK_DEV_B00106_PROJECT_REF:'xssrfshdrtdfupgqwfdw',
  AI_TASK_DEV_B00106_RELEASE_ID:CONFIG.releaseId,AI_TASK_DEV_B00106_SOURCE_COMMIT:B006_RECLAIM_SOURCE,
  AI_TASK_DEV_B00106_OPENAI_MODEL:CONFIG.model,AI_TASK_DEV_B00106_NODE_BIN:CONFIG.node,
- AI_TASK_DEV_B00106_NOEFFECT_RECLAIM_ENABLED:on?'true':'false',AI_TASK_DEV_B00106_RETRY1_ENABLED:on?'true':'false'};
+ AI_TASK_DEV_B00106_NOEFFECT_RECLAIM_ENABLED:on?'true':'false',AI_TASK_DEV_B00106_RETRY1_ENABLED:on?'true':'false',AI_TASK_DEV_B00106_POSTNATIVE_ENABLED:on?'true':'false',AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED:on?'true':'false'};
  server=spawn(process.execPath,['artifacts/api-server/dist/index.mjs'],{env,stdio:['ignore','pipe','pipe']});
  server.stdout.on('data',b=>logs=(logs+b.toString()).slice(-4000));
  server.stderr.on('data',b=>logs=(logs+b.toString()).slice(-4000));
@@ -96,6 +97,11 @@ try{
  });
  const disabledReadback=await call('GET',key+'/no-effect-reclaim-readiness',undefined,jwtOwner('super_admin'));
  assert.equal(disabledReadback.status,200);assert.equal(disabledReadback.body.readiness,'DISABLED');
+ const postnativeDisabled=await call('GET',key+'/postnative-readiness',undefined,jwtOwner('super_admin'));
+ assert.equal(postnativeDisabled.status,200);
+ assert.equal(postnativeDisabled.body.readiness,'POSTNATIVE_DISABLED');
+ assert.equal((await call('POST',worker+'/postnative-custodian-verify',{},custodian)).status,404);
+ assert.equal((await call('POST',worker+'/postnative-claim',{},token)).status,404);
  const retryDisabled=await call('GET',key+'/no-effect-retry1-readiness',undefined,jwtOwner('super_admin'));
  assert.equal(retryDisabled.status,200);assert.equal(retryDisabled.body.readiness,'RETRY_DISABLED');
  for(const [route,h] of [[worker+'/no-effect-retry1-verify',custodian],
@@ -107,7 +113,7 @@ try{
  const external='batch:'+B006_RECLAIM_BATCH+':job:B001-06';
  const id=B006_RECLAIM_BRIDGE,callback=B006_RECLAIM_CALLBACK;
  sql("INSERT INTO ai_task_bridge.jobs(id,source,external_id,idempotency_key,title,status) VALUES('"+id+"','OPENCLAW',"+quote(external)+","+quote(external)+",'Synthetic fixed B006 reclaim fixture','QUEUED')");
- sql("INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender) VALUES('"+id+"','b00106-disposable-job-created','JOB_CREATED','OPENCLAW')");
+ sql("INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender) VALUES('"+id+"','created:"+id+"','JOB_CREATED','OPENCLAW')");
  assert.equal((await call('POST',key+'/bridge-link',{bridgeJobId:id,callbackId:callback},jwtOwner('super_admin'))).status,200);
  assert.equal(sql("SELECT autonomous_batch_enqueue_verified_successor('"+B006_RECLAIM_BATCH+"','B001-05','B001-06')"),'t');
  const d=await call('POST',worker+'/dispatch-claim',{leaseSeconds:180},token);
@@ -179,7 +185,7 @@ try{
  const retryClaim=worker+'/no-effect-retry1-claim';
  const retryEvidence={originalClaimReceiptId:claim.id,currentClaimReceiptId:currentClaim.id,
    currentFenceSha256:hash(currentToken),instructionSha256:B006_RECLAIM_INSTRUCTION_SHA,
-   successorJournalSha256:'c'.repeat(64),evidenceSha256:'e'.repeat(64),
+   successorJournalSha256:POSTNATIVE_IMMUTABLE.retry1JournalSha256,evidenceSha256:'e'.repeat(64),
    deviceObservedAt:new Date().toISOString()};
  await check('retry1 starts waiting for a NEW independent custodian',async()=>{
    assert.equal((await call('GET',retryPath)).status,401);
@@ -233,6 +239,72 @@ try{
    assert.equal(sql("SELECT status FROM autonomous_batch_jobs WHERE job_key='B001-06'"),'PENDING');
    const ready=await call('GET',retryPath,undefined,jwtOwner('super_admin'));
    assert.equal(ready.body.readiness,'RETRY_LEASE_RECLAIMED');
+ });
+
+ // The third lease expired after a REAL initial native returned BLOCKED.
+ // This disposable database contains synthetic attestation snapshots only:
+ // it never invokes the real DELL native worker or producer credentials.
+ const thirdClaim=rows("SELECT id,event_id FROM ai_task_bridge.job_events WHERE job_id='"+id+"' AND kind='JOB_CLAIMED' ORDER BY received_at,id").at(-1);
+ const thirdToken=thirdClaim.event_id.slice(8);
+ sql("UPDATE ai_task_bridge.jobs SET lease_until=clock_timestamp()-interval '60 seconds' WHERE id='"+id+"'");
+ const pPath=key+'/postnative-readiness',pVerify=worker+'/postnative-custodian-verify',
+   pOwner=key+'/postnative-owner-approve',pClaim=worker+'/postnative-claim';
+ const native={...POSTNATIVE_IMMUTABLE,thirdClaimReceiptId:thirdClaim.id,
+   thirdFenceSha256:hash(thirdToken),nativeRunId:POSTNATIVE_RUN,
+   deviceObservedAt:new Date().toISOString(),evidenceSha256:'d'.repeat(64)};
+ await check('postnative starts with exactly eight old events and does not reapply no-effect',async()=>{
+   const r=await call('GET',pPath,undefined,jwtOwner('super_admin'));
+   assert.equal(r.status,200,JSON.stringify(r));assert.equal(r.body.readiness,'WAITING_POSTNATIVE_CUSTODIAN');
+   assert.equal((await call('GET',pPath)).status,401);
+   assert.equal((await call('GET',pPath,undefined,jwtOwner('staff'))).status,403);
+   assert.equal((await call('POST',retryClaim,{leaseSeconds:600},token)).status,409);
+   assert.equal((await call('POST',pClaim,{leaseSeconds:900},token)).status,409);
+ });
+ await check('postnative separate custodian verifies the exact BLOCKED native hashes',async()=>{
+   assert.equal((await call('POST',pVerify,native)).status,401);
+   assert.equal((await call('POST',pVerify,{...native,captureSha256:'f'.repeat(64)},custodian)).status,409);
+   assert.equal((await call('POST',pVerify,{...native,nativeRunId:'00000000-0000-4000-8000-000000000222'},custodian)).status,409);
+   const r=await call('POST',pVerify,native,custodian);
+   assert.equal(r.status,200,JSON.stringify(r));
+   assert.equal(r.body.recorded,true);assert.equal(r.body.grantsClaim,false);
+   native.custodianReceiptId=r.body.receiptId;
+   assert.equal((await call('POST',pVerify,native,custodian)).status,409);
+   const ready=await call('GET',pPath,undefined,jwtOwner('super_admin'));
+   assert.equal(ready.body.readiness,'READY_POSTNATIVE_OWNER');
+   assert.equal(ready.body.thirdClaimReceiptId,thirdClaim.id);
+ });
+ await check('postnative Owner must explicitly approve with a NEW authenticated session',async()=>{
+   const input={thirdClaimReceiptId:thirdClaim.id,custodianReceiptId:native.custodianReceiptId,
+     evidenceSha256:native.evidenceSha256};
+   assert.equal((await call('POST',pOwner,input)).status,401);
+   assert.equal((await call('POST',pOwner,input,jwtOwner('staff'))).status,403);
+   assert.equal((await call('POST',pOwner,{...input,evidenceSha256:'f'.repeat(64)},jwtOwner('super_admin'))).status,409);
+   const r=await call('POST',pOwner,input,jwtOwner('super_admin'));
+   assert.equal(r.status,200,JSON.stringify(r));assert.equal(r.body.recorded,true);
+   native.ownerReceiptId=r.body.receiptId;
+   const ready=await call('GET',pPath,undefined,jwtOwner('super_admin'));
+   assert.equal(ready.body.readiness,'POSTNATIVE_OWNER_APPROVED');
+ });
+ await check('one atomic postnative claim rotates a fourth fence but cannot create a result',async()=>{
+   const input={thirdClaimReceiptId:thirdClaim.id,
+     custodianReceiptId:native.custodianReceiptId,ownerReceiptId:native.ownerReceiptId,
+     evidenceSha256:native.evidenceSha256,leaseSeconds:900};
+   const attempts=await Promise.all([call('POST',pClaim,input,token),call('POST',pClaim,input,token)]);
+   assert.deepEqual(attempts.map(x=>x.status).sort(),[200,409],JSON.stringify(attempts));
+   const accepted=attempts.find(x=>x.status===200).body;
+   assert.equal(accepted.postNative,true);assert.notEqual(accepted.task.lease_token,thirdToken);
+   assert.equal(accepted.priorNativeRunId,POSTNATIVE_RUN);
+   const hist=rows("SELECT kind,event_id,payload FROM ai_task_bridge.job_events WHERE job_id='"+id+"' ORDER BY received_at,id");
+   assert.equal(hist.length,11);
+   assert.equal(hist.filter(e=>e.kind==='JOB_CLAIMED').length,4);
+   assert.equal(hist[8].kind,'B00106_POSTNATIVE_BLOCKED_VERIFIED');
+   assert.equal(hist[9].kind,'B00106_POSTNATIVE_OWNER_APPROVED');
+   assert.equal(hist[10].payload.b006PostNativeBlockedRecovery,true);
+   assert.equal(hist[10].payload.originalNativeRunId,POSTNATIVE_RUN);
+   assert.equal(sql("SELECT status FROM autonomous_batch_jobs WHERE job_key='B001-06'"),'PENDING');
+   const ready=await call('GET',pPath,undefined,jwtOwner('super_admin'));
+   assert.equal(ready.body.readiness,'POSTNATIVE_LEASE_CLAIMED');
+   assert.equal((await call('POST',pClaim,input,token)).status,409);
  });
  console.log('ALL_DISPOSABLE_RECLAIM_GROUPS_PASS='+tests);
 } finally{

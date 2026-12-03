@@ -13,6 +13,7 @@ import {
   linkB00106ReviewedBridge, acceptB00106ReviewedSolution,
   type B00106OwnerContext, type B00106OwnerReview,
 } from '@/lib/b00106-owner-solution';
+import { B00106PostnativeOwner } from '@/components/b00106-postnative-owner';
 import { Button } from '@/components/ui/button';
 
 type Props = Omit<B00106OwnerContext, 'hostname' | 'owner'>;
@@ -52,6 +53,7 @@ export function B00106OwnerSolution(props: Props) {
       client.invalidateQueries({ queryKey: ['b00106-owner-bridge', props.batchId] }),
       client.invalidateQueries({ queryKey: ['b00106-reclaim-readiness', props.batchId] }),
       client.invalidateQueries({ queryKey: ['b00106-retry1-readiness', props.batchId] }),
+      client.invalidateQueries({ queryKey: ['b00106-postnative-readiness', props.batchId] }),
     ]);
   };
   const link = useMutation({
@@ -216,6 +218,8 @@ export function B00106OwnerSolution(props: Props) {
     </div>}
     {approveRetry1.isError && <p role="alert" className="text-sm text-red-600">{approveRetry1.error.message}</p>}
 
+    <B00106PostnativeOwner batchId={props.batchId} jobKey={props.jobKey} status={props.status}
+      bridgeJobId={props.bridgeJobId} callbackId={props.callbackId} />
     {admitted && props.status === 'FAILED' && !acceptAllowed && <p className="text-sm">
       Kegagalan awal sudah tercatat. Hasil solusi dan eksekusi akan muncul di job ini setelah diverifikasi.
     </p>}
