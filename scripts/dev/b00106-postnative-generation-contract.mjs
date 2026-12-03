@@ -158,6 +158,9 @@ export function preparePostnativeGeneration({
     'If QA reports exit 65 and JSON_PARSE_ERROR, return a structured factual outcome for this exact generation. If the native tool reports a different exit, respond BLOCKED and preserve the discrepancy.',
 
     'Observe the actual child OS exit code; never rewrite the previous BLOCKED native report.',
+    'Return ONLY a structured JSON B00106_POSTNATIVE_INITIAL_REPORT with exactly these keys: kind, phase, generationId, bridgeJobId, sourceCommit, outcome, exitCode, failureCode, commandHash, artifactSha256, originalNativeRunId, sessionKey, rootReleaseSha256.',
+    'For actual new QA child exit 65 / JSON_PARSE_ERROR and unchanged output, use outcome FAILED with exitCode 65. Hash the frozen canonical qaCommand and actual attempt1.json bytes; never invent either hash.',
+    'If the native exec wrapper reports exit 0 or differs from the actual QA child exit 65, report outcome BLOCKED, failureCode EXIT_CODE_OBSERVATION_MISMATCH and the actually reported exitCode (0). Never change the observation to FAILED.',
     'No cloud provider change, producer or receiver secret, Owner approval, result or ACK.'
    ]
  };
