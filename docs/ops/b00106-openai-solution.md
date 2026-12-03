@@ -35,6 +35,21 @@ DEV, project yang tepat, release ID, commit source penuh, nama model OpenAI yang
 sudah ada, dan path binary Node yang sudah dipakai di DELL. Server memvalidasi
 konfigurasi ini sebelum mengizinkan lifecycle B001-06.
 
+Server memerlukan `NODE_ENV=development`, `APP_ENV=development`,
+`AI_TASK_DEV_B00106_ENABLED=true`, `AI_TASK_DEV_B00106_PROJECT_REF` dengan
+project pada tabel di atas, serta `AI_TASK_DEV_B00106_RELEASE_ID`,
+`AI_TASK_DEV_B00106_SOURCE_COMMIT`, `AI_TASK_DEV_B00106_OPENAI_MODEL`, dan
+`AI_TASK_DEV_B00106_NODE_BIN` dari release aktual. Flag
+`AI_TASK_DEV_B00106_EXECUTE` hanya mengaktifkan tahap CLI VPS yang disebutkan
+di bawah; flag worker terpisah hanya mengaktifkan launcher DELL. Pertahankan
+konfigurasi B001-04/B001-05 yang sudah berjalan.
+
+Admission menyimpan nama model native tanpa suffix profile. Preflight
+`agents list --json` menerima referensi exact `openai/<model>` atau referensi
+yang sama dengan suffix profile existing `@openai:<profile>`. Suffix tidak
+mengubah provider/model yang diterima dari requested/effective/responseModel
+native; ketiganya tetap harus cocok persis dengan konfigurasi admission.
+
 Catat versi dan sumber CST Global Development SOP, commit aplikasi, kandidat
 worker, hasil AI Task DEV Verify pada SHA yang tepat, serta release operasional.
 Gunakan SOP v1.0.0 dari Core source

@@ -17,6 +17,16 @@ export function workerEnvironment(env) {
   // Positive selection also excludes unknown session headers, DB locators and Node/config overrides.
   return Object.fromEntries(Object.entries(env).filter(([key])=>provider.has(key)||system.has(key.toUpperCase())));
 }
+export function matchesExistingOpenAIModel(value,model) {
+  if(typeof value!=='string'||typeof model!=='string'||!/^[a-z0-9._:-]{1,100}$/i.test(model)||/codex/i.test(model)||
+      value!==value.trim()||value.length>400)return false;
+  const expected='openai/'+model;
+  if(value===expected)return true;
+  // agents list may qualify the same model with its existing OpenAI auth-profile ID.
+  // Only this config reference permits that suffix; actual native model metadata stays exact.
+  const qualified=/^([^@]+)@openai:([a-zA-Z0-9][a-zA-Z0-9._+-]{0,119}(?:@[a-zA-Z0-9][a-zA-Z0-9.-]{0,119})?)$/.exec(value);
+  return qualified!==null&&qualified[1]===expected;
+}
 export function validateWorkerInstruction(value,{phase,operationId,sourceCommit,now=Date.now()}) {
   const scope=scopeFor(operationId);
   if(value?.kind!=='B00106_WORKER_INSTRUCTION'||value.version!==1||value.phase!==phase||!TIMEOUT[phase]||
@@ -120,7 +130,7 @@ export async function runB006Worker({phase,operationId,sourceCommit,env=process.
   if(!prior){
     const agents=await runner(['agents','list','--json']);
     let listed;try{listed=nativeJson(agents.stdout);}catch{fail('B00106_AGENT_PREFLIGHT_UNAVAILABLE');}
-    if(agents.exitCode!==0||agents.uncertain||!Array.isArray(listed)||!listed.some(a=>a.id===B006_WORKER&&a.model==='openai/'+instruction.config.model))fail('B00106_EXISTING_AGENT_MODEL_REQUIRED');
+    if(agents.exitCode!==0||agents.uncertain||!Array.isArray(listed)||!listed.some(a=>a.id===B006_WORKER&&matchesExistingOpenAIModel(a.model,instruction.config.model)))fail('B00106_EXISTING_AGENT_MODEL_REQUIRED');
     validateWorkerInstruction(instruction,{phase,operationId,sourceCommit,now:now()});
   }
   const nativeArgs=['agent','--agent',B006_WORKER,'--session-key',instruction.openClaw.sessionKey,'--message',JSON.stringify(instruction),'--timeout',String(TIMEOUT[phase]),'--json'];

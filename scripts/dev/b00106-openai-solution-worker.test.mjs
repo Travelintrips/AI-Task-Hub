@@ -7,17 +7,17 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {
-  workerEnvironment,validateWorkerInstruction,captureNativeOnce,nativeRunner,
+  workerEnvironment,matchesExistingOpenAIModel,validateWorkerInstruction,captureNativeOnce,nativeRunner,
   windowsCommandLength,assertNativeArgumentBudget,runB006Worker,
 } from './b00106-openai-solution-worker.mjs';
 import {
   B006_SOURCE_FILES,B006_MINIMUM_SECONDS,sourceManifest,workerInstruction,
 } from './b00106-openai-solution-orchestration.mjs';
 import {
-  B006_WORKER,scopeFor,canonicalJson,evidenceHash,
+  B006_WORKER,scopeFor,canonicalJson,evidenceHash,projectB006Native,
 } from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {
-  CONFIG,initialFixture,fixtureFailureProof,solverFixture,fixtureSolutionProof,
+  CONFIG,fixtureNative,initialFixture,fixtureFailureProof,solverFixture,fixtureSolutionProof,
 } from './b00106-evidence-fixture.mjs';
 
 // Synthetic receipts and fake processes only. No real OpenClaw, credentials, APIs or DELL filesystem.
@@ -96,6 +96,39 @@ test('child environment preserves only provider keys and standard Windows enviro
   assert.deepEqual(output,permitted);
   assert.deepEqual(input,before,'filter must not mutate the parent environment');
   for(const key of Object.keys(denied))assert.equal(Object.hasOwn(output,key),false,key);
+});
+
+test('existing OpenAI agent configuration accepts only the exact model and a bounded OpenAI profile qualifier',()=>{
+  const model='gpt-6-astra',base='openai/'+model;
+  for(const value of [base,base+'@openai:existing-profile',base+'@openai:synthetic.profile+dev@example.invalid',
+    base+'@openai:'+'a'.repeat(120),base+'@openai:a@'+'b'.repeat(120)])
+    assert.equal(matchesExistingOpenAIModel(value,model),true,value);
+  for(const value of [
+    undefined,null,{},42,'',model,'anthropic/'+model,'openai-codex/'+model,'OpenAI/'+model,
+    'openai/gpt-6-astra-other','openai/GPT-6-ASTRA','prefix-'+base,base+'-suffix',
+    base+'@openai:',base+'@anthropic:profile',base+'@OpenAI:profile',base+'@openai: profile',
+    base+'@openai:profile/path',base+'@openai:profile:extra',base+'@openai:https://example.invalid',
+    base+'@openai:a@b@example.invalid',base+'@openai:profile?model=other',
+    base+'@openai:'+'a'.repeat(121),base+'@openai:a@'+'b'.repeat(121),
+    ' '+base,base+' ',base+'\n',base+'@openai:profile\n',base+'@openai:pro\tfile',
+  ])assert.equal(matchesExistingOpenAIModel(value,model),false,String(value));
+  for(const invalidModel of [undefined,null,42,'','gpt-6-astra@openai:profile','gpt-6-astra/other',' gpt-6-astra','gpt-codex'])
+    assert.equal(matchesExistingOpenAIModel(base,invalidModel),false,String(invalidModel));
+});
+
+test('profile-qualified configuration does not relax exact native requested, effective or response model evidence',()=>{
+  const native=fixtureNative({kind:'ISOLATED_TEST_OUTPUT'},'initial');
+  assert.equal(projectB006Native(native,'initial',CONFIG).result.meta.agentMeta.model,CONFIG.model);
+  const qualified=CONFIG.model+'@openai:synthetic.profile@example.invalid';
+  for(const mutate of [
+    meta=>{meta.model=qualified;},
+    meta=>{meta.terminalReceipt.requested.model=qualified;},
+    meta=>{meta.terminalReceipt.effective.model=qualified;},
+    meta=>{meta.terminalReceipt.effective.responseModel=qualified;},
+  ]) {
+    const changed=clone(native);mutate(changed.result.meta.agentMeta);
+    assert.throws(()=>projectB006Native(changed,'initial',CONFIG),code('B00106_EXISTING_OPENAI_PROVENANCE_REQUIRED'));
+  }
 });
 
 test('worker default-off and exact opt-in checks reject before filesystem or native invocation',async()=>{
