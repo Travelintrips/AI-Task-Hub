@@ -95,7 +95,7 @@ export function B00106OwnerSolution(props: Props) {
       if (!response.recorded || response.bridgeJobId !== props.bridgeJobId || !response.receiptId)
         throw new Error('Persetujuan Owner belum tercatat sesuai bridge B001-06.');
       const verified = await readB00106NoEffectReadiness();
-      if (verified.readiness !== 'OWNER_APPROVED' || verified.bridgeJobId !== props.bridgeJobId)
+      if (!['OWNER_APPROVED', 'LEASE_RECLAIMED'].includes(verified.readiness) || verified.bridgeJobId !== props.bridgeJobId)
         throw new Error('Persetujuan masih perlu diverifikasi. Periksa kembali status B001-06.');
       return response;
     },
