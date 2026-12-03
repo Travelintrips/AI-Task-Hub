@@ -90,13 +90,16 @@ export function attachB006Retry1Routes(router:Router,
           b006NoEffectRetry1:true,
           originalClaimReceiptId:approval.first.id,currentClaimReceiptId:approval.current.id,
           custodianReceiptId:approval.custodian.id,ownerReceiptId:approval.owner.id,
-          evidenceSha256:approval.custodian.payload.evidenceSha256
+          evidenceSha256:approval.custodian.payload.evidenceSha256,
+          successorJournalSha256:approval.custodian.payload.successorJournalSha256
         })]);
       return {accepted:true,reclaim:true,scope:'CST-DEV-B00106-RETRY1-NO-EFFECT',
         task:{id:task.id,owner:task.owner,status:task.status,
           lease_token:task.lease_token,lease_until:task.lease_until},
         originalClaimReceiptId:approval.first.id,currentClaimReceiptId:approval.current.id,
-        custodianReceiptId:approval.custodian.id,ownerReceiptId:approval.owner.id};
+        custodianReceiptId:approval.custodian.id,ownerReceiptId:approval.owner.id,
+        evidenceSha256:approval.custodian.payload.evidenceSha256,
+        attestedSuccessorJournalSha256:approval.custodian.payload.successorJournalSha256};
     });
   });
 }

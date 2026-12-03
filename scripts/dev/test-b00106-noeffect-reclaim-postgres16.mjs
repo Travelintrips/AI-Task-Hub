@@ -200,6 +200,8 @@ try{
    assert.deepEqual(attempts.map(x=>x.status).sort(),[200,409],JSON.stringify(attempts));
    const granted=attempts.find(x=>x.status===200).body;
    assert.notEqual(granted.task.lease_token,currentToken);
+   assert.equal(granted.evidenceSha256,retryEvidence.evidenceSha256);
+   assert.equal(granted.attestedSuccessorJournalSha256,retryEvidence.successorJournalSha256);
    const all=rows("SELECT kind,event_id,payload FROM ai_task_bridge.job_events WHERE job_id='"+id+"' ORDER BY received_at,id");
    assert.equal(all.length,8);
    assert.equal(all.filter(x=>x.kind==='JOB_CLAIMED').length,3);

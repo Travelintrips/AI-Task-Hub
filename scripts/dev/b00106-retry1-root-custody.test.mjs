@@ -37,6 +37,11 @@ function fixture(){
  const previous={'state.json':json(prior),'plan.json':json(plan),
   'owner-link-readback.json':json({batchId:'cca69bba-0582-474b-aec8-1c478afbf09e',jobKey:'B001-06',
     status:'PENDING',bridgeJobId:BRIDGE,callbackId:'b00106-owner-'+BRIDGE})};
+ claim.evidenceSha256='b'.repeat(64);
+ claim.attestedSuccessorJournalSha256=sha(previous['state.json']);
+ readback.currentClaimReceiptId=currentClaim;
+ readback.custodianEvidenceSha256=claim.evidenceSha256;
+ readback.attestedSuccessorJournalSha256=claim.attestedSuccessorJournalSha256;
  const inputs={...previous,'reclaim-claim-receipt.json':json(claim),
   'reclaim-server-readback.json':json(readback)};
  const release={kind:'B00106_ROOT_RECLAIM_OVERLAY_RELEASE',bridgeId:BRIDGE,
@@ -71,7 +76,10 @@ for(const [n,m] of [
  ['new lease too short',f=>{const j=JSON.parse(f.inputs['reclaim-claim-receipt.json']);j.task.lease_until='2026-12-03T15:05:00Z';f.inputs['reclaim-claim-receipt.json']=json(j)}],
  ['missing current claim receipt',f=>{const j=JSON.parse(f.inputs['reclaim-claim-receipt.json']);delete j.currentClaimReceiptId;f.inputs['reclaim-claim-receipt.json']=json(j)}],
  ['changed verified server fence',f=>{const j=JSON.parse(f.inputs['reclaim-server-readback.json']);j.leaseFenceSha256='e'.repeat(64);f.inputs['reclaim-server-readback.json']=json(j)}],
- ['wrong lineage hash',f=>{const j=JSON.parse(f.inputs['reclaim-root-release.json']);j.originalJournalSha256='e'.repeat(64);f.inputs['reclaim-root-release.json']=json(j)}]
+ ['wrong lineage hash',f=>{const j=JSON.parse(f.inputs['reclaim-root-release.json']);j.originalJournalSha256='e'.repeat(64);f.inputs['reclaim-root-release.json']=json(j)}],
+ ['custodian attested wrong successor',f=>{const j=JSON.parse(f.inputs['reclaim-claim-receipt.json']);j.attestedSuccessorJournalSha256='e'.repeat(64);f.inputs['reclaim-claim-receipt.json']=json(j)}],
+ ['readback changed current claim',f=>{const j=JSON.parse(f.inputs['reclaim-server-readback.json']);j.currentClaimReceiptId='changed';f.inputs['reclaim-server-readback.json']=json(j)}],
+ ['readback changed evidence hash',f=>{const j=JSON.parse(f.inputs['reclaim-server-readback.json']);j.custodianEvidenceSha256='e'.repeat(64);f.inputs['reclaim-server-readback.json']=json(j)}]
 ])test('retry1 custody fails closed: '+n,()=>{
  const f=fixture();m(f);
  assert.throws(()=>inspectRetry1CustodyBytes(f.inputs,f.previous,{now:NOW}),/B00106_(RETRY1_CUSTODY|ROOT_CUSTODY|OVERLAY)_/);

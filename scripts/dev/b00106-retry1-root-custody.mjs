@@ -38,6 +38,11 @@ export function inspectRetry1CustodyBytes(inputs,previous,{now=Date.now()}={}) {
      Date.parse(claim.task.lease_until)-now<360000)
     fail('UNAUTHORIZED_RETRY_CLAIM');
   if(root?.originalJournalSha256!==sha(previous['state.json'])||
+     claim?.attestedSuccessorJournalSha256!==sha(previous['state.json'])||
+     readback?.attestedSuccessorJournalSha256!==sha(previous['state.json'])||
+     typeof claim?.evidenceSha256!=='string'||!/^[a-f0-9]{64}$/.test(claim.evidenceSha256)||
+     readback?.custodianEvidenceSha256!==claim.evidenceSha256||
+     readback?.currentClaimReceiptId!==claim.currentClaimReceiptId||
      readback?.leaseFenceSha256!==sha(claim.task.lease_token)||
      readback?.leaseUntil!==claim.task.lease_until||
      readback?.claimReceiptId!==claim.originalClaimReceiptId||
