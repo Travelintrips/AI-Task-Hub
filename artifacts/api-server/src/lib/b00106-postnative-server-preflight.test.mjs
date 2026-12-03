@@ -46,8 +46,18 @@ for(const outcome of ['FAILED','BLOCKED'])test('preflight '+outcome+' is read-on
  'workerFailureAccepted','nativeToolChildExitVerified','dbReadbackAuthenticated'])
   assert.equal(r[key],false);
 });
+test('preflight preserves unknown BLOCKED native tool exit as null without result authority',()=>{
+ const f=fixture('BLOCKED');f.observation.modelReportedExitCode=null;
+ const r=verify(f);
+ assert.equal(r.releaseDecision,'NO_GO');
+ assert.equal(r.nativeToolChildExitVerified,false);
+ assert.equal(r.workerFailureAccepted,false);
+ assert.equal(r.grantsAck,false);
+});
 const cases=[
  ['forged PASS',f=>f.observation.modelOutcome='PASS'],
+ ['BLOCKED exit text instead of number',f=>{f.observation.modelOutcome='BLOCKED';f.observation.provisionalFailure=false;f.observation.modelReportedExitCode='completed'}],
+ ['BLOCKED exit outside range',f=>{f.observation.modelOutcome='BLOCKED';f.observation.provisionalFailure=false;f.observation.modelReportedExitCode=999}],
  ['promoted result',f=>f.observation.grantsResult=true],
  ['promoted ACK',f=>f.observation.grantsAck=true],
  ['forged native child exit proof',f=>f.observation.nativeToolChildExitVerified=true],

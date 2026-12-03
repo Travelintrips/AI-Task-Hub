@@ -16,7 +16,8 @@ import {POSTNATIVE_RUN} from '../../artifacts/api-server/src/lib/b00106-postnati
 const TEST_RUN='00000000-0000-4000-8000-000000000909';
 const TEST_SESSION='00000000-0000-4000-8000-000000000910';
 const digest=b=>createHash('sha256').update(b).digest('hex');
-export async function fixtureEvidence({outcome='FAILED'}={}) {
+export async function fixtureEvidence({outcome='FAILED',nativeToolExitUnavailable=false}={}) {
+ if(nativeToolExitUnavailable&&outcome!=='BLOCKED')throw Error('B00106_SYNTHETIC_UNKNOWN_ONLY_WHEN_BLOCKED');
  const f=fixture();
  const prep=preparePostnativeGeneration({claimBytes:canonicalBytes(f.claim),
   readbackBytes:canonicalBytes(f.readback),rootReleaseBytes:canonicalBytes(f.release),
@@ -36,8 +37,9 @@ export async function fixtureEvidence({outcome='FAILED'}={}) {
    const report={kind:'B00106_POSTNATIVE_INITIAL_REPORT',
     phase:'initial',generationId:gen,bridgeJobId:instruction.bridgeJobId,
     sourceCommit:instruction.sourceCommit,
-    outcome,exitCode:outcome==='FAILED'?65:0,
-    failureCode:outcome==='FAILED'?'JSON_PARSE_ERROR':'EXIT_CODE_OBSERVATION_MISMATCH',
+    outcome,exitCode:outcome==='FAILED'?65:(nativeToolExitUnavailable?null:0),
+    failureCode:outcome==='FAILED'?'JSON_PARSE_ERROR':
+      (nativeToolExitUnavailable?'NATIVE_TOOL_EXIT_UNAVAILABLE':'EXIT_CODE_OBSERVATION_MISMATCH'),
     commandHash:evidenceHash(instruction.qaCommand),
     artifactSha256:digest(artifact),originalNativeRunId:POSTNATIVE_RUN,
     sessionKey:instruction.sessionKey,

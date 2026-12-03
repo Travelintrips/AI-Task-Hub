@@ -20,6 +20,9 @@ test('fourth claim yields token-free, separate-directory instruction bound to ne
  assert.ok(v.operationDir.endsWith(gen));
  assert.ok(v.sessionKey.includes(gen));
  assert.notEqual(v.sessionKey,'batch-'+B006_RECLAIM_BATCH+'-B001-06-initial');
+ assert.ok(v.instruction.instructions.some(s=>s.includes('status completed')&&s.includes('exitCode 65')));
+ assert.ok(v.instruction.instructions.some(s=>s.includes('exitCode null')&&s.includes('NATIVE_TOOL_EXIT_UNAVAILABLE')));
+
  assert.equal(v.instruction.release.newLeaseFenceSha256,sha(token));
  assert.equal(v.instruction.release.ownerReceiptId,ids[2]);
  assert.equal(v.instruction.oldNativeRunId,POSTNATIVE_RUN);

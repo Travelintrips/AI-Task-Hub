@@ -52,7 +52,11 @@ export function verifyPostnativeServerPreflight({observation,dbReadback,now=Date
     typeof observation.forensicReadbackAfterLease!=='boolean')
    deny('UNTRUSTED_OBSERVER_RECEIPT');
  if(observation.modelOutcome==='FAILED'&&observation.modelReportedExitCode!==65||
-    observation.modelOutcome==='BLOCKED'&&observation.modelReportedExitCode===65)
+    observation.modelOutcome==='BLOCKED'&&
+      (observation.modelReportedExitCode===65||
+       (observation.modelReportedExitCode!==null&&
+        (!Number.isInteger(observation.modelReportedExitCode)||
+         observation.modelReportedExitCode<0||observation.modelReportedExitCode>255))))
    deny('MODEL_OUTCOME_EXIT_MISMATCH');
  if(!exact(observation.evidenceHashes,HASH_FIELDS)||
     HASH_FIELDS.some(k=>!sha(observation.evidenceHashes[k])))

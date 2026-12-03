@@ -133,15 +133,19 @@ export function verifyPostnativeInitialObservation(input,{
    report.commandHash!==evidenceHash(instruction.qaCommand)||
    report.artifactSha256!==sha(input.artifactBytes)||
    !['FAILED','BLOCKED'].includes(report.outcome)||
-   !Number.isInteger(report.exitCode)||
-   !['JSON_PARSE_ERROR','EXIT_CODE_OBSERVATION_MISMATCH'].includes(report.failureCode))
+   (report.exitCode!==null&&(!Number.isInteger(report.exitCode)||
+     report.exitCode<0||report.exitCode>255))||
+   !['JSON_PARSE_ERROR','EXIT_CODE_OBSERVATION_MISMATCH',
+     'NATIVE_TOOL_EXIT_UNAVAILABLE'].includes(report.failureCode))
    fail('MODEL_REPORT_SCOPE_OR_SCHEMA_INVALID');
  if(report.outcome==='FAILED'&&
    (report.exitCode!==65||report.failureCode!=='JSON_PARSE_ERROR'))
    fail('FALSE_VERIFIED_FAILURE_DENIED');
  if(report.outcome==='BLOCKED'&&
-   (report.failureCode!=='EXIT_CODE_OBSERVATION_MISMATCH'||
-    report.exitCode===65))
+   !((report.failureCode==='EXIT_CODE_OBSERVATION_MISMATCH'&&
+      Number.isInteger(report.exitCode)&&report.exitCode!==65)||
+     (report.failureCode==='NATIVE_TOOL_EXIT_UNAVAILABLE'&&
+      report.exitCode===null)))
    fail('BLOCKED_REPORT_ALTERED');
  const hashes=Object.fromEntries(FIELDS.map(n=>[n,sha(input[n])]));
  return Object.freeze({

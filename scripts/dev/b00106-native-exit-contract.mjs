@@ -40,6 +40,36 @@ export function inspectNativeExitEvidence({
   });
 }
 
+/**
+ * Interpret a STRUCTURED OpenClaw 2026.11.13 exec result, not a model's
+ * narrative. On that runtime a process exit65 has status "completed" with
+ * exitCode:65; status alone is not a numeric exit report.
+ * The supplied tool result is NOT independently authenticated here.
+ * This function cannot grant failure acceptance, claim, result or ACK.
+ */
+export function classifyPostnativeOpenClawExec({toolResult,artifactExitCode=65}={}){
+ if(artifactExitCode!==65||!toolResult||typeof toolResult!=='object'||
+    Array.isArray(toolResult)||!['completed','failed'].includes(toolResult.status))
+   fail('STRUCTURED_TOOL_RESULT_REQUIRED');
+ const code=toolResult.exitCode;
+ const explicit=Number.isInteger(code)&&code>=0&&code<=255;
+ const status=!explicit?'NATIVE_TOOL_EXIT_UNAVAILABLE':
+   toolResult.exitReason!=='exit'||toolResult.status!=='completed'?
+     'UNEXPECTED_TOOL_TERMINATION':
+     code===65?'STRUCTURED_TOOL_EXIT65':'CHILD_AND_TOOL_EXIT_MISMATCH';
+ return Object.freeze({
+   kind:'B00106_OPENCLAW_EXEC_RESULT_CLASSIFIED',
+   observedStatus:toolResult.status,
+   explicitToolExitCode:explicit?code:null,
+   outcome:status,
+   reportsZeroFromCompletedStatus:false,
+   nativeToolReceiptAuthenticated:false,
+   nativeToolChildExitVerified:false,
+   grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false,
+   releaseDecision:'NO_GO'
+ });
+}
+
 export function reconcileChildExit({
   childExitCode,execToolExitCode,agentReportedExitCode,artifactExitCode,
   childStdoutSha256,workerReceiptSha256
