@@ -9,7 +9,17 @@ export function verifyNoEffect({db,dell,journal},now=Date.now()){
  if(db.bridge?.id!==id||db.bridge.source!=='OPENCLAW'||db.bridge.status!=='RUNNING'||db.bridge.owner!=='gpt02-dev'||!validTime(db.bridge.leaseUntil)||Date.parse(db.bridge.leaseUntil)>=now||db.bridge.callbackId!==null||db.bridge.callbackReceivedAt!==null||db.bridge.resultVerifiedAt!==null)fail('BRIDGE');
  if(db.outbox?.status!=='DELIVERED'||db.outbox.triggerJobKey!=='B001-05')fail('OUTBOX');
  if(!Array.isArray(db.events)||db.events.length!==2||db.events[0]?.kind!=='JOB_CREATED'||db.events[0].sender!=='OPENCLAW'||db.events[1]?.kind!=='JOB_CLAIMED'||db.events[1].sender!=='gpt02-dev')fail('HISTORY');
- if(journal?.steps?.['initial-claim']?.completed!==true||journal.steps['native-initial']?.intent!==true||journal.steps['native-initial']?.completed!==false||journal.steps.failure||journal.steps.result)fail('JOURNAL');
+ const steps=journal?.steps,initial=steps?.['initial-claim'],native=steps?.['native-initial'];
+ if(!steps||Object.keys(steps).sort().join('|')!=='dispatch-claim|dispatch-confirm|initial-claim|native-initial|register'||
+    steps.register?.result?.task?.id!==id||steps['dispatch-confirm']?.result?.confirmed!==true||
+    initial?.intent!==true||initial.result?.accepted!==true||
+    initial.result.task?.id!==id||initial.result.task?.owner!=='gpt02-dev'||
+    initial.result.task?.status!=='RUNNING'||initial.result.task?.lease_until!==db.bridge.leaseUntil||
+    native?.intent!==true||native.completed===true||Object.hasOwn(native,'result')||
+    native.handoff?.pending!==true||native.handoff.phase!=='initial'||
+    native.handoff.stage!=='DELL_HANDOFF_READY'||
+    native.handoff.instructionHash!==dell.files?.[0]?.sha256||
+    steps.failure||steps.result)fail('JOURNAL');
  const absent=['initial-native-intent.json','initial-native.stdout.json','initial-native.capture.json','initial-native.receipt.json','attempt1.json','attempt2.json','original.json','solution.json'];
  if(dell.bridgeJobId!==id||dell.nativeProcessCount!==0||!Array.isArray(dell.files)||dell.files.length!==1||dell.files[0].name!=='initial-instruction.json'||!/^[0-9a-f]{64}$/.test(dell.files[0].sha256)||dell.files[0].sha256!==dell.vpsInstructionSha256||!Array.isArray(dell.verifiedAbsent)||dell.verifiedAbsent.length!==absent.length||new Set(dell.verifiedAbsent).size!==absent.length||dell.verifiedAbsent.some(f=>!absent.includes(f)))fail('DELL');
  return {kind:'B00106_NO_EFFECT_OBSERVATION_ONLY',priorClaimEventId:db.events[1].id,disposition:'NO_EFFECT_OBSERVED_NO_RECLAIM_AUTHORIZATION',grantsClaim:false,grantsExecution:false,grantsAck:false};
