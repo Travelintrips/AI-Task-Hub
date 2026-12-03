@@ -5,6 +5,104 @@
  * AI Task Center API specification
  * OpenAPI spec version: 0.1.0
  */
+export type AutonomousBatchNativeWorkerRunStatus = typeof AutonomousBatchNativeWorkerRunStatus[keyof typeof AutonomousBatchNativeWorkerRunStatus];
+
+
+export const AutonomousBatchNativeWorkerRunStatus = {
+  ok: 'ok',
+} as const;
+
+export type AutonomousBatchNativeTerminalReceiptTerminalDisposition = typeof AutonomousBatchNativeTerminalReceiptTerminalDisposition[keyof typeof AutonomousBatchNativeTerminalReceiptTerminalDisposition];
+
+
+export const AutonomousBatchNativeTerminalReceiptTerminalDisposition = {
+  visible: 'visible',
+} as const;
+
+export interface AutonomousBatchNativeTerminalReceipt {
+  runId: string;
+  sessionId: string;
+  /** Must equal the actual top-level runId and receipt runId */
+  turnId: string;
+  terminalDisposition: AutonomousBatchNativeTerminalReceiptTerminalDisposition;
+  rerouted: false;
+  /**
+     * @minItems 1
+     * @maxItems 20
+     */
+  successfulToolNames: string[];
+}
+
+export type AutonomousBatchNativeWorkerRunResultPayloadsItem = {
+  /**
+     * Unchanged actual B00104_CONTROLLED_CHECKPOINT JSON. PARTIAL; exact batch/job/bridge/callback; actual sourceCommit 40hex; completedStep and remainingStep 1..500 chars; DELL b00104-evidence JSON file path and actual SHA256; 1..5 evidence references of 1..240 chars.
+     * @minLength 1
+     * @maxLength 6000
+     */
+  text: string;
+};
+
+export type AutonomousBatchNativeWorkerRunResultMetaAgentMeta = {
+  terminalReceipt: AutonomousBatchNativeTerminalReceipt;
+};
+
+export type AutonomousBatchNativeWorkerRunResultMeta = {
+  agentMeta: AutonomousBatchNativeWorkerRunResultMetaAgentMeta;
+};
+
+export type AutonomousBatchNativeWorkerRunResult = {
+  /**
+     * @minItems 1
+     * @maxItems 1
+     */
+  payloads: AutonomousBatchNativeWorkerRunResultPayloadsItem[];
+  meta: AutonomousBatchNativeWorkerRunResultMeta;
+};
+
+export interface AutonomousBatchNativeWorkerRun {
+  status: AutonomousBatchNativeWorkerRunStatus;
+  runId: string;
+  result: AutonomousBatchNativeWorkerRunResult;
+}
+
+export interface AutonomousBatchWorkerCheckpointRequest {
+  bridgeJobId: string;
+  /**
+     * @minLength 1
+     * @maxLength 180
+     */
+  callbackId: string;
+  expectedUpdatedAt: string;
+  workerRun: AutonomousBatchNativeWorkerRun;
+}
+
+export type AutonomousBatchWorkerCheckpointResponseJobKey = typeof AutonomousBatchWorkerCheckpointResponseJobKey[keyof typeof AutonomousBatchWorkerCheckpointResponseJobKey];
+
+
+export const AutonomousBatchWorkerCheckpointResponseJobKey = {
+  'B001-04': 'B001-04',
+} as const;
+
+export type AutonomousBatchWorkerCheckpointResponseStatus = typeof AutonomousBatchWorkerCheckpointResponseStatus[keyof typeof AutonomousBatchWorkerCheckpointResponseStatus];
+
+
+export const AutonomousBatchWorkerCheckpointResponseStatus = {
+  PARTIAL: 'PARTIAL',
+} as const;
+
+export interface AutonomousBatchWorkerCheckpointResponse {
+  recorded: true;
+  duplicate: boolean;
+  jobKey: AutonomousBatchWorkerCheckpointResponseJobKey;
+  status: AutonomousBatchWorkerCheckpointResponseStatus;
+  runId: string;
+  /** @pattern ^[a-f0-9]{64}$ */
+  checkpointProofHash: string;
+  /** @minimum 1 */
+  evidenceCount: number;
+  updatedAt: string;
+}
+
 export interface AutonomousBatchBridgeLinkRequest {
   bridgeJobId: string;
   /**
@@ -497,6 +595,17 @@ export type LinkAutonomousBatchJobBridgeCompanyId = typeof LinkAutonomousBatchJo
 
 
 export const LinkAutonomousBatchJobBridgeCompanyId = {
+  default: 'default',
+} as const;
+
+export type RecordAutonomousBatchWorkerCheckpointParams = {
+companyId: RecordAutonomousBatchWorkerCheckpointCompanyId;
+};
+
+export type RecordAutonomousBatchWorkerCheckpointCompanyId = typeof RecordAutonomousBatchWorkerCheckpointCompanyId[keyof typeof RecordAutonomousBatchWorkerCheckpointCompanyId];
+
+
+export const RecordAutonomousBatchWorkerCheckpointCompanyId = {
   default: 'default',
 } as const;
 

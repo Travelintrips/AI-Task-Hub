@@ -1,5 +1,6 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { createHash } from "node:crypto";
+import { isB00104, B00104_RECOVERY_WORKER, readCheckpointProof, validateFunctionalSummary } from "../lib/b00104-worker-evidence.mjs";
 import { pool } from "@workspace/db";
 import { requireAuth, requireRole } from "../middleware/auth";
 import {
@@ -401,7 +402,7 @@ router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/recovery-result", require
   // Lock the exact linked batch row as well, so callback linkage cannot change
   // between validation and result insertion. An exact persisted retry is read-only.
   const locked=await client.query(`SELECT b.id,b.status,b.owner,b.lease_token,b.lease_until,b.callback_id,b.result_verified_at,
-    b.result_summary,j.status AS batch_status,j.bridge_callback_id AS expected_callback_id
+    b.result_summary,j.status AS batch_status,j.bridge_callback_id AS expected_callback_id,j.evidence
    FROM ${schema}.jobs b JOIN autonomous_batch_jobs j ON j.bridge_job_id=b.id
    JOIN autonomous_batches a ON a.id=j.batch_id
    WHERE a.id=$1 AND a.company_id='default' AND j.job_key=$2
@@ -411,6 +412,14 @@ router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/recovery-result", require
   if(!job){await client.query("ROLLBACK");res.status(409).json({error:"RECOVERY_LEASE_NOT_VALID"});return;}
   if(!requiredString(job.expected_callback_id,180)||job.expected_callback_id!==callbackId){
    await client.query("ROLLBACK");res.status(409).json({error:"RECOVERY_CALLBACK_MISMATCH"});return;
+  }
+  // B004 cannot record a narrative PASS: it must carry the exact persisted checkpoint lineage.
+  if(isB00104(batchId,jobKey)){
+   try{
+    const proof=readCheckpointProof(job.evidence,{batchId,jobKey,bridgeJobId:job.id,callbackId});
+    const result=validateFunctionalSummary(summary,proof);
+    if(worker!==B00104_RECOVERY_WORKER||eventId!=='recovery-result:'+result.runId)throw Error('B00104_RECOVERY_RUN_ID_MISMATCH');
+   }catch(e){await client.query("ROLLBACK");res.status(409).json({error:"B00104_FUNCTIONAL_EVIDENCE_REQUIRED",reason:(e as Error).message});return;}
   }
   const resultHash=createHash("sha256").update(JSON.stringify([batchId,jobKey,worker,leaseToken,callbackId,summary])).digest("hex");
   const previous=await client.query(`SELECT id,job_id,kind,sender,payload FROM ${schema}.job_events WHERE event_id=$1`,[eventId]);

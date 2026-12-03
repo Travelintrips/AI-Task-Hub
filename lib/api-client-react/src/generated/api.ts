@@ -24,6 +24,8 @@ import type {
   AdminNotification,
   AutonomousBatchBridgeLinkRequest,
   AutonomousBatchBridgeLinkResponse,
+  AutonomousBatchWorkerCheckpointRequest,
+  AutonomousBatchWorkerCheckpointResponse,
   CustomerContextRecord,
   CustomerContextUpdate,
   DashboardStats,
@@ -35,6 +37,7 @@ import type {
   ListNotificationsParams,
   ListTasksParams,
   MessageProcessResult,
+  RecordAutonomousBatchWorkerCheckpointParams,
   SendMessageInput,
   SendMessageResult,
   Task,
@@ -2671,5 +2674,89 @@ export const useLinkAutonomousBatchJobBridge = <TError = ErrorType<void>,
         TContext
       > => {
       return useMutation(getLinkAutonomousBatchJobBridgeMutationOptions(options));
+    }
+
+export const getRecordAutonomousBatchWorkerCheckpointUrl = (id: string,
+    jobKey: 'B001-04',
+    params: RecordAutonomousBatchWorkerCheckpointParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString())
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/autonomous-batches/${id}/jobs/${jobKey}/worker-checkpoint?${stringifiedParams}` : `/api/autonomous-batches/${id}/jobs/${jobKey}/worker-checkpoint`
+}
+
+/**
+ * Appends observed native OpenClaw evidence to the existing checkpoint history. Does not create a result, receiver ACK, or PASS. Only the exact Batch 001 B001-04 and default company are admitted.
+ * @summary DEV Owner records B001-04 controlled PARTIAL after an actual normal worker claim and run
+ */
+export const recordAutonomousBatchWorkerCheckpoint = async (id: string,
+    jobKey: 'B001-04',
+    autonomousBatchWorkerCheckpointRequest: AutonomousBatchWorkerCheckpointRequest,
+    params: RecordAutonomousBatchWorkerCheckpointParams, options?: RequestInit): Promise<AutonomousBatchWorkerCheckpointResponse> => {
+
+  return customFetch<AutonomousBatchWorkerCheckpointResponse>(getRecordAutonomousBatchWorkerCheckpointUrl(id,jobKey,params),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      autonomousBatchWorkerCheckpointRequest,)
+  }
+);}
+
+
+
+
+export const getRecordAutonomousBatchWorkerCheckpointMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recordAutonomousBatchWorkerCheckpoint>>, TError,{id: string;jobKey: 'B001-04';data: BodyType<AutonomousBatchWorkerCheckpointRequest>;params: RecordAutonomousBatchWorkerCheckpointParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof recordAutonomousBatchWorkerCheckpoint>>, TError,{id: string;jobKey: 'B001-04';data: BodyType<AutonomousBatchWorkerCheckpointRequest>;params: RecordAutonomousBatchWorkerCheckpointParams}, TContext> => {
+
+const mutationKey = ['recordAutonomousBatchWorkerCheckpoint'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof recordAutonomousBatchWorkerCheckpoint>>, {id: string;jobKey: 'B001-04';data: BodyType<AutonomousBatchWorkerCheckpointRequest>;params: RecordAutonomousBatchWorkerCheckpointParams}> = (props) => {
+          const {id,jobKey,data,params} = props ?? {};
+
+          return  recordAutonomousBatchWorkerCheckpoint(id,jobKey,data,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RecordAutonomousBatchWorkerCheckpointMutationResult = NonNullable<Awaited<ReturnType<typeof recordAutonomousBatchWorkerCheckpoint>>>
+    export type RecordAutonomousBatchWorkerCheckpointMutationBody = BodyType<AutonomousBatchWorkerCheckpointRequest>
+    export type RecordAutonomousBatchWorkerCheckpointMutationError = ErrorType<void>
+
+    /**
+ * @summary DEV Owner records B001-04 controlled PARTIAL after an actual normal worker claim and run
+ */
+export const useRecordAutonomousBatchWorkerCheckpoint = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recordAutonomousBatchWorkerCheckpoint>>, TError,{id: string;jobKey: 'B001-04';data: BodyType<AutonomousBatchWorkerCheckpointRequest>;params: RecordAutonomousBatchWorkerCheckpointParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof recordAutonomousBatchWorkerCheckpoint>>,
+        TError,
+        {id: string;jobKey: 'B001-04';data: BodyType<AutonomousBatchWorkerCheckpointRequest>;params: RecordAutonomousBatchWorkerCheckpointParams},
+        TContext
+      > => {
+      return useMutation(getRecordAutonomousBatchWorkerCheckpointMutationOptions(options));
     }
 

@@ -5,11 +5,13 @@ import { linkAutonomousBatchJobBridge, useLinkAutonomousBatchJobBridge, type Aut
 import { B00104_BATCH_ID, B00104_JOB_KEY, canLinkB00104Bridge, resolveB00104BridgeLink, isB00104BridgeLinkConfirmed } from '@/lib/b00104-owner-bridge-link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { B00104OwnerCheckpoint } from '@/components/b00104-owner-checkpoint';
+import { isB00104FunctionalAcceptance, isB00104FunctionalTarget } from '@/lib/b00104-worker-checkpoint';
 
 type Batch = {id:string;label:string;created_at:string;job_count:number;pass_count:number};
 type Job = {job_key:string;title:string;status:string;assigned_worker:string|null;checkpoint:string|null;evidence:string[];bridge_job_id:string|null;bridge_callback_id:string|null;updated_at:string};
 type Detail = {batch:{id:string;label:string;created_at:string};jobs:Job[]};
-type Accepted = {accepted:boolean;alreadyAccepted:boolean;jobKey:string;status:string;evidenceCount?:number};
+type Accepted = {accepted:boolean;alreadyAccepted:boolean;jobKey:string;status:string;evidenceCount?:number;acceptanceKind?:'FUNCTIONAL'|'AUDIT'};
 
 async function read<T>(path:string):Promise<T>{
  const token=getStoredToken();
@@ -26,14 +28,19 @@ async function acceptVerifiedBridge(batchId:string,jobKey:string):Promise<Accept
  if(!token)throw new Error('OWNER_SESSION_REQUIRED');
  // The server, not this client, verifies tenant, original bridge, result and
  // the independent receiver ACK before making any status change.
+ const functional=isB00104FunctionalTarget(window.location.hostname,batchId,jobKey);
  const response=await fetch(`/api/autonomous-batches/${encodeURIComponent(batchId)}/jobs/${encodeURIComponent(jobKey)}/accept-verified-bridge?companyId=default`,{
-  method:'POST',headers:{Authorization:`Bearer ${token}`}
+  method:'POST',headers:{Authorization:`Bearer ${token}`,...(functional?{'Content-Type':'application/json'}:{})},
+  ...(functional?{body:JSON.stringify({acceptanceKind:'FUNCTIONAL'})}:{})
  });
  if(!response.ok){
   const body=await response.json().catch(()=>({error:'VERIFIED_ACCEPTANCE_UNAVAILABLE'})) as {error?:string};
   throw new Error(body.error??`HTTP ${response.status}`);
  }
- return response.json() as Promise<Accepted>;
+ const accepted:unknown=await response.json();
+ if(functional&&!isB00104FunctionalAcceptance(accepted))
+  throw new Error('Penerimaan fungsional B001-04 belum terkonfirmasi. Muat ulang batch.');
+ return accepted as Accepted;
 }
 export default function AutonomousBatchesPage(){
  const batches=useQuery({queryKey:['autonomous-batches'],queryFn:()=>read<Batch[]>('/api/autonomous-batches'),refetchInterval:15000});
@@ -104,9 +111,9 @@ export function AutonomousBatchDetailPage({params}:{params:{id:string}}){
  {accept.isError&&<p role="alert" className="text-sm text-red-600">Persetujuan ditolak: {accept.error instanceof Error?accept.error.message:'Bukti belum terverifikasi'}.</p>}
  {bridgeLink.isError&&<p role="alert" className="text-sm text-red-600">Bridge-link ditolak: {bridgeLink.error instanceof Error?bridgeLink.error.message:'Identitas bridge belum terverifikasi'}.</p>}
  {bridgeLink.isSuccess&&<p role="status" className="text-sm text-green-700">Bridge asli B001-03 berhasil dihubungkan. Worker dan ACK belum dijalankan.</p>}
- {accept.isSuccess&&<p role="status" className="text-sm text-green-700">Hasil bridge terverifikasi dan diterima oleh Owner.</p>}
+ {accept.isSuccess&&(accept.data.acceptanceKind!=='FUNCTIONAL'||(owner&&isB00104FunctionalTarget(window.location.hostname,params.id,accept.data.jobKey)))&&<p role="status" className="text-sm text-green-700">{accept.data.acceptanceKind==='FUNCTIONAL'?'Hasil auto-resume B001-04 terverifikasi dan diterima sebagai PASS.':'Hasil bridge terverifikasi dan diterima oleh Owner.'}</p>}
  {b00104Link.isSuccess&&<p role="status" className="text-sm text-green-700">Bridge terdaftar B001-04 berhasil dihubungkan.</p>}
- {detail.data?.jobs.map(j=><Card key={j.job_key}><CardHeader><CardTitle>{j.job_key} — {j.title}</CardTitle></CardHeader>
+ {detail.data?.jobs.map(j=>{const functional=isB00104FunctionalTarget(window.location.hostname,params.id,j.job_key);return <Card key={j.job_key}><CardHeader><CardTitle>{j.job_key} — {j.title}</CardTitle></CardHeader>
   <CardContent className="space-y-1"><p>Status: <strong>{j.status}</strong></p><p>PIC: {j.assigned_worker??'Belum ditugaskan'}</p><p>Checkpoint: {j.checkpoint??'Belum ada'}</p><p>Bukti: {j.evidence.length} catatan</p>
   {owner&&params.id===B00103_BATCH_ID&&j.job_key==='B001-03'&&j.bridge_job_id===null&&<div className="pt-2 space-y-1">
    <Button size="sm" disabled={bridgeLink.isPending} onClick={()=>{
@@ -140,12 +147,13 @@ export function AutonomousBatchDetailPage({params}:{params:{id:string}}){
    <p>Bridge terhubung: <code className="break-all">{j.bridge_job_id}</code></p>
    <p>Korelasi callback: <code className="break-all">{j.bridge_callback_id}</code></p>
   </div>}
+  {j.job_key===B00104_JOB_KEY&&!detail.isError&&<B00104OwnerCheckpoint key={`${params.id}:${j.bridge_job_id}:${j.bridge_callback_id}`} batchId={params.id} jobKey={j.job_key} status={j.status} bridgeJobId={j.bridge_job_id} callbackId={j.bridge_callback_id} updatedAt={j.updated_at} />}
   {owner&&j.job_key==='B001-03'&&j.bridge_job_id===B00103_BRIDGE_ID&&j.bridge_callback_id===B00103_CALLBACK_ID&&<p className="pt-2 text-xs text-green-700">Bridge asli sudah terhubung. Tombol penerimaan Owner akan memverifikasi result dan ACK langsung dari sumber server.</p>}
-  {owner&&(j.status==='PENDING'||j.status==='PARTIAL')&&j.bridge_job_id&&j.bridge_callback_id&&<div className="pt-2 space-y-1">
-   <Button size="sm" disabled={accept.isPending} onClick={()=>accept.mutate(j.job_key)}>Verifikasi & terima hasil bridge (Owner)</Button>
-   <p className="text-xs text-muted-foreground">Server memeriksa bridge asli, callback, hasil worker, dan ACK penerima. Tidak membuat hasil atau persetujuan palsu.</p>
+  {owner&&(!functional||!detail.isError)&&(functional?j.status==='PARTIAL':(j.status==='PENDING'||j.status==='PARTIAL'))&&j.bridge_job_id&&j.bridge_callback_id&&<div className="pt-2 space-y-1">
+   <Button size="sm" disabled={accept.isPending} onClick={()=>accept.mutate(j.job_key)}>{functional?'Verifikasi & terima auto-resume (Owner)':'Verifikasi & terima hasil bridge (Owner)'}</Button>
+   <p className="text-xs text-muted-foreground">{functional?'Server memeriksa checkpoint awal, hasil recovery, dan ACK penerima untuk memverifikasi penyelesaian fungsional.':'Server memeriksa bridge asli, callback, hasil worker, dan ACK penerima. Tidak membuat hasil atau persetujuan palsu.'}</p>
   </div>}
   </CardContent>
- </Card>)}
+ </Card>;})}
  </div>;
 }

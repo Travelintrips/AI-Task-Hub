@@ -1,10 +1,11 @@
 import { Router, type Request, type Response } from 'express';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { requireAuth, getCompanyIdForWrite } from '../middleware/auth';
 import { supabasePool } from '../lib/supabase-db';
 import { assertBatchRecord, type BatchRecord } from '../lib/autonomous-batch-contract';
 import { matchServiceSecret } from '../lib/job-bridge-validation';
 import { evaluateVerifiedAutonomousBatchAcceptance } from '../lib/verified-autonomous-batch-accept.mjs';
+import { isB00104, B00104_NORMAL_WORKER, B00104_RECOVERY_WORKER, parseControlledCheckpoint, checkpointInputHash, makeCheckpointProof, readCheckpointProof, validateFunctionalSummary } from '../lib/b00104-worker-evidence.mjs';
 
 const router = Router();
 // Scoped DEV readback for OpenClaw; not an Owner JWT or a write credential.
@@ -88,6 +89,71 @@ router.post('/autonomous-batches/:id/jobs/:jobKey/bridge-link', requireAuth, asy
  }catch(e){await c.query('ROLLBACK').catch(()=>undefined);res.status(503).json({error:'BRIDGE_LINK_UNAVAILABLE'});}finally{c.release();}
 });
 
+// A controlled PARTIAL is admitted only after normal dispatch, lease and actual Owner-observed work.
+router.post('/autonomous-batches/:id/jobs/:jobKey/worker-checkpoint', requireAuth, async(req:Request,res:Response):Promise<void>=>{
+ if(process.env.NODE_ENV!=='development'||process.env.APP_ENV==='production'){res.status(404).json({error:'DEV_ONLY'});return;}
+ if(req.user?.role!=='super_admin'){res.status(403).json({error:'OWNER_SCOPE_REQUIRED'});return;}
+ const batchId=req.params.id,jobKey=req.params.jobKey;
+ if(!isB00104(batchId,jobKey)){res.status(404).json({error:'B00104_SCOPE_REQUIRED'});return;}
+ const {bridgeJobId,callbackId,expectedUpdatedAt,workerRun}=req.body??{};
+ const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+ if(typeof bridgeJobId!=='string'||!uuid.test(bridgeJobId)||typeof callbackId!=='string'||!callbackId.trim()||callbackId.length>180||
+    typeof expectedUpdatedAt!=='string'||!Number.isFinite(Date.parse(expectedUpdatedAt))){
+  res.status(400).json({error:'INVALID_WORKER_CHECKPOINT'});return;
+ }
+ const scope={batchId:String(batchId),jobKey:String(jobKey),bridgeJobId,callbackId};
+ let parsed;
+ try{parsed=parseControlledCheckpoint(workerRun,scope);}catch(e){res.status(400).json({error:(e as Error).message});return;}
+ if(!supabasePool){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
+ const c=await supabasePool.connect().catch(()=>null);if(!c){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
+ try{
+  await c.query('BEGIN');
+  const companyId=getCompanyIdForWrite(req);
+  const found=await c.query("SELECT j.status,j.checkpoint,j.evidence,j.bridge_job_id,j.bridge_callback_id,j.updated_at FROM autonomous_batch_jobs j JOIN autonomous_batches a ON a.id=j.batch_id WHERE a.id=$1 AND a.company_id=$2 AND a.company_id='default' AND j.job_key=$3 FOR UPDATE OF j",[batchId,companyId,jobKey]);
+  const job=found.rows[0];
+  if(!job){await c.query('ROLLBACK');res.status(404).json({error:'JOB_NOT_FOUND'});return;}
+  if(job.bridge_job_id!==bridgeJobId||job.bridge_callback_id!==callbackId){
+   await c.query('ROLLBACK');res.status(409).json({error:'B00104_WORKER_CORRELATION_MISMATCH'});return;
+  }
+  if(job.status==='PARTIAL'){
+   let proof;try{proof=readCheckpointProof(job.evidence,scope);}catch{}
+   if(proof?.inputHash===checkpointInputHash(parsed.workerRun,scope)){
+    await c.query('COMMIT');res.json({recorded:true,duplicate:true,jobKey,status:'PARTIAL',runId:parsed.workerRun.runId,
+      checkpointProofHash:proof.checkpointProofHash,evidenceCount:job.evidence.length,updatedAt:job.updated_at});return;
+   }
+   await c.query('ROLLBACK');res.status(409).json({error:'B00104_DIFFERENT_CHECKPOINT_ALREADY_RECORDED'});return;
+  }
+  if(!['PENDING','RUNNING'].includes(job.status)||new Date(job.updated_at).getTime()!==Date.parse(expectedUpdatedAt)){
+   await c.query('ROLLBACK');res.status(409).json({error:'BATCH_STATE_CHANGED'});return;
+  }
+  const bridge=await c.query('SELECT id,source,external_id,status,owner,lease_token,callback_id,result_verified_at,callback_received_at FROM ai_task_bridge.jobs WHERE id=$1 FOR UPDATE',[bridgeJobId]);
+  const b=bridge.rows[0];
+  const dispatched=await c.query("SELECT 1 FROM autonomous_batch_dispatch_outbox WHERE batch_id=$1 AND job_key=$2 AND status='DELIVERED'",[batchId,jobKey]);
+  if(!b||b.source!=='OPENCLAW'||b.external_id!=='batch:'+batchId+':job:'+jobKey||
+     !['RUNNING','SUSPECTED_STALL'].includes(b.status)||b.owner!==B00104_NORMAL_WORKER||!b.lease_token||
+     b.callback_id||b.result_verified_at||b.callback_received_at||dispatched.rowCount!==1){
+   await c.query('ROLLBACK');res.status(409).json({error:'B00104_NORMAL_WORKER_CLAIM_REQUIRED'});return;
+  }
+  const normal=await c.query("SELECT id,sender,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 AND event_id=$2 AND kind='JOB_CLAIMED' AND sender=$3",[bridgeJobId,'claimed:'+b.lease_token,B00104_NORMAL_WORKER]);
+  const finals=await c.query("SELECT 1 FROM ai_task_bridge.job_events WHERE job_id=$1 AND kind IN ('RESULT_RECORDED','CALLBACK_ACK') LIMIT 1",[bridgeJobId]);
+  if(normal.rowCount!==1||finals.rowCount!==0||!Array.isArray(job.evidence)||job.evidence.some((x:unknown)=>typeof x!=='string')){
+   await c.query('ROLLBACK');res.status(409).json({error:'B00104_NORMAL_WORKER_CLAIM_REQUIRED'});return;
+  }
+  const stamp=await c.query('SELECT clock_timestamp() AS at'),when=new Date(stamp.rows[0].at).toISOString();
+  const proof=makeCheckpointProof({workerRun:parsed.workerRun,scope,
+    normalClaim:{receiptId:normal.rows[0].id,owner:normal.rows[0].sender,receivedAt:new Date(normal.rows[0].received_at).toISOString()},
+    previousCheckpoint:job.checkpoint,recordedAt:when});
+  const evidence=[...job.evidence,JSON.stringify(proof),...parsed.report.evidence];
+  const checkpoint='CONTROLLED_PARTIAL at '+when+'; actual run '+parsed.workerRun.runId+'. Completed: '+parsed.report.completedStep+' Remaining: '+parsed.report.remainingStep;
+  const updated=await c.query("UPDATE autonomous_batch_jobs SET status='PARTIAL',checkpoint=$3,evidence=$4::jsonb,assigned_worker=$5,updated_at=now() WHERE batch_id=$1 AND job_key=$2 RETURNING updated_at",
+    [batchId,jobKey,checkpoint,JSON.stringify(evidence),B00104_NORMAL_WORKER]);
+  await c.query('COMMIT');
+  res.json({recorded:true,duplicate:false,jobKey,status:'PARTIAL',runId:parsed.workerRun.runId,
+    checkpointProofHash:proof.checkpointProofHash,evidenceCount:evidence.length,updatedAt:updated.rows[0].updated_at});
+ }catch{await c.query('ROLLBACK').catch(()=>undefined);res.status(503).json({error:'WORKER_CHECKPOINT_UNAVAILABLE'});}
+ finally{c.release();}
+});
+
 /**
  * CST-DEV only: Owner acceptance of an independently verified original bridge.
  * This action reuses existing worker result + receiver ACK, never synthesizes either.
@@ -118,7 +184,7 @@ router.post('/autonomous-batches/:id/jobs/:jobKey/accept-verified-bridge', requi
    await c.query('ROLLBACK');res.status(409).json({error:'VERIFIED_BRIDGE_LINK_REQUIRED'});return;
   }
   const found=await c.query(`SELECT id,source,external_id,status,owner,callback_id,
-    result_verified_at,callback_received_at,result_summary
+    result_verified_at,callback_received_at,result_summary,lease_token
     FROM ai_task_bridge.jobs WHERE id=$1 FOR SHARE`,[job.bridge_job_id]);
   const bridge=found.rows[0]??null;
   if(!bridge){await c.query('ROLLBACK');res.status(409).json({error:'ORIGINAL_BRIDGE_NOT_FOUND'});return;}
@@ -146,6 +212,55 @@ router.post('/autonomous-batches/:id/jobs/:jobKey/accept-verified-bridge', requi
      !bridge.result_summary.includes('48b344a8-e27f-4ec5-a67b-bda036229960')))){
    await c.query('ROLLBACK');
    res.status(409).json({error:'SOURCE_RECEIPT_NOT_VERIFIED',reason:verified.reason});return;
+  }
+  if(isB00104(batchId,jobKey)){
+   if(req.body?.acceptanceKind!=='FUNCTIONAL'){
+    await c.query('ROLLBACK');res.status(409).json({error:'B00104_FUNCTIONAL_ACCEPTANCE_REQUIRED'});return;
+   }
+   let proof,result;
+   try{
+    proof=readCheckpointProof(job.evidence,{batchId,jobKey,bridgeJobId:bridge.id,callbackId:job.bridge_callback_id});
+    result=validateFunctionalSummary(bridge.result_summary,proof);
+   }catch(e){await c.query('ROLLBACK');res.status(409).json({error:'B00104_FUNCTIONAL_EVIDENCE_REQUIRED',reason:(e as Error).message});return;}
+   const sources=await c.query("SELECT id,event_id,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 AND kind IN ('JOB_CLAIMED','RESULT_RECORDED','CALLBACK_ACK')",[bridge.id]);
+   const normal=sources.rows.find(e=>e.id===proof.normalClaim.receiptId);
+   const recovery=sources.rows.find(e=>e.event_id==='recovery-claimed:'+bridge.lease_token);
+   const workerResult=sources.rows.find(e=>e.kind==='RESULT_RECORDED');
+   const receiverAck=sources.rows.find(e=>e.kind==='CALLBACK_ACK');
+   const resultHash=createHash('sha256').update(JSON.stringify([batchId,jobKey,B00104_RECOVERY_WORKER,bridge.lease_token,bridge.callback_id,bridge.result_summary])).digest('hex');
+   const receiptChain=bridge.owner===B00104_RECOVERY_WORKER&&
+    normal?.kind==='JOB_CLAIMED'&&normal.sender===B00104_NORMAL_WORKER&&normal.event_id.startsWith('claimed:')&&normal.payload?.recovery!==true&&
+    new Date(normal.received_at).toISOString()===proof.normalClaim.receivedAt&&
+    new Date(normal.received_at).getTime()<=Date.parse(proof.recordedAt)&&
+    recovery?.kind==='JOB_CLAIMED'&&recovery.sender===B00104_RECOVERY_WORKER&&recovery.payload?.recovery===true&&
+    recovery.payload?.batchId===batchId&&recovery.payload?.jobKey===jobKey&&new Date(recovery.received_at).getTime()>=Date.parse(proof.recordedAt)&&
+    workerResult?.event_id==='recovery-result:'+result.runId&&workerResult.sender===B00104_RECOVERY_WORKER&&
+    workerResult.payload?.recovery===true&&workerResult.payload?.callbackId===bridge.callback_id&&workerResult.payload?.resultHash===resultHash&&
+    new Date(workerResult.received_at).getTime()>=new Date(recovery.received_at).getTime()&&
+    receiverAck?.sender!==B00104_NORMAL_WORKER&&receiverAck?.sender!==B00104_RECOVERY_WORKER&&
+    receiverAck?.payload?.callbackId===bridge.callback_id&&new Date(receiverAck.received_at).getTime()>=new Date(workerResult.received_at).getTime();
+   if(!receiptChain){await c.query('ROLLBACK');res.status(409).json({error:'B00104_FUNCTIONAL_RECEIPTS_REQUIRED'});return;}
+   if(job.status==='PASS'){
+    if(typeof job.checkpoint!=='string'||!job.checkpoint.startsWith('FUNCTIONAL_COMPLETE ')){
+     await c.query('ROLLBACK');res.status(409).json({error:'B00104_FUNCTIONAL_ACCEPTANCE_HISTORY_REQUIRED'});return;
+    }
+    await c.query('COMMIT');res.json({accepted:true,alreadyAccepted:true,jobKey,status:'PASS',acceptanceKind:'FUNCTIONAL'});return;
+   }
+   if(job.status!=='PARTIAL'){await c.query('ROLLBACK');res.status(409).json({error:'B00104_CONTROLLED_PARTIAL_REQUIRED'});return;}
+   const when=new Date().toISOString();
+   const functionalEvidence={kind:'B00104_FUNCTIONAL_ACCEPTANCE',acceptedAt:when,checkpointProofHash:proof.checkpointProofHash,
+     initialRunId:proof.workerRun.runId,recoveryRunId:result.runId,sourceCommit:result.sourceCommit,
+     resultReceiptId:workerResult.id,ackReceiptId:receiverAck.id,receiver:receiverAck.sender,
+     evidenceFile:result.evidenceFile,nativeReceiptFile:result.nativeReceiptFile,checks:result.checks};
+   const evidence=[...job.evidence,JSON.stringify(functionalEvidence),
+     '[Verified '+when+'] Controlled PARTIAL resumed by actual DELL worker under a separate recovery lease; original checkpoint and evidence retained. One correlated recovery RESULT_RECORDED and one independently authenticated receiver CALLBACK_ACK.'];
+   const checkpoint='FUNCTIONAL_COMPLETE at '+when+'; controlled PARTIAL run '+proof.workerRun.runId+' resumed by '+result.runId+
+     '; checkpoint proof '+proof.checkpointProofHash+'; independent receiver '+receiverAck.sender+'. Previous checkpoint: '+job.checkpoint;
+   const update=await c.query("UPDATE autonomous_batch_jobs SET status='PASS',checkpoint=$3,evidence=$4::jsonb,assigned_worker=$5,updated_at=now() WHERE batch_id=$1 AND job_key=$2 AND status='PARTIAL' AND bridge_job_id=$6 RETURNING updated_at",
+     [batchId,jobKey,checkpoint,JSON.stringify(evidence),B00104_RECOVERY_WORKER,bridge.id]);
+   if(update.rowCount!==1){await c.query('ROLLBACK');res.status(409).json({error:'BATCH_STATE_CHANGED'});return;}
+   await c.query('COMMIT');res.json({accepted:true,alreadyAccepted:false,jobKey,status:'PASS',acceptanceKind:'FUNCTIONAL',
+     receiptVerified:true,checkpointProofHash:proof.checkpointProofHash,evidenceCount:evidence.length,updatedAt:update.rows[0].updated_at});return;
   }
   if(job.status==='PASS'){
    await c.query('COMMIT');
@@ -181,6 +296,8 @@ router.patch('/autonomous-batches/:id/jobs/:jobKey', requireAuth, async (req: Re
   if (req.user?.role !== 'super_admin') {res.status(403).json({error:'OWNER_SCOPE_REQUIRED'});return;}
   const batchId=req.params.id, jobKey=req.params.jobKey;
   if(typeof batchId!=='string'|| !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(batchId)||typeof jobKey!=='string'||!jobKey.trim()) {res.status(400).json({error:'INVALID_JOB_ID'});return;}
+  // B004 progress and PASS require the dedicated source-proof paths; generic PATCH cannot erase proof history.
+  if(isB00104(batchId,jobKey)){res.status(409).json({error:'B00104_GUARDED_PROGRESS_REQUIRED'});return;}
   const {status,checkpoint,evidence,assignedWorker}=req.body??{};
   if(!['PENDING','RUNNING','PARTIAL','FAILED','BLOCKED','PASS'].includes(status)||!Array.isArray(evidence)||evidence.some((e:unknown)=>typeof e!=='string')||(status==='PASS'&&evidence.length===0)|| (checkpoint!==undefined&&checkpoint!==null&&typeof checkpoint!=='string')||(assignedWorker!==undefined&&assignedWorker!==null&&typeof assignedWorker!=='string')) {res.status(400).json({error:'INVALID_JOB_PROGRESS'});return;}
   if(!supabasePool){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}

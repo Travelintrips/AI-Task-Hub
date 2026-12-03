@@ -685,3 +685,73 @@ export const LinkAutonomousBatchJobBridgeResponse = zod.object({
 })
 
 
+/**
+ * Appends observed native OpenClaw evidence to the existing checkpoint history. Does not create a result, receiver ACK, or PASS. Only the exact Batch 001 B001-04 and default company are admitted.
+ * @summary DEV Owner records B001-04 controlled PARTIAL after an actual normal worker claim and run
+ */
+export const RecordAutonomousBatchWorkerCheckpointParams = zod.object({
+  "id": zod.coerce.string().uuid(),
+  "jobKey": zod.enum(['B001-04'])
+})
+
+export const RecordAutonomousBatchWorkerCheckpointQueryParams = zod.object({
+  "companyId": zod.enum(['default'])
+})
+
+export const recordAutonomousBatchWorkerCheckpointBodyCallbackIdMax = 180;
+
+export const recordAutonomousBatchWorkerCheckpointBodyWorkerRunResultPayloadsItemTextMax = 6000;
+
+export const recordAutonomousBatchWorkerCheckpointBodyWorkerRunResultPayloadsMax = 1;
+
+export const recordAutonomousBatchWorkerCheckpointBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemMax = 100;
+
+
+export const recordAutonomousBatchWorkerCheckpointBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemRegExp = new RegExp('^[a-zA-Z0-9_.:\/-]+$');
+export const recordAutonomousBatchWorkerCheckpointBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesMax = 20;
+
+
+
+export const RecordAutonomousBatchWorkerCheckpointBody = zod.object({
+  "bridgeJobId": zod.string().uuid(),
+  "callbackId": zod.string().min(1).max(recordAutonomousBatchWorkerCheckpointBodyCallbackIdMax),
+  "expectedUpdatedAt": zod.coerce.date(),
+  "workerRun": zod.object({
+  "status": zod.enum(['ok']),
+  "runId": zod.string().uuid(),
+  "result": zod.object({
+  "payloads": zod.array(zod.object({
+  "text": zod.string().min(1).max(recordAutonomousBatchWorkerCheckpointBodyWorkerRunResultPayloadsItemTextMax).describe('Unchanged actual B00104_CONTROLLED_CHECKPOINT JSON. PARTIAL; exact batch\/job\/bridge\/callback; actual sourceCommit 40hex; completedStep and remainingStep 1..500 chars; DELL b00104-evidence JSON file path and actual SHA256; 1..5 evidence references of 1..240 chars.')
+})).min(1).max(recordAutonomousBatchWorkerCheckpointBodyWorkerRunResultPayloadsMax),
+  "meta": zod.object({
+  "agentMeta": zod.object({
+  "terminalReceipt": zod.object({
+  "runId": zod.string().uuid(),
+  "sessionId": zod.string().uuid(),
+  "turnId": zod.string().uuid().describe('Must equal the actual top-level runId and receipt runId'),
+  "terminalDisposition": zod.enum(['visible']),
+  "rerouted": zod.boolean(),
+  "successfulToolNames": zod.array(zod.string().min(1).max(recordAutonomousBatchWorkerCheckpointBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemMax).regex(recordAutonomousBatchWorkerCheckpointBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesItemRegExp)).min(1).max(recordAutonomousBatchWorkerCheckpointBodyWorkerRunResultMetaAgentMetaTerminalReceiptSuccessfulToolNamesMax)
+})
+})
+})
+})
+})
+})
+
+export const recordAutonomousBatchWorkerCheckpointResponseCheckpointProofHashRegExp = new RegExp('^[a-f0-9]{64}$');
+
+
+
+export const RecordAutonomousBatchWorkerCheckpointResponse = zod.object({
+  "recorded": zod.boolean(),
+  "duplicate": zod.boolean(),
+  "jobKey": zod.enum(['B001-04']),
+  "status": zod.enum(['PARTIAL']),
+  "runId": zod.string().uuid(),
+  "checkpointProofHash": zod.string().regex(recordAutonomousBatchWorkerCheckpointResponseCheckpointProofHashRegExp),
+  "evidenceCount": zod.number().min(1),
+  "updatedAt": zod.coerce.date()
+})
+
+
