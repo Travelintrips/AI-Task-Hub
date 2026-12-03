@@ -64,10 +64,23 @@ try {
       $artifact.failureCode -cne 'JSON_PARSE_ERROR') {
     throw 'B00106_POSTNATIVE_WITNESS_SCOPE_CHANGED'
   }
-  $witnessRoot=Join-Path 'C:\Users\user\AppData\Local\AI-Core\b00106-postnative-exit-witnesses' $bridge
+  $witnessBase='C:\Users\user\AppData\Local\AI-Core\b00106-postnative-exit-witnesses'
+  if (Test-Path -LiteralPath $witnessBase) {
+    $baseInfo=Get-Item -LiteralPath $witnessBase -ErrorAction Stop
+    if (-not $baseInfo.PSIsContainer -or
+        ($baseInfo.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw 'B00106_POSTNATIVE_WITNESS_BASE_UNSAFE'
+    }
+  }
+  $witnessRoot=Join-Path $witnessBase $bridge
   $witnessPath=Join-Path $witnessRoot ($GenerationId+'.json')
   if (Test-Path -LiteralPath $witnessPath) { throw 'B00106_POSTNATIVE_WITNESS_DUPLICATE' }
   $null=New-Item -ItemType Directory -Path $witnessRoot -Force -ErrorAction Stop
+  $rootInfo=Get-Item -LiteralPath $witnessRoot -ErrorAction Stop
+  if (-not $rootInfo.PSIsContainer -or
+      ($rootInfo.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'B00106_POSTNATIVE_WITNESS_ROOT_UNSAFE'
+  }
   $sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   if ($sid -notmatch '^S-1-5-(?:[0-9]+-)+[0-9]+$') {
     throw 'B00106_POSTNATIVE_WITNESS_OWNER_UNVERIFIED'
