@@ -50,6 +50,17 @@ test('real BLOCKED model report remains BLOCKED and cannot be silently promoted 
  assert.equal(r.nativeToolChildExitVerified,false);
  assert.equal(r.releaseDecision,'NO_GO');
 });
+test('unknown native exec tool exit is represented as BLOCKED null, never invented as zero',async()=>{
+ const f=await fixtureEvidence({outcome:'BLOCKED',nativeToolExitUnavailable:true});
+ const r=check(f);
+ assert.equal(r.modelOutcome,'BLOCKED');
+ assert.equal(r.modelReportedExitCode,null);
+ assert.equal(r.provisionalFailure,false);
+ assert.equal(r.nativeToolChildExitVerified,false);
+ assert.equal(r.releaseDecision,'NO_GO');
+ for(const key of ['grantsClaim','grantsExecution','grantsResult','grantsAck'])
+  assert.equal(r[key],false);
+});
 const cases=[
  ['no actual prior QA file',f=>f.input.fileNames=f.input.fileNames.filter(n=>n!=='attempt1.json')],
  ['unexpected repair effect',f=>f.input.fileNames.push('repaired.json')],
