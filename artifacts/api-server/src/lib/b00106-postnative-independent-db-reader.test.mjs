@@ -14,7 +14,9 @@ const events=()=>Array.from({length:11},(_,i)=>({
 }));
 function dedicatedPrincipal(){
  const positive=['rolcanlogin','tls_active','public_usage','bridge_usage',
-  'batches_select','batch_jobs_select','bridge_jobs_select','events_select'];
+  'batches_select','batch_jobs_select','bridge_jobs_select','events_select',
+  'batches_rls','batch_jobs_rls','bridge_jobs_rls','events_rls',
+  'batches_scoped_policy','batch_jobs_scoped_policy','bridge_jobs_scoped_policy','events_scoped_policy'];
  const negative=['rolsuper','rolbypassrls','rolcreaterole','rolcreatedb','rolreplication',
   'public_create','bridge_create',
   'batches_insert','batches_update','batches_delete','batches_truncate','batches_references','batches_trigger',
@@ -85,6 +87,14 @@ const cases=[
  ['service role spoofed as reader',f=>f.principal.login_role='postgres'],
  ['wrong dedicated reader',f=>f.principal.current_role='ai_task_hostinger'],
  ['TLS off',f=>f.principal.tls_active=false],
+ ['batches RLS off',f=>f.principal.batches_rls=false],
+ ['batch jobs RLS off',f=>f.principal.batch_jobs_rls=false],
+ ['bridge jobs RLS off',f=>f.principal.bridge_jobs_rls=false],
+ ['bridge events RLS off',f=>f.principal.events_rls=false],
+ ['batches scoped policy missing',f=>f.principal.batches_scoped_policy=false],
+ ['batch jobs scoped policy missing',f=>f.principal.batch_jobs_scoped_policy=false],
+ ['bridge jobs scoped policy missing',f=>f.principal.bridge_jobs_scoped_policy=false],
+ ['bridge events scoped policy missing',f=>f.principal.events_scoped_policy=false],
  ['public schema create',f=>f.principal.public_create=true],
  ['bridge schema create',f=>f.principal.bridge_create=true],
  ['can truncate events',f=>f.principal.events_truncate=true],
