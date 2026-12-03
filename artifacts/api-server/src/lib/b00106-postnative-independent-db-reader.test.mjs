@@ -5,7 +5,7 @@ const sha=x=>createHash('sha256').update(x).digest('hex');
 import {readB00106PostnativeDbFacts as read} from './b00106-postnative-independent-db-reader.mjs';
 import {B006_RECLAIM_BATCH,B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_CUSTODIAN,POSTNATIVE_OWNER,POSTNATIVE_RUN} from './b00106-postnative-recovery.mjs';
-import {B00106_POSTNATIVE_READER_ROLE} from './b00106-postnative-reader-principal.mjs';
+import {B00106_POSTNATIVE_READER_ROLE,B00106_POSTNATIVE_READER_PRINCIPAL_SQL} from './b00106-postnative-reader-principal.mjs';
 const u=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const now='2026-12-04T01:00:00.000Z';
 const events=()=>Array.from({length:11},(_,i)=>({
@@ -71,6 +71,24 @@ function client(f){
   throw Error('unexpected query');
  }};
 }
+test('pinned SQL inspects column-only DML and MAINTAIN for every table',()=>{
+ const sql=B00106_POSTNATIVE_READER_PRINCIPAL_SQL;
+ assert.match(sql,/^SELECT current_user AS current_role/);
+ const tables=[
+  ['public.autonomous_batches','batches'],
+  ['public.autonomous_batch_jobs','batch_jobs'],
+  ['ai_task_bridge.jobs','bridge_jobs'],
+  ['ai_task_bridge.job_events','events']
+ ];
+ for(const [table,prefix] of tables){
+  for(const privilege of ['INSERT','UPDATE','REFERENCES']){
+   const alias=prefix+'_column_'+privilege.toLowerCase();
+   assert.ok(sql.includes("has_any_column_privilege(current_user,'"+table+"','"+privilege+"') AS "+alias),alias);
+  }
+  assert.ok(sql.includes("has_table_privilege(current_user,'"+table+"','MAINTAIN') AS "+prefix+"_maintain"));
+ }
+ assert.ok(sql.includes("pg_catalog.pg_auth_members"));
+});
 test('independent DB readback is strictly read-only and internal, no result authority',async()=>{
  const f=fixture(),c=client(f);
  const facts=await read(c,{now:f.now});
