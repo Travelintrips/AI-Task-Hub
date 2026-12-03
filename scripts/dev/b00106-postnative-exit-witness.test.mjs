@@ -71,6 +71,8 @@ test('pinned Windows wrapper preserves actual child exit after witness and never
  assert.match(source,/& \$node \$child initial \$GenerationId\s+\$actualChildExit = \$LASTEXITCODE/);
  assert.match(source,/if \(\$actualChildExit -ne 65\)/);
  assert.match(source,/\[IO\.FileMode\]::CreateNew/);
+ assert.match(source,/B00106_POSTNATIVE_WITNESS_BASE_UNSAFE/);
+ assert.match(source,/B00106_POSTNATIVE_WITNESS_ROOT_UNSAFE/);
  assert.match(source,/icacls\.exe \$witnessRoot/);
  assert.match(source,/icacls\.exe \$witnessPath/);
  assert.match(source,/exit \$actualChildExit/);
