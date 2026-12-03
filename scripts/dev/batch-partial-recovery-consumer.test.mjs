@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DELL_RECOVERY_WORKER, apiClient, executeRecovery, parseRecoveryReport, recoveryConfiguration } from './batch-partial-recovery-consumer.mjs';
+import { DELL_RECOVERY_WORKER, apiClient, executeRecovery, parseRecoveryReport, recoveryConfiguration, b00104ContinuationPlan } from './batch-partial-recovery-consumer.mjs';
+import { B00104_BATCH_ID, readCheckpointProof } from '../../artifacts/api-server/src/lib/b00104-worker-evidence.mjs';
+import { proofFixture,functionalFixture,receiptFixture } from './b00104-evidence-fixture.mjs';
 
 const batchId='11111111-1111-4111-8111-111111111111';
 const jobKey='B001-04';
@@ -121,4 +123,66 @@ test('an uncertain claim is never retried automatically',async()=>{
  });
  await assert.rejects(()=>request('POST','/synthetic-claim',{leaseSeconds:600}),/network fixture/);
  assert.equal(attempts,1);
+});
+
+
+const approvedNode='C:\\Program Files\\nodejs\\node.exe',approvedCommit='c'.repeat(40);
+const approvedRoot='C:\\Users\\user\\AppData\\Local\\AI-Core\\b00104-source\\'+approvedCommit;
+test('canonical B004 configuration requires the approved versioned source location and full commit',()=>{
+ const env={NODE_ENV:'development',AI_TASK_DEV_RECOVERY_EXECUTE:'true',AI_TASK_DEV_RECOVERY_RESULT_APPROVED:'true',
+  AI_TASK_DEV_BATCH_RECOVERY_BATCH_ID:B00104_BATCH_ID,AI_TASK_DEV_BATCH_RECOVERY_WORKER_ID:DELL_RECOVERY_WORKER,
+  AI_TASK_DEV_BATCH_RECOVERY_TOKEN:'synthetic-continuation-token-never-real-20261203',
+  OPENCLAW_NODE_BIN:approvedNode,OPENCLAW_CLI_PATH:'C:\\fixture\\openclaw.mjs',AI_TASK_DEV_BRIDGE_BASE_URL:'https://dev-ai-task.cstlogistic.co.id',
+  AI_TASK_DEV_RECOVERY_SOURCE_ROOT:approvedRoot,AI_TASK_DEV_RECOVERY_SOURCE_COMMIT:approvedCommit};
+ for(const changes of [
+  {AI_TASK_DEV_RECOVERY_SOURCE_ROOT:undefined},{AI_TASK_DEV_RECOVERY_SOURCE_COMMIT:undefined},
+  {AI_TASK_DEV_RECOVERY_SOURCE_COMMIT:'main'},{AI_TASK_DEV_RECOVERY_SOURCE_COMMIT:'d'.repeat(40)},
+  {AI_TASK_DEV_RECOVERY_SOURCE_ROOT:'C:\\Windows\\'+approvedCommit},
+  {AI_TASK_DEV_RECOVERY_SOURCE_ROOT:approvedRoot+'\\..\\other'},
+  {OPENCLAW_NODE_BIN:'node.exe'}
+ ])assert.throws(()=>recoveryConfiguration({...env,...changes},B00104_BATCH_ID,jobKey),/APPROVED_CONTINUATION_REQUIRED/);
+ const actual=recoveryConfiguration(env,B00104_BATCH_ID,jobKey).continuationPlan;
+ assert.equal(actual.sourceRoot,approvedRoot);assert.equal(actual.sourceCommit,approvedCommit);
+ assert.equal(actual.manifest,approvedRoot+'\\source-manifest.json');
+ assert.deepEqual(actual.command,{executable:approvedNode,args:['--test','scripts/dev/batch-partial-recovery-consumer.test.mjs','artifacts/api-server/tests/b00104-worker-evidence.test.mjs'],cwd:approvedRoot});
+ assert.equal(new Set(actual.requiredFiles).size,5);
+});
+function controlledConsumerFixture({outputCommit=approvedCommit,editConfig}={}) {
+ const f=proofFixture(),scope=f.scope,proof=readCheckpointProof([JSON.stringify(f.proof)],scope),calls=[];
+ const native=functionalFixture(proof,scope),payload=JSON.parse(native.result.payloads[0].text);
+ payload.sourceCommit=outputCommit;native.result.payloads[0].text=JSON.stringify(payload);
+ const config={owner:DELL_RECOVERY_WORKER,node:approvedNode,continuationPlan:b00104ContinuationPlan({...scope,node:approvedNode,sourceRoot:approvedRoot,sourceCommit:approvedCommit})};
+ editConfig?.(config);
+ const task={id:scope.bridgeJobId,batch_id:scope.batchId,job_key:scope.jobKey,owner:DELL_RECOVERY_WORKER,status:'RUNNING',
+  lease_token:lease,lease_until:new Date(when+600000).toISOString(),expected_callback_id:scope.callbackId,evidence:[JSON.stringify(f.proof)]};
+ const run=()=>executeRecovery({batchId:scope.batchId,jobKey:scope.jobKey,config,now:()=>when,
+  request:async(method,path,body)=>{
+   if(method==='GET'){calls.push({step:'preflight'});return {batchId:scope.batchId,workerId:DELL_RECOVERY_WORKER,scope:'CST-DEV-BATCH-RECOVERY-READ-ONLY',jobs:[{jobKey:scope.jobKey,batchStatus:'PARTIAL',recoveryEligible:true}]};}
+   if(path.endsWith('/recovery-claim')){calls.push({step:'claim'});return {accepted:true,scope:'CST-DEV-BATCH-RECOVERY',task};}
+   assert.ok(path.endsWith('/recovery-result'));calls.push({step:'result',body});return {accepted:true,status:'WAITING_FOR_ACK',callbackId:scope.callbackId,receiptId};
+  },
+  runOpenClaw:async args=>{if(args[0]==='agents'){calls.push({step:'agents'});return [{id:'gpt02-dev',model:'openai/fixture'}];}
+   calls.push({step:'worker',prompt:JSON.parse(args[args.indexOf('--message')+1])});return native;},
+  recordNativeReceipt:async value=>{calls.push({step:'native-file'});return receiptFixture(value);}
+ });
+ return {run,calls};
+}
+test('missing or wrong-scope continuation plans fail before network, claim or worker execution',async()=>{
+ for(const editConfig of [c=>delete c.continuationPlan,c=>c.continuationPlan.jobKey='B001-05',c=>c.continuationPlan.batchId=batchId]){
+  const f=controlledConsumerFixture({editConfig});await assert.rejects(f.run,/CONTINUATION_SCOPE_MISMATCH/);assert.deepEqual(f.calls,[]);
+ }
+});
+test('B004 prompt carries fixed approved paths, manifest and command; worker result must report that exact source',async()=>{
+ const f=controlledConsumerFixture({editConfig:c=>c.continuationPlan.command.args=['arbitrary-unapproved-command']});await f.run();
+ const prompt=f.calls.find(c=>c.step==='worker').prompt,plan=prompt.continuationPlan;
+ assert.equal(plan.sourceCommit,approvedCommit);assert.equal(plan.sourceRoot,approvedRoot);
+ assert.deepEqual(plan.command.args,['--test','scripts/dev/batch-partial-recovery-consumer.test.mjs','artifacts/api-server/tests/b00104-worker-evidence.test.mjs']);
+ assert.equal(prompt.functionalResultContract.sourceCommit,approvedCommit);assert.equal(prompt.functionalResultContract.initialSourceCommit,'a'.repeat(40));
+ assert.equal(JSON.parse(f.calls.find(c=>c.step==='result').body.resultSummary).sourceCommit,approvedCommit);
+ assert.ok(!JSON.stringify(prompt).includes(lease));
+});
+test('valid native PASS from another commit is rejected before native receipt storage or result submission',async()=>{
+ const f=controlledConsumerFixture({outputCommit:'d'.repeat(40)});
+ await assert.rejects(f.run,/B00104_CONTINUATION_SOURCE_MISMATCH/);
+ assert.deepEqual(f.calls.map(c=>c.step),['preflight','agents','claim','worker']);
 });

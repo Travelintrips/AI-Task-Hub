@@ -2,9 +2,25 @@
 // One-shot DELL DEV recovery only. Records a worker report; never verifies or ACKs it.
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { isB00104, B00104_EVIDENCE_DIRECTORY, canonicalJson, evidenceHash, projectNativeWorkerRun, readCheckpointProof, parseFunctionalWorkerRun, buildFunctionalSummary } from '../../artifacts/api-server/src/lib/b00104-worker-evidence.mjs';
 
 export const DELL_RECOVERY_WORKER = 'gpt02-dev-recovery';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+// Parent-approved source location and fixed local regression command; never arbitrary worker instructions.
+export function b00104ContinuationPlan({batchId,jobKey,sourceRoot,sourceCommit,node} = {}) {
+  if (!isB00104(batchId,jobKey)) throw Error('B00104_CONTINUATION_SCOPE_MISMATCH');
+  const directory = 'C:\\Users\\user\\AppData\\Local\\AI-Core\\b00104-source\\';
+  if (!/^[a-f0-9]{40}$/.test(sourceCommit ?? '') || sourceRoot !== directory + sourceCommit ||
+      typeof node !== 'string' || !/^[a-z]:\\[^\r\n"'<>|]*\\node\.exe$/i.test(node)) throw Error('B00104_APPROVED_CONTINUATION_REQUIRED');
+  const tests = ['scripts/dev/batch-partial-recovery-consumer.test.mjs','artifacts/api-server/tests/b00104-worker-evidence.test.mjs'];
+  return {kind:'B00104_APPROVED_CONTINUATION',batchId,jobKey,sourceRoot,sourceCommit,
+    manifest:sourceRoot+'\\source-manifest.json',
+    requiredFiles:['scripts/dev/batch-partial-recovery-consumer.mjs',...tests,
+      'artifacts/api-server/src/lib/b00104-worker-evidence.mjs','scripts/dev/b00104-evidence-fixture.mjs'],
+    command:{executable:node,args:['--test',...tests],cwd:sourceRoot}};
+}
 
 export function recoveryConfiguration(env, batchId, jobKey) {
   if (!UUID.test(batchId ?? '') || !/^B[0-9]{3}-[0-9]{2}$/.test(jobKey ?? '')) throw Error('INVALID_BATCH_IDENTITY');
@@ -21,7 +37,9 @@ export function recoveryConfiguration(env, batchId, jobKey) {
   if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
       !(endpoint.protocol === 'https:' && endpoint.hostname === 'dev-ai-task.cstlogistic.co.id') &&
       !(loopback && env.AI_TASK_DEV_RECOVERY_ALLOW_LOOPBACK === 'true' && ['http:', 'https:'].includes(endpoint.protocol))) throw Error('RECOVERY_ENDPOINT_NOT_AUTHORIZED');
-  return { base: endpoint.origin, token, node: env.OPENCLAW_NODE_BIN, cli: env.OPENCLAW_CLI_PATH, owner: DELL_RECOVERY_WORKER };
+  const continuationPlan = isB00104(batchId,jobKey) ? b00104ContinuationPlan({batchId,jobKey,
+    sourceRoot:env.AI_TASK_DEV_RECOVERY_SOURCE_ROOT,sourceCommit:env.AI_TASK_DEV_RECOVERY_SOURCE_COMMIT,node:env.OPENCLAW_NODE_BIN}) : undefined;
+  return { base: endpoint.origin, token, node: env.OPENCLAW_NODE_BIN, cli: env.OPENCLAW_CLI_PATH, owner: DELL_RECOVERY_WORKER,continuationPlan };
 }
 
 // Receipt proves which OpenClaw run produced the report, not that its findings are verified.
@@ -42,7 +60,10 @@ export function parseRecoveryReport(report) {
   return { ...output, runId: report.runId, sessionId: receipt.sessionId };
 }
 
-export async function executeRecovery({ batchId, jobKey, config, request, runOpenClaw, now = Date.now }) {
+export async function executeRecovery({ batchId, jobKey, config, request, runOpenClaw, recordNativeReceipt = saveNativeReceipt, now = Date.now }) {
+  const controlled = isB00104(batchId,jobKey);
+  // Validate before preflight/claim, including injected adapters. Rebuild fixed command fields.
+  const continuationPlan = controlled ? b00104ContinuationPlan({...config.continuationPlan,node:config.node}) : null;
   const prefix = '/api/bridge/dev/batches/' + batchId + '/jobs/' + jobKey;
   const preflight = await request('GET', '/api/bridge/dev/recovery/batches/' + batchId + '/preflight');
   if (preflight?.batchId !== batchId || preflight?.scope !== 'CST-DEV-BATCH-RECOVERY-READ-ONLY' || preflight?.workerId !== config.owner) throw Error('RECOVERY_WORKER_IDENTITY_NOT_AUTHORIZED');
@@ -60,23 +81,54 @@ export async function executeRecovery({ batchId, jobKey, config, request, runOpe
       typeof task?.expected_callback_id !== 'string' || !task.expected_callback_id.trim() ||
       task.expected_callback_id.length > 180 ||
       !Number.isFinite(Date.parse(task?.lease_until)) || Date.parse(task.lease_until) - now() < 450000) throw Error('INVALID_RECOVERY_CLAIM_RECEIPT');
+  const scope = { batchId, jobKey, bridgeJobId: task.id, callbackId: task.expected_callback_id };
+  const proof = controlled ? readCheckpointProof(task.evidence, scope) : null;
   const prompt = JSON.stringify({
     scope: 'CST-DEV ONLY', batchId, jobKey, bridgeJobId: task.id,
     callbackId: task.expected_callback_id, title: task.title,
     checkpoint: task.checkpoint, existingEvidence: task.evidence,
+    ...(controlled ? { continuationPlan, functionalResultContract: {
+      kind:'B00104_FUNCTIONAL_RESULT',outcome:'PASS',...scope,
+      checkpointProofHash:proof.checkpointProofHash,initialSourceCommit:proof.report.sourceCommit,
+      sourceCommit:continuationPlan.sourceCommit,completedStep:'actual continuation, <=300 characters',
+      evidenceFile:{path:B00104_EVIDENCE_DIRECTORY+'a-new-phase2-file.json',sha256:'actual SHA256 of actual file bytes'},
+      checks:{checkpointRead:true,priorEvidenceSha256:proof.report.evidenceFile.sha256,continuationExitCode:0,passedTests:'actual positive count',failedTests:0}
+    }, controlledResumeInstructions:[
+      'Read the persisted checkpoint and phase1 evidence file, recompute its SHA256 and compare with the stored proof before continuing.',
+      'Use continuationPlan.sourceRoot only. Read its source-manifest.json and verify the declared commit and required file hashes. If anything differs or is missing, return BLOCKED; do not fetch or substitute another source.',
+      'Run exactly continuationPlan.command using the supplied executable, args and cwd. This is the remaining bounded local regression work. Record actual command, exit code, counts, source commit and measured initial file hash in a new phase2 JSON evidence file.',
+      'Return the functionalResultContract with actual measured values only if all checks succeed. Do not invent a run/session ID; the runtime receipt supplies those.',
+      'The template is a required shape, not an observation. Missing authority, a failed command or hash mismatch must produce BLOCKED or FAILED, never PASS.'
+    ] } : {}),
     instructions: [
       'Resume only this already claimed PARTIAL job from the stored checkpoint.',
+      'Desktop Commander is the outer orchestrator. Inside this OpenClaw session, use native read/exec tools for the approved local DEV evidence and regression commands; do not require a Desktop Commander connector.',
       'Use only authorized DEV tools; preserve prior evidence and do not rerun completed effects.',
       'Do not modify credentials, permissions, infrastructure, PROD, batch status, or send receiver ACK.',
-      'Return exactly one JSON object with outcome PASS/PARTIAL/BLOCKED/FAILED, summary, and evidence (concrete reference strings).',
+      controlled ? 'Return exactly one functionalResultContract JSON object for PASS; for PARTIAL/BLOCKED/FAILED return outcome, summary and concrete evidence instead.' : 'Return exactly one JSON object with outcome PASS/PARTIAL/BLOCKED/FAILED, summary, and evidence (concrete reference strings).',
       'PASS means the requested work is complete with tool-backed evidence. This report is still subject to independent receiver verification.',
       'If required authority or evidence is missing, return PARTIAL or BLOCKED. Never invent an identifier or receipt.'
     ]
   });
   const raw = await runOpenClaw(['agent', '--agent', 'gpt02-dev', '--session-key', 'batch-' + batchId + '-' + jobKey + '-recovery', '--message', prompt, '--timeout', '420', '--json']);
-  const result = parseRecoveryReport(raw);
-  if (result.outcome !== 'PASS') return { jobKey, bridgeJobId: task.id, runId: result.runId, status: 'PARTIAL_EVIDENCE_ONLY', workerOutcome: result.outcome, leaseClaimed: true, recorded: false, receiverAckRequired: true };
-  const summary = JSON.stringify({ outcome: result.outcome, openclawRunId: result.runId, openclawSessionId: result.sessionId, workerId: config.owner, summary: result.summary, evidence: result.evidence });
+  let result, summary;
+  if (controlled) {
+    const native = projectNativeWorkerRun(raw);
+    const outcome = JSON.parse(native.result.payloads[0].text)?.outcome;
+    if (outcome !== 'PASS') {
+      result = parseRecoveryReport(raw);
+      return { jobKey, bridgeJobId:task.id,runId:result.runId,status:'PARTIAL_EVIDENCE_ONLY',workerOutcome:result.outcome,leaseClaimed:true,recorded:false,receiverAckRequired:true };
+    }
+    const parsed = parseFunctionalWorkerRun(native, proof, scope);
+    if (parsed.result.sourceCommit !== continuationPlan.sourceCommit) throw Error('B00104_CONTINUATION_SOURCE_MISMATCH');
+    const nativeReceiptFile = await recordNativeReceipt(parsed.workerRun);
+    summary = buildFunctionalSummary({...parsed,proof,nativeReceiptFile});
+    result = {runId:native.runId};
+  } else {
+    result = parseRecoveryReport(raw);
+    if (result.outcome !== 'PASS') return { jobKey, bridgeJobId: task.id, runId: result.runId, status: 'PARTIAL_EVIDENCE_ONLY', workerOutcome: result.outcome, leaseClaimed: true, recorded: false, receiverAckRequired: true };
+    summary = JSON.stringify({ outcome: result.outcome, openclawRunId: result.runId, openclawSessionId: result.sessionId, workerId: config.owner, summary: result.summary, evidence: result.evidence });
+  }
   if (summary.length > 2000) throw Error('WORKER_EVIDENCE_EXCEEDS_RECEIPT_LIMIT');
   if (Date.parse(task.lease_until) <= now()) throw Error('RECOVERY_LEASE_EXPIRED_BEFORE_RESULT');
   // Stable event and exact payload for bounded delivery retries; never execute the worker again here.
@@ -89,9 +141,26 @@ export async function executeRecovery({ batchId, jobKey, config, request, runOpe
   return { jobKey, bridgeJobId: task.id, runId: result.runId, recorded: true, status: recorded.status, receiptId: recorded.receiptId, receiverAckRequired: recorded.status !== 'COMPLETED' };
 }
 
+export function workerEnvironment(env) {
+  // Parent HTTP authority never reaches OpenClaw or its tool children.
+  // Preserve official OPENCLAW/OPENAI auth and profile settings already approved on DELL.
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !/^(AI_TASK_|SUPABASE_|DATABASE_URL$|SESSION_SECRET$|PGPASSWORD$)/i.test(key)));
+}
+export async function saveNativeReceipt(value) {
+  if (process.platform !== 'win32') throw Error('B00104_DELL_RECEIPT_STORAGE_REQUIRED');
+  const workerRun = projectNativeWorkerRun(value);
+  const bytes = canonicalJson(workerRun) + '\n';
+  const path = B00104_EVIDENCE_DIRECTORY + workerRun.runId + '.receipt.json';
+  await mkdir(B00104_EVIDENCE_DIRECTORY, {recursive:true});
+  try { await writeFile(path, bytes, {flag:'wx',mode:0o600}); }
+  catch (error) {
+    if (error?.code !== 'EEXIST' || await readFile(path,'utf8') !== bytes) throw Error('B00104_NATIVE_RECEIPT_STORAGE_FAILED');
+  }
+  return {path,sha256:evidenceHash(bytes)};
+}
 function openClawRunner(config) {
   return args => new Promise((resolve, reject) => {
-    const child = spawn(config.node, [config.cli, ...args], { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(config.node, [config.cli, ...args], { env:workerEnvironment(process.env),shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '', settled = false;
     const finish = (error, value) => { if (settled) return; settled = true; clearTimeout(timer); error ? reject(error) : resolve(value); };
     const timer = setTimeout(() => { child.kill(); finish(Error('OPENCLAW_TIMEOUT')); }, args[0] === 'agent' ? 445000 : 30000);

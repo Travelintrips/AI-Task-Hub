@@ -730,8 +730,179 @@ paths:
         "503":
           description: Database or bridge link unavailable
 
+  /autonomous-batches/{id}/jobs/{jobKey}/worker-checkpoint:
+    post:
+      operationId: recordAutonomousBatchWorkerCheckpoint
+      tags: [system]
+      summary: DEV Owner records B001-04 controlled PARTIAL after an actual normal worker claim and run
+      description: Appends observed native OpenClaw evidence to the existing checkpoint history. Does not create a result, receiver ACK, or PASS. Only the exact Batch 001 B001-04 and default company are admitted.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: path
+          name: jobKey
+          required: true
+          schema:
+            type: string
+            enum: [B001-04]
+        - in: query
+          name: companyId
+          required: true
+          schema:
+            type: string
+            enum: [default]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AutonomousBatchWorkerCheckpointRequest"
+      responses:
+        "200":
+          description: Real normal claim and observed native run correlated; checkpoint history appended or exact retry returned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutonomousBatchWorkerCheckpointResponse"
+        "400":
+          description: Invalid native worker projection or controlled checkpoint evidence
+        "401":
+          description: Authentication required
+        "403":
+          description: Existing Super Admin authority required
+        "404":
+          description: DEV scope or tenant batch job unavailable
+        "409":
+          description: Stale state, different checkpoint, missing normal claim, or bridge correlation mismatch
+        "503":
+          description: Database unavailable
+
 components:
   schemas:
+    AutonomousBatchWorkerCheckpointRequest:
+      type: object
+      additionalProperties: false
+      required: [bridgeJobId, callbackId, expectedUpdatedAt, workerRun]
+      properties:
+        bridgeJobId:
+          type: string
+          format: uuid
+        callbackId:
+          type: string
+          minLength: 1
+          maxLength: 180
+        expectedUpdatedAt:
+          type: string
+          format: date-time
+        workerRun:
+          $ref: "#/components/schemas/AutonomousBatchNativeWorkerRun"
+
+    AutonomousBatchNativeWorkerRun:
+      type: object
+      additionalProperties: false
+      required: [status, runId, result]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        runId:
+          type: string
+          format: uuid
+        result:
+          type: object
+          additionalProperties: false
+          required: [payloads, meta]
+          properties:
+            payloads:
+              type: array
+              minItems: 1
+              maxItems: 1
+              items:
+                type: object
+                additionalProperties: false
+                required: [text]
+                properties:
+                  text:
+                    type: string
+                    minLength: 1
+                    maxLength: 6000
+                    description: Unchanged actual B00104_CONTROLLED_CHECKPOINT JSON. PARTIAL; exact batch/job/bridge/callback; actual sourceCommit 40hex; completedStep and remainingStep 1..500 chars; DELL b00104-evidence JSON file path and actual SHA256; 1..5 evidence references of 1..240 chars.
+            meta:
+              type: object
+              additionalProperties: false
+              required: [agentMeta]
+              properties:
+                agentMeta:
+                  type: object
+                  additionalProperties: false
+                  required: [terminalReceipt]
+                  properties:
+                    terminalReceipt:
+                      $ref: "#/components/schemas/AutonomousBatchNativeTerminalReceipt"
+
+    AutonomousBatchNativeTerminalReceipt:
+      type: object
+      additionalProperties: false
+      required: [runId, sessionId, turnId, terminalDisposition, rerouted, successfulToolNames]
+      properties:
+        runId:
+          type: string
+          format: uuid
+        sessionId:
+          type: string
+          format: uuid
+        turnId:
+          type: string
+          format: uuid
+          description: Must equal the actual top-level runId and receipt runId
+        terminalDisposition:
+          type: string
+          enum: [visible]
+        rerouted:
+          type: boolean
+          const: false
+        successfulToolNames:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: string
+            minLength: 1
+            maxLength: 100
+            pattern: "^[a-zA-Z0-9_.:/-]+$"
+
+    AutonomousBatchWorkerCheckpointResponse:
+      type: object
+      required: [recorded, duplicate, jobKey, status, runId, checkpointProofHash, evidenceCount, updatedAt]
+      properties:
+        recorded:
+          type: boolean
+          const: true
+        duplicate:
+          type: boolean
+        jobKey:
+          type: string
+          enum: [B001-04]
+        status:
+          type: string
+          enum: [PARTIAL]
+        runId:
+          type: string
+          format: uuid
+        checkpointProofHash:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+        evidenceCount:
+          type: integer
+          minimum: 1
+        updatedAt:
+          type: string
+          format: date-time
+
     AutonomousBatchBridgeLinkRequest:
       type: object
       required: [bridgeJobId, callbackId]

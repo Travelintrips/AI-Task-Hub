@@ -38,10 +38,12 @@ test('only one linked PENDING or PARTIAL row with verified receipts is promoted 
  assert.ok(route.includes("alreadyAccepted:true"));
  assert.ok(route.includes("ROLLBACK"));
 });
-test('Owner UI exposes verified acceptance for linked PENDING and PARTIAL jobs only',()=>{
+test('Owner UI preserves linked generic acceptance and requires PARTIAL for the exact B004 target',()=>{
  const ui=readFileSync(new URL('../../ai-task-center/src/pages/autonomous-batches.tsx',import.meta.url),'utf8');
- assert.match(ui,/owner&&\(j\.status==='PENDING'\|\|j\.status==='PARTIAL'\)&&j\.bridge_job_id&&j\.bridge_callback_id/);
+ assert.match(ui,/const functional=isB00104FunctionalTarget\(window\.location\.hostname,params\.id,j\.job_key\)/);
+ assert.match(ui,/owner&&\(!functional\|\|!detail\.isError\)&&\(functional\?j\.status==='PARTIAL':\(j\.status==='PENDING'\|\|j\.status==='PARTIAL'\)\)&&j\.bridge_job_id&&j\.bridge_callback_id/);
  assert.match(ui,/Verifikasi & terima hasil bridge \(Owner\)/);
+ assert.match(ui,/Verifikasi & terima auto-resume \(Owner\)/);
 });
 test('no job creation, direct receipt mint, or PROD API is introduced in accept route',()=>{
  assert.doesNotMatch(route,/INSERT INTO ai_task_bridge|INSERT INTO ai_platform|POST \/api\/bridge\/jobs|AI_TASK_BRIDGE_ACK_TOKEN|AI_TASK_BRIDGE_TOKEN/);
