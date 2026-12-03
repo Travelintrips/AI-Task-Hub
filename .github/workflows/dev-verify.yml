@@ -108,6 +108,8 @@ jobs:
         run: python3 -B scripts/dev/b00105-boot-admission/test_boot_admission.py
       - name: Verify B001-06 reclaimed coordinator overlay never overwrites original claim
         run: node --test scripts/dev/b00106-reclaim-overlay.test.mjs
+      - name: Verify B001-06 root, DELL and recovered coordinator custody stays bounded
+        run: node --test scripts/dev/b00106-root-reclaim-custody.test.mjs scripts/dev/b00106-dell-reclaim-stage.test.mjs scripts/dev/b00106-reclaimed-coordinator.test.mjs
       - name: Verify B001-06 no-effect reclaim independent principals and atomic fence guards
         run: node --test artifacts/api-server/tests/b00106-noeffect-reclaim.test.mjs
       - name: Verify B001-06 bounded OpenAI solution, durable orchestration and native capture
