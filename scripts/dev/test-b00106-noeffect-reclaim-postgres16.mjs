@@ -41,7 +41,7 @@ async function start(on){
  AI_TASK_DEV_B00106_ENABLED:'true',AI_TASK_DEV_B00106_PROJECT_REF:'xssrfshdrtdfupgqwfdw',
  AI_TASK_DEV_B00106_RELEASE_ID:CONFIG.releaseId,AI_TASK_DEV_B00106_SOURCE_COMMIT:B006_RECLAIM_SOURCE,
  AI_TASK_DEV_B00106_OPENAI_MODEL:CONFIG.model,AI_TASK_DEV_B00106_NODE_BIN:CONFIG.node,
- AI_TASK_DEV_B00106_NOEFFECT_RECLAIM_ENABLED:on?'true':'false'};
+ AI_TASK_DEV_B00106_NOEFFECT_RECLAIM_ENABLED:on?'true':'false',AI_TASK_DEV_B00106_RETRY1_ENABLED:on?'true':'false'};
  server=spawn(process.execPath,['artifacts/api-server/dist/index.mjs'],{env,stdio:['ignore','pipe','pipe']});
  server.stdout.on('data',b=>logs=(logs+b.toString()).slice(-4000));
  server.stderr.on('data',b=>logs=(logs+b.toString()).slice(-4000));
@@ -75,6 +75,13 @@ try{
  });
  const disabledReadback=await call('GET',key+'/no-effect-reclaim-readiness',undefined,jwtOwner('super_admin'));
  assert.equal(disabledReadback.status,200);assert.equal(disabledReadback.body.readiness,'DISABLED');
+ const retryDisabled=await call('GET',key+'/no-effect-retry1-readiness',undefined,jwtOwner('super_admin'));
+ assert.equal(retryDisabled.status,200);assert.equal(retryDisabled.body.readiness,'RETRY_DISABLED');
+ for(const [route,h] of [[worker+'/no-effect-retry1-verify',custodian],
+   [key+'/no-effect-retry1-owner-approve',jwtOwner('super_admin')],
+   [worker+'/no-effect-retry1-claim',token]]) {
+   assert.equal((await call('POST',route,{},h)).status,404);
+ }
  await stop(); await start(true);
  const external='batch:'+B006_RECLAIM_BATCH+':job:B001-06';
  const id=B006_RECLAIM_BRIDGE,callback=B006_RECLAIM_CALLBACK;
@@ -138,6 +145,71 @@ try{
   assert.equal(sql("SELECT status FROM autonomous_batch_jobs WHERE job_key='B001-06'"),'PENDING');
   const next=await call('GET',key+'/no-effect-reclaim-readiness',undefined,jwtOwner('super_admin'));
   assert.equal(next.status,200);assert.equal(next.body.readiness,'LEASE_RECLAIMED');
+ });
+ // The first authorized reclaim exhausted its lease before the native DELL stage.
+ // Only a fresh, independently verified second custodian and new Owner click can
+ // authorize one further fenced claim. Disposable PostgreSQL16 fixture only.
+ const currentClaim=rows("SELECT id,event_id FROM ai_task_bridge.job_events WHERE job_id='"+id+"' AND kind='JOB_CLAIMED' ORDER BY received_at,id").at(-1);
+ const currentToken=currentClaim.event_id.slice(8);
+ sql("UPDATE ai_task_bridge.jobs SET lease_until=clock_timestamp()-interval '60 seconds' WHERE id='"+id+"'");
+ const retryPath=key+'/no-effect-retry1-readiness';
+ const retryWorker=worker+'/no-effect-retry1-verify';
+ const retryOwner=key+'/no-effect-retry1-owner-approve';
+ const retryClaim=worker+'/no-effect-retry1-claim';
+ const retryEvidence={originalClaimReceiptId:claim.id,currentClaimReceiptId:currentClaim.id,
+   currentFenceSha256:hash(currentToken),instructionSha256:B006_RECLAIM_INSTRUCTION_SHA,
+   successorJournalSha256:'c'.repeat(64),evidenceSha256:'e'.repeat(64),
+   deviceObservedAt:new Date().toISOString()};
+ await check('retry1 starts waiting for a NEW independent custodian',async()=>{
+   assert.equal((await call('GET',retryPath)).status,401);
+   assert.equal((await call('GET',retryPath,undefined,jwtOwner('staff'))).status,403);
+   const ready=await call('GET',retryPath,undefined,jwtOwner('super_admin'));
+   assert.equal(ready.status,200);assert.equal(ready.body.readiness,'WAITING_RETRY_CUSTODIAN');
+ });
+ await check('retry1 refuses producer claim without fresh second approvals',async()=>{
+   const missing=await call('POST',retryClaim,{leaseSeconds:600},token);
+   assert.equal(missing.status,409);
+ });
+ await check('retry1 custodian attests only fresh current no-effect evidence',async()=>{
+   assert.equal((await call('POST',retryWorker,retryEvidence)).status,401);
+   assert.equal((await call('POST',retryWorker,{...retryEvidence,currentFenceSha256:'f'.repeat(64)},custodian)).status,409);
+   const good=await call('POST',retryWorker,retryEvidence,custodian);
+   assert.equal(good.status,200,JSON.stringify(good));assert.equal(good.body.recorded,true);
+   retryEvidence.custodianReceiptId=good.body.receiptId;
+   assert.equal((await call('POST',retryWorker,retryEvidence,custodian)).status,409);
+   const ready=await call('GET',retryPath,undefined,jwtOwner('super_admin'));
+   assert.equal(ready.body.readiness,'READY_RETRY_OWNER_APPROVAL');
+   assert.equal(ready.body.currentClaimReceiptId,currentClaim.id);
+ });
+ await check('retry1 requires a new explicit Owner approval, not the old receipt',async()=>{
+   const input={currentClaimReceiptId:currentClaim.id,
+     custodianReceiptId:retryEvidence.custodianReceiptId,evidenceSha256:retryEvidence.evidenceSha256};
+   assert.equal((await call('POST',retryOwner,input)).status,401);
+   assert.equal((await call('POST',retryOwner,input,jwtOwner('staff'))).status,403);
+   assert.equal((await call('POST',retryOwner,{...input,evidenceSha256:'d'.repeat(64)},jwtOwner('super_admin'))).status,409);
+   const good=await call('POST',retryOwner,input,jwtOwner('super_admin'));
+   assert.equal(good.status,200,JSON.stringify(good));retryEvidence.ownerReceiptId=good.body.receiptId;
+   const ready=await call('GET',retryPath,undefined,jwtOwner('super_admin'));
+   assert.equal(ready.body.readiness,'RETRY_OWNER_APPROVED');
+ });
+ await check('retry1 atomically permits one successor only and keeps every prior receipt',async()=>{
+   const input={currentClaimReceiptId:currentClaim.id,
+     custodianReceiptId:retryEvidence.custodianReceiptId,ownerReceiptId:retryEvidence.ownerReceiptId,
+     evidenceSha256:retryEvidence.evidenceSha256,leaseSeconds:600};
+   const attempts=await Promise.all([call('POST',retryClaim,input,token),call('POST',retryClaim,input,token)]);
+   assert.deepEqual(attempts.map(x=>x.status).sort(),[200,409],JSON.stringify(attempts));
+   const granted=attempts.find(x=>x.status===200).body;
+   assert.notEqual(granted.task.lease_token,currentToken);
+   const all=rows("SELECT kind,event_id,payload FROM ai_task_bridge.job_events WHERE job_id='"+id+"' ORDER BY received_at,id");
+   assert.equal(all.length,8);
+   assert.equal(all.filter(x=>x.kind==='JOB_CLAIMED').length,3);
+   assert.equal(all.filter(x=>x.event_id==='claimed:'+currentToken).length,1);
+   assert.equal(all[5].kind,'B00106_NO_EFFECT_RETRY1_VERIFIED');
+   assert.equal(all[6].kind,'B00106_NO_EFFECT_RETRY1_OWNER_APPROVED');
+   assert.equal(all[7].payload.b006NoEffectRetry1,true);
+   assert.equal(sql("SELECT status FROM autonomous_batch_jobs WHERE job_key='B001-06'"),'PENDING');
+   const ready=await call('GET',retryPath,undefined,jwtOwner('super_admin'));
+   assert.equal(ready.body.readiness,'RETRY_LEASE_RECLAIMED');
  });
  console.log('ALL_DISPOSABLE_RECLAIM_GROUPS_PASS='+tests);
 } finally{

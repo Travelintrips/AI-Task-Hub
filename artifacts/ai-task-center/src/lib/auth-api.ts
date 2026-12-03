@@ -98,6 +98,32 @@ export function approveB00106NoEffectReclaim(body: B00106OwnerApprovalBody):
   });
 }
 
+export type B00106Retry1Readiness = {
+  enabled: boolean;
+  readiness: 'RETRY_DISABLED' | 'WAITING_RETRY_CUSTODIAN' | 'READY_RETRY_OWNER_APPROVAL' |
+    'RETRY_EVIDENCE_EXPIRED_OR_CHANGED' | 'RETRY_OWNER_APPROVED' |
+    'RETRY_LEASE_RECLAIMED' | 'RETRY_LEASE_EXPIRED';
+  bridgeJobId?: string;
+  originalClaimReceiptId?: string;
+  currentClaimReceiptId?: string;
+  custodianReceiptId?: string;
+  evidenceSha256?: string;
+};
+
+export function readB00106Retry1Readiness(): Promise<B00106Retry1Readiness> {
+  return authFetch<B00106Retry1Readiness>(B006_OWNER_PATH + '/no-effect-retry1-readiness', {
+    method: 'GET', signal: AbortSignal.timeout(15000),
+  });
+}
+
+export function approveB00106Retry1(body: {
+  currentClaimReceiptId: string; custodianReceiptId: string; evidenceSha256: string;
+}): Promise<{recorded: boolean; receiptId: string; bridgeJobId: string}> {
+  return authFetch(B006_OWNER_PATH + '/no-effect-retry1-owner-approve', {
+    method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
+  });
+}
+
 export async function apiGoogleLogin(accessToken: string): Promise<{ token: string; user: AuthUser }> {
   return authFetch("/api/auth/google", {
     method: "POST",

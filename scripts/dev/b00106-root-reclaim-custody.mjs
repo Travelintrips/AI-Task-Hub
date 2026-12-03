@@ -23,7 +23,7 @@ const inputFiles=Object.freeze(['state.json','plan.json','owner-link-readback.js
 
 // Pure validation first. Does not infer authorization from untrusted JSON fields.
 // The separately reviewed root release binds exact bytes of every external receipt.
-export function prepareReclaimedCustody(inputs,{now=Date.now()}={}) {
+export function prepareReclaimedCustody(inputs,{now=Date.now(),expectedClaimScope='CST-DEV-B00106-NO-EFFECT-RECOVERY'}={}) {
   if(!exact(inputs,inputFiles))fail('INCOMPLETE_INPUT_SET');
   for(const name of inputFiles)if(typeof inputs[name]!=='string'||Buffer.byteLength(inputs[name])>1048576)fail('UNBOUNDED_INPUT');
   const original=readJson(inputs['state.json']);
@@ -54,7 +54,7 @@ export function prepareReclaimedCustody(inputs,{now=Date.now()}={}) {
   if(claim?.task?.id!==BRIDGE||claim?.reclaim!==true||claim?.accepted!==true||
      release.newLeaseFenceSha256!==sha(claim.task.lease_token??'')||
      readback?.bridgeId!==BRIDGE||readback?.sourceCommit!==SOURCE)fail('CLAIM_CHANGED');
-  const derived=deriveReclaimOverlay({original,claim,readback,rootRelease:release},now);
+  const derived=deriveReclaimOverlay({original,claim,readback,rootRelease:release},now,{expectedClaimScope});
   if(derived.originalJournalUnchanged!==true||derived.workerInvocations!==0||derived.claimsIssued!==0||derived.dbMutations!==0)fail('OVERLAY_EFFECTS_DENIED');
   return {overlay:derived.overlayState,lineage:derived.lineage,plan,owner,releaseMeta:{kind:release.kind,
     originalJournalSha256:release.originalJournalSha256,claimSha256:release.claimSha256,
@@ -80,13 +80,14 @@ export async function verifyFrozenSource(plan,{sourceRoot=FROZEN_REPO}={}) {
 // Only stores a candidate after two signed-in principals and a root-reviewed release
 // have already established the exact new claim. Never reads the live producer token.
 export async function materializeReclaimedCustody({originalDir=ORIGINAL_DIR,targetDir=RECOVERED_DIR,
-  owner={uid:0,gid:0},now=Date.now(),checkSource=verifyFrozenSource}={}) {
+  owner={uid:0,gid:0},now=Date.now(),checkSource=verifyFrozenSource,
+  expectedClaimScope='CST-DEV-B00106-NO-EFFECT-RECOVERY'}={}) {
   const parent=await lstat(originalDir);
   if(!parent.isDirectory()||parent.isSymbolicLink()||parent.uid!==owner.uid||parent.gid!==owner.gid||
     (parent.mode&0o7777)!==0o700)fail('ORIGINAL_DIR_UNTRUSTED');
   const inputs={};
   for(const name of inputFiles)inputs[name]=await readProtectedFile(join(originalDir,name),1048576,owner);
-  const prepared=prepareReclaimedCustody(inputs,{now});
+  const prepared=prepareReclaimedCustody(inputs,{now,expectedClaimScope});
   await checkSource(prepared.plan);
   // Race guard: do not mutate live history if any input changed during preparation.
   for(const name of inputFiles){

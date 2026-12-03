@@ -5,7 +5,8 @@ import {
   getOwnerBridgeRegistry, getAutonomousBatchDetail, linkAutonomousBatchJobBridge,
   type AutonomousBatchBridgeLinkRequest,
 } from '@workspace/api-client-react';
-import { getStoredUser, readB00106NoEffectReadiness, approveB00106NoEffectReclaim } from '@/lib/auth-api';
+import { getStoredUser, readB00106NoEffectReadiness, approveB00106NoEffectReclaim,
+  readB00106Retry1Readiness, approveB00106Retry1 } from '@/lib/auth-api';
 import {
   B00106_BATCH_ID, B00106_JOB_KEY, isB00106Target, parseB00106Admission,
   canLinkB00106Bridge, canAcceptB00106Solution, resolveB00106BridgeLink,
@@ -50,6 +51,7 @@ export function B00106OwnerSolution(props: Props) {
       client.invalidateQueries({ queryKey: ['b00106-openai-admission', props.batchId] }),
       client.invalidateQueries({ queryKey: ['b00106-owner-bridge', props.batchId] }),
       client.invalidateQueries({ queryKey: ['b00106-reclaim-readiness', props.batchId] }),
+      client.invalidateQueries({ queryKey: ['b00106-retry1-readiness', props.batchId] }),
     ]);
   };
   const link = useMutation({
@@ -101,7 +103,41 @@ export function B00106OwnerSolution(props: Props) {
     },
     onSettled: invalidate,
   });
-  const busy = link.isPending || accept.isPending || approveReclaim.isPending;
+  const retry1 = useQuery({
+    queryKey: ['b00106-retry1-readiness', props.batchId],
+    enabled: visible && props.status === 'PENDING' &&
+      props.bridgeJobId === '978fd789-c82f-487a-8a6c-ba5039f0bf5c' &&
+      props.callbackId === 'b00106-owner-978fd789-c82f-487a-8a6c-ba5039f0bf5c',
+    retry: false, refetchOnWindowFocus: false,
+    queryFn: readB00106Retry1Readiness,
+  });
+  const approveRetry1 = useMutation({
+    retry: false,
+    mutationFn: async () => {
+      if (getStoredUser()?.role !== 'super_admin' ||
+        !isB00106Target(window.location.hostname, props.batchId, props.jobKey))
+        throw new Error('Sesi Super Admin untuk B001-06 belum terkonfirmasi.');
+      const data = await readB00106Retry1Readiness();
+      if (data.enabled !== true || data.readiness !== 'READY_RETRY_OWNER_APPROVAL' ||
+          data.bridgeJobId !== props.bridgeJobId || !data.currentClaimReceiptId ||
+          !data.custodianReceiptId || !data.evidenceSha256)
+        throw new Error('Bukti custodian untuk pemulihan ulang tidak siap atau berubah.');
+      const response = await approveB00106Retry1({
+        currentClaimReceiptId: data.currentClaimReceiptId,
+        custodianReceiptId: data.custodianReceiptId,
+        evidenceSha256: data.evidenceSha256,
+      });
+      if (!response.recorded || response.bridgeJobId !== props.bridgeJobId || !response.receiptId)
+        throw new Error('Persetujuan ulang Owner tidak tercatat sesuai bridge.');
+      const verified = await readB00106Retry1Readiness();
+      if (!['RETRY_OWNER_APPROVED', 'RETRY_LEASE_RECLAIMED'].includes(verified.readiness) ||
+          verified.bridgeJobId !== props.bridgeJobId)
+        throw new Error('Persetujuan ulang belum dapat diverifikasi.');
+      return response;
+    },
+    onSettled: invalidate,
+  });
+  const busy = link.isPending || accept.isPending || approveReclaim.isPending || approveRetry1.isPending;
   const admitted = admission.data?.enabled === true && !admission.isError;
   const complete = props.status === 'PASS' && props.checkpoint?.startsWith('FUNCTIONAL_COMPLETE_B00106 ');
   if (!visible) return null;
@@ -156,6 +192,30 @@ export function B00106OwnerSolution(props: Props) {
         <p role="alert" className="text-sm text-red-600">Identitas atau riwayat B001-06 perlu direkonsiliasi sebelum lanjut.</p>}
     </div>}
     {approveReclaim.isError && <p role="alert" className="text-sm text-red-600">{approveReclaim.error.message}</p>}
+    {retry1.isError && <p role="alert" className="text-sm text-red-600">Status pemulihan ulang belum dapat dibaca; jangan memulai worker.</p>}
+    {props.status === 'PENDING' && retry1.data && <div className="space-y-2 border-t pt-3">
+      <p className="text-sm font-medium">Pemulihan ulang lease B001-06 setelah handoff kedaluwarsa</p>
+      {retry1.data.readiness === 'RETRY_DISABLED' &&
+        <p className="text-sm text-muted-foreground">Pemulihan ulang belum diaktifkan; menunggu pemeriksaan source, DELL, dan root custody. Persetujuan pertama tidak berlaku otomatis untuk klaim baru.</p>}
+      {retry1.data.readiness === 'WAITING_RETRY_CUSTODIAN' &&
+        <p className="text-sm text-muted-foreground">Menunggu bukti no-effect baru dari custodian independen setelah lease kedua kedaluwarsa.</p>}
+      {retry1.data.readiness === 'RETRY_EVIDENCE_EXPIRED_OR_CHANGED' &&
+        <p className="text-sm text-muted-foreground">Bukti custodian sudah kedaluwarsa atau berubah. Diperlukan bukti baru.</p>}
+      {retry1.data.readiness === 'READY_RETRY_OWNER_APPROVAL' &&
+        <div className="space-y-2">
+          <p className="text-sm">Custodian telah mencatat bukti baru. Tindakan ini mengizinkan satu reclaim baru khusus CST-DEV, bukan eksekusi otomatis atau hasil PASS.</p>
+          <Button size="sm" disabled={busy || retry1.isFetching}
+            onClick={() => approveRetry1.mutate()}>
+            {approveRetry1.isPending ? 'Memverifikasi persetujuan ulang…' : 'Setujui pemulihan ulang B001-06 (Owner)'}
+          </Button>
+        </div>}
+      {(['RETRY_OWNER_APPROVED', 'RETRY_LEASE_RECLAIMED'].includes(retry1.data.readiness) || approveRetry1.isSuccess) &&
+        <p role="status" className="text-sm text-green-700">Persetujuan ulang telah tercatat. Claim baru dan hasil worker tetap perlu dibuktikan sendiri.</p>}
+      {retry1.data.readiness === 'RETRY_LEASE_EXPIRED' &&
+        <p role="alert" className="text-sm text-red-600">Lease pemulihan ulang kedaluwarsa. Tidak ada eksekusi ulang otomatis.</p>}
+    </div>}
+    {approveRetry1.isError && <p role="alert" className="text-sm text-red-600">{approveRetry1.error.message}</p>}
+
     {admitted && props.status === 'FAILED' && !acceptAllowed && <p className="text-sm">
       Kegagalan awal sudah tercatat. Hasil solusi dan eksekusi akan muncul di job ini setelah diverifikasi.
     </p>}
