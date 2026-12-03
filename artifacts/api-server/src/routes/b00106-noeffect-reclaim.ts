@@ -57,6 +57,40 @@ async function transaction(res:Response,handler:(c:PoolClient)=>Promise<unknown>
   }finally{c.release();}
 }
 export function attachB006NoEffectReclaimRoutes(router:Router,{requireProducer,requireCustodian}:{requireProducer:RequestHandler,requireCustodian:RequestHandler}){
+  // Owner-only readback. Never issues approval, a lease, or native execution.
+  router.get(ownerPrefix+'/no-effect-reclaim-readiness',requireAuth,async(req:Request,res:Response)=>{
+    if(req.user?.role!=='super_admin'){res.status(403).json({error:'OWNER_REQUIRED'});return;}
+    if(getCompanyIdForWrite(req)!=='default'){res.status(404).json({error:'B00106_NOT_FOUND'});return;}
+    if(!enabledB006Reclaim(process.env)||!devBatchRecoveryBatchAllowed(process.env,B006_RECLAIM_BATCH)){
+      res.json({enabled:false,readiness:'DISABLED',bridgeJobId:B006_RECLAIM_BRIDGE});return;
+    }
+    await transaction(res,async c=>{
+      const {row,events,at}=await inspect(c);
+      if(row.id!==B006_RECLAIM_BRIDGE)return {enabled:true,readiness:'IDENTITY_MISMATCH'};
+      if(events.length===2)return {enabled:true,readiness:'WAITING_CUSTODIAN',bridgeJobId:row.id,checkedAt:new Date(at).toISOString()};
+      if(events.length===3){
+        const claim=events[1],custodian=events[2];
+        try{
+          verifyOwnerIntent(row,events,{originalClaimReceiptId:claim.id,
+            custodianReceiptId:custodian.id,evidenceSha256:custodian.payload?.evidenceSha256},at);
+        }catch{return {enabled:true,readiness:'EVIDENCE_EXPIRED_OR_CHANGED',bridgeJobId:row.id};}
+        return {enabled:true,readiness:'READY_OWNER_APPROVAL',bridgeJobId:row.id,
+          originalClaimReceiptId:claim.id,custodianReceiptId:custodian.id,
+          evidenceSha256:custodian.payload.evidenceSha256,checkedAt:new Date(at).toISOString()};
+      }
+      if(events.length===4&&events[3].kind==='B00106_NO_EFFECT_OWNER_APPROVED'&&events[3].sender==='OWNER'){
+        return {enabled:true,readiness:'OWNER_APPROVED',bridgeJobId:row.id};
+      }
+      if(events.length===5&&events[4].kind==='JOB_CLAIMED'&&events[4].sender==='gpt02-dev'&&
+          events[4].payload?.b006NoEffectReclaim===true&&
+          events[4].payload?.originalClaimReceiptId===events[1]?.id&&
+          events[4].payload?.custodianReceiptId===events[2]?.id&&
+          events[4].payload?.ownerReceiptId===events[3]?.id){
+        return {enabled:true,readiness:'LEASE_RECLAIMED',bridgeJobId:row.id};
+      }
+      return {enabled:true,readiness:'RECONCILIATION_REQUIRED',bridgeJobId:row.id};
+    });
+  });
   // Independent scoped credential. It attests a verified DELL observation; it cannot claim a lease.
   router.post(prefix+'/no-effect-verify',requireCustodian,async(req:Request,res:Response)=>{
     await transaction(res,async c=>{

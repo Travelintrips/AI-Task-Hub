@@ -5,7 +5,7 @@ import {
   getOwnerBridgeRegistry, getAutonomousBatchDetail, linkAutonomousBatchJobBridge,
   type AutonomousBatchBridgeLinkRequest,
 } from '@workspace/api-client-react';
-import { getStoredUser } from '@/lib/auth-api';
+import { getStoredUser, readB00106NoEffectReadiness, approveB00106NoEffectReclaim } from '@/lib/auth-api';
 import {
   B00106_BATCH_ID, B00106_JOB_KEY, isB00106Target, parseB00106Admission,
   canLinkB00106Bridge, canAcceptB00106Solution, resolveB00106BridgeLink,
@@ -49,6 +49,7 @@ export function B00106OwnerSolution(props: Props) {
       client.invalidateQueries({ queryKey: ['autonomous-batches'] }),
       client.invalidateQueries({ queryKey: ['b00106-openai-admission', props.batchId] }),
       client.invalidateQueries({ queryKey: ['b00106-owner-bridge', props.batchId] }),
+      client.invalidateQueries({ queryKey: ['b00106-reclaim-readiness', props.batchId] }),
     ]);
   };
   const link = useMutation({
@@ -68,7 +69,39 @@ export function B00106OwnerSolution(props: Props) {
     }),
     onSettled: invalidate,
   });
-  const busy = link.isPending || accept.isPending;
+  const reclaim = useQuery({
+    queryKey: ['b00106-reclaim-readiness', props.batchId],
+    enabled: visible && props.status === 'PENDING' &&
+      props.bridgeJobId === '978fd789-c82f-487a-8a6c-ba5039f0bf5c' &&
+      props.callbackId === 'b00106-owner-978fd789-c82f-487a-8a6c-ba5039f0bf5c',
+    retry: false, refetchOnWindowFocus: false,
+    queryFn: readB00106NoEffectReadiness,
+  });
+  const approveReclaim = useMutation({
+    retry: false,
+    mutationFn: async () => {
+      if (getStoredUser()?.role !== 'super_admin' || !isB00106Target(window.location.hostname, props.batchId, props.jobKey))
+        throw new Error('Sesi Owner B001-06 belum terkonfirmasi.');
+      const data = await readB00106NoEffectReadiness();
+      if (data.enabled !== true || data.readiness !== 'READY_OWNER_APPROVAL' ||
+          data.bridgeJobId !== props.bridgeJobId ||
+          !data.originalClaimReceiptId || !data.custodianReceiptId || !data.evidenceSha256)
+        throw new Error('Bukti custodian B001-06 telah berubah atau belum siap. Muat ulang kesiapan.');
+      const response = await approveB00106NoEffectReclaim({
+        originalClaimReceiptId: data.originalClaimReceiptId,
+        custodianReceiptId: data.custodianReceiptId,
+        evidenceSha256: data.evidenceSha256,
+      });
+      if (!response.recorded || response.bridgeJobId !== props.bridgeJobId || !response.receiptId)
+        throw new Error('Persetujuan Owner belum tercatat sesuai bridge B001-06.');
+      const verified = await readB00106NoEffectReadiness();
+      if (!['OWNER_APPROVED', 'LEASE_RECLAIMED'].includes(verified.readiness) || verified.bridgeJobId !== props.bridgeJobId)
+        throw new Error('Persetujuan masih perlu diverifikasi. Periksa kembali status B001-06.');
+      return response;
+    },
+    onSettled: invalidate,
+  });
+  const busy = link.isPending || accept.isPending || approveReclaim.isPending;
   const admitted = admission.data?.enabled === true && !admission.isError;
   const complete = props.status === 'PASS' && props.checkpoint?.startsWith('FUNCTIONAL_COMPLETE_B00106 ');
   if (!visible) return null;
@@ -101,6 +134,28 @@ export function B00106OwnerSolution(props: Props) {
     </details>}
     {link.isSuccess && <p role="status" className="text-sm text-green-700">Bridge dan callback B001-06 telah cocok pada pembacaan ulang batch.</p>}
     {link.isError && <p role="alert" className="text-sm text-red-600">{link.error.message}</p>}
+    {reclaim.isError && <p role="alert" className="text-sm text-red-600">Status pemulihan lease belum dapat dibaca. Muat ulang kesiapan.</p>}
+    {reclaim.data?.enabled === true && props.status === 'PENDING' && <div className="space-y-2 border-t pt-3">
+      <p className="text-sm font-medium">Pemulihan lease B001-06</p>
+      {reclaim.data.readiness === 'WAITING_CUSTODIAN' &&
+        <p className="text-sm text-muted-foreground">Menunggu verifikasi no-effect independen pada DELL; Owner belum perlu menyetujui.</p>}
+      {reclaim.data.readiness === 'EVIDENCE_EXPIRED_OR_CHANGED' &&
+        <p className="text-sm text-muted-foreground">Bukti custodian kedaluwarsa atau berubah. Diperlukan verifikasi baru.</p>}
+      {reclaim.data.readiness === 'READY_OWNER_APPROVAL' &&
+        <div className="space-y-2">
+          <p className="text-sm">Custodian telah mencatat bukti. Persetujuan ini hanya mengizinkan proses reclaim DEV untuk bridge yang sama, bukan menyatakan job PASS.</p>
+          <Button size="sm" disabled={busy || reclaim.isFetching} onClick={() => approveReclaim.mutate()}>
+            {approveReclaim.isPending ? 'Memverifikasi persetujuan…' : 'Setujui pemulihan lease B001-06 (Owner)'}
+          </Button>
+        </div>}
+      {(reclaim.data.readiness === 'OWNER_APPROVED' || approveReclaim.isSuccess) &&
+        <p role="status" className="text-sm text-green-700">Persetujuan Owner telah tercatat. Lease baru dan hasil worker harus diverifikasi secara terpisah.</p>}
+      {reclaim.data.readiness === 'LEASE_RECLAIMED' &&
+        <p role="status" className="text-sm text-green-700">Lease recovery sudah diterbitkan. Menunggu bukti eksekusi native dan ACK independen; B001-06 belum PASS.</p>}
+      {(reclaim.data.readiness === 'IDENTITY_MISMATCH' || reclaim.data.readiness === 'RECONCILIATION_REQUIRED') &&
+        <p role="alert" className="text-sm text-red-600">Identitas atau riwayat B001-06 perlu direkonsiliasi sebelum lanjut.</p>}
+    </div>}
+    {approveReclaim.isError && <p role="alert" className="text-sm text-red-600">{approveReclaim.error.message}</p>}
     {admitted && props.status === 'FAILED' && !acceptAllowed && <p className="text-sm">
       Kegagalan awal sudah tercatat. Hasil solusi dan eksekusi akan muncul di job ini setelah diverifikasi.
     </p>}

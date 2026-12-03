@@ -73,6 +73,8 @@ try{
    assert.equal((await call('POST',route,{},h)).status,404);
   }
  });
+ const disabledReadback=await call('GET',key+'/no-effect-reclaim-readiness',undefined,jwtOwner('super_admin'));
+ assert.equal(disabledReadback.status,200);assert.equal(disabledReadback.body.readiness,'DISABLED');
  await stop(); await start(true);
  const external='batch:'+B006_RECLAIM_BATCH+':job:B001-06';
  const id=B006_RECLAIM_BRIDGE,callback=B006_RECLAIM_CALLBACK;
@@ -89,8 +91,14 @@ try{
  sql("UPDATE ai_task_bridge.jobs SET lease_until=clock_timestamp()-interval '60 seconds' WHERE id='"+id+"'");
  const evidence={originalClaimReceiptId:claim.id,originalFenceSha256:hash(old),instructionSha256:B006_RECLAIM_INSTRUCTION_SHA,
   evidenceSha256:'d'.repeat(64),deviceObservedAt:new Date().toISOString()};
+ await check('Owner-only readiness is read-only before custodian verification',async()=>{
+  assert.equal((await call('GET',key+'/no-effect-reclaim-readiness')).status,401);
+  assert.equal((await call('GET',key+'/no-effect-reclaim-readiness',undefined,jwtOwner('staff'))).status,403);
+  const ready=await call('GET',key+'/no-effect-reclaim-readiness',undefined,jwtOwner('super_admin'));
+  assert.equal(ready.status,200);assert.equal(ready.body.readiness,'WAITING_CUSTODIAN');
+ });
  await check('reclaim before custodian and Owner approval is rejected',async()=>{
-  const before=await call('POST',worker+'/no-effect-reclaim',{...evidence,leaseSeconds:600},token); console.log('BEFORE_APPROVAL',before); assert.equal(before.status,409);
+  const before=await call('POST',worker+'/no-effect-reclaim',{...evidence,leaseSeconds:600},token); assert.equal(before.status,409);
  });
  await check('independent custodian identity and evidence required',async()=>{
   assert.equal((await call('POST',worker+'/no-effect-verify',evidence,{})).status,401);
@@ -98,6 +106,11 @@ try{
   const result=await call('POST',worker+'/no-effect-verify',evidence,custodian);
   assert.equal(result.status,200,JSON.stringify(result));
   evidence.custodianReceiptId=result.body.receiptId;
+  const ready=await call('GET',key+'/no-effect-reclaim-readiness',undefined,jwtOwner('super_admin'));
+  assert.equal(ready.status,200);assert.equal(ready.body.readiness,'READY_OWNER_APPROVAL');
+  assert.equal(ready.body.custodianReceiptId,evidence.custodianReceiptId);
+  assert.equal(ready.body.originalClaimReceiptId,claim.id);
+  assert.equal(ready.body.evidenceSha256,evidence.evidenceSha256);
   assert.equal((await call('POST',worker+'/no-effect-verify',evidence,custodian)).status,409);
  });
  await check('Owner actual session requires super_admin and correct evidence hash',async()=>{
@@ -108,6 +121,8 @@ try{
   const result=await call('POST',key+'/no-effect-reclaim-approve',payload,jwtOwner('super_admin'));
   assert.equal(result.status,200,JSON.stringify(result));
   evidence.ownerReceiptId=result.body.receiptId;
+  const approved=await call('GET',key+'/no-effect-reclaim-readiness',undefined,jwtOwner('super_admin'));
+  assert.equal(approved.status,200);assert.equal(approved.body.readiness,'OWNER_APPROVED');
  });
  await check('atomic one-time reclaim preserves original history and rotates the fence',async()=>{
   const request={originalClaimReceiptId:claim.id,custodianReceiptId:evidence.custodianReceiptId,ownerReceiptId:evidence.ownerReceiptId,evidenceSha256:evidence.evidenceSha256,leaseSeconds:600};
@@ -121,6 +136,8 @@ try{
   assert.ok(all.some(e=>e.event_id==='claimed:'+old));
   assert.ok(all.some(e=>e.event_id==='claimed:'+accepted.task.lease_token));
   assert.equal(sql("SELECT status FROM autonomous_batch_jobs WHERE job_key='B001-06'"),'PENDING');
+  const next=await call('GET',key+'/no-effect-reclaim-readiness',undefined,jwtOwner('super_admin'));
+  assert.equal(next.status,200);assert.equal(next.body.readiness,'LEASE_RECLAIMED');
  });
  console.log('ALL_DISPOSABLE_RECLAIM_GROUPS_PASS='+tests);
 } finally{

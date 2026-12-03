@@ -65,6 +65,39 @@ async function authFetch<T>(path: string, options: RequestInit = {}): Promise<T>
   return res.json() as Promise<T>;
 }
 
+export type B00106NoEffectReadiness = {
+  enabled: boolean;
+  readiness: 'DISABLED' | 'WAITING_CUSTODIAN' | 'READY_OWNER_APPROVAL' |
+    'OWNER_APPROVED' | 'LEASE_RECLAIMED' | 'EVIDENCE_EXPIRED_OR_CHANGED' |
+    'IDENTITY_MISMATCH' | 'RECONCILIATION_REQUIRED';
+  bridgeJobId?: string;
+  originalClaimReceiptId?: string;
+  custodianReceiptId?: string;
+  evidenceSha256?: string;
+  checkedAt?: string;
+};
+
+export type B00106OwnerApprovalBody = {
+  originalClaimReceiptId: string;
+  custodianReceiptId: string;
+  evidenceSha256: string;
+};
+
+const B006_OWNER_PATH = '/api/autonomous-batches/cca69bba-0582-474b-aec8-1c478afbf09e/jobs/B001-06';
+
+export function readB00106NoEffectReadiness(): Promise<B00106NoEffectReadiness> {
+  return authFetch<B00106NoEffectReadiness>(B006_OWNER_PATH + '/no-effect-reclaim-readiness', {
+    method: 'GET', signal: AbortSignal.timeout(15000),
+  });
+}
+
+export function approveB00106NoEffectReclaim(body: B00106OwnerApprovalBody):
+    Promise<{recorded: boolean; receiptId: string; bridgeJobId: string}> {
+  return authFetch(B006_OWNER_PATH + '/no-effect-reclaim-approve', {
+    method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
+  });
+}
+
 export async function apiGoogleLogin(accessToken: string): Promise<{ token: string; user: AuthUser }> {
   return authFetch("/api/auth/google", {
     method: "POST",
