@@ -123,7 +123,9 @@ jobs:
       - name: Verify B001-06 server preflight stays NO-GO without authenticated native and DB proofs
         run: node --test artifacts/api-server/src/lib/b00106-postnative-server-preflight.test.mjs
       - name: Verify B001-06 independent read-only PostgreSQL fact reconstruction
-        run: node --test artifacts/api-server/src/lib/b00106-postnative-independent-db-reader.test.mjs
+        run: |
+          node --test artifacts/api-server/src/lib/b00106-postnative-independent-db-reader.test.mjs
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-reader-column-grants-postgres16.sh
       - name: Verify B001-06 bounded OpenAI solution, durable orchestration and native capture
         run: node --test artifacts/api-server/tests/b00106-openai-solution.test.mjs scripts/dev/b00106-qa-operation.test.mjs scripts/dev/b00106-openai-solution-orchestration.test.mjs scripts/dev/b00106-openai-solution-worker.test.mjs scripts/dev/b00106-openai-solution-cli.test.mjs
       - name: Verify B001-06 delivered dispatch reconciliation remains read-only and once-only
