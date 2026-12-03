@@ -75,6 +75,9 @@ test('pinned Windows wrapper preserves actual child exit after witness and never
  assert.match(source,/B00106_POSTNATIVE_WITNESS_ROOT_UNSAFE/);
  assert.match(source,/icacls\.exe \$witnessRoot/);
  assert.match(source,/icacls\.exe \$witnessPath/);
+ assert.match(source,/Confirm-B00106PrivateAcl -Path \$witnessRoot/);
+ assert.match(source,/Confirm-B00106PrivateAcl -Path \$witnessPath/);
+
  assert.match(source,/exit \$actualChildExit/);
  assert.match(source,/nativeToolExecExitVerified=\$false/);
  const after=source.slice(source.indexOf('$actualChildExit = $LASTEXITCODE'));
