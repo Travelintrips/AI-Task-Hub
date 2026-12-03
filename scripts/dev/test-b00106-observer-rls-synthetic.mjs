@@ -8,15 +8,16 @@ import {mkdtemp,rm,chmod} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {postgresTcpArgs,waitForPostgresTcp} from './postgres-tcp-fixture.mjs';
 const repo=fileURLToPath(new URL('../../',import.meta.url));
-const image=process.env.B00106_SYNTHETIC_PG_IMAGE??'postgres:16-alpine';
+const pgMajor=process.env.B00106_RLS_PG_MAJOR??'16';
 const tlsTest=process.env.B00106_SYNTHETIC_PG17_TLS_TEST==='true';
-if(tlsTest&&image!=='postgres:17-alpine')throw Error('B00106_PG17_TLS_REQUIRES_DISPOSABLE_POSTGRES17');
-if(!['postgres:16-alpine','postgres:17-alpine'].includes(image))throw Error('B00106_DISPOSABLE_IMAGE_NOT_ALLOWLISTED');
-const db='b00106-observer-rls-synthetic-'+process.pid;
+if(tlsTest&&pgMajor!=='17')throw Error('B00106_PG17_TLS_REQUIRES_DISPOSABLE_POSTGRES17');
+if(!['16','17'].includes(pgMajor))throw Error('B00106_RLS_DISPOSABLE_PG_VERSION_DENIED');
+const image='postgres:'+pgMajor+'-alpine';
+const db='b00106-observer-rls-synthetic-'+pgMajor+'-'+process.pid;
 const fixture=join(repo,'docs/ops/b00106/observer-rls-synthetic-only.sql');
 const run=(...args)=>execFileSync('docker',args,{encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']}).trim();
 const psql=(query,user='postgres')=>run('exec','-e','PGCONNECT_TIMEOUT=1',db,'psql','-X','-w','-h','127.0.0.1','-p','5432','-U',user,'-At','-v','ON_ERROR_STOP=1','-c',query);
-// Inside a network-isolated fixture, use TLS with a temporary one-day CA.
+// Localhost-only disposable TLS identity test; never uses a hosted credential.
 const psqlVerifiedTls=(query,user)=>run('exec','-e','PGCONNECT_TIMEOUT=1','-e','PGSSLMODE=verify-full',
  '-e','PGSSLROOTCERT=/var/lib/postgresql/server.crt',db,'psql','-X','-w','-h','localhost','-p','5432','-d','postgres','-U',user,'-At','-v','ON_ERROR_STOP=1','-c',query);
 const last=s=>s.trim().split(/\r?\n/).at(-1);
@@ -33,6 +34,8 @@ try{
  run('image','inspect',image,'--format','{{.Id}}');
  run('run','-d','--rm','--name',db,'--network','none','-e','POSTGRES_HOST_AUTH_METHOD=trust',image);started=true;
  await waitForPostgresTcp(db);
+ const major=Number(last(psql("SELECT current_setting('server_version_num')::int/10000")));
+ assert.equal(major,Number(pgMajor),'Disposable PG major version mismatch');
  psql(`CREATE SCHEMA ai_task_bridge;
  CREATE TABLE public.autonomous_batches(id uuid primary key,company_id text not null);
  CREATE TABLE public.autonomous_batch_jobs(batch_id uuid not null,job_key text not null,primary key(batch_id,job_key));
@@ -132,7 +135,7 @@ try{
      assert.notEqual(result.status,0,'synthetic independent reader must never write');
    });
  }
- console.log(JSON.stringify({kind:'B00106_SYNTHETIC_ONLY_RLS_REVIEW',image,checks,passed:true,liveDatabaseContacted:false,readOnlyRoleLoginEnabled:tlsTest,hostedSchemaModified:false}));
+ console.log(JSON.stringify({kind:'B00106_SYNTHETIC_ONLY_RLS_REVIEW',pgMajor,checks,passed:true,liveDatabaseContacted:false,readOnlyRoleLoginEnabled:tlsTest,hostedSchemaModified:false}));
 }finally{
  if(started){try{run('rm','-f',db)}catch{}}
  if(tempCertDir)await rm(tempCertDir,{recursive:true,force:true});

@@ -57,5 +57,9 @@ To reproduce on an authorized isolated machine:
 
 ```bash
 node scripts/dev/test-b00106-observer-rls-synthetic.mjs
-B00106_SYNTHETIC_PG_IMAGE=postgres:17-alpine B00106_SYNTHETIC_PG17_TLS_TEST=true node scripts/dev/test-b00106-observer-rls-synthetic.mjs
+B00106_RLS_PG_MAJOR=17 B00106_SYNTHETIC_PG17_TLS_TEST=true node scripts/dev/test-b00106-observer-rls-synthetic.mjs
 ```
+
+### Current CST-DEV role staging (4 Dec 2026)
+
+A separate scoped Supabase migration, `b00106_stage_observer_nologin_dev_20261204`, successfully staged the observer role **NOLOGIN / NOINHERIT / NOBYPASSRLS / CONNECTION LIMIT 0**, without a password, direct table grants, or membership. The role default transaction is read-only. This staging is inert and separate from this fixture-only PR. Existing RLS state is unchanged: the two public batch tables are still RLS OFF; both bridge tables remain RLS ON. Do not assume that the presence of this role authorizes database readback or any worker action.

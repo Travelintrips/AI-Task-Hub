@@ -54,3 +54,80 @@ The observation is not a worker-result authorization. A later distinct, reviewed
 node --test scripts/dev/b00106-postnative-initial-observer.test.mjs              scripts/dev/b00106-postnative-initial-observer-cli.test.mjs \
              scripts/dev/b00106-postnative-cached-qa-probe.test.mjs
 ```
+
+
+## Dedicated DB reader identity gate (future; no credentials created)
+
+Before the post-native server can consume independent DB facts, its PostgreSQL
+connection must be an actual distinct `session_user` and `current_user`
+`ai_task_b00106_observer_dev`. The new reader rejects a service or pooler
+connection with `SET ROLE` impersonation, a superuser or `BYPASSRLS` role,
+any mutation privileges on `public.autonomous_batches`,
+`public.autonomous_batch_jobs`, `ai_task_bridge.jobs`, and
+`ai_task_bridge.job_events`, missing `SELECT`/schema usage, plaintext
+connection or a non-read-only transaction.
+
+**This is a source-level prerequisite, not proof that the role is provisioned.**
+On 4 December 2026, a separate scoped read-only inventory of existing CST-DEV
+reader roles did not find a candidate with `SELECT` across all four required
+tables. PR source must remain inert until the DBA independently provisions the
+dedicated role and reviews its grants, SECURITY DEFINER functions, database
+identity, and read-only transaction behavior. Do not reuse the privileged
+Hostinger service role, issue credentials to DELL, reset a password, or toggle
+any worker/claim flags to bypass missing role privileges.
+
+The internal `claimEventId` in an independent server DB readback embeds a
+lease token. It must remain in root/server custody only; never send the
+readback to the web client, agent, DELL, or application logs. The independent
+reader cannot authenticate a native tool child exit, act as a custodian
+receipt, or authorize a result or ACK. Actual B001-06 remains `NO_GO`.
+
+
+### Independent CST-DEV RLS inventory — 4 Dec 2026, read-only
+
+The database catalog readback showed:
+
+| Table | RLS enabled | Policy situation |
+|---|---|---|
+| `public.autonomous_batches` | No | 0 |
+| `public.autonomous_batch_jobs` | No | 0 |
+| `ai_task_bridge.jobs` | Yes | One existing `aicore_dev_runtime` read policy, `USING true`, **not** assigned to the proposed B001-06 reader |
+| `ai_task_bridge.job_events` | Yes | 0 |
+
+The dedicated `ai_task_b00106_observer_dev` role is **absent**. As a
+consequence, adding `GRANT SELECT` now would either expose unscoped batch
+rows on non-RLS tables or return no bridge-event rows. **Do not provision
+the login, grant base-table SELECT, copy privileged credentials, or
+enable existing code without a separate DBA migration/review.** Do not
+enable broad RLS changes on active DEV tables without assessing all
+existing application roles and regressions.
+
+The source-only principal gate now requires all four base tables to have
+RLS enabled and at least one role-specific nontrivial SELECT policy,
+in addition to the dedicated TLS login and no CREATE/INSERT/UPDATE/
+DELETE/TRUNCATE/REFERENCES/TRIGGER. Presence of a nontrivial policy
+alone **does not prove correct tenant/job scoping**. A DBA must confirm
+the exact predicates, effective role inheritance, permissive PUBLIC
+policies, SECURITY DEFINER paths and that the reader sees only the
+intended B001-06 rows. This source change **will deny** on the current
+CST-DEV database state by design; it does not change any live policy.
+
+Real operational state remains 8 events, 3 claims and zero result/ACK;
+a future 11-event test fixture is not a new live claim.
+
+
+### PR #307 review fix — column-scoped grants (4 Dec 2026)
+
+Security review identified that `has_table_privilege(...,'UPDATE')` alone
+does not detect an isolated `GRANT UPDATE (payload)`. PostgreSQL 17 provides
+`has_any_column_privilege`, which returns true for table-level **or any
+column-level** `INSERT`, `UPDATE` and `REFERENCES`. The DEV reader gate
+now explicitly rejects these three privileges on all four base tables,
+even when table-wide checks return false. It also denies `MAINTAIN`
+and any role membership. Synthetic fail-closed regressions cover isolated
+column grants, positive write privileges and otherwise valid reader facts.
+
+This is only a **source-level safeguard**: the table RLS inventory remains
+unresolved, the dedicated principal is absent, and no grant/password/DDL
+is authorized by this PR. Do not treat a simulated green regression
+as an authenticated live database observer.

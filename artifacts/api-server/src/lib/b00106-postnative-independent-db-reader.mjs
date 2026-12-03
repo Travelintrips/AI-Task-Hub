@@ -2,6 +2,7 @@
 // Source-only. No HTTP endpoint, signer, worker, claim, ACK, or DB writes.
 // DO NOT serialize the returned claimEventId to clients: it contains a lease token.
 import {createHash} from 'node:crypto';
+import {requireB00106DedicatedReaderPrincipal} from './b00106-postnative-reader-principal.mjs';
 import {B006_RECLAIM_BATCH,B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_CUSTODIAN,POSTNATIVE_OWNER,POSTNATIVE_RUN,
  POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
@@ -24,6 +25,9 @@ export async function readB00106PostnativeDbFacts(client,{now=Date.now()}={}) {
  const mode=await client.query('SHOW transaction_read_only');
  if(mode?.rows?.length!==1||mode.rows[0].transaction_read_only!=='on')
    deny('READ_ONLY_TRANSACTION_REQUIRED');
+ // Bind this reader to an authenticated, direct, non-impersonated DEV
+ // PostgreSQL login. Do not silently reuse the service-role connection.
+ await requireB00106DedicatedReaderPrincipal(client);
  const result=await client.query(
   "SELECT j.batch_id::text AS batch_id,j.job_key,j.status AS batch_status,"+
   "j.evidence,j.bridge_callback_id::text AS expected_callback_id,"+
