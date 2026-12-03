@@ -84,6 +84,7 @@ test('reclaim requires both approvals and never accepts second claim',()=>{
 test('route registration has independent custodian, Owner and producer middleware',()=>{
  const source=readFileSync(new URL('../src/routes/b00106-noeffect-reclaim.ts',import.meta.url),'utf8');
  const mounted=readFileSync(new URL('../src/routes/job-bridge.ts',import.meta.url),'utf8');
+ assert.match(source,/ownerPrefix\+'\/no-effect-reclaim-readiness',requireAuth/);
  assert.match(source,/prefix\+'\/no-effect-verify',requireCustodian/);
  assert.match(source,/ownerPrefix\+'\/no-effect-reclaim-approve',requireAuth/);
  assert.match(source,/prefix\+'\/no-effect-reclaim',requireProducer/);
