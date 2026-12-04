@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {createRequire} from 'node:module';
 import {canonicalBytes} from './b00106-postnative-generation-contract.mjs';
 import {readB00106PostnativeDbFacts} from '../../artifacts/api-server/src/lib/b00106-postnative-independent-db-reader.mjs';
+import {inspectB00106PreclaimState} from './b00106-postnative-preclaim-reader.mjs';
 import {B00106_POSTNATIVE_READER_ROLE} from '../../artifacts/api-server/src/lib/b00106-postnative-reader-principal.mjs';
 
 const DENY=x=>{throw Error('B00106_POSTNATIVE_DIRECT_READER_'+x)};
@@ -40,9 +41,9 @@ async function rootProtectedRead(path,{allowPublic=false}={}){
 /**
  * No injectable query callbacks: the production function creates its own
  * pg Client using the pinned direct hostname, SSL CA and rejectUnauthorized.
- * All five read queries execute in the same BEGIN READ ONLY transaction.
+ * All reader queries execute in one BEGIN TRANSACTION READ ONLY and ROLLBACK.
  */
-export async function readAuthenticatedB00106DbFacts({
+async function runVerifiedReadOnly(reader,{
  credentialsDirectory=process.env.CREDENTIALS_DIRECTORY,
  now=Date.now()
 }={}){
@@ -63,10 +64,17 @@ export async function readAuthenticatedB00106DbFacts({
   await c.connect();
   await c.query('BEGIN TRANSACTION READ ONLY');
   begun=true;
-  const facts=await readB00106PostnativeDbFacts(c,{now});
+  const facts=await reader(c,{now});
   return canonicalBytes(facts);
  }finally{
   if(begun)await c.query('ROLLBACK').catch(()=>{});
   await c.end().catch(()=>{});
  }
+}
+
+export async function readAuthenticatedB00106DbFacts(options={}){
+ return runVerifiedReadOnly(readB00106PostnativeDbFacts,options);
+}
+export async function readAuthenticatedB00106PreclaimState(options={}){
+ return runVerifiedReadOnly(inspectB00106PreclaimState,options);
 }

@@ -10,7 +10,9 @@
 4. `b00106-postnative-root-bound-release.mjs` rejects arbitrary claim bytes in live mode, reads only the protected claim journal, checks frozen source, compares an independent direct TLS reader observation, then binds the four canonical root-release files.
 5. `b00106-postnative-root-file-publisher.mjs` writes exactly `claim.json`, `db-readback.json`, `root-release.json`, `plan.json` under a fresh root-owned 0700 generation with files 0600 and hash/fence/expiry revalidation. The pre-existing root-stage module creates a separate token-free handoff for DELL. Neither step starts OpenClaw or writes an ACK.
 
-**Passing a fixture test does not authorize a real claim, result, ACK, or deployment.** The root release remains non-authorizing. There is no automatic service invocation in this PR.
+6. `b00106-postnative-host-operator.mjs` offers `preclaim` and `publish-postclaim-once` as mutually separate explicit root entrypoints. The preclaim command validates the actual frozen plan, three empty root custody parents, two mounted systemd credentials, and independent direct-TLS/RLS **exactly 10 historical events / 3 claims / expired Owner** through `b00106-postnative-preclaim-reader.mjs`. It emits `NO_GO` and performs no server writes. The postclaim operator can stage token-free DELL handoff only when a protected real postclaim journal already exists and all three independent root/operator/publisher flags are expressly enabled; it never creates an Owner approval, claim, worker result or ACK.
+
+**Passing a fixture test or read-only root preclaim does not authorize a real claim, result, ACK, or deployment.** The root release remains non-authorizing. No automatic service invocation is installed by this PR.
 
 ## Mandatory checks before one-time Owner renewal
 

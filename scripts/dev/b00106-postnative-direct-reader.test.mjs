@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parsePinnedReaderDsn,readAuthenticatedB00106DbFacts} from './b00106-postnative-direct-reader.mjs';
+import {parsePinnedReaderDsn,readAuthenticatedB00106DbFacts,readAuthenticatedB00106PreclaimState} from './b00106-postnative-direct-reader.mjs';
 const good='postgresql://ai_task_b00106_observer_dev:secret@db.xssrfshdrtdfupgqwfdw.supabase.co:5432/postgres?sslmode=verify-full&sslrootcert=/etc/ai-task/dev-public-ca/supabase-root-ca-2021.crt';
 test('pins direct CST-DEV role and strict server certificate',()=>{
  const x=parsePinnedReaderDsn(good);
