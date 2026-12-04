@@ -24,6 +24,11 @@ test('post-native renewal uses new independently authenticated custodian and Own
  const route=read('../../artifacts/api-server/src/routes/b00106-postnative-recovery.ts');
  const logic=read('../../artifacts/api-server/src/lib/b00106-postnative-recovery.mjs');
  const shared=read('../../artifacts/api-server/src/routes/b00106-noeffect-reclaim.ts');
+ const declarations=read('../../artifacts/api-server/src/lib/b00106-postnative-recovery.d.mts');
+ assert.match(declarations,/postnativeRefreshCustodianIntent/);
+ assert.match(declarations,/postnativeRefreshOwnerIntent/);
+ assert.match(declarations,/POSTNATIVE_REFRESH_CUSTODIAN/);
+ assert.match(declarations,/POSTNATIVE_REFRESH_OWNER/);
  assert.match(route,/postnative-refresh-custodian-verify',requireCustodian/);
  assert.match(route,/postnative-owner-reapprove',requireAuth/);
  assert.match(route,/postnative-claim',requireProducer/);
