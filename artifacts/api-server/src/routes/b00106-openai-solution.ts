@@ -201,9 +201,12 @@ export function attachB006OwnerRoutes(router:Router) {
       if(req.body?.acceptanceKind!=='FUNCTIONAL')deny('B00106_FUNCTIONAL_ACCEPTANCE_REQUIRED');
       const j=await snapshot(c,true),failure=failureProof(j,config),solution=solutionProof(j,config,failure),execution=executionProof(j,config,failure,solution),rows=await events(c,j);
       failureHistory(rows,failure);
-      if(failure.kind==='B00106_POSTNATIVE_FAILURE_PROOF'&&
-         process.env.AI_TASK_DEV_B00106_POSTNATIVE_RECEIVER_ENABLED!=='true')
-        deny('B00106_POSTNATIVE_INDEPENDENT_RECEIVER_NOT_READY');
+      // A successful local cross-review is NOT a signed receiver receipt.
+      // Until a separate authenticated native observer and dedicated ACK
+      // writer are installed, even switching on the DEV feature flag must
+      // never allow Owner acceptance of post-native evidence.
+      if(failure.kind==='B00106_POSTNATIVE_FAILURE_PROOF')
+        deny('B00106_POSTNATIVE_SIGNED_RECEIVER_RECEIPT_REQUIRED');
       const claim=remedialClaim(rows,j,failure,config),results=rows.filter(e=>e.kind==='RESULT_RECORDED'),acks=rows.filter(e=>e.kind==='CALLBACK_ACK'),result=results[0],ack=acks[0];
       if(!['FAILED','PASS'].includes(j.batch_status)||j.bridge_status!=='COMPLETED'||j.owner!==B006_WORKER||j.callback_id!==j.expected_callback_id||
           !j.callback_received_at||!j.result_verified_at||results.length!==1||acks.length!==1||result.id!==execution.resultReceiptId||result.event_id!=='b00106-result:'+execution.native.runId||

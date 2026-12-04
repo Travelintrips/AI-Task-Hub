@@ -173,8 +173,33 @@ try{
  });
  const preflight=(await call('GET',workerPath('openai-solution-preflight'),undefined,producerHeader)).data;
  const ack=receiverAck({preflight,observed:{initial,solve:solver,execute:execution},receiver:'synthetic-independent-receiver'});
+ await check('generic ACK cannot bypass post-native nonce custody even with receiver credential or replay ID',async()=>{
+  // Disposable PostgreSQL fixture only. The signed post-native path is not
+  // activated here; this marker is deliberately simulated to test denial.
+  sql("INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload) VALUES('"+
+   bridgeId+"','synthetic-b00106-postnative-nonce-guard','B00106_POSTNATIVE_NONCE_USED',"+
+   "'synthetic-test-custody','{}'::jsonb)");
+  const denial=await call('POST',bridgePath+'/ack',ack,receiverHeader);
+  assert.equal(denial.status,409,JSON.stringify(denial));
+  assert.equal(denial.data.error,'B00106_POSTNATIVE_INDEPENDENT_ACK_REQUIRED');
+  assert.equal(sql("SELECT count(*) FROM ai_task_bridge.job_events WHERE kind='CALLBACK_ACK'"),'0');
+  assert.equal(sql("SELECT status FROM ai_task_bridge.jobs WHERE id='"+bridgeId+"'"),'WAITING_FOR_ACK');
+  // Remove only the synthetic marker. The legacy path must remain unchanged.
+  sql("DELETE FROM ai_task_bridge.job_events WHERE event_id='synthetic-b00106-postnative-nonce-guard'");
+ });
  await check('separate receiver verifies all phases; producer ACK is denied and ACK alone cannot set batch PASS',async()=>{
   assert.equal((await call('POST',bridgePath+'/ack',ack,producerHeader)).status,401);assert.equal((await call('POST',bridgePath+'/ack',ack,receiverHeader)).status,200);assert.equal(job().status,'FAILED');
+ });
+ await check('generic receiver cannot replay an already accepted ACK after post-native nonce appears',async()=>{
+  sql("INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload) VALUES('"+
+   bridgeId+"','synthetic-b00106-postnative-late-marker','B00106_POSTNATIVE_NONCE_USED',"+
+   "'synthetic-test-custody','{}'::jsonb)");
+  const denied=await call('POST',bridgePath+'/ack',ack,receiverHeader);
+  assert.equal(denied.status,409,JSON.stringify(denied));
+  assert.equal(denied.data.error,'B00106_POSTNATIVE_INDEPENDENT_ACK_REQUIRED');
+  assert.equal(sql("SELECT count(*) FROM ai_task_bridge.job_events WHERE kind='CALLBACK_ACK'"),'1');
+  assert.equal(job().status,'FAILED');
+  sql("DELETE FROM ai_task_bridge.job_events WHERE event_id='synthetic-b00106-postnative-late-marker'");
  });
  await check('Owner rejects audit-only acceptance, tampered history and original worker as receiver',async()=>{
   assert.equal((await call('POST',jobPath+'/accept-verified-bridge',{})).status,409);const evidence=job().evidence;

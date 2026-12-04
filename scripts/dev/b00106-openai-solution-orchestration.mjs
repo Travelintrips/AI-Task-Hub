@@ -239,6 +239,8 @@ export function createB006Coordinator({config,manifest,store,request,invokeWorke
 
 // Used only by the separately authenticated receiver after independent file/native reads.
 export function receiverAck({preflight,observed,receiver}) {
+  if(preflight?.proofs?.failure?.kind==='B00106_POSTNATIVE_FAILURE_PROOF')
+    fail('B00106_POSTNATIVE_SIGNED_RECEIVER_REQUIRED');
   if(preflight?.scope!=='CST-DEV-B00106-OPENAI-SOLUTION'||preflight.bridgeStatus!=='WAITING_FOR_ACK'||preflight.callbackRecorded!==true||
       typeof receiver!=='string'||receiver.length<3||receiver.length>120||[B006_WORKER,'gpt02-dev-recovery'].includes(receiver))fail('B00106_INDEPENDENT_RECEIVER_REQUIRED');
   const s=scopeFor(preflight.bridgeJobId),config=preflight.config,p=preflight.proofs;
