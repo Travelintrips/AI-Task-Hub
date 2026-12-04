@@ -1,5 +1,7 @@
 export const POSTNATIVE_CUSTODIAN:string;
 export const POSTNATIVE_OWNER:string;
+export const POSTNATIVE_REFRESH_CUSTODIAN:string;
+export const POSTNATIVE_REFRESH_OWNER:string;
 export const POSTNATIVE_RUN:string;
 export const POSTNATIVE_SOURCE:string;
 export const POSTNATIVE_IMMUTABLE:Readonly<{
@@ -17,10 +19,18 @@ export function postnativeCustodianIntent(row:any,events:any[],body:any,at:numbe
 export function postnativeOwnerIntent(row:any,events:any[],body:any,at:number):{
  first:any;third:any;oldFenceSha256:string;custodian:any;
 };
+export function postnativeRefreshCustodianIntent(row:any,events:any[],body:any,at:number):{
+ first:any;third:any;oldFenceSha256:string;old:{custodian:any;owner:any};
+ attestation:Record<string,string>;
+};
+export function postnativeRefreshOwnerIntent(row:any,events:any[],body:any,at:number):{
+ first:any;third:any;oldFenceSha256:string;old:{custodian:any;owner:any};
+ custodian:any;
+};
 export function postnativeClaimIntent(row:any,events:any[],body:any,at:number):{
  first:any;third:any;oldFenceSha256:string;oldLeaseToken:string;custodian:any;owner:any;
 };
 export function postnativeReadiness(row:any,events:any[],at:number):{
  enabled:boolean;readiness:string;bridgeJobId:string;thirdClaimReceiptId?:string;
- custodianReceiptId?:string;evidenceSha256?:string;
+ custodianReceiptId?:string;previousOwnerReceiptId?:string;evidenceSha256?:string;
 };
