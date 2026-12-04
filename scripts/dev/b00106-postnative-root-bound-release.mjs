@@ -7,6 +7,7 @@ import {canonicalBytes} from './b00106-postnative-generation-contract.mjs';
 import {candidateRootRelease} from './b00106-postnative-root-release-producer.mjs';
 import {materializeCandidateOnce} from './b00106-postnative-root-file-publisher.mjs';
 import {readAuthenticatedB00106DbFacts} from './b00106-postnative-direct-reader.mjs';
+import {readCapturedB00106Claim} from './b00106-postnative-claim-journal.mjs';
 import {verifyFrozenSource} from './b00106-root-reclaim-custody.mjs';
 const DENY=x=>{throw Error('B00106_POSTNATIVE_BOUND_PUBLISHER_'+x)};
 
@@ -20,15 +21,24 @@ export async function bindPostclaimAndStageRootOnce({
  credentialsDirectory=process.env.CREDENTIALS_DIRECTORY,
  testHooks
 }={}){
- if(testHooks && !process.env.NODE_TEST_CONTEXT)DENY('TEST_HOOK_DENIED');
+ if(testHooks && process.env.NODE_TEST_CONTEXT!=='child-v8')DENY('TEST_HOOK_DENIED');
  if(!testHooks && (process.platform!=='linux'||process.geteuid?.()!==0||
    process.env.AI_TASK_DEV_B00106_POSTNATIVE_ROOT_PUBLISHER_ENABLED!=='true'))
    DENY('ROOT_PUBLISHER_DISABLED');
- if(!Buffer.isBuffer(claimBytes)||!Buffer.isBuffer(planBytes)||
+ if(!testHooks&&claimBytes!==undefined)DENY('UNTRUSTED_CLAIM_INPUT_DENIED');
+ if(!Buffer.isBuffer(planBytes)||
     !/^[0-9a-f]{40}$/.test(reviewedToolCommit??''))
    DENY('INPUTS_REQUIRED');
+ // The real root path accepts ONLY the protected one-shot producer journal;
+ // arbitrary bytes passed from a caller are never accepted in live mode.
+ if(testHooks?.journalParent&&claimBytes!==undefined)
+   DENY('TEST_JOURNAL_OR_RAW_CLAIM_ONLY');
+ const trustedClaim=testHooks?.journalParent?
+   (await readCapturedB00106Claim({journalParent:testHooks.journalParent,testOnly:true})).claimBytes:
+   testHooks?claimBytes:(await readCapturedB00106Claim()).claimBytes;
+ if(!Buffer.isBuffer(trustedClaim))DENY('PROTECTED_CLAIM_REQUIRED');
  // The caller cannot change buffers after validation while we do async I/O.
- const canonicalClaim=Buffer.from(claimBytes);
+ const canonicalClaim=Buffer.from(trustedClaim);
  const canonicalPlan=Buffer.from(planBytes);
  let plan;try{plan=JSON.parse(canonicalPlan.toString('utf8'))}
  catch{DENY('PLAN_MALFORMED')}

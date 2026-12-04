@@ -30,7 +30,7 @@ export async function requestFourthClaimOnce({
    DENY('EXACT_CURRENT_TWO_PARTY_RECEIPTS_REQUIRED');
  if(typeof fetchImpl!=='function')DENY('FETCH_REQUIRED');
  // Never permit an injected transport in the real root execution path.
- if(fetchImpl!==globalThis.fetch && !process.env.NODE_TEST_CONTEXT)
+ if(fetchImpl!==globalThis.fetch && process.env.NODE_TEST_CONTEXT!=='child-v8')
    DENY('NON_NATIVE_TRANSPORT_DENIED');
  let response;
  try{

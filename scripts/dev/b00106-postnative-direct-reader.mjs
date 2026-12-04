@@ -19,8 +19,9 @@ export function parsePinnedReaderDsn(dsn){
  if(!['postgresql:','postgres:'].includes(u.protocol)||
   u.hostname!==HOST||u.port!=='5432'||u.pathname!=='/postgres'||
   decodeURIComponent(u.username)!==B00106_POSTNATIVE_READER_ROLE||
-  !u.password||u.searchParams.size!==1||
+  !u.password||u.searchParams.size!==2||
   u.searchParams.get('sslmode')!=='verify-full'||
+  u.searchParams.get('sslrootcert')!==ROOT_CA||
   u.hash||u.username.includes('@'))
    DENY('NOT_EXACT_CST_DEV_DIRECT_TLS_READER');
  return Object.freeze({host:HOST,port:5432,

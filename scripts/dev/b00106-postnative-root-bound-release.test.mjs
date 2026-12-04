@@ -61,3 +61,40 @@ test('one invalid root handoff never reaches writer',async()=>{
  await assert.rejects(bindPostclaimAndStageRootOnce(x.args),/INPUTS_REQUIRED/);
  assert.equal(x.metrics().writes,0);
 });
+
+test('one durable producer journal is the only source for bound root handoff',async()=>{
+ const {mkdtempSync,mkdirSync,rmSync,chmodSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const {captureB00106ProducerClaimOnce}=await import('./b00106-postnative-claim-journal.mjs');
+ const dir=mkdtempSync(join(tmpdir(),'b00106-root-bound-from-journal-'));
+ const parent=join(dir,'journal');mkdirSync(parent,{mode:0o700});chmodSync(parent,0o700);
+ const x=setup();
+ const approval={thirdClaimReceiptId:x.f.claim.thirdClaimReceiptId,
+ custodianReceiptId:x.f.claim.custodianReceiptId,
+ ownerReceiptId:x.f.claim.ownerReceiptId,
+ evidenceSha256:'a'.repeat(64),leaseSeconds:900};
+ let sends=0;
+ try{
+  await captureB00106ProducerClaimOnce({approval,journalParent:parent,
+   testHooks:{secret:async()=> 'z'.repeat(64),
+    send:async()=>{sends++;return canonicalBytes(x.f.claim)}}});
+  x.hooks.journalParent=parent;
+  delete x.args.claimBytes;
+  const bound=await bindPostclaimAndStageRootOnce(x.args);
+  assert.equal(bound.stage,'B00106_POSTNATIVE_BOUND_ROOT_FILES_READY');
+  assert.equal(sends,1);
+  assert.deepEqual(x.metrics(),{writes:1,observations:1,sourceChecks:1});
+  await assert.rejects(captureB00106ProducerClaimOnce({approval,
+    journalParent:parent,testHooks:{secret:async()=> 'z'.repeat(64),
+    send:async()=>{sends++;return canonicalBytes(x.f.claim)}}}),
+    /ONCE_ALREADY_ATTEMPTED_MANUAL_RECONCILE/);
+  assert.equal(sends,1);
+ }finally{rmSync(dir,{recursive:true,force:true})}
+});
+test('journal test path refuses competing raw claim input',async()=>{
+ const x=setup();x.hooks.journalParent='/tmp/not-authorized';
+ await assert.rejects(bindPostclaimAndStageRootOnce(x.args),
+ /TEST_JOURNAL_OR_RAW_CLAIM_ONLY/);
+ assert.equal(x.metrics().writes,0);
+});
