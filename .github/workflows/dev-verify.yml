@@ -129,6 +129,8 @@ jobs:
         run: python3 -m unittest discover -s scripts/dev -p "test_b00106_native_exec_trajectory_reader.py" -v
       - name: Verify B001-06 post-native trace, OS witness, and DB evidence cross-binding stays NO-GO
         run: node --test scripts/dev/b00106-postnative-evidence-binding.test.mjs
+      - name: Verify B001-06 independent signed native and custodian provenance denies fake result or ACK
+        run: node --test scripts/dev/b00106-postnative-signed-provenance.test.mjs
       - name: Verify B001-06 pinned Windows QA exit witness is non-authorizing
         run: node --test scripts/dev/b00106-postnative-exit-witness.test.mjs
       - name: Verify B001-06 server preflight stays NO-GO without authenticated native and DB proofs
