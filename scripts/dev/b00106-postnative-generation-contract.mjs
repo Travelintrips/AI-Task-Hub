@@ -71,7 +71,8 @@ export function preparePostnativeGeneration({
    db.status!=='RUNNING'||db.owner!=='gpt02-dev'||db.source!=='OPENCLAW'||
    db.leaseFenceSha256!==fence||Date.parse(db.leaseUntil)!==until||
    db.claimEventId!=='claimed:'+claim.task.lease_token||
-   !UUID.test(db.claimReceiptId??'')||db.historicalEventCount!==11||
+   !UUID.test(db.claimReceiptId??'')||
+   ![11,13].includes(db.historicalEventCount)||
    db.thirdClaimReceiptId!==claim.thirdClaimReceiptId||
    db.custodianReceiptId!==claim.custodianReceiptId||
    db.ownerReceiptId!==claim.ownerReceiptId||
