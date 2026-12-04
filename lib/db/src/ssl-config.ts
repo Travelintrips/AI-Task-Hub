@@ -1,3 +1,4 @@
+import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const SSL_CONNECTION_PARAMETERS = [
@@ -9,6 +10,7 @@ const SSL_CONNECTION_PARAMETERS = [
 ] as const;
 
 const LOOPBACK_DATABASE_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
+const SUPABASE_ROOT_CA_SHA256 = "807025ad50d4ed219d2c9c7d299c004f824eb00cf7f65afef607d07b72e6cafa";
 
 export interface DatabaseConnectionOptions {
   connectionString: string;
@@ -73,6 +75,21 @@ export function buildDatabaseConnectionOptions(
   ) {
     throw new Error(
       "Supabase database CA certificate is not a valid PEM certificate.",
+    );
+  }
+
+  let actualFingerprint: string;
+  try {
+    actualFingerprint = new X509Certificate(ca).fingerprint256
+      .replaceAll(":", "")
+      .toLowerCase();
+  } catch {
+    throw new Error("Supabase database CA certificate could not be parsed.");
+  }
+
+  if (actualFingerprint !== SUPABASE_ROOT_CA_SHA256) {
+    throw new Error(
+      "Supabase database CA certificate fingerprint does not match the pinned root.",
     );
   }
 
