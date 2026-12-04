@@ -128,11 +128,13 @@ export type B00106PostnativeReadiness = {
   enabled:boolean;
   readiness: 'POSTNATIVE_DISABLED' | 'WAITING_POSTNATIVE_CUSTODIAN' |
     'POSTNATIVE_EVIDENCE_EXPIRED_OR_CHANGED' | 'READY_POSTNATIVE_OWNER' |
-    'POSTNATIVE_OWNER_APPROVED' | 'POSTNATIVE_LEASE_CLAIMED' |
-    'POSTNATIVE_LEASE_EXPIRED';
+    'POSTNATIVE_OWNER_APPROVED' | 'POSTNATIVE_APPROVAL_EXPIRED' |
+    'READY_POSTNATIVE_OWNER_REAPPROVAL' | 'POSTNATIVE_OWNER_REAPPROVED' | 'POSTNATIVE_RENEWAL_EXHAUSTED' |
+    'POSTNATIVE_LEASE_CLAIMED' | 'POSTNATIVE_LEASE_EXPIRED';
   bridgeJobId?:string;
   thirdClaimReceiptId?:string;
   custodianReceiptId?:string;
+  previousOwnerReceiptId?:string;
   evidenceSha256?:string;
 };
 
@@ -146,6 +148,15 @@ export function approveB00106PostnativeOwner(body:{
   thirdClaimReceiptId:string;custodianReceiptId:string;evidenceSha256:string;
 }): Promise<{recorded:boolean;receiptId:string;bridgeJobId:string}> {
   return authFetch(B006_OWNER_PATH + '/postnative-owner-approve',{
+    method:'POST',body:JSON.stringify(body),signal:AbortSignal.timeout(15000)
+  });
+}
+
+export function reapproveB00106PostnativeOwner(body:{
+  thirdClaimReceiptId:string;previousOwnerReceiptId:string;
+  custodianReceiptId:string;evidenceSha256:string;
+}): Promise<{recorded:boolean;receiptId:string;bridgeJobId:string}> {
+  return authFetch(B006_OWNER_PATH + '/postnative-owner-reapprove',{
     method:'POST',body:JSON.stringify(body),signal:AbortSignal.timeout(15000)
   });
 }

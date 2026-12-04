@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {enabledPostnative,basePostnative,postnativeCustodianIntent,
   postnativeOwnerIntent,postnativeClaimIntent,postnativeReadiness,
-  POSTNATIVE_CUSTODIAN,POSTNATIVE_OWNER,POSTNATIVE_RUN,
+  postnativeRefreshCustodianIntent,postnativeRefreshOwnerIntent,
+  POSTNATIVE_CUSTODIAN,POSTNATIVE_OWNER,
+  POSTNATIVE_REFRESH_CUSTODIAN,POSTNATIVE_REFRESH_OWNER,POSTNATIVE_RUN,
   POSTNATIVE_IMMUTABLE,POSTNATIVE_SOURCE} from '../src/lib/b00106-postnative-recovery.mjs';
 import {B006_RECLAIM_BATCH,B006_RECLAIM_BRIDGE,B006_RECLAIM_CALLBACK,
   B006_RECLAIM_INSTRUCTION_SHA} from '../src/lib/b00106-noeffect-reclaim.mjs';
@@ -51,6 +53,167 @@ function fixture(stage=8){
    row.lease_token=next;row.lease_until=stamped(at+900000);
  }
  return {row,events,body};
+}
+
+const renewalAt=at+310000;
+function renewal(stage=10){
+ const f=fixture(10);
+ f.refresh={
+   ...POSTNATIVE_IMMUTABLE,
+   previousCustodianReceiptId:id(9),
+   previousOwnerReceiptId:id(10),
+   thirdClaimReceiptId:id(8),
+   thirdFenceSha256:sha(third),
+   nativeRunId:POSTNATIVE_RUN,
+   evidenceSha256:f.body.evidenceSha256,
+   deviceObservedAt:stamped(at+280000)
+ };
+ if(stage>=11){
+   f.events.push({id:id(11),kind:POSTNATIVE_REFRESH_CUSTODIAN,
+     sender:'cst-dev-independent-source-verifier',
+     event_id:'refreshed-custodian-once',
+     received_at:stamped(at+285000),
+     payload:{...f.refresh}});
+ }
+ if(stage>=12){
+   f.events.push({id:id(12),kind:POSTNATIVE_REFRESH_OWNER,
+     sender:'OWNER',event_id:'refreshed-owner-once',
+     received_at:stamped(at+300000),
+     payload:{
+       thirdClaimReceiptId:id(8),
+       previousOwnerReceiptId:id(10),
+       custodianReceiptId:id(11),
+       evidenceSha256:f.body.evidenceSha256,
+       ownerId:'genuine-new-owner-session'
+     }});
+ }
+ if(stage>=13){
+   f.events.push({id:id(13),kind:'JOB_CLAIMED',
+     sender:'gpt02-dev',event_id:'claimed:'+next,
+     received_at:stamped(at+305000),
+     payload:{
+       b006PostNativeBlockedRecovery:true,
+       thirdClaimReceiptId:id(8),
+       custodianReceiptId:id(11),
+       ownerReceiptId:id(12),
+       evidenceSha256:f.body.evidenceSha256
+     }});
+   f.row.lease_token=next;
+   f.row.lease_until=stamped(at+1200000);
+ }
+ return f;
+}
+const renewalClaimBody=f=>({
+  leaseSeconds:900,thirdClaimReceiptId:id(8),
+  custodianReceiptId:id(11),ownerReceiptId:id(12),
+  evidenceSha256:f.body.evidenceSha256
+});
+test('after 5 minutes, original approval is RECORDED but no longer claim-ready',()=>{
+ const f=fixture(10);
+ assert.equal(postnativeReadiness(f.row,f.events,renewalAt).readiness,'POSTNATIVE_APPROVAL_EXPIRED');
+ assert.throws(()=>postnativeClaimIntent(f.row,f.events,{
+   leaseSeconds:900,thirdClaimReceiptId:id(8),
+   custodianReceiptId:id(9),ownerReceiptId:id(10),
+   evidenceSha256:f.body.evidenceSha256
+ },renewalAt),/B00106_POSTNATIVE_NEW_TWO_PARTY_APPROVAL_REQUIRED/);
+});
+test('fresh custodian re-attestation is permitted only once for expired original approvals',()=>{
+ const f=renewal(10);
+ assert.throws(()=>postnativeRefreshCustodianIntent(f.row,f.events,f.refresh,at),
+   /B00106_POSTNATIVE_FRESH_APPROVAL_ALREADY_PRESENT/);
+ const r=postnativeRefreshCustodianIntent(f.row,f.events,f.refresh,renewalAt);
+ assert.equal(r.attestation.previousCustodianReceiptId,id(9));
+ assert.equal(r.attestation.previousOwnerReceiptId,id(10));
+ assert.equal(r.attestation.thirdClaimReceiptId,id(8));
+ assert.equal(r.attestation.evidenceSha256,f.body.evidenceSha256);
+ assert.equal(r.attestation.grantsClaim,undefined);
+ assert.equal(postnativeReadiness(f.row,f.events,renewalAt).readiness,'POSTNATIVE_APPROVAL_EXPIRED');
+});
+test('after independent renewed custodian, only a NEW Owner approval is eligible',()=>{
+ const f=renewal(11),r=postnativeReadiness(f.row,f.events,renewalAt);
+ assert.equal(r.readiness,'READY_POSTNATIVE_OWNER_REAPPROVAL');
+ assert.equal(r.custodianReceiptId,id(11));
+ assert.equal(r.previousOwnerReceiptId,id(10));
+ const valid=postnativeRefreshOwnerIntent(f.row,f.events,{
+   thirdClaimReceiptId:id(8),previousOwnerReceiptId:id(10),
+   custodianReceiptId:id(11),evidenceSha256:f.body.evidenceSha256
+ },renewalAt);
+ assert.equal(valid.old.owner.id,id(10));
+ assert.equal(valid.custodian.id,id(11));
+ assert.throws(()=>postnativeClaimIntent(f.row,f.events,{leaseSeconds:900},renewalAt),
+   /B00106_POSTNATIVE_/);
+});
+test('fresh new custodian + Owner pair permits exactly one new fourth claim',()=>{
+ const f=renewal(12),r=postnativeReadiness(f.row,f.events,renewalAt);
+ assert.equal(r.readiness,'POSTNATIVE_OWNER_REAPPROVED');
+ const passed=postnativeClaimIntent(f.row,f.events,renewalClaimBody(f),renewalAt);
+ assert.equal(passed.custodian.id,id(11));
+ assert.equal(passed.owner.id,id(12));
+ assert.equal(passed.oldLeaseToken,third);
+ assert.equal(f.events[8].id,id(9));
+ assert.equal(f.events[9].id,id(10));
+ assert.equal(f.events.length,12);
+});
+test('fourth claim with two renewed receipts is final and cannot repeat',()=>{
+ const f=renewal(13);
+ assert.equal(postnativeReadiness(f.row,f.events,renewalAt).readiness,'POSTNATIVE_LEASE_CLAIMED');
+ assert.throws(()=>postnativeClaimIntent(f.row,f.events,renewalClaimBody(f),renewalAt),
+   /B00106_POSTNATIVE_/);
+ assert.equal(f.events.length,13);
+});
+test('after one renewal expires no further automatic attestation or claim is offered',()=>{
+ const fCustodianOnly=renewal(11);
+ const fBoth=renewal(12);
+ const expired=renewalAt+301000;
+ assert.equal(postnativeReadiness(fCustodianOnly.row,fCustodianOnly.events,expired).readiness,
+   'POSTNATIVE_RENEWAL_EXHAUSTED');
+ assert.equal(postnativeReadiness(fBoth.row,fBoth.events,expired).readiness,
+   'POSTNATIVE_RENEWAL_EXHAUSTED');
+ assert.throws(()=>postnativeRefreshCustodianIntent(fBoth.row,fBoth.events,fBoth.refresh,expired),
+   /B00106_POSTNATIVE_/);
+ assert.throws(()=>postnativeClaimIntent(fBoth.row,fBoth.events,renewalClaimBody(fBoth),expired),
+   /B00106_POSTNATIVE_NEW_TWO_PARTY_APPROVAL_REQUIRED/);
+});
+test('renewal never extends the original custodian/Owner receipts',()=>{
+ const f=renewal(12);
+ assert.equal(f.events[8].received_at,stamped(at-25000));
+ assert.equal(f.events[9].received_at,stamped(at-10000));
+ assert.equal(f.events[10].payload.previousOwnerReceiptId,f.events[9].id);
+ assert.equal(f.events[11].payload.custodianReceiptId,f.events[10].id);
+});
+for(const [label,stage,mutate,mode] of [
+ ['fresh original pair cannot be renewed',10,f=>{},'early-refresh'],
+ ['forged fresh device observation',10,f=>f.refresh.deviceObservedAt=stamped(at),'refresh'],
+ ['changed prior owner id',10,f=>f.refresh.previousOwnerReceiptId=id(99),'refresh'],
+ ['changed third fence',10,f=>f.refresh.thirdFenceSha256='f'.repeat(64),'refresh'],
+ ['changed evidence fingerprint',10,f=>f.refresh.evidenceSha256='f'.repeat(64),'refresh'],
+ ['changed immutable QA hash',10,f=>f.refresh.qaArtifactSha256='f'.repeat(64),'refresh'],
+ ['wrong renewed custodian identity',11,f=>f.events[10].sender='OWNER','owner'],
+ ['wrong renewed custodian receipt ancestry',11,f=>f.events[10].payload.previousOwnerReceiptId=id(2),'owner'],
+ ['changed custodian hash after sign',11,f=>f.events[10].payload.evidenceSha256='a'.repeat(64),'owner'],
+ ['expired renewed custodian receipt',11,f=>f.events[10].received_at=stamped(at-10000),'owner'],
+ ['Owner replaying old receipt',11,f=>f.refresh.previousOwnerReceiptId=id(9),'replay-owner'],
+ ['forged renewed Owner',12,f=>f.events[11].sender='gpt02-dev','claim'],
+ ['Owner refers to wrong custodian',12,f=>f.events[11].payload.custodianReceiptId=id(9),'claim'],
+ ['mismatched renewed evidence',12,f=>f.events[11].payload.evidenceSha256='d'.repeat(64),'claim'],
+ ['expired renewed Owner receipt',12,f=>f.events[11].received_at=stamped(at-10000),'claim'],
+ ['expired renewed custodian receipt for claim',12,f=>f.events[10].received_at=stamped(at-10000),'claim'],
+ ['fifth claim impossible',13,f=>{},'claim'],
+]){
+ test('bounded postnative refresh fail closed: '+label,()=>{
+   const f=renewal(stage);mutate(f);
+   const modeAt=mode==='early-refresh'?at:renewalAt;
+   const call=()=>{
+     if(mode==='refresh'||mode==='early-refresh')
+       return postnativeRefreshCustodianIntent(f.row,f.events,f.refresh,modeAt);
+     if(mode==='owner'||mode==='replay-owner')
+       return postnativeRefreshOwnerIntent(f.row,f.events,{
+         thirdClaimReceiptId:id(8),previousOwnerReceiptId:f.refresh.previousOwnerReceiptId,
+         custodianReceiptId:id(11),evidenceSha256:f.body.evidenceSha256},modeAt);
+     return postnativeClaimIntent(f.row,f.events,renewalClaimBody(f),modeAt);
+   };
+   assert.throws(call,/B00106_POSTNATIVE_/);
+ });
 }
 test('postnative gate is distinct, DEV-only and off by default',()=>{
  const e={NODE_ENV:'development',APP_ENV:'development',AI_TASK_DEV_B00106_ENABLED:'true',

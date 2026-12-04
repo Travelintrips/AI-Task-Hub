@@ -20,6 +20,47 @@ test('postnative route is separate from no-effect and requires three principal g
  assert.doesNotMatch(s,/UPDATE autonomous_batch_jobs/);
  assert.doesNotMatch(s,/CALLBACK_ACK'.*VALUES|RESULT_RECORDED'.*VALUES/);
 });
+test('post-native renewal uses new independently authenticated custodian and Owner endpoints only',()=>{
+ const route=read('../../artifacts/api-server/src/routes/b00106-postnative-recovery.ts');
+ const logic=read('../../artifacts/api-server/src/lib/b00106-postnative-recovery.mjs');
+ const shared=read('../../artifacts/api-server/src/routes/b00106-noeffect-reclaim.ts');
+ const declarations=read('../../artifacts/api-server/src/lib/b00106-postnative-recovery.d.mts');
+ assert.match(declarations,/postnativeRefreshCustodianIntent/);
+ assert.match(declarations,/postnativeRefreshOwnerIntent/);
+ assert.match(declarations,/POSTNATIVE_REFRESH_CUSTODIAN/);
+ assert.match(declarations,/POSTNATIVE_REFRESH_OWNER/);
+ assert.match(route,/postnative-refresh-custodian-verify',requireCustodian/);
+ assert.match(route,/postnative-owner-reapprove',requireAuth/);
+ assert.match(route,/postnative-claim',requireProducer/);
+ assert.match(route,/POSTNATIVE_REFRESH_CUSTODIAN/);
+ assert.match(route,/POSTNATIVE_REFRESH_OWNER/);
+ assert.match(route,/async function freshGuardClock\(c:PoolClient\)/);
+ assert.match(route,/SELECT clock_timestamp\(\) AS at/);
+ assert.match(route,/postnativeClaimIntent\(row,events,req.body,await freshGuardClock\(c\)\)/);
+ assert.match(route,/postnativeRefreshCustodianIntent\(row,events,req.body,await freshGuardClock\(c\)\)/);
+ assert.match(route,/postnativeRefreshOwnerIntent\(row,events,req.body,await freshGuardClock\(c\)\)/);
+ assert.match(logic,/POSTNATIVE_APPROVAL_EXPIRED/);
+ assert.match(logic,/READY_POSTNATIVE_OWNER_REAPPROVAL/);
+ assert.match(logic,/POSTNATIVE_OWNER_REAPPROVED/);
+ assert.match(logic,/POSTNATIVE_RENEWAL_EXHAUSTED/);
+ assert.match(logic,/events.length<8\|\|events.length>13/);
+ assert.match(logic,/!freshReceipt\(custodian,at\)\|\|!freshReceipt\(owner,at\)/);
+ assert.match(shared,/ORDER BY received_at,id LIMIT 14/);
+ assert.doesNotMatch(route,/UPDATE autonomous_batch_jobs/);
+ assert.doesNotMatch(route,/CALLBACK_ACK'.*VALUES|RESULT_RECORDED'.*VALUES/);
+});
+test('renewed Owner control explicitly re-reads and cannot auto-approve on render',()=>{
+ const source=read('../../artifacts/ai-task-center/src/components/b00106-postnative-owner.tsx');
+ const api=read('../../artifacts/ai-task-center/src/lib/auth-api.ts');
+ assert.match(source,/getStoredUser\(\)\?\.role!=='super_admin'/);
+ assert.match(source,/current.readiness!=='READY_POSTNATIVE_OWNER_REAPPROVAL'/);
+ assert.match(source,/await reapproveB00106PostnativeOwner\(/);
+ assert.match(source,/Setujui ulang pemulihan post-native B001-06 \(Owner\)/);
+ assert.match(source,/onClick=\{\(\)=>renewedApproval\.mutate\(\)\}/);
+ assert.match(source,/POSTNATIVE_APPROVAL_EXPIRED/);
+ assert.match(api,/B006_OWNER_PATH \+ '\/postnative-owner-reapprove'/);
+ assert.doesNotMatch(source,/useEffect.*renewedApproval\.mutate/);
+});
 test('new Owner control never approves on render or from cached state',()=>{
  const c=read('../../artifacts/ai-task-center/src/components/b00106-postnative-owner.tsx');
  const main=read('../../artifacts/ai-task-center/src/components/b00106-owner-solution.tsx');
