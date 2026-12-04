@@ -143,6 +143,8 @@ jobs:
         run: node --test scripts/dev/b00106-dispatch-delivery-reconcile.test.mjs
       - name: Verify PostgreSQL fixture readiness rejects the temporary initdb server
         run: node --test scripts/dev/postgres-tcp-fixture.test.mjs
+      - name: Verify isolated B001-06 HTTP fixture picks an available port and rejects unrelated retry
+        run: node --test scripts/dev/disposable-http-loopback.test.mjs
       - name: Verify autonomous batch HTTP registration and recovery on disposable PostgreSQL 16
         run: |
           pnpm --filter @workspace/api-server build
