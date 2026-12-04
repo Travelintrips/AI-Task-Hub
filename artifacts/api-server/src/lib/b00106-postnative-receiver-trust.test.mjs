@@ -11,7 +11,10 @@ import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 process.env.NODE_ENV='test';
 process.env.APP_ENV='development';
 const hash=b=>createHash('sha256').update(b).digest('hex');
-const uid=process.getuid();
+// Unix ownership and chmod tests do not apply to Windows filesystems.
+// Signature and atomic ACK tests still run on Windows.
+const testFs=process.platform==='win32'?test.skip:test;
+const uid=typeof process.getuid==='function'?process.getuid():0;
 const names={
  manifest:'receiver-fingerprints.json',observer:'ack-native-observer-public.pem',
  receiver:'ack-receiver-public.pem'
@@ -45,7 +48,7 @@ function withTrust(fn){
  try{return fn(f)}
  finally{rmSync(f.root,{recursive:true,force:true})}
 }
-test('two independently pinned server public keys are read without any signing or authority',()=>{
+testFs('two independently pinned server public keys are read without any signing or authority',()=>{
  withTrust(f=>{
   const result=loadB00106PostnativeReceiverTrust({root:f.root,ownerUid:uid});
   assert.equal(result.environment,'CST-DEV');
@@ -102,7 +105,7 @@ const scenarios=[
    const key=generateKeyPairSync('ed25519').privateKey;
    f.write('observer',key.export({format:'pem',type:'pkcs8'}))}]
 ];
-for(const [name,mutate] of scenarios)test('fail closed: '+name,()=>{
+for(const [name,mutate] of scenarios)testFs('fail closed: '+name,()=>{
  withTrust(f=>{
   mutate(f);
   assert.throws(()=>loadB00106PostnativeReceiverTrust({
@@ -110,7 +113,7 @@ for(const [name,mutate] of scenarios)test('fail closed: '+name,()=>{
   }),denied);
  });
 });
-test('fixed production root cannot be overridden from test caller',()=>{
+testFs('fixed production root cannot be overridden from test caller',()=>{
  withTrust(f=>{
   const old=process.env.NODE_ENV,app=process.env.APP_ENV;
   try{
