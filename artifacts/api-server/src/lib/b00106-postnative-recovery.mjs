@@ -283,7 +283,8 @@ export function postnativeReadiness(row,events,at){
        previousOwnerReceiptId:old.owner.id,
        custodianReceiptId:c.id,evidenceSha256:c.payload?.evidenceSha256},at);
    }catch{
-     return {enabled:true,readiness:'POSTNATIVE_EVIDENCE_EXPIRED_OR_CHANGED',bridgeJobId:row.id};
+     // One renewal event already exists and cannot be overwritten or replayed.
+     return {enabled:true,readiness:'POSTNATIVE_RENEWAL_EXHAUSTED',bridgeJobId:row.id};
    }
    return {enabled:true,readiness:'READY_POSTNATIVE_OWNER_REAPPROVAL',
      bridgeJobId:row.id,thirdClaimReceiptId:base.third.id,
@@ -294,7 +295,7 @@ export function postnativeReadiness(row,events,at){
    const {custodian,owner}=renewedPostnativePair(base,events);
    return {enabled:true,readiness:
      freshReceipt(custodian,at)&&freshReceipt(owner,at)?
-       'POSTNATIVE_OWNER_REAPPROVED':'POSTNATIVE_APPROVAL_EXPIRED',
+       'POSTNATIVE_OWNER_REAPPROVED':'POSTNATIVE_RENEWAL_EXHAUSTED',
      bridgeJobId:row.id};
  }
  if(!hasFourthClaim)fail('UNEXPECTED_POSTNATIVE_EVENT_SEQUENCE');
