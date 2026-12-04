@@ -483,3 +483,57 @@ Tests cover the exact proof produced by the synthetic atomic writer,
 its usage by the existing bounded solver/executor contracts, and rejection
 of forged receipts, signature references, claim fences, duplicated nonce,
 wrong Owner/custodian, stale chronology and mixed legacy/post-native proof.
+
+## Independent post-native receiver cross-review + generic ACK bypass closure
+
+The source-only module
+artifacts/api-server/src/lib/b00106-postnative-independent-receiver.mjs
+cross-matches a persisted genuine B00106_POSTNATIVE_FAILURE_PROOF,
+the exact fourth-claim/custodian/Owner/nonce/WORKER_FAILED history, separately
+observed OpenAI solver and native executor receipts, native run IDs, original
+83-byte BOM input hash, new output hash, remedy claim fence, RESULT_RECORDED
+event, execution proof, summary hash and callback ID. The original blocked
+run is preserved; the initial FAILED event is **not replayed** as a legacy
+native workerRun. No legacy B00106_FAILURE_PROOF can replace the signed
+post-native proof. PostgreSQL TIMESTAMPTZ Date values and canonical ISO
+strings are supported. Malformed or extra ACKs, duplicate result receipts,
+changed source/nonce/Owner/callback and observation mismatches fail closed.
+
+Crucially, matching raw values alone does NOT establish receiver identity,
+independent DELL file custody, TLS/RLS database readback provenance or
+a signed receiver receipt. The pure cross-review explicitly returns
+releaseDecision:NO_GO, receiverCredentialAuthenticated:false,
+nativeObservationOriginAuthenticated:false,
+databaseReadbackAuthenticated:false,
+receiverSignatureVerified:false, ackIssued:false, ownerAccepted:false and
+all grants false. It never returns a callable ACK payload. The legacy
+receiverAck function refuses post-native failure proof input.
+
+The generic /bridge/jobs/:id/ack endpoint previously checked only
+a receiver credential, callback ID and WAITING_FOR_ACK. For the exact
+B001-06 OPENCLAW bridge, it now first locks the job row, then uses
+a second read-committed query to check for a
+B00106_POSTNATIVE_NONCE_USED event. If the event exists, it returns HTTP 409
+B00106_POSTNATIVE_INDEPENDENT_ACK_REQUIRED *before checking duplicate
+ACK event IDs*. This removes both new and replayed generic ACK bypass
+paths. The original B001-06 legacy ACK remains untouched when no
+post-native nonce exists; other bridge jobs behave as before. The
+13/13 synthetic HTTP tests were run against isolated PostgreSQL 16
+with a new API build, including the nonce-marker denial and a normal
+legacy ACK after the synthetic marker is deleted.
+
+For post-native Owner functional acceptance, toggling the existing
+AI_TASK_DEV_B00106_POSTNATIVE_RECEIVER_ENABLED flag no longer bypasses
+the missing authenticated receipt: source rejects with
+B00106_POSTNATIVE_SIGNED_RECEIVER_RECEIPT_REQUIRED until a distinct
+receiver authorization and durable signed ACK channel are implemented,
+tested and reviewed. Do not infer B001-06 PASS from cross-review tests.
+
+No production keys, writer role, receiver key, live PostgreSQL readback,
+new generation, lease, model invocation, result/ACK event, or PROD deploy
+was created by this change. Keep all post-native flags OFF.
+
+Synthetic source regression:
+    node --test artifacts/api-server/src/lib/b00106-postnative-independent-receiver.test.mjs
+Disposable HTTP:
+    node scripts/dev/test-b00106-openai-solution-http-postgres16.mjs

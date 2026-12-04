@@ -583,15 +583,33 @@ router.post("/bridge/jobs/:id/ack", requireReceipt, async (req: Request, res: Re
   if (!client) { res.status(503).json({ error: "Job registry temporarily unavailable" }); return; }
   try {
     await client.query("BEGIN");
+    // Lock first, THEN inspect post-native evidence in a separate SQL
+    // statement. A new statement has a fresh READ COMMITTED snapshot after
+    // any concurrent failure/result writer released its job-row lock.
+    // The generic receiver credential is NOT enough to authenticate the
+    // native result and may never ACK B001-06 post-native work.
+    const current = await client.query(
+      `SELECT source,external_id,status,callback_id FROM ${schema}.jobs WHERE id=$1 FOR UPDATE`, [id],
+    );
+    if (current.rows[0]?.source === 'OPENCLAW' &&
+        current.rows[0]?.external_id === `batch:${B006_BATCH}:job:${B006_JOB}`) {
+      const found = await client.query(
+        `SELECT EXISTS(SELECT 1 FROM ${schema}.job_events WHERE job_id=$1 ` +
+        "AND kind='B00106_POSTNATIVE_NONCE_USED') AS postnative", [id],
+      );
+      if (found.rows?.length !== 1 || found.rows[0].postnative !== false) {
+        await client.query('ROLLBACK');
+        res.status(409).json({error:'B00106_POSTNATIVE_INDEPENDENT_ACK_REQUIRED'}); return;
+      }
+    }
+    // The guard above is deliberately BEFORE the prior-event idempotency
+    // return. A replayed callback can never bypass post-native custody.
     const prior = await client.query(`SELECT id, job_id FROM ${schema}.job_events WHERE event_id=$1`, [eventId]);
     if (prior.rows[0]) {
       await client.query("COMMIT");
       if (prior.rows[0].job_id !== id) { res.status(409).json({ error: "Event ID collision" }); return; }
       res.json({ accepted: true, duplicate: true, receiptId: prior.rows[0].id }); return;
     }
-    const current = await client.query(
-      `SELECT status, callback_id FROM ${schema}.jobs WHERE id=$1 FOR UPDATE`, [id],
-    );
     if (current.rows[0]?.status !== "WAITING_FOR_ACK" || current.rows[0]?.callback_id !== callbackId) {
       await client.query("ROLLBACK");
       res.status(409).json({ error: "Result/callback not recorded or callback ID mismatch" }); return;
