@@ -41,3 +41,60 @@ The historical `B00106_WORKER_INSTRUCTION` and native intent cannot be replayed,
 - All backend/frontend typecheck and build plus isolated CI must pass before any actual DEV activation. **DEV test PASS is not a live B001-06 PASS**.
 
 The remaining work on Issue #299 is explicitly to implement the new native generation and receipt/ACK workflow, not to reactivate no-effect.
+
+
+## 4 December 2026 — expired post-native Owner approval and one bounded renewal
+
+**Verified operational event sequence, CST-DEV (not PROD):**
+
+- 05:37:10 UTC — independent DEV recovery custodian receipt event 9, ID
+  `77657f95-36c0-4d3e-88bf-6a7d87241f46`, tied to the frozen DELL/VPS
+  manifest SHA-256 `68bf571f9eacdfb97d1e63aaa93f40b490610f8d2b2e2d5ea57b3851a48b9432`.
+- 05:41:48 UTC — actual signed-in Owner receipt event 10, ID
+  `e76253f9-da2a-4379-afed-9284a50a7e0c`, referring to event 9.
+- At 05:43 UTC, read-only execution of the **actual source guard**
+  `postnativeClaimIntent` against these real rows refused the claim:
+  `B00106_POSTNATIVE_NEW_TWO_PARTY_APPROVAL_REQUIRED`. The original
+  custodian evidence exceeded the five-minute freshness window. This is
+  correct security behavior. The existing Owner UI erroneously still reported
+  `POSTNATIVE_OWNER_APPROVED`, because its readiness path did not inspect
+  the claim's freshness requirement.
+- Database remained **10 original events, 3 claims, 0 result, 0 ACK**, with the
+  separate post-native claim flag disabled. These receipts are preserved
+  unmodified; **do not rewrite received_at or reuse their approval**.
+
+**Bounded source-only recovery amendment (PR #314):**
+
+1. For exactly ten original events, the readiness endpoint distinguishes
+   `POSTNATIVE_APPROVAL_EXPIRED` from actually claim-ready Owner approval.
+2. A fresh read from the DELL native evidence source must be verified
+   independently again. Only the scoped recovery custodian principal can call
+   `POST /api/bridge/dev/batches/<batch>/jobs/B001-06/postnative-refresh-custodian-verify`.
+   This accepts a **new** observation within two minutes; binds to
+   event-9 custodian, event-10 Owner, unchanged third lease/fence and
+   the pinned native/QA hashes, and records exactly one event 11
+   `B00106_POSTNATIVE_CUSTODIAN_REFRESHED`. Never grant a claim, worker or ACK.
+3. When that new event is recent, readiness becomes
+   `READY_POSTNATIVE_OWNER_REAPPROVAL`. Only a real signed-in Owner/Super
+   Admin can click the **separate** button and call
+   `POST /api/autonomous-batches/<batch>/jobs/B001-06/postnative-owner-reapprove`.
+   It re-reads the latest custodian proof, then records exactly one event 12
+   `B00106_POSTNATIVE_OWNER_REAPPROVED`. No Owner credentials are sent to
+   the custodian and no Owner approval is inferred from event 10.
+4. The existing producer endpoint can consider **one** new fenced 900-second
+   claim only when both refreshed receipts are under five minutes old and
+   the distinct default-off `AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED`
+   operational flag has been independently authorized and enabled. If
+   permitted, event 13 is the only new `JOB_CLAIMED`. Nothing dispatches
+   OpenClaw or creates a worker result/ACK automatically.
+5. If the single renewed custodian/Owner window expires again,
+   `POSTNATIVE_RENEWAL_EXHAUSTED` is displayed. Additional refreshes
+   and a fifth claim are **fail-closed**. They require manual security
+   reconciliation and a *separately reviewed new contract*, not looping or
+   repurposing old event IDs.
+
+The shared historical event readback bound is 14 rows so it can detect
+an invalid 14th event after the permitted 13-row history. This proposal
+does not disable any RLS policy, add a database login, modify passwords,
+create any actual post-native receipt or change PROD. **Source tests and
+CI passing do not authorize deployment or claim4.**
