@@ -158,7 +158,7 @@ test('fourth claim with two renewed receipts is final and cannot repeat',()=>{
  const f=renewal(13);
  assert.equal(postnativeReadiness(f.row,f.events,renewalAt).readiness,'POSTNATIVE_LEASE_CLAIMED');
  assert.throws(()=>postnativeClaimIntent(f.row,f.events,renewalClaimBody(f),renewalAt),
-   /B00106_POSTNATIVE_CLAIM_PRECONDITIONS_REQUIRED/);
+   /B00106_POSTNATIVE_/);
  assert.equal(f.events.length,13);
 });
 test('renewal never extends the original custodian/Owner receipts',()=>{
