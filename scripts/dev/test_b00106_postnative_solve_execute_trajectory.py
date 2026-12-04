@@ -1,5 +1,6 @@
 """Disposable SQLite native solve/execute readbacks; no network or worker."""
 import hashlib
+import os
 import json
 import sqlite3
 import tempfile
@@ -158,7 +159,14 @@ class PhaseReadbackTest(unittest.TestCase):
 
     def test_original_sqlite_symlink_denied(self):
         link=self.store.with_name('fake-link.sqlite')
-        link.symlink_to(self.store)
+        try:
+            link.symlink_to(self.store)
+        except OSError as err:
+            # Non-privileged Windows accounts cannot create a symlink
+            # (WinError 1314). Do NOT weaken the Linux rejection test.
+            if os.name == 'nt' and getattr(err, 'winerror', None) == 1314:
+                self.skipTest('Windows OS forbids symlink fixture creation')
+            raise
         with self.assertRaises(Denied):
             inspect_phase_store(link,phase='execute',generation_id=GEN,
               session_id=SESSION,session_key=f'batch-{BATCH}-B001-06-execute-signed-postnative-{GEN}',
