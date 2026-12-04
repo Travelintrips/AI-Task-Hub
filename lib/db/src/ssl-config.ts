@@ -90,6 +90,9 @@ export function createDatabaseSslConfig(
     "aws-1-ap-southeast-2.pooler.supabase.com",
     "db.xssrfshdrtdfupgqwfdw.supabase.co",
   ];
+  if (!allowedHosts.includes(parsed.hostname)) {
+    throw new Error("DEV_DATABASE_HOST_OUT_OF_SCOPE");
+  }
   let username = "";
   try {
     username = decodeURIComponent(parsed.username);
