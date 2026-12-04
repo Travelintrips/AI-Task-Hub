@@ -80,18 +80,33 @@ export function createDatabaseSslConfig(
   }
 
   if (!connectionString) throw new Error("DEV_DATABASE_URL_REQUIRED_FOR_TLS_SCOPE");
-  let host: string;
+  let parsed: URL;
   try {
-    const parsed = new URL(connectionString);
-    if (!["postgres:", "postgresql:"].includes(parsed.protocol)) {
-      throw new Error("unsupported protocol");
-    }
-    host = parsed.hostname;
+    parsed = new URL(connectionString);
   } catch {
     throw new Error("DEV_DATABASE_URL_INVALID_FOR_TLS_SCOPE");
   }
-  if (!host.endsWith(".pooler.supabase.com") && !host.endsWith(".supabase.co")) {
-    throw new Error("DEV_DATABASE_HOST_OUT_OF_SCOPE");
+  const allowedHosts = [
+    "aws-1-ap-southeast-2.pooler.supabase.com",
+    "db.xssrfshdrtdfupgqwfdw.supabase.co",
+  ];
+  let username = "";
+  try {
+    username = decodeURIComponent(parsed.username);
+  } catch {
+    throw new Error("DEV_DATABASE_URL_INVALID_FOR_TLS_SCOPE");
+  }
+  if (
+    !["postgres:", "postgresql:"].includes(parsed.protocol) ||
+    !allowedHosts.includes(parsed.hostname) ||
+    parsed.port !== "5432" ||
+    parsed.pathname !== "/postgres" ||
+    parsed.searchParams.size !== 0 ||
+    parsed.hash !== "" ||
+    !/^[a-z][a-z0-9_]*\\.xssrfshdrtdfupgqwfdw$/.test(username) ||
+    !parsed.password
+  ) {
+    throw new Error("DEV_DATABASE_TARGET_SCOPE_MISMATCH");
   }
 
   const certificate = new X509Certificate(CST_DEV_SUPABASE_ROOT_CA);
