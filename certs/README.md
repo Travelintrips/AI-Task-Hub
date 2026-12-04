@@ -15,3 +15,5 @@ Supabase recommends `verify-full` with the project CA certificate. See:
 - https://supabase.com/docs/guides/database/psql
 
 Recheck the certificate fingerprint and validity before any future CA rotation. Never set `rejectUnauthorized: false` as a fallback.
+
+The only plaintext exception is restricted in code to a loopback database host with either `NODE_ENV=test`, or both `NODE_ENV=development` and `APP_ENV=development`. Remote Supabase hosts remain TLS-only regardless of environment, and production loopback connections cannot disable TLS.
