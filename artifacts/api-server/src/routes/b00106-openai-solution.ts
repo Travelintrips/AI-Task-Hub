@@ -6,6 +6,9 @@ import {requireAuth,getCompanyIdForWrite} from '../middleware/auth';
 import {safeUuid,validLeaseSeconds} from '../lib/job-bridge-validation';
 import {B006_BATCH,B006_JOB,B006_WORKER,b006Admission,scopeFor,evidenceHash,canonicalJson,parseInitialFailure,parseSolver,parseExecution,
   sealProof,findProof,functionalSummary,phaseChronology,type B006Configuration} from '../lib/b00106-openai-solution.mjs';
+import {enabledB00106PostnativeSolverBridge,
+ readB00106PostnativeFailureContext,verifyB00106PostnativeFailureHistory} from
+ '../lib/b00106-postnative-failure-adapter.mjs';
 
 const workerPath='/bridge/dev/batches/'+B006_BATCH+'/jobs/'+B006_JOB;
 const ownerPath='/autonomous-batches/'+B006_BATCH+'/jobs/'+B006_JOB;
@@ -31,6 +34,15 @@ async function events(c:PoolClient,j:any) {
   if(rows.rows.length>20)deny('B00106_UNEXPECTED_EVENT_HISTORY');return rows.rows;
 }
 function failureProof(j:any,config:B006Configuration) {
+  if(already(j.evidence,'B00106_POSTNATIVE_FAILURE_PROOF')) {
+    // Keep the real signed post-native proof distinct from the original
+    // normal-worker failed run. This path is OFF until explicitly enabled.
+    if(!enabledB00106PostnativeSolverBridge(process.env))
+      deny('B00106_POSTNATIVE_RECOVERY_ADAPTER_DISABLED');
+    return readB00106PostnativeFailureContext({
+      evidence:j.evidence,scope:scope(j),config
+    });
+  }
   const p=findProof(j.evidence,'B00106_FAILURE_PROOF',scope(j),config);
   const parsed=parseInitialFailure({workerRun:p.native,observation:p.observation},scope(j),config);
   if(canonicalJson(parsed.report)!==canonicalJson(p.report)||p.leaseFenceHash!==p.report.release.leaseFenceHash)deny('B00106_FAILURE_PROOF_INVALID');
@@ -49,6 +61,10 @@ function executionProof(j:any,config:B006Configuration,failure:any,solution:any)
   return p;
 }
 function failureHistory(rows:any[],p:any) {
+  if(p.kind==='B00106_POSTNATIVE_FAILURE_PROOF'){
+    verifyB00106PostnativeFailureHistory(rows,p);
+    return;
+  }
   const normal=rows.find(e=>e.id===p.normalClaimReceiptId),failed=rows.find(e=>e.id===p.failureReceiptId);
   if(normal?.kind!=='JOB_CLAIMED'||normal.sender!==B006_WORKER||!normal.event_id.startsWith('claimed:')||normal.payload?.b006OpenaiSolution===true||
       failed?.kind!=='WORKER_FAILED'||failed.sender!==B006_WORKER||failed.event_id!=='b00106-failure:'+p.native.runId||
@@ -84,7 +100,9 @@ function already(evidence:string[],kind:string) {return evidence.some(value=>{tr
 export function attachB006WorkerRoutes(router:Router,authentication:RequestHandler) {
   router.get(workerPath+'/openai-solution-preflight',authentication,async(_req:Request,res:Response)=>transaction(res,async(c,config)=>{
     const j=await snapshot(c),p:any={};
-    if(already(j.evidence,'B00106_FAILURE_PROOF'))p.failure=failureProof(j,config);
+    if(already(j.evidence,'B00106_FAILURE_PROOF')||
+       already(j.evidence,'B00106_POSTNATIVE_FAILURE_PROOF'))
+      p.failure=failureProof(j,config);
     if(already(j.evidence,'B00106_SOLUTION_PROOF'))p.solution=solutionProof(j,config,p.failure);
     if(already(j.evidence,'B00106_EXECUTION_PROOF'))p.execution=executionProof(j,config,p.failure,p.solution);
     const history=await events(c,j);if(p.failure)failureHistory(history,p.failure);
@@ -96,6 +114,8 @@ export function attachB006WorkerRoutes(router:Router,authentication:RequestHandl
   // A validated normal-worker failure and its batch checkpoint commit together.
   router.post(workerPath+'/openai-solution-failure',authentication,async(req:Request,res:Response)=>transaction(res,async(c,config)=>{
     const input=req.body??{},j=await snapshot(c,true),parsed=parseInitialFailure(input,scope(j),config),hash=inputHash(input,parsed);
+    if(already(j.evidence,'B00106_POSTNATIVE_FAILURE_PROOF'))
+      deny('B00106_POSTNATIVE_FAILURE_ALREADY_SEALED');
     if(already(j.evidence,'B00106_FAILURE_PROOF')) {
       const proof=failureProof(j,config);failureHistory(await events(c,j),proof);
       if(proof.inputHash!==hash)deny('B00106_FAILURE_REPLAY_MISMATCH');
@@ -180,7 +200,14 @@ export function attachB006OwnerRoutes(router:Router) {
     await transaction(res,async(c,config)=>{
       if(req.body?.acceptanceKind!=='FUNCTIONAL')deny('B00106_FUNCTIONAL_ACCEPTANCE_REQUIRED');
       const j=await snapshot(c,true),failure=failureProof(j,config),solution=solutionProof(j,config,failure),execution=executionProof(j,config,failure,solution),rows=await events(c,j);
-      failureHistory(rows,failure);const claim=remedialClaim(rows,j,failure,config),results=rows.filter(e=>e.kind==='RESULT_RECORDED'),acks=rows.filter(e=>e.kind==='CALLBACK_ACK'),result=results[0],ack=acks[0];
+      failureHistory(rows,failure);
+      // A successful local cross-review is NOT a signed receiver receipt.
+      // Until a separate authenticated native observer and dedicated ACK
+      // writer are installed, even switching on the DEV feature flag must
+      // never allow Owner acceptance of post-native evidence.
+      if(failure.kind==='B00106_POSTNATIVE_FAILURE_PROOF')
+        deny('B00106_POSTNATIVE_SIGNED_RECEIVER_RECEIPT_REQUIRED');
+      const claim=remedialClaim(rows,j,failure,config),results=rows.filter(e=>e.kind==='RESULT_RECORDED'),acks=rows.filter(e=>e.kind==='CALLBACK_ACK'),result=results[0],ack=acks[0];
       if(!['FAILED','PASS'].includes(j.batch_status)||j.bridge_status!=='COMPLETED'||j.owner!==B006_WORKER||j.callback_id!==j.expected_callback_id||
           !j.callback_received_at||!j.result_verified_at||results.length!==1||acks.length!==1||result.id!==execution.resultReceiptId||result.event_id!=='b00106-result:'+execution.native.runId||
           result.sender!==B006_WORKER||result.payload?.executionProofHash!==execution.proofHash||result.payload?.solutionProofHash!==solution.proofHash||

@@ -5,7 +5,9 @@ import {spawn} from 'node:child_process';
 import {mkdir,lstat,open,readFile} from 'node:fs/promises';
 import {join,win32} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {B006_WORKER,B006_SOURCE,B006_EVIDENCE,scopeFor,validateRelease,evidenceHash,canonicalJson,projectB006Native,b006Command} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {B006_WORKER,B006_SOURCE,B006_EVIDENCE,scopeFor,validateRelease,evidenceHash,canonicalJson,projectB006Native,b006Command,findProof} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {POSTNATIVE_SOURCE} from '../../artifacts/api-server/src/lib/b00106-postnative-recovery.mjs';
+import {readB00106PostnativeFailureContext} from '../../artifacts/api-server/src/lib/b00106-postnative-failure-adapter.mjs';
 
 const FILES=['artifacts/api-server/src/lib/b00106-openai-solution.mjs','scripts/dev/b00106-qa-operation.mjs','scripts/dev/b00106-openai-solution-worker.mjs'];
 const TIMEOUT={initial:300,solve:240,execute:300},BUDGET={initial:360,solve:300,execute:360};
@@ -27,11 +29,38 @@ export function matchesExistingOpenAIModel(value,model) {
   const qualified=/^([^@]+)@openai:([a-zA-Z0-9][a-zA-Z0-9._+-]{0,119}(?:@[a-zA-Z0-9][a-zA-Z0-9.-]{0,119})?)$/.exec(value);
   return qualified!==null&&qualified[1]===expected;
 }
+export function pinnedWorkerSessionKey(value,{phase,operationId,sourceCommit}) {
+  const scope=scopeFor(operationId);
+  const base='batch-'+scope.batchId+'-'+scope.jobKey+'-'+phase;
+  if(!['solve','execute'].includes(phase)||
+     value?.failureProof?.kind!=='B00106_POSTNATIVE_FAILURE_PROOF')return base;
+  // A new generation MUST NOT reuse the preexisting solver/execute session.
+  // The generation ID must be from the complete canonical server-sealed
+  // failure proof; model-provided ID/claims are not enough.
+  if(sourceCommit!==POSTNATIVE_SOURCE||value.config?.sourceCommit!==POSTNATIVE_SOURCE)
+    fail('B00106_POSTNATIVE_WORKER_SOURCE_NOT_REVIEWED');
+  let proof;
+  try{proof=readB00106PostnativeFailureContext({
+    evidence:[JSON.stringify(value.failureProof)],scope,config:value.config
+  });}
+  catch{fail('B00106_POSTNATIVE_FAILURE_PROOF_UNVERIFIED');}
+  if(phase==='execute'){
+    let plan;
+    try{plan=findProof([JSON.stringify(value.solutionProof)],
+      'B00106_SOLUTION_PROOF',scope,value.config);}
+    catch{fail('B00106_POSTNATIVE_SOLUTION_PROOF_UNVERIFIED');}
+    if(plan.failureProofHash!==proof.proofHash||
+       plan.native?.runId===proof.native.runId)
+      fail('B00106_POSTNATIVE_SOLUTION_FAILURE_NOT_BOUND');
+  }
+  return base+'-signed-postnative-'+proof.generationId;
+}
 export function validateWorkerInstruction(value,{phase,operationId,sourceCommit,now=Date.now()}) {
   const scope=scopeFor(operationId);
+  const sessionKey=pinnedWorkerSessionKey(value,{phase,operationId,sourceCommit});
   if(value?.kind!=='B00106_WORKER_INSTRUCTION'||value.version!==1||value.phase!==phase||!TIMEOUT[phase]||
       value.config?.sourceCommit!==sourceCommit||value.openClaw?.agent!==B006_WORKER||
-      value.openClaw.sessionKey!=='batch-'+scope.batchId+'-'+scope.jobKey+'-'+phase||value.openClaw.timeoutSeconds!==TIMEOUT[phase]||
+      value.openClaw.sessionKey!==sessionKey||value.openClaw.timeoutSeconds!==TIMEOUT[phase]||
       Object.entries(scope).some(([key,wanted])=>value[key]!==wanted))fail('B00106_WORKER_INSTRUCTION_INVALID');
   validateRelease(value.release,scope,phase,value.config);
   if(Date.parse(value.release.leaseExpiresAt)-now<BUDGET[phase]*1000||Date.parse(value.release.issuedAt)>now+5000)fail('B00106_INSUFFICIENT_LEASE_BUDGET_RECONCILE');

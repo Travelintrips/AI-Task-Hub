@@ -3,6 +3,7 @@
 import {B006_BATCH,B006_JOB,B006_WORKER,B006_SOURCE,B006_ACTIONS,B006_SCENARIO,B006_INPUT,B006_JSON,
   b006Admission,scopeFor,releaseContext,b006Command,artifactPath,evidenceHash,canonicalJson,
   parseInitialFailure,parseSolver,parseExecution,findProof} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {POSTNATIVE_RUN} from '../../artifacts/api-server/src/lib/b00106-postnative-recovery.mjs';
 
 export const B006_INTERNAL_BASE='http://127.0.0.1:18181';
 export const B006_EXTERNAL_ID='batch:'+B006_BATCH+':job:'+B006_JOB;
@@ -32,7 +33,21 @@ export function workerInstruction({config,manifest,scope,phase,task,failureProof
   assertBudget(task,phase,now);
   const release=releaseContext({scope,phase,config,task,issuedAt:new Date(now).toISOString(),now}),plan=sourcePlan(config,manifest);
   const command=phase==='solve'?null:b006Command({scope,sourceCommit:config.sourceCommit,node:config.node,phase});
-  if(phase!=='initial'&&failureProof?.kind!=='B00106_FAILURE_PROOF')fail('B00106_FAILURE_CONTEXT_REQUIRED');
+  if(phase!=='initial'&&!['B00106_FAILURE_PROOF',
+      'B00106_POSTNATIVE_FAILURE_PROOF'].includes(failureProof?.kind))
+    fail('B00106_FAILURE_CONTEXT_REQUIRED');
+  if(phase!=='initial'&&failureProof.kind==='B00106_POSTNATIVE_FAILURE_PROOF'&&
+    (!UUID.test(failureProof.generationId??'')||
+     failureProof.originalNativeRunId!==POSTNATIVE_RUN||
+     !/^[a-f0-9]{64}$/.test(failureProof.anchorSha256??'')||
+     failureProof.native?.kind!=='B00106_SIGNED_NATIVE_RUN_REFERENCE'||
+     !UUID.test(failureProof.native?.runId??'')||
+     failureProof.report?.kind!=='B00106_POSTNATIVE_VERIFIED_FAILURE_REPORT'||
+     failureProof.report?.inputSha256!==evidenceHash(B006_INPUT)||
+     failureProof.report?.failureCode!=='JSON_PARSE_ERROR'||
+     !/^[a-f0-9]{64}$/.test(failureProof.proofHash??'')||
+     failureProof.sourceCommit!==config.sourceCommit))
+    fail('B00106_SIGNED_POSTNATIVE_FAILURE_CONTEXT_REQUIRED');
   if(phase==='execute'&&solutionProof?.kind!=='B00106_SOLUTION_PROOF')fail('B00106_SOLUTION_CONTEXT_REQUIRED');
   const base={scenarioId:B006_SCENARIO,...scope,sourceCommit:config.sourceCommit,release};
   const resultContract=phase==='initial'?{kind:'B00106_FAILED_ATTEMPT',outcome:'FAILED',...base,command,commandHash:evidenceHash(command),exitCode:65,failureCode:'JSON_PARSE_ERROR',inputSha256:evidenceHash(B006_INPUT),artifact:{path:artifactPath(scope,'attempt1.json'),sha256:'ACTUAL_OBSERVED_FILE_SHA256'}}:
@@ -52,7 +67,11 @@ export function workerInstruction({config,manifest,scope,phase,task,failureProof
     'Baca attempt2.json, hash input asli, output, dan file bukti secara nyata. PASS hanya bila validator benar-benar exit 0, input asli tetap, output sesuai fixture, dan effectCount=1. Jangan mengubah history atau mengulang efek untuk memperbaiki laporan.'
   ];
   return {kind:'B00106_WORKER_INSTRUCTION',version:1,phase,...scope,config,release,sourcePlan:plan,command,
-    openClaw:{agent:B006_WORKER,sessionKey:'batch-'+B006_BATCH+'-'+B006_JOB+'-'+phase,timeoutSeconds:B006_TIMEOUTS[phase]},
+    openClaw:{agent:B006_WORKER,
+      sessionKey:'batch-'+B006_BATCH+'-'+B006_JOB+'-'+phase+
+       (failureProof?.kind==='B00106_POSTNATIVE_FAILURE_PROOF'?
+        '-signed-postnative-'+failureProof.generationId:''),
+      timeoutSeconds:B006_TIMEOUTS[phase]},
     allowedActions:phase==='solve'?[...B006_ACTIONS]:phase==='execute'?[solutionProof.solution.action]:['VALIDATE_QA_INPUT'],
     ...(phase==='initial'?{}:{failureProof}),...(phase==='execute'?{solutionProof}:{}),resultContract,
     instructions:[
@@ -220,6 +239,8 @@ export function createB006Coordinator({config,manifest,store,request,invokeWorke
 
 // Used only by the separately authenticated receiver after independent file/native reads.
 export function receiverAck({preflight,observed,receiver}) {
+  if(preflight?.proofs?.failure?.kind==='B00106_POSTNATIVE_FAILURE_PROOF')
+    fail('B00106_POSTNATIVE_SIGNED_RECEIVER_REQUIRED');
   if(preflight?.scope!=='CST-DEV-B00106-OPENAI-SOLUTION'||preflight.bridgeStatus!=='WAITING_FOR_ACK'||preflight.callbackRecorded!==true||
       typeof receiver!=='string'||receiver.length<3||receiver.length>120||[B006_WORKER,'gpt02-dev-recovery'].includes(receiver))fail('B00106_INDEPENDENT_RECEIVER_REQUIRED');
   const s=scopeFor(preflight.bridgeJobId),config=preflight.config,p=preflight.proofs;

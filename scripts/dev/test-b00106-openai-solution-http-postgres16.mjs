@@ -4,15 +4,17 @@ import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {randomInt,randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
+import {findFixtureLoopbackPort,isDisposableLoopbackPortCollision} from './disposable-http-loopback.mjs';
 import jwt from '../../artifacts/api-server/node_modules/jsonwebtoken/index.js';
 import {B006_BATCH,B006_JOB,B006_PROJECT,scopeFor,canonicalJson,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {CONFIG,initialFixture,solverFixture,executionFixture} from './b00106-evidence-fixture.mjs';
 import {receiverAck} from './b00106-openai-solution-orchestration.mjs';
 import {postgresTcpArgs,waitForPostgresTcp} from './postgres-tcp-fixture.mjs';
-const name='b00106-solution-fixture-'+process.pid,pgPort=randomInt(30000,39999),httpPort=randomInt(40000,49999);
+const name='b00106-solution-fixture-'+process.pid,pgPort=randomInt(30000,39999);
+let httpPort,base;
 const batchId=B006_BATCH,jobKey=B006_JOB,secret='synthetic-b006-session-secret-never-hosted';
 const producer='synthetic-b006-producer-credential-never-real',receiver='synthetic-b006-receiver-credential-never-real';
-const base='http://127.0.0.1:'+httpPort+'/api',jobPath='/autonomous-batches/'+batchId+'/jobs/'+jobKey;
+const jobPath='/autonomous-batches/'+batchId+'/jobs/'+jobKey;
 const workerPath=suffix=>'/bridge/dev/batches/'+batchId+'/jobs/'+jobKey+'/'+suffix;
 const run=(...args)=>execFileSync('docker',args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30000});
 const sql=q=>run(...postgresTcpArgs(name,'-At','-c',q)).trim();
@@ -31,6 +33,10 @@ const batchRows=()=>rows("SELECT job_key,status,checkpoint,evidence,assigned_wor
 const job=()=>batchRows().find(j=>j.job_key===jobKey);
 async function stop(){if(app){app.kill('SIGTERM');await delay(250);if(app.exitCode===null){app.kill('SIGKILL');await delay(100);}app=null;}}
 async function start(admitted){
+ // A random high port can collide on shared CI runners. Ask the OS for a
+ // currently available loopback port on every restart; retry only bind races.
+ for(let attempt=0;attempt<4;attempt++){
+ httpPort=await findFixtureLoopbackPort();base='http://127.0.0.1:'+httpPort+'/api';
  appLog='';app=spawn(process.execPath,['artifacts/api-server/dist/index.mjs'],{env:{PATH:process.env.PATH,NODE_ENV:'development',APP_ENV:'development',SESSION_SECRET:secret,
   DB_SSL:'false',DB_POOL_MAX:'4',DISABLE_BACKGROUND_SCHEDULERS:'true',SUPABASE_DATABASE_URL_DEV:'postgres://postgres@127.0.0.1:'+pgPort+'/postgres',
   AI_TASK_BRIDGE_TOKEN:producer,AI_TASK_BRIDGE_ACK_TOKEN:receiver,AI_TASK_DEV_OPENCLAW_QUEUE_ENABLED:'true',HOST:'127.0.0.1',PORT:String(httpPort),
@@ -38,8 +44,18 @@ async function start(admitted){
    AI_TASK_DEV_B00106_SOURCE_COMMIT:CONFIG.sourceCommit,AI_TASK_DEV_B00106_OPENAI_MODEL:CONFIG.model,AI_TASK_DEV_B00106_NODE_BIN:CONFIG.node}:{})
  },stdio:['ignore','pipe','pipe']});
  app.stdout.on('data',b=>{appLog=(appLog+b).slice(-4000);});app.stderr.on('data',b=>{appLog=(appLog+b).slice(-4000);});
- let online=false;for(let i=0;i<100;i++){if(app.exitCode!==null)throw Error('Disposable API exited '+appLog);try{if((await call('GET','/autonomous-batches',undefined,{})).status===401){online=true;break;}}catch{}await delay(150);}
- assert.ok(online,'Disposable API failed startup '+appLog);
+ let online=false;for(let i=0;i<100;i++){
+  if(app.exitCode!==null)break;
+  try{if((await call('GET','/autonomous-batches',undefined,{})).status===401){online=true;break;}}catch{}
+  await delay(150);
+ }
+ if(online)return;
+ if(isDisposableLoopbackPortCollision({exitCode:app.exitCode,log:appLog})){
+  await stop();continue;
+ }
+ throw Error('Disposable API failed startup '+appLog);
+ }
+ throw Error('Disposable API loopback bind failed after four attempts');
 }
 const payloadChange=(input,change)=>{const value=structuredClone(input),report=JSON.parse(value.workerRun.result.payloads[0].text);change(report,value);value.workerRun.result.payloads[0].text=JSON.stringify(report);return value;};
 const rehashRelease=release=>{const {releaseHash,...unsigned}=release;release.releaseHash=evidenceHash(unsigned);};
@@ -157,8 +173,33 @@ try{
  });
  const preflight=(await call('GET',workerPath('openai-solution-preflight'),undefined,producerHeader)).data;
  const ack=receiverAck({preflight,observed:{initial,solve:solver,execute:execution},receiver:'synthetic-independent-receiver'});
+ await check('generic ACK cannot bypass post-native nonce custody even with receiver credential or replay ID',async()=>{
+  // Disposable PostgreSQL fixture only. The signed post-native path is not
+  // activated here; this marker is deliberately simulated to test denial.
+  sql("INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload) VALUES('"+
+   bridgeId+"','synthetic-b00106-postnative-nonce-guard','B00106_POSTNATIVE_NONCE_USED',"+
+   "'synthetic-test-custody','{}'::jsonb)");
+  const denial=await call('POST',bridgePath+'/ack',ack,receiverHeader);
+  assert.equal(denial.status,409,JSON.stringify(denial));
+  assert.equal(denial.data.error,'B00106_POSTNATIVE_INDEPENDENT_ACK_REQUIRED');
+  assert.equal(sql("SELECT count(*) FROM ai_task_bridge.job_events WHERE kind='CALLBACK_ACK'"),'0');
+  assert.equal(sql("SELECT status FROM ai_task_bridge.jobs WHERE id='"+bridgeId+"'"),'WAITING_FOR_ACK');
+  // Remove only the synthetic marker. The legacy path must remain unchanged.
+  sql("DELETE FROM ai_task_bridge.job_events WHERE event_id='synthetic-b00106-postnative-nonce-guard'");
+ });
  await check('separate receiver verifies all phases; producer ACK is denied and ACK alone cannot set batch PASS',async()=>{
   assert.equal((await call('POST',bridgePath+'/ack',ack,producerHeader)).status,401);assert.equal((await call('POST',bridgePath+'/ack',ack,receiverHeader)).status,200);assert.equal(job().status,'FAILED');
+ });
+ await check('generic receiver cannot replay an already accepted ACK after post-native nonce appears',async()=>{
+  sql("INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload) VALUES('"+
+   bridgeId+"','synthetic-b00106-postnative-late-marker','B00106_POSTNATIVE_NONCE_USED',"+
+   "'synthetic-test-custody','{}'::jsonb)");
+  const denied=await call('POST',bridgePath+'/ack',ack,receiverHeader);
+  assert.equal(denied.status,409,JSON.stringify(denied));
+  assert.equal(denied.data.error,'B00106_POSTNATIVE_INDEPENDENT_ACK_REQUIRED');
+  assert.equal(sql("SELECT count(*) FROM ai_task_bridge.job_events WHERE kind='CALLBACK_ACK'"),'1');
+  assert.equal(job().status,'FAILED');
+  sql("DELETE FROM ai_task_bridge.job_events WHERE event_id='synthetic-b00106-postnative-late-marker'");
  });
  await check('Owner rejects audit-only acceptance, tampered history and original worker as receiver',async()=>{
   assert.equal((await call('POST',jobPath+'/accept-verified-bridge',{})).status,409);const evidence=job().evidence;

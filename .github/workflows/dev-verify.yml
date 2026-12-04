@@ -129,6 +129,26 @@ jobs:
         run: node --test scripts/dev/b00106-postnative-initial-observer.test.mjs scripts/dev/b00106-postnative-initial-observer-cli.test.mjs scripts/dev/b00106-postnative-cached-qa-probe.test.mjs
       - name: Verify B001-06 native OpenClaw tool trajectory is scoped and non-authorizing
         run: python3 -m unittest discover -s scripts/dev -p "test_b00106_native_exec_trajectory_reader.py" -v
+      - name: Verify B001-06 post-native solve and execute SQLite trajectory remains passive and nonauthorizing
+        run: python3 -m unittest discover -s scripts/dev -p "test_b00106_postnative_solve_execute_trajectory.py" -v
+      - name: Verify B001-06 post-native trace, OS witness, and DB evidence cross-binding stays NO-GO
+        run: node --test scripts/dev/b00106-postnative-evidence-binding.test.mjs
+      - name: Verify B001-06 independent signed native and custodian provenance denies fake result or ACK
+        run: node --test scripts/dev/b00106-postnative-signed-provenance.test.mjs
+      - name: Verify B001-06 server-owned Ed25519 public trust pins and read-only PostgreSQL admission
+        run: node --test artifacts/api-server/src/lib/b00106-postnative-server-trust.test.mjs artifacts/api-server/src/lib/b00106-postnative-server-admission.test.mjs
+      - name: Verify B001-06 dormant atomic nonce and WORKER_FAILED writer stays one-shot without ACK
+        run: node --test artifacts/api-server/src/lib/b00106-postnative-failure-once.test.mjs
+      - name: Verify B001-06 genuine signed post-native failure feeds existing solver without a forged workerRun
+        run: node --test artifacts/api-server/src/lib/b00106-postnative-failure-once.test.mjs scripts/dev/b00106-openai-solution-orchestration.test.mjs
+      - name: Verify B001-06 independent receiver cross-review never grants post-native ACK or Owner PASS
+        run: node --test artifacts/api-server/src/lib/b00106-postnative-independent-receiver.test.mjs
+      - name: Verify B001-06 two-party signed ACK, server-owned receiver pins, and default-disabled atomic writer
+        run: node --test artifacts/api-server/src/lib/b00106-postnative-signed-receiver.test.mjs artifacts/api-server/src/lib/b00106-postnative-receiver-trust.test.mjs artifacts/api-server/src/lib/b00106-postnative-ack-once.test.mjs
+      - name: Verify B001-06 dedicated TLS RLS read-only ACK provenance on 15 or 17 event histories
+        run: |
+          node --test artifacts/api-server/src/lib/b00106-postnative-ack-db-reader.test.mjs
+          bash scripts/dev/test-b00106-ack-reader-rls-postgres16.sh
       - name: Verify B001-06 pinned Windows QA exit witness is non-authorizing
         run: node --test scripts/dev/b00106-postnative-exit-witness.test.mjs
       - name: Verify B001-06 server preflight stays NO-GO without authenticated native and DB proofs
@@ -139,10 +159,14 @@ jobs:
           timeout --kill-after=10s 120s bash scripts/dev/test-b00106-reader-column-grants-postgres16.sh
       - name: Verify B001-06 bounded OpenAI solution, durable orchestration and native capture
         run: node --test artifacts/api-server/tests/b00106-openai-solution.test.mjs scripts/dev/b00106-qa-operation.test.mjs scripts/dev/b00106-openai-solution-orchestration.test.mjs scripts/dev/b00106-openai-solution-worker.test.mjs scripts/dev/b00106-openai-solution-cli.test.mjs
+      - name: Verify B001-06 sealed generation session is accepted by DELL worker and actual solve-execute files can be independently read
+        run: node --test scripts/dev/b00106-openai-solution-worker.test.mjs scripts/dev/b00106-postnative-dell-receiver-readback.test.mjs
       - name: Verify B001-06 delivered dispatch reconciliation remains read-only and once-only
         run: node --test scripts/dev/b00106-dispatch-delivery-reconcile.test.mjs
       - name: Verify PostgreSQL fixture readiness rejects the temporary initdb server
         run: node --test scripts/dev/postgres-tcp-fixture.test.mjs
+      - name: Verify isolated B001-06 HTTP fixture picks an available port and rejects unrelated retry
+        run: node --test scripts/dev/disposable-http-loopback.test.mjs
       - name: Verify autonomous batch HTTP registration and recovery on disposable PostgreSQL 16
         run: |
           pnpm --filter @workspace/api-server build
