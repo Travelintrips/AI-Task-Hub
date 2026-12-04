@@ -34,6 +34,20 @@ const CLAIM_FIELDS=Object.freeze([
  'witnessSha256','currentDbReadbackSha256','nonce','issuedAt','expiresAt'
 ]);
 
+/**
+ * Sign only the immutable claim/receipt facts, not clock_timestamp(). The
+ * independent server reader must *separately* prove a fresh observedAt.
+ * Without this, two genuine read-only reads can never yield the same SHA.
+ * The field is kept for compatibility with the source-only V1 envelope.
+ */
+export function postnativeStableDbReadbackSha256(db){
+ if(!db||typeof db!=='object'||Array.isArray(db)||
+    !iso(db.observedAt)||!Number.isFinite(Date.parse(db.leaseUntil)))
+   fail('DB_READBACK_TIMESTAMP_INVALID');
+ const {observedAt,...claimFacts}=db;
+ return sha(canonicalBytes(claimFacts));
+}
+
 export function postnativeSignedBytes(role,claims){
  if(!Object.hasOwn(ROLES,role)||!exact(claims,CLAIM_FIELDS)||
     claims.kind!==ROLES[role]||claims.version!==1||
@@ -128,7 +142,7 @@ export function verifyPostnativeSignedProvenance({
   observationSha256:sha(canonicalBytes(obs)),
   trajectorySha256:sha(canonicalBytes(bundle.trajectory)),
   witnessSha256:sha(bundle.witnessBytes),
-  currentDbReadbackSha256:sha(canonicalBytes(db)),
+  currentDbReadbackSha256:postnativeStableDbReadbackSha256(db),
   nonce:first.nonce,issuedAt:first.issuedAt,expiresAt:first.expiresAt
  };
  const lease=Date.parse(db.leaseUntil);
