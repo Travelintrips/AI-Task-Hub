@@ -7,20 +7,23 @@ import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {CONFIG,solverFixture,executionFixture} from
  '../../../../scripts/dev/b00106-evidence-fixture.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
-export function makeSyntheticB00106AckFixture(){
+export function makeSyntheticB00106AckFixture({renewed=false}={}){
  const now=Date.now()-12000,at=i=>new Date(now+i*1000).toISOString();
  const scope=scopeFor(B006_RECLAIM_BRIDGE);
  const config={...CONFIG,sourceCommit:POSTNATIVE_SOURCE};
  const claimReceiptId=randomUUID(),custodianReceiptId=randomUUID(),
   ownerReceiptId=randomUUID(),nonceReceiptId=randomUUID(),
   failureReceiptId=randomUUID(),solveReceiptId=randomUUID(),resultReceiptId=randomUUID();
+ const activeCustodianId=renewed?randomUUID():custodianReceiptId;
+ const activeOwnerId=renewed?randomUUID():ownerReceiptId;
  const fourthToken=randomUUID(),solveToken=randomUUID(),initialRun=randomUUID();
  const nonceSha256=sha('synthetic-postnative-nonce'),leaseFenceSha256=sha(fourthToken);
  const anchor={
   kind:'B00106_POSTNATIVE_SIGNED_FAILURE_ANCHOR',version:1,
   ...scope,sourceCommit:POSTNATIVE_SOURCE,generationId:randomUUID(),
   nativeRunId:initialRun,originalNativeRunId:POSTNATIVE_RUN,
-  claimReceiptId,custodianReceiptId,ownerReceiptId,leaseFenceSha256,
+  claimReceiptId,custodianReceiptId:activeCustodianId,
+  ownerReceiptId:activeOwnerId,leaseFenceSha256,
   rootReleaseSha256:sha('synthetic-root-release'),
   originalInputSha256:evidenceHash(B006_INPUT),
   observationSha256:sha('synthetic-observation'),
@@ -69,9 +72,16 @@ export function makeSyntheticB00106AckFixture(){
   id:randomUUID(),event_id:'historic-'+i,kind:'OTHER',
   sender:'historic-synthetic',payload:{},received_at:at(i+1)
  }));
- rows[0]={...rows[0],kind:'JOB_CREATED',sender:'OPENCLAW'};
+ rows[0]={...rows[0],kind:'JOB_CREATED',sender:'OPENCLAW',
+  event_id:'created:'+scope.bridgeJobId};
  for(const i of [1,4,7])rows[i]={...rows[i],kind:'JOB_CLAIMED',
    sender:B006_WORKER,event_id:'claimed:'+randomUUID()};
+ for(const [i,kind,sender] of [
+  [2,'B00106_NO_EFFECT_VERIFIED','cst-dev-independent-source-verifier'],
+  [3,'B00106_NO_EFFECT_OWNER_APPROVED','OWNER'],
+  [5,'B00106_NO_EFFECT_RETRY1_VERIFIED','cst-dev-independent-source-verifier'],
+  [6,'B00106_NO_EFFECT_RETRY1_OWNER_APPROVED','OWNER']
+ ])rows[i]={...rows[i],kind,sender};
  rows[8]={...rows[8],id:custodianReceiptId,
   kind:'B00106_POSTNATIVE_BLOCKED_VERIFIED',
   sender:'cst-dev-independent-source-verifier'};
@@ -80,7 +90,7 @@ export function makeSyntheticB00106AckFixture(){
  rows[10]={...rows[10],id:claimReceiptId,kind:'JOB_CLAIMED',
   sender:B006_WORKER,event_id:'claimed:'+fourthToken,
   payload:{b006PostNativeBlockedRecovery:true,originalNativeRunId:POSTNATIVE_RUN,
-   custodianReceiptId,ownerReceiptId}};
+   custodianReceiptId:activeCustodianId,ownerReceiptId:activeOwnerId}};
  rows[11]={...rows[11],id:nonceReceiptId,kind:'B00106_POSTNATIVE_NONCE_USED',
   event_id:'b00106-pn-nonce:'+nonceSha256,sender:'cst-dev-postnative-writer',
   payload:{anchorSha256,nonceSha256,originalInputSha256:failure.report.inputSha256,
@@ -99,6 +109,19 @@ export function makeSyntheticB00106AckFixture(){
   payload:{b006OpenaiSolution:true,callbackId:scope.callbackId,
    executionProofHash:execution.proofHash,failureProofHash:failure.proofHash,
    solutionProofHash:solution.proofHash,summaryHash:evidenceHash(summary)}};
+ if(renewed){
+  rows.splice(10,0,
+   {id:activeCustodianId,kind:'B00106_POSTNATIVE_CUSTODIAN_REFRESHED',
+    event_id:'b00106-postnative-custodian-refreshed-once:'+scope.bridgeJobId,
+    sender:'cst-dev-independent-source-verifier',payload:{
+      previousCustodianReceiptId:custodianReceiptId,
+      previousOwnerReceiptId:ownerReceiptId},received_at:at(10.2)},
+   {id:activeOwnerId,kind:'B00106_POSTNATIVE_OWNER_REAPPROVED',
+    event_id:'b00106-postnative-owner-reapproved-once:'+scope.bridgeJobId,
+    sender:'OWNER',payload:{custodianReceiptId:activeCustodianId,
+      previousOwnerReceiptId:ownerReceiptId},received_at:at(10.6)}
+  );
+ }
  const args={
   preflight:{scope:'CST-DEV-B00106-OPENAI-SOLUTION',...scope,
    config,workerId:B006_WORKER,batchStatus:'FAILED',

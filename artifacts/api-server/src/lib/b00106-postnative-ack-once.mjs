@@ -4,7 +4,11 @@ import {B006_BATCH,B006_JOB,B006_WORKER,b006Admission,scopeFor,
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
 import {loadB00106PostnativeReceiverTrust} from './b00106-postnative-receiver-trust.mjs';
-import {inspectB00106PostnativeSignedAck} from './b00106-postnative-signed-receiver.mjs';
+import {inspectB00106PostnativeSignedAck,b00106AckEventsSha256}
+ from './b00106-postnative-signed-receiver.mjs';
+import {readB00106IndependentAckDbSnapshot}
+ from './b00106-postnative-ack-db-reader.mjs';
+import {evidenceHash} from './b00106-openai-solution.mjs';
 
 const deny=x=>{throw Error('B00106_POSTNATIVE_ACK_ONCE_'+x)};
 const uuid=x=>typeof x==='string'&&
@@ -55,17 +59,21 @@ export function enabledB00106PostnativeSignedAck(env=process.env){
  * from the independent authenticated DELL reader, never the worker/body.
  * Test overrides are refused in all non-test environments. No Owner PASS. */
 export async function recordB00106SignedAckOnce({
- client,observed,receiver,observerAttestation,receiverAttestation,
+ client,readerClient,observed,receiver,observerAttestation,receiverAttestation,
  now=Date.now(),env=process.env,
- syntheticTrustLoader,syntheticWriterPrincipal,syntheticIndependentOriginVerifier
+ syntheticTrustLoader,syntheticWriterPrincipal,syntheticIndependentOriginVerifier,
+ syntheticReaderPrincipalChecker
 }={}){
  if(!enabledB00106PostnativeSignedAck(env)||
     typeof receiver!=='string'||!observed||
     !client||typeof client.query!=='function'||
+    !readerClient||readerClient===client||
+    typeof readerClient.query!=='function'||
     !Number.isSafeInteger(now)||now<0)
   deny('DEFAULT_OFF_OR_RECEIVER_OBSERVATION_REQUIRED');
  const synthetic=process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development';
- if((syntheticTrustLoader||syntheticWriterPrincipal||syntheticIndependentOriginVerifier)&&!synthetic)
+ if((syntheticTrustLoader||syntheticWriterPrincipal||
+     syntheticIndependentOriginVerifier||syntheticReaderPrincipalChecker)&&!synthetic)
   deny('SYNTHETIC_OVERRIDE_FORBIDDEN');
  const config=b006Admission(env);
  if(!config||config.sourceCommit!==POSTNATIVE_SOURCE)
@@ -114,6 +122,24 @@ export async function recordB00106SignedAckOnce({
    callbackRecorded:true,receiverVerified:false,
    proofs:{failure,solution,execution}
   };
+  // Re-read the *same* 15-event state through a separate authenticated
+  // direct-TLS PostgreSQL observer (SELECT-only, B00106-scoped RLS).
+  // The writer holds the job row lock, so the job cannot transition to
+  // another state while this independent snapshot is being compared.
+  // This removes reliance on only a writer session's asserted DB history.
+  const independent=await readB00106IndependentAckDbSnapshot({
+   client:readerClient,config,now,
+   ...(synthetic?{syntheticPrincipalChecker:syntheticReaderPrincipalChecker}:{})
+  });
+  if(independent.kind!=='B00106_POSTNATIVE_DEDICATED_ACK_DB_READBACK'||
+     (!synthetic&&!independent.roleVerifiedByPostgreSQL)||
+     independent.releaseDecision!=='NO_GO'||
+     independent.receiverAckIssued!==false||
+     independent.resultReceiptId!==execution.resultReceiptId||
+     independent.resultSummary!==j.result_summary||
+     independent.preflightSha256!==evidenceHash(preflight)||
+     independent.dbHistorySha256!==b00106AckEventsSha256(er.rows))
+   deny('INDEPENDENT_DEDICATED_DATABASE_READBACK_MISMATCH');
   const trust=(syntheticTrustLoader??loadB00106PostnativeReceiverTrust)();
   if(trust?.source!=='root-owned-fixed-receiver-manifest'||
      trust.environment!=='CST-DEV'||trust.releaseDecision!=='NO_GO')

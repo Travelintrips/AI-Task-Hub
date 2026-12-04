@@ -20,8 +20,8 @@ const KINDS={
  observer:'B00106_POSTNATIVE_NATIVE_OBSERVER_ACK_ATTESTATION_V1',
  receiver:'B00106_POSTNATIVE_INDEPENDENT_RECEIVER_ACK_ATTESTATION_V1'
 };
-export function makeSignedAckFixture(){
- const args=fixture().args,now=Date.now();
+export function makeSignedAckFixture(options={}){
+ const args=fixture(options).args,now=Date.now();
  const first=key(),second=key(),review=crossReview(args);
  const common={
   version:1,environment:'CST-DEV',batchId:B006_BATCH,jobKey:B006_JOB,
