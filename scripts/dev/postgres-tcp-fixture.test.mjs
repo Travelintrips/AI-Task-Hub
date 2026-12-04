@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {setTimeout as delay} from 'node:timers/promises';
-import {postgresTcpArgs, waitForPostgresTcp} from './postgres-tcp-fixture.mjs';
+import {postgresTcpArgs,waitForPostgresTcp,parseDockerLoopbackPublishedPort} from './postgres-tcp-fixture.mjs';
 
 const run = (...args) => execFileSync('docker', args, {
   encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5000,
@@ -62,4 +62,16 @@ test('unexpected query failures fail immediately rather than being retried as st
     exec() { calls++; throw failure; },
   }), error => error === failure);
   assert.equal(calls, 1);
+});
+
+test('Docker-assigned disposable PostgreSQL loopback port is parsed exactly',()=>{
+ const parse=parseDockerLoopbackPublishedPort;
+ assert.equal(parse('127.0.0.1:38509\n'),38509);
+ assert.equal(parse('127.0.0.1:5432'),5432);
+ for(const output of ['', '0.0.0.0:38509', '192.168.1.1:38509',
+   ':::38509', '[::1]:38509', '127.0.0.1:0', '127.0.0.1:65536',
+   '127.0.0.1:38509\n127.0.0.1:38510',
+   '127.0.0.1:38509;echo unsafe']) {
+   assert.throws(()=>parse(output),/DISPOSABLE_PG_PUBLISHED_PORT_/);
+ }
 });

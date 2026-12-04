@@ -2,15 +2,16 @@
 // No hosted database, OpenClaw invocation, native provider request or live acceptance occurs.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
-import {randomInt,randomUUID} from 'node:crypto';
+import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {findFixtureLoopbackPort,isDisposableLoopbackPortCollision} from './disposable-http-loopback.mjs';
 import jwt from '../../artifacts/api-server/node_modules/jsonwebtoken/index.js';
 import {B006_BATCH,B006_JOB,B006_PROJECT,scopeFor,canonicalJson,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {CONFIG,initialFixture,solverFixture,executionFixture} from './b00106-evidence-fixture.mjs';
 import {receiverAck} from './b00106-openai-solution-orchestration.mjs';
-import {postgresTcpArgs,waitForPostgresTcp} from './postgres-tcp-fixture.mjs';
-const name='b00106-solution-fixture-'+process.pid,pgPort=randomInt(30000,39999);
+import {postgresTcpArgs,waitForPostgresTcp,parseDockerLoopbackPublishedPort} from './postgres-tcp-fixture.mjs';
+const name='b00106-solution-fixture-'+process.pid;
+let pgPort; // Docker chooses an available localhost port.
 let httpPort,base;
 const batchId=B006_BATCH,jobKey=B006_JOB,secret='synthetic-b006-session-secret-never-hosted';
 const producer='synthetic-b006-producer-credential-never-real',receiver='synthetic-b006-receiver-credential-never-real';
@@ -61,7 +62,9 @@ const payloadChange=(input,change)=>{const value=structuredClone(input),report=J
 const rehashRelease=release=>{const {releaseHash,...unsigned}=release;release.releaseHash=evidenceHash(unsigned);};
 const setB5=(complete)=>sql("UPDATE autonomous_batch_jobs SET status='PASS',checkpoint="+quote(complete?'FUNCTIONAL_COMPLETE_B00105 synthetic fixture':'AUDIT_COMPLETE_WITH_FINDINGS')+",evidence="+quote(JSON.stringify(complete?['Preserved B5 history',JSON.stringify({kind:'B00105_FUNCTIONAL_ACCEPTANCE',synthetic:true})]:['Preserved B5 history']))+"::jsonb WHERE batch_id='"+batchId+"' AND job_key='B001-05'");
 try{
- run('image','inspect','postgres:16-alpine','--format','{{.Id}}');run('run','-d','--rm','--name',name,'-p','127.0.0.1:'+pgPort+':5432','-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
+ run('image','inspect','postgres:16-alpine','--format','{{.Id}}');
+ run('run','-d','--rm','--name',name,'-p','127.0.0.1::5432','-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
+ pgPort=parseDockerLoopbackPublishedPort(run('port',name,'5432/tcp'));
  await waitForPostgresTcp(name);
  sql('CREATE TABLE IF NOT EXISTS ai_tasks(id INTEGER PRIMARY KEY)');
  for(const file of ['20261129_dev_autonomous_batches.sql','20261130_dev_batch_bridge_identity.sql','20261130_dev_batch_dispatch_outbox.sql']){

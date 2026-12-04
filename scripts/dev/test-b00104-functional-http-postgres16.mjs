@@ -3,11 +3,13 @@
 import assert from 'node:assert/strict';
 import { spawn,execFileSync } from 'node:child_process';
 import { randomInt,randomUUID } from 'node:crypto';
+import {parseDockerLoopbackPublishedPort} from './postgres-tcp-fixture.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import jwt from '../../artifacts/api-server/node_modules/jsonwebtoken/index.js';
 import { B00104_BATCH_ID,readCheckpointProof,parseFunctionalWorkerRun,buildFunctionalSummary } from '../../artifacts/api-server/src/lib/b00104-worker-evidence.mjs';
 import { controlledFixture,functionalFixture,receiptFixture } from './b00104-evidence-fixture.mjs';
-const name='b00104-functional-fixture-'+process.pid,pgPort=randomInt(30000,39999),httpPort=randomInt(40000,49999);
+const name='b00104-functional-fixture-'+process.pid,httpPort=randomInt(40000,49999);
+let pgPort;
 const batchId=B00104_BATCH_ID,jobKey='B001-04',worker='gpt02-dev-recovery';
 const secret='synthetic-functional-session-secret-never-hosted';
 const producer='synthetic-functional-producer-credential-never-real';
@@ -32,7 +34,8 @@ const check=async(label,fn)=>{await fn();checks++;console.log('PASS '+label);};
 const batchRows=()=>rows("SELECT job_key,status,checkpoint,evidence,assigned_worker FROM autonomous_batch_jobs WHERE batch_id='"+batchId+"' ORDER BY job_key");
 try{
  run('image','inspect','postgres:16-alpine','--format','{{.Id}}');
- run('run','-d','--rm','--name',name,'-p','127.0.0.1:'+pgPort+':5432','-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
+ run('run','-d','--rm','--name',name,'-p','127.0.0.1::5432','-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
+ pgPort=parseDockerLoopbackPublishedPort(run('port',name,'5432/tcp'));
  let ready=false;
  for(let i=0;i<80;i++){try{sql('CREATE TABLE IF NOT EXISTS ai_tasks(id INTEGER PRIMARY KEY)');ready=true;break;}catch(e){if(!/connection to server|could not connect|starting up|server closed the connection/i.test(String(e.stderr)))throw e;await delay(150);}}
  assert.ok(ready);
