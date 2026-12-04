@@ -107,7 +107,7 @@ export function createDatabaseSslConfig(
     parsed.pathname !== "/postgres" ||
     parsed.searchParams.size !== 0 ||
     parsed.hash !== "" ||
-    !/^[a-z][a-z0-9_]*\\.xssrfshdrtdfupgqwfdw$/.test(username) ||
+    !/^[a-z][a-z0-9_]*$/.test(roleName) ||
     !parsed.password
   ) {
     throw new Error("DEV_DATABASE_TARGET_SCOPE_MISMATCH");
