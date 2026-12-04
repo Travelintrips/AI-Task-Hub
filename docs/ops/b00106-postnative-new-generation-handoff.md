@@ -669,3 +669,71 @@ are automatically deleted when the test ends. This does not assert
 that a live receiver connection is established; live direct TLS
 principal checks and independent DELL/native source authentication
 remain mandatory.
+
+## B001-06 post-native solve/execute worker session contract and DELL file provenance
+
+The previous DEV coordinator already emits generation-specific sessions
+for signed post-native failure recovery:
+  batch-<batch>-B001-06-solve-signed-postnative-<generation UUID>
+  batch-<batch>-B001-06-execute-signed-postnative-<generation UUID>
+
+The native worker validator had continued to enforce ONLY the legacy
+solve/execute session names, so a future real worker would reject its
+own newly generated instruction. The revised validator accepts those
+sessions ONLY when the failure proof is the *complete server-sealed*
+B00106_POSTNATIVE_FAILURE_PROOF (not a self-reported model run). It
+verifies the pinned post-native source, original run, original input
+hash, generation ID, canonical proofHash, custodian/Owner references
+and, for EXECUTE, the sealed solver proof referring to that exact
+failure. Existing legacy phase session keys are unchanged.
+
+The new independent DELL read-only module
+scripts/dev/b00106-postnative-dell-receiver-readback.mjs reads fixed
+filenames ONLY under the existing B001-06 evidence directory.
+It reads actual solve/execute instructions, once-only intents, raw
+OpenClaw stdout, capture and native terminal receipts, plus solution,
+original (83-byte UTF-8 BOM), repaired and attempt2 artifact files.
+It performs bounded stable-handle reads, rejects symlinks/hardlinks,
+checks canonical bytes, release and source scope, generation-specific
+session keys, distinct native run IDs, exact solution hash, original
+BOM input hash, repaired output hash, recorded QA success and actual
+executor receipt linkage. No model request, native worker launch,
+database query, credential load, result write, ACK or file edit occurs.
+The pure evidence result remains NO_GO and marks the OS principal,
+native source and signature origin NOT AUTHENTICATED.
+
+The original SQLite read-only tool trajectory reader was specific to
+the failed INITIAL exec exit 65. A new, separately scoped reader
+scripts/dev/b00106_postnative_solve_execute_trajectory.py uses
+mode=ro and PRAGMA query_only=ON on the existing OpenClaw SQLite
+trajectory_runtime_events table. SOLVE must have no exec tool calls.
+EXECUTE must have exactly one pinned native exec call and one matching
+actual numeric exitCode=0, correlated by session/run, trace, source
+sequence, command SHA-256 and timestamp. It rejects missing, duplicate
+or out-of-order events and never accepts narrative text as a tool
+exit. It never grants result or ACK. This is STRUCTURAL provenance:
+the authenticated DELL observer principal and trusted server signature
+remain prerequisites.
+
+A read-only inspection on the connected DELL found ZERO B001-06
+post-native generation subdirectories and ZERO independent observation
+receipts. No new native results have therefore been claimed. The
+operational DELL OpenClaw checkout was left unchanged.
+
+**Frozen source warning — still NO_GO:** This patch edits
+scripts/dev/b00106-openai-solution-worker.mjs. The existing frozen
+manifest pins the PREVIOUS worker SHA-256
+8598737684d02b0534785f8efa62aace572fbb2048c1de9a7b65d976da5261da.
+The revised source bytes do not match that frozen digest. We have
+deliberately NOT rewritten the frozen source manifest, original
+post-native root release, pinned source commit or Owner authorization.
+Before any real new-generation worker launch, a separately reviewed
+source-generation manifest and fresh release must be produced with
+the new worker SHA and verified DEV-only. Never copy the changed
+source into the existing operational DELL source directory to evade
+the old immutable manifest. No existing lease, failed run, or Owner
+approval can be silently reused.
+
+Tests:
+  node --test scripts/dev/b00106-openai-solution-worker.test.mjs scripts/dev/b00106-postnative-dell-receiver-readback.test.mjs
+  python3 -m unittest discover -s scripts/dev -p 'test_b00106_postnative_solve_execute_trajectory.py' -v

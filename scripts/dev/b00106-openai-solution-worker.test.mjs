@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {
-  workerEnvironment,matchesExistingOpenAIModel,validateWorkerInstruction,captureNativeOnce,nativeRunner,
+  workerEnvironment,matchesExistingOpenAIModel,validateWorkerInstruction,pinnedWorkerSessionKey,captureNativeOnce,nativeRunner,
   windowsCommandLength,assertNativeArgumentBudget,runB006Worker,
 } from './b00106-openai-solution-worker.mjs';
 import {
@@ -19,6 +19,9 @@ import {
 import {
   CONFIG,fixtureNative,initialFixture,fixtureFailureProof,solverFixture,fixtureSolutionProof,
 } from './b00106-evidence-fixture.mjs';
+import {POSTNATIVE_SOURCE,POSTNATIVE_RUN} from '../../artifacts/api-server/src/lib/b00106-postnative-recovery.mjs';
+import {B006_RECLAIM_BRIDGE} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
+import {makeSyntheticB00106AckFixture} from '../../artifacts/api-server/src/lib/b00106-postnative-independent-receiver-fixture.mjs';
 
 // Synthetic receipts and fake processes only. No real OpenClaw, credentials, APIs or DELL filesystem.
 const NOW=Date.now(),sourceCommit='6'.repeat(40);
@@ -160,6 +163,49 @@ test('all phase instructions enforce exact release context and remaining-lease b
   }
 });
 
+test('post-native worker now accepts the coordinator generation-specific solve and execute sessions ONLY for sealed real-shaped evidence',()=>{
+ const data=makeSyntheticB00106AckFixture();
+ const scope=scopeFor(B006_RECLAIM_BRIDGE),config={...data.config};
+ const sourceCommit=POSTNATIVE_SOURCE;
+ const task={id:scope.bridgeJobId,status:'RUNNING',owner:B006_WORKER,
+  lease_token:randomUUID(),lease_until:new Date(NOW+900000).toISOString()};
+ const manifest=sourceManifest(sourceCommit,Object.fromEntries(
+  B006_SOURCE_FILES.map(path=>[path,'synthetic source bytes: '+path])));
+ for(const phase of ['solve','execute']){
+  const value=workerInstruction({phase,scope,config,manifest,task,
+   failureProof:data.args.preflight.proofs.failure,
+   solutionProof:data.args.preflight.proofs.solution,now:NOW});
+  const expected='batch-'+scope.batchId+'-'+scope.jobKey+'-'+phase+
+   '-signed-postnative-'+data.args.preflight.proofs.failure.generationId;
+  assert.equal(value.openClaw.sessionKey,expected);
+  assert.equal(pinnedWorkerSessionKey(value,{phase,operationId:scope.operationId,sourceCommit}),expected);
+  assert.equal(validateWorkerInstruction(value,{phase,operationId:scope.operationId,
+   sourceCommit,now:NOW}),value);
+  const badLegacy=clone(value);badLegacy.openClaw.sessionKey=
+   'batch-'+scope.batchId+'-'+scope.jobKey+'-'+phase;
+  assert.throws(()=>validateWorkerInstruction(badLegacy,{phase,
+   operationId:scope.operationId,sourceCommit,now:NOW}),
+   code('B00106_WORKER_INSTRUCTION_INVALID'));
+  for(const mutate of [
+   v=>{v.failureProof.generationId=randomUUID();},
+   v=>{v.failureProof.anchorSha256='f'.repeat(64);},
+   v=>{v.failureProof.proofHash='f'.repeat(64);},
+   v=>{v.failureProof.native.runId=POSTNATIVE_RUN;},
+   v=>{v.failureProof.originalNativeRunId=randomUUID();},
+   v=>{v.openClaw.sessionKey+='-other';},
+   v=>{v.config.sourceCommit='6'.repeat(40);}
+  ]){const changed=clone(value);mutate(changed);
+   assert.throws(()=>validateWorkerInstruction(changed,{phase,
+    operationId:scope.operationId,sourceCommit,now:NOW}));
+  }
+  if(phase==='execute'){
+   const swapped=clone(value);swapped.solutionProof.failureProofHash='f'.repeat(64);
+   assert.throws(()=>validateWorkerInstruction(swapped,{phase,
+    operationId:scope.operationId,sourceCommit,now:NOW}),
+    code('B00106_POSTNATIVE_SOLUTION_PROOF_UNVERIFIED'));
+  }
+ }
+});
 test('wrong operation, source, agent, session, native timeout and missing explicit release language fail closed',()=>{
   const value=instruction();
   for(const mutate of [
