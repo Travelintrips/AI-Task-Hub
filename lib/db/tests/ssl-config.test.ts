@@ -92,3 +92,38 @@ test("production behavior remains unchanged in this DEV-only patch", () => {
     { rejectUnauthorized: false },
   );
 });
+
+test("DEV rejects another Supabase project role suffix", () => {
+  assert.throws(
+    () =>
+      createDatabaseSslConfig({
+        nodeEnv: "development",
+        connectionString:
+          "postgresql://postgres.otherprojectref000000@aws-1-ap-southeast-2.pooler.supabase.com:5432/postgres",
+      }),
+    /DEV_DATABASE_TARGET_SCOPE_MISMATCH/,
+  );
+});
+
+test("DEV rejects DSN query parameters that could override TLS settings", () => {
+  assert.throws(
+    () =>
+      createDatabaseSslConfig({
+        nodeEnv: "development",
+        connectionString: devUrl + "?sslmode=disable",
+      }),
+    /DEV_DATABASE_TARGET_SCOPE_MISMATCH/,
+  );
+});
+
+test("DEV rejects pooler port downgrade", () => {
+  assert.throws(
+    () =>
+      createDatabaseSslConfig({
+        nodeEnv: "development",
+        connectionString:
+          "postgresql://synthetic.xssrfshdrtdfupgqwfdw@aws-1-ap-southeast-2.pooler.supabase.com:6543/postgres",
+      }),
+    /DEV_DATABASE_TARGET_SCOPE_MISMATCH/,
+  );
+});
