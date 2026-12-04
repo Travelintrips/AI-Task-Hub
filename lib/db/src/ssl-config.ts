@@ -49,7 +49,9 @@ function allowSyntheticPlaintext(input: DatabaseSslConfigInput): boolean {
       "synthetic-pg",
     ].includes(host);
     if (input.nodeEnv === "test") return localSyntheticHost;
-    return input.dbSsl === "false" && input.ci === "true" && localSyntheticHost;
+    if (input.dbSsl !== "false") return false;
+    if (["localhost", "127.0.0.1", "::1"].includes(host)) return true;
+    return input.ci === "true" && host === "synthetic-pg";
   } catch {
     return false;
   }
