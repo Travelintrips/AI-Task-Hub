@@ -138,7 +138,7 @@ test("test mode preserves local synthetic DB URLs without an explicit DB_SSL fla
   );
 });
 
-test("isolated CI may disable TLS for a loopback PostgreSQL fixture only", () => {
+test("loopback fixtures may disable TLS but non-CI synthetic network hosts may not", () => {
   assert.equal(
     createDatabaseSslConfig({
       nodeEnv: "development",
@@ -154,7 +154,7 @@ test("isolated CI may disable TLS for a loopback PostgreSQL fixture only", () =>
         nodeEnv: "development",
         dbSsl: "false",
         ci: "false",
-        connectionString: "postgresql://synthetic:synthetic@127.0.0.1:54321/synthetic",
+        connectionString: "postgresql://synthetic:synthetic@synthetic-pg:5432/synthetic",
       }),
     /DB_SSL_DISABLE_FORBIDDEN/,
   );
