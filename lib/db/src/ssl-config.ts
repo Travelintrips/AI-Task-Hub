@@ -39,11 +39,17 @@ export interface DatabaseSslConfigInput {
 }
 
 function allowSyntheticPlaintext(input: DatabaseSslConfigInput): boolean {
-  if (input.dbSsl !== "false") return false;
-  if (input.nodeEnv === "test") return true;
-  if (input.ci !== "true" || !input.connectionString) return false;
+  if (input.dbSsl !== "false" || !input.connectionString) return false;
   try {
-    return new URL(input.connectionString).hostname === "synthetic-pg";
+    const host = new URL(input.connectionString).hostname;
+    const localSyntheticHost = [
+      "localhost",
+      "127.0.0.1",
+      "::1",
+      "synthetic-pg",
+    ].includes(host);
+    if (input.nodeEnv === "test") return localSyntheticHost;
+    return input.ci === "true" && host === "synthetic-pg";
   } catch {
     return false;
   }
