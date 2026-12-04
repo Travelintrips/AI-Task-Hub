@@ -161,6 +161,19 @@ test('fourth claim with two renewed receipts is final and cannot repeat',()=>{
    /B00106_POSTNATIVE_/);
  assert.equal(f.events.length,13);
 });
+test('after one renewal expires no further automatic attestation or claim is offered',()=>{
+ const fCustodianOnly=renewal(11);
+ const fBoth=renewal(12);
+ const expired=renewalAt+301000;
+ assert.equal(postnativeReadiness(fCustodianOnly.row,fCustodianOnly.events,expired).readiness,
+   'POSTNATIVE_RENEWAL_EXHAUSTED');
+ assert.equal(postnativeReadiness(fBoth.row,fBoth.events,expired).readiness,
+   'POSTNATIVE_RENEWAL_EXHAUSTED');
+ assert.throws(()=>postnativeRefreshCustodianIntent(fBoth.row,fBoth.events,fBoth.refresh,expired),
+   /B00106_POSTNATIVE_/);
+ assert.throws(()=>postnativeClaimIntent(fBoth.row,fBoth.events,renewalClaimBody(fBoth),expired),
+   /B00106_POSTNATIVE_NEW_TWO_PARTY_APPROVAL_REQUIRED/);
+});
 test('renewal never extends the original custodian/Owner receipts',()=>{
  const f=renewal(12);
  assert.equal(f.events[8].received_at,stamped(at-25000));
