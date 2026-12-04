@@ -5,7 +5,8 @@ import {createHash} from 'node:crypto';
 import {requireB00106DedicatedReaderPrincipal} from './b00106-postnative-reader-principal.mjs';
 import {B006_RECLAIM_BATCH,B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_CUSTODIAN,POSTNATIVE_OWNER,POSTNATIVE_RUN,
- POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
+ POSTNATIVE_SOURCE,POSTNATIVE_REFRESH_CUSTODIAN,POSTNATIVE_REFRESH_OWNER,
+ POSTNATIVE_IMMUTABLE} from './b00106-postnative-recovery.mjs';
 const deny=x=>{throw Error('B00106_POSTNATIVE_DB_READER_'+x)};
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const iso=x=>{const d=new Date(x);if(!Number.isFinite(d.getTime()))deny('BAD_DATE');return d.toISOString()};
@@ -53,9 +54,12 @@ export async function readB00106PostnativeDbFacts(client,{now=Date.now()}={}) {
  const events=await client.query(
   "SELECT id::text,event_id,kind,sender,payload,received_at "+
   "FROM ai_task_bridge.job_events WHERE job_id=$1 "+
-  "ORDER BY received_at,id LIMIT 12",[B006_RECLAIM_BRIDGE]);
- if(events?.rowCount!==11||events.rows?.length!==11)
-   deny('EXACT_11_EVENTS_REQUIRED');
+  "ORDER BY received_at,id LIMIT 14",[B006_RECLAIM_BRIDGE]);
+ // Original 8 + fresh custodian/Owner + claim (11), OR exactly one
+ // renewed custodian/Owner pair before the same ONE fourth claim (13).
+ // Fetch one beyond the maximum to reject even a single extra event.
+ if(![11,13].includes(events?.rowCount)||events.rows?.length!==events.rowCount)
+   deny('EXACT_11_OR_13_EVENTS_REQUIRED');
  const es=events.rows;
  const historic=[
   ['JOB_CREATED','OPENCLAW'],
@@ -70,8 +74,8 @@ export async function readB00106PostnativeDbFacts(client,{now=Date.now()}={}) {
  if(es.some((e,i)=>!uuid(e.id)||typeof e.event_id!=='string'||!e.event_id||
     !Number.isFinite(Date.parse(e.received_at))||
     (i>0&&Date.parse(e.received_at)<Date.parse(es[i-1].received_at)))||
-    new Set(es.map(e=>e.id)).size!==11||
-    new Set(es.map(e=>e.event_id)).size!==11||
+    new Set(es.map(e=>e.id)).size!==es.length||
+    new Set(es.map(e=>e.event_id)).size!==es.length||
     historic.some(([kind,sender],i)=>es[i].kind!==kind||es[i].sender!==sender)||
     es[0].event_id!=='created:'+B006_RECLAIM_BRIDGE||
     ![1,4,7].every(i=>es[i].event_id.startsWith('claimed:')&&
@@ -80,23 +84,67 @@ export async function readB00106PostnativeDbFacts(client,{now=Date.now()}={}) {
     es[8].payload?.thirdFenceSha256!==sha(es[7].event_id.slice(8))||
     es[9].payload?.evidenceSha256!==es[8].payload?.evidenceSha256)
    deny('HISTORIC_EVENT_LINEAGE_CHANGED');
- if(es[8].kind!==POSTNATIVE_CUSTODIAN||
-    es[8].sender!=='cst-dev-independent-source-verifier'||
-    es[9].kind!==POSTNATIVE_OWNER||es[9].sender!=='OWNER'||
-    es[10].kind!=='JOB_CLAIMED'||es[10].sender!=='gpt02-dev'||
-    es[10].event_id!=='claimed:'+j.lease_token||
-    es[10].payload?.b006PostNativeBlockedRecovery!==true||
-    es[10].payload?.thirdClaimReceiptId!==es[7].id||
-    es[10].payload?.custodianReceiptId!==es[8].id||
-    es[10].payload?.ownerReceiptId!==es[9].id||
-    es[10].payload?.originalNativeRunId!==POSTNATIVE_RUN||
-    es[9].payload?.custodianReceiptId!==es[8].id||
-    es[9].payload?.thirdClaimReceiptId!==es[7].id||
-    es[8].payload?.thirdClaimReceiptId!==es[7].id||
-    es[10].payload?.evidenceSha256!==es[8].payload?.evidenceSha256||
-    es[9].payload?.evidenceSha256!==es[8].payload?.evidenceSha256||
-    ![es[7].id,es[8].id,es[9].id,es[10].id].every(uuid))
-   deny('FOURTH_CLAIM_LINEAGE_CHANGED');
+ const renewed=es.length===13;
+ const priorCustodian=es[8],priorOwner=es[9];
+ const custodian=renewed?es[10]:priorCustodian;
+ const owner=renewed?es[11]:priorOwner;
+ const claim=es[es.length-1];
+ const fourthClaimTime=Date.parse(claim.received_at);
+ const receiptTime=Date.parse(custodian.received_at);
+ const ownerTime=Date.parse(owner.received_at);
+ if(priorCustodian.kind!==POSTNATIVE_CUSTODIAN||
+    priorCustodian.sender!=='cst-dev-independent-source-verifier'||
+    priorCustodian.payload?.thirdClaimReceiptId!==es[7].id||
+    priorCustodian.payload?.thirdFenceSha256!==sha(es[7].event_id.slice(8))||
+    priorOwner.kind!==POSTNATIVE_OWNER||priorOwner.sender!=='OWNER'||
+    priorOwner.payload?.thirdClaimReceiptId!==es[7].id||
+    priorOwner.payload?.custodianReceiptId!==priorCustodian.id||
+    priorOwner.payload?.evidenceSha256!==priorCustodian.payload?.evidenceSha256||
+    !uuid(priorCustodian.id)||!uuid(priorOwner.id))
+   deny('ORIGINAL_POSTNATIVE_APPROVAL_LINEAGE_CHANGED');
+ if(renewed){
+   // The two NEW receipts must exist in the expected exact 11th/12th
+   // positions. The old Owner's signature cannot substitute for reapproval.
+   const observed=Date.parse(custodian.payload?.deviceObservedAt);
+   if(custodian.kind!==POSTNATIVE_REFRESH_CUSTODIAN||
+      custodian.sender!=='cst-dev-independent-source-verifier'||
+      custodian.event_id!=='b00106-postnative-custodian-refreshed-once:'+B006_RECLAIM_BRIDGE||
+      owner.kind!==POSTNATIVE_REFRESH_OWNER||owner.sender!=='OWNER'||
+      owner.event_id!=='b00106-postnative-owner-reapproved-once:'+B006_RECLAIM_BRIDGE||
+      custodian.payload?.previousCustodianReceiptId!==priorCustodian.id||
+      custodian.payload?.previousOwnerReceiptId!==priorOwner.id||
+      custodian.payload?.thirdClaimReceiptId!==es[7].id||
+      custodian.payload?.thirdFenceSha256!==sha(es[7].event_id.slice(8))||
+      custodian.payload?.nativeRunId!==POSTNATIVE_RUN||
+      custodian.payload?.evidenceSha256!==priorCustodian.payload?.evidenceSha256||
+      Object.entries(POSTNATIVE_IMMUTABLE).some(([k,v])=>custodian.payload?.[k]!==v)||
+      !Number.isFinite(observed)||
+      !Number.isFinite(receiptTime)||
+      receiptTime<Date.parse(priorOwner.received_at)||
+      observed>receiptTime+5000||receiptTime-observed>120000||
+      owner.payload?.previousOwnerReceiptId!==priorOwner.id||
+      owner.payload?.thirdClaimReceiptId!==es[7].id||
+      owner.payload?.custodianReceiptId!==custodian.id||
+      owner.payload?.evidenceSha256!==custodian.payload.evidenceSha256||
+      ownerTime<receiptTime||ownerTime-receiptTime>300000||
+      claim.payload?.protectedReadbackSha256!==POSTNATIVE_IMMUTABLE.protectedReadbackSha256)
+     deny('RENEWED_TWO_PARTY_RECEIPTS_CHANGED');
+ }
+ if(claim.kind!=='JOB_CLAIMED'||claim.sender!=='gpt02-dev'||
+    claim.event_id!=='claimed:'+j.lease_token||
+    claim.payload?.b006PostNativeBlockedRecovery!==true||
+    claim.payload?.thirdClaimReceiptId!==es[7].id||
+    claim.payload?.custodianReceiptId!==custodian.id||
+    claim.payload?.ownerReceiptId!==owner.id||
+    claim.payload?.originalNativeRunId!==POSTNATIVE_RUN||
+    claim.payload?.evidenceSha256!==custodian.payload?.evidenceSha256||
+    !Number.isFinite(fourthClaimTime)||
+    !Number.isFinite(receiptTime)||!Number.isFinite(ownerTime)||
+    ownerTime<receiptTime||fourthClaimTime<ownerTime||
+    fourthClaimTime-receiptTime>300000||
+    fourthClaimTime-ownerTime>300000||
+    ![es[7].id,priorCustodian.id,priorOwner.id,custodian.id,owner.id,claim.id].every(uuid))
+    deny('FOURTH_CLAIM_LINEAGE_CHANGED');
  const observedAt=(await client.query('SELECT clock_timestamp() AS observed_at')).rows?.[0]?.observed_at;
  const ts=iso(observedAt),lease=iso(j.lease_until);
  if(Date.parse(ts)>now+5000||now-Date.parse(ts)>30000)
@@ -108,9 +156,9 @@ export async function readB00106PostnativeDbFacts(client,{now=Date.now()}={}) {
   batchId:B006_RECLAIM_BATCH,jobKey:'B001-06',status:'RUNNING',
   owner:'gpt02-dev',source:'OPENCLAW',
   leaseFenceSha256:sha(j.lease_token),leaseUntil:lease,
-  claimEventId:es[10].event_id,claimReceiptId:es[10].id,
-  thirdClaimReceiptId:es[7].id,custodianReceiptId:es[8].id,
-  ownerReceiptId:es[9].id,historicalEventCount:11,
+  claimEventId:claim.event_id,claimReceiptId:claim.id,
+  thirdClaimReceiptId:es[7].id,custodianReceiptId:custodian.id,
+  ownerReceiptId:owner.id,historicalEventCount:es.length,
   priorNativeRunId:POSTNATIVE_RUN,callbackRecorded:false,
   resultRecorded:false,ackRecorded:false,observedAt:ts
  });
