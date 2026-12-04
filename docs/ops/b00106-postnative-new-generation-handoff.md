@@ -342,3 +342,50 @@ another Owner approval before these distinct operational gates are complete.
 Pure tests (no live database, OpenClaw, worker or network):
 
     node --test scripts/dev/b00106-postnative-signed-provenance.test.mjs
+
+## Server-owned trust + dedicated read-only PostgreSQL integration
+
+The source-only server modules `artifacts/api-server/src/lib/
+b00106-postnative-server-trust.mjs` and
+`b00106-postnative-server-admission.mjs` connect the previously isolated
+signature checks to the exact dedicated B001-06 DB reader contract.
+
+**No live route, key provisioning, signing or dispatch is installed.**
+The public Ed25519 trust manifest path is pinned to
+`/etc/ai-task/b00106-postnative-trust/fingerprints.json`, with exactly two
+distinct SHA-256 SPKI fingerprints in a root-owned, non-writable manifest.
+The two public keys must be independently provisioned and reviewed at
+`native-observer-public.pem` and `db-custodian-public.pem` beneath that
+same fixed root. The module rejects wrong owner, symlinks, hardlinks,
+writable files, wrong algorithms, swapped keys and mismatched fingerprints.
+Missing trust files fail closed. This module does NOT reuse GPT02 Owner
+signing/issuer keys or install any private key.
+
+The server-only preflight opens `BEGIN READ ONLY`, calls
+`readB00106PostnativeDbFacts` (which verifies current_user == session_user
+== ai_task_b00106_observer_dev, TLS, RLS, no DML privilege, and exactly
+one fourth claim with 11/13 total events), and closes with `ROLLBACK`.
+It does not trust a database readback included in the model/worker payload.
+No SQL UPDATE/INSERT/COMMIT is possible through this call.
+
+The signed claim-facts digest deliberately excludes the volatile
+`observedAt` clock value. A new independent PostgreSQL read must still
+be fresh (within 30 seconds), and ALL remaining signed claim fields
+must match the originally approved fourth claim. Signature expiry is
+limited to 120 seconds, before lease expiration.
+
+The output remains nonauthorizing: `releaseDecision:NO_GO`,
+`grantWorkerFailure:false`, `receiverAckVerified:false`,
+`signedNonceValidatedButNotConsumed:true`, and all grants false.
+No real signer keys or deployment file have been provisioned for this
+change. A future independently reviewed, one-shot server writer must
+atomically consume the signed nonce, authenticate the producer and
+verify durable native tool provenance before recording WORKER_FAILED.
+The separate receiver must check a later execution proof before ACK.
+Neither the current expired third lease nor the historical BLOCKED
+native receipt can be rewritten or promoted.
+
+Regression tests:
+
+    node --test artifacts/api-server/src/lib/b00106-postnative-server-trust.test.mjs artifacts/api-server/src/lib/b00106-postnative-server-admission.test.mjs
+    node --test scripts/dev/b00106-postnative-signed-provenance.test.mjs

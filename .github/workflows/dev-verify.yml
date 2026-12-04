@@ -131,6 +131,8 @@ jobs:
         run: node --test scripts/dev/b00106-postnative-evidence-binding.test.mjs
       - name: Verify B001-06 independent signed native and custodian provenance denies fake result or ACK
         run: node --test scripts/dev/b00106-postnative-signed-provenance.test.mjs
+      - name: Verify B001-06 server-owned Ed25519 public trust pins and read-only PostgreSQL admission
+        run: node --test artifacts/api-server/src/lib/b00106-postnative-server-trust.test.mjs artifacts/api-server/src/lib/b00106-postnative-server-admission.test.mjs
       - name: Verify B001-06 pinned Windows QA exit witness is non-authorizing
         run: node --test scripts/dev/b00106-postnative-exit-witness.test.mjs
       - name: Verify B001-06 server preflight stays NO-GO without authenticated native and DB proofs
