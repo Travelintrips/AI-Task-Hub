@@ -12,6 +12,7 @@ import {inspectB00106PostnativeSignedAck,b00106AckEventsSha256}
 import {readB00106IndependentAckDbSnapshot}
  from './b00106-postnative-ack-db-reader.mjs';
 import {evidenceHash} from './b00106-openai-solution.mjs';
+import {verifyB00106IndependentOriginCustody} from './b00106-postnative-ack-origin-custody.mjs';
 
 const deny=x=>{throw Error('B00106_POSTNATIVE_ACK_ONCE_'+x)};
 const uuid=x=>typeof x==='string'&&
@@ -169,19 +170,29 @@ export async function recordB00106SignedAckOnce({
      proof.callbackId!==scope.callbackId||
      proof.resultReceiptId!==execution.resultReceiptId)
    deny('SIGNED_ACK_NOT_FULLY_VERIFIED');
-  // The source-only reviewer explicitly says independentDataOriginVerified=false.
-  // A trusted OS/native+DB collector has NOT yet been connected in runtime;
-  // two signatures alone cannot substitute for the collector's provenance.
-  // This disposable CI hook is impossible to supply under non-test runtime.
-  if(!synthetic||typeof syntheticIndependentOriginVerifier!=='function')
-   deny('AUTHENTICATED_INDEPENDENT_ORIGIN_READER_NOT_INSTALLED');
-  const origin=await syntheticIndependentOriginVerifier({observed,events:er.rows,
-   crossReview:proof,receiver});
-  if(origin?.kind!=='B00106_INDEPENDENT_ORIGIN_VERIFIED_TEST_ONLY'||
-     origin.nativeObservationVerified!==true||
-     origin.databaseCustodyVerified!==true||
-     origin.receiverPrincipalVerified!==true||
-     origin.resultReceiptId!==proof.resultReceiptId)
+  // The live source of truth is a THIRD independently pinned, root-owned
+  // DELL collector witness, signed under a separate Ed25519 key. This is
+  // read from a fixed server custody path, never from the HTTP request/body.
+  // Without independently enrolled OS-bound key and genuine DELL files it
+  // refuses ACK. CI's old mock is used only under NODE_ENV=test.
+  const origin=synthetic?
+    (typeof syntheticIndependentOriginVerifier==='function'?
+      await syntheticIndependentOriginVerifier({observed,events:er.rows,
+       crossReview:proof,receiver}):null):
+    verifyB00106IndependentOriginCustody({
+     proof,independent,observed,receiver,trustedPins:trust.trustedPins,now:clock
+    });
+  if(origin?.kind!==(synthetic?
+     'B00106_INDEPENDENT_ORIGIN_VERIFIED_TEST_ONLY':
+     'B00106_INDEPENDENT_ORIGIN_SIGNED_CUSTODY_VERIFIED')||
+    origin.nativeObservationVerified!==true||
+    origin.databaseCustodyVerified!==true||
+    origin.receiverPrincipalVerified!==true||
+    origin.resultReceiptId!==proof.resultReceiptId||
+    (!synthetic&&(
+      origin.collectorSignatureVerified!==true||
+      origin.distinctOriginCollectorKey!==true||
+      origin.releaseDecision!=='NO_GO'||origin.grantsAck!==false)))
    deny('INDEPENDENT_ORIGIN_NOT_VERIFIED');
   const eventId='b00106-pn-signed-ack:'+proof.resultReceiptId;
   const payload={
