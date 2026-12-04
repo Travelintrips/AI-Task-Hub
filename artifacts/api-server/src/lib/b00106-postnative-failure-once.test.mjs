@@ -6,6 +6,7 @@ import {POSTNATIVE_FROZEN_NODE} from '../../../../scripts/dev/b00106-postnative-
 import {solverFixture,fixtureSolutionProof,executionFixture} from '../../../../scripts/dev/b00106-evidence-fixture.mjs';
 import {sourceManifest,B006_SOURCE_FILES,workerInstruction} from '../../../../scripts/dev/b00106-openai-solution-orchestration.mjs';
 import {POSTNATIVE_SOURCE,POSTNATIVE_RUN} from './b00106-postnative-recovery.mjs';
+import {b00106ForbiddenWriterGrantFields} from './b00106-postnative-writer-grants.mjs';
 import {B006_PROJECT,scopeFor,B006_INPUT,evidenceHash,b006Admission,parseSolver,parseExecution} from './b00106-openai-solution.mjs';
 import {enabledB00106PostnativeSolverBridge,
  readB00106PostnativeFailureContext,verifyB00106PostnativeFailureHistory} from
@@ -28,7 +29,8 @@ function writerPrincipal(){
  bridge_schema_create:false,public_schema_create:false,bridge_delete:false,
  event_update:false,event_delete:false,batch_update:false,job_delete:false,
  bridge_read:true,bridge_update:true,event_read:true,event_insert:true,
- batch_read:true,job_read:true,job_update:true};
+ batch_read:true,job_read:true,job_update:true,
+ ...Object.fromEntries(b00106ForbiddenWriterGrantFields('failure').map(k=>[k,false]))};
 }
 class FakeWriter {
  constructor(lease,claimId,now,overrides={},db=null){
@@ -338,4 +340,23 @@ test('test-only reader/principal override is refused outside test mode',async()=
   await assert.rejects(()=>record(x.input),/DISABLED_OR_PRODUCER_NOT_VERIFIED/);
   assert.equal(x.writer.commands.length,0);
  }finally{process.env.NODE_ENV=saved;process.env.APP_ENV=app}
+});
+
+test('column-only event UPDATE cannot bypass writer guard; transaction rolls back',async()=>{
+ const {input,writer}=await setup();
+ const prior=clone(writer.state);
+ writer.principal.events_column_update=true; // table UPDATE remains false
+ assert.equal(writer.principal.event_update,false);
+ await assert.rejects(()=>record(input),/DEDICATED_MINIMAL_TLS_WRITER_REQUIRED/);
+ assert.deepEqual(writer.state,prior);
+ assert.equal(writer.commands.at(-1).sql,'ROLLBACK');
+});
+test('forbidden writer MAINTAIN and extra inherited role are separately refused',async()=>{
+ for(const key of ['bridge_jobs_maintain','has_role_membership']){
+  const {input,writer}=await setup();
+  writer.principal[key]=true;
+  const before=clone(writer.state);
+  await assert.rejects(()=>record(input),/DEDICATED_MINIMAL_TLS_WRITER_REQUIRED/);
+  assert.deepEqual(writer.state,before);
+ }
 });

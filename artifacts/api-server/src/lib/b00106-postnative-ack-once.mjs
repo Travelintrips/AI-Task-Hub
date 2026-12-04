@@ -1,4 +1,6 @@
 // CST-DEV B001-06. Dormant atomic signed ACK, no live route or key provisioning.
+import {b00106ForbiddenWriterGrantSQL,b00106WriterHasNoExcessGrants}
+ from './b00106-postnative-writer-grants.mjs';
 import {B006_BATCH,B006_JOB,B006_WORKER,b006Admission,scopeFor,
  findProof} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
@@ -31,6 +33,7 @@ export const B00106_ACK_WRITER_PRINCIPAL_SQL=[
  "has_table_privilege(current_user,'ai_task_bridge.jobs','DELETE') AS job_delete,",
  "has_schema_privilege(current_user,'public','CREATE') AS public_create,",
  "has_schema_privilege(current_user,'ai_task_bridge','CREATE') AS bridge_create",
+ b00106ForbiddenWriterGrantSQL('ack'),
  "FROM pg_catalog.pg_roles r WHERE r.rolname=current_user"
 ].join(' ');
 export async function requireB00106SignedAckWriterPrincipal(c){
@@ -44,7 +47,8 @@ export async function requireB00106SignedAckWriterPrincipal(c){
      'event_insert','batch_read','batch_job_read'].some(k=>p[k]!==true)||
     ['rolsuper','rolbypassrls','rolcreaterole','rolcreatedb','rolreplication',
      'event_update','event_delete','batch_job_update','job_delete',
-     'public_create','bridge_create'].some(k=>p[k]!==false))
+     'public_create','bridge_create'].some(k=>p[k]!==false)||
+    !b00106WriterHasNoExcessGrants(p,'ack'))
   deny('DEDICATED_RECEIVER_LEAST_PRIVILEGE_TLS_REQUIRED');
  return Object.freeze({role:WRITER,authenticated:true});
 }

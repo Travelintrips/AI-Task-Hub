@@ -8,6 +8,7 @@ import {makeSignedAckFixture as signedFixture}
 import {B006_BATCH,B006_JOB,B006_PROJECT} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
+import {b00106ForbiddenWriterGrantFields} from './b00106-postnative-writer-grants.mjs';
 import {CONFIG} from '../../../../scripts/dev/b00106-evidence-fixture.mjs';
 import {recordB00106SignedAckOnce as record,
  requireB00106SignedAckWriterPrincipal,B00106_ACK_WRITER_PRINCIPAL_SQL,
@@ -23,7 +24,8 @@ const principal=()=>({
  rolreplication:false,job_read:true,job_update:true,event_read:true,
  event_insert:true,batch_read:true,batch_job_read:true,
  event_update:false,event_delete:false,batch_job_update:false,
- job_delete:false,public_create:false,bridge_create:false
+ job_delete:false,public_create:false,bridge_create:false,
+ ...Object.fromEntries(b00106ForbiddenWriterGrantFields('ack').map(k=>[k,false]))
 });
 class FakeDb{
  constructor(args){
@@ -297,5 +299,24 @@ test('production environment cannot use synthetic overrides or activate ACK',asy
   assert.equal(x.db.calls.length,0);
  }finally{
   process.env.NODE_ENV=old;process.env.APP_ENV=app;
+ }
+});
+
+test('column-only batch-job UPDATE cannot become an ACK writer permission',async()=>{
+ const {db,input}=setup();
+ const before=clone(db.events);
+ db.p.batch_jobs_column_update=true; // table UPDATE remains denied
+ assert.equal(db.p.batch_job_update,false);
+ await assert.rejects(()=>record(input),/DEDICATED_RECEIVER_LEAST_PRIVILEGE_TLS_REQUIRED/);
+ assert.deepEqual(db.events,before);
+ assert.equal(db.calls.at(-1).sql,'ROLLBACK');
+});
+test('ACK writer column-only event UPDATE, MAINTAIN or inherited membership denied',async()=>{
+ for(const key of ['events_column_update','bridge_jobs_maintain','has_role_membership']){
+  const {db,input}=setup();
+  const before=clone(db.events);
+  db.p[key]=true;
+  await assert.rejects(()=>record(input),/DEDICATED_RECEIVER_LEAST_PRIVILEGE_TLS_REQUIRED/);
+  assert.deepEqual(db.events,before);
  }
 });

@@ -1,6 +1,8 @@
 // CST-DEV B001-06 dormant one-shot failure receipt. Not routed to HTTP.
 // Dedicated separately authenticated observer AND writer required. No ACK.
 import {createHash} from 'node:crypto';
+import {b00106ForbiddenWriterGrantSQL,b00106WriterHasNoExcessGrants}
+ from './b00106-postnative-writer-grants.mjs';
 import {inspectB00106PostnativeServerEvidence} from './b00106-postnative-server-admission.mjs';
 import {B006_RECLAIM_BATCH,B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_SOURCE,POSTNATIVE_RUN} from './b00106-postnative-recovery.mjs';
@@ -29,7 +31,8 @@ export const B00106_RESULT_WRITER_PRINCIPAL_SQL=
  "has_table_privilege(current_user,'ai_task_bridge.job_events','INSERT') AS event_insert,"+
  "has_table_privilege(current_user,'public.autonomous_batches','SELECT') AS batch_read,"+
  "has_table_privilege(current_user,'public.autonomous_batch_jobs','SELECT') AS job_read,"+
- "has_table_privilege(current_user,'public.autonomous_batch_jobs','UPDATE') AS job_update "+
+ "has_table_privilege(current_user,'public.autonomous_batch_jobs','UPDATE') AS job_update"+
+ b00106ForbiddenWriterGrantSQL('failure')+
  "FROM pg_catalog.pg_roles r WHERE r.rolname=current_user";
 export async function requireB00106PostnativeResultWriter(client){
  const r=await client.query(B00106_RESULT_WRITER_PRINCIPAL_SQL);
@@ -41,7 +44,8 @@ export async function requireB00106PostnativeResultWriter(client){
      'event_insert','batch_read','job_read','job_update'].some(k=>p[k]!==true)||
     ['rolsuper','rolbypassrls','rolcreaterole','rolcreatedb','rolreplication',
      'bridge_schema_create','public_schema_create','bridge_delete',
-     'event_update','event_delete','batch_update','job_delete'].some(k=>p[k]!==false))
+     'event_update','event_delete','batch_update','job_delete'].some(k=>p[k]!==false)||
+    !b00106WriterHasNoExcessGrants(p,'failure'))
    deny('DEDICATED_MINIMAL_TLS_WRITER_REQUIRED');
  return true;
 }
