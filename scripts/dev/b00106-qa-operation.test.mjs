@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,writeFile,rm,lstat,symlink,unlink} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,rm,lstat,symlink,unlink,link} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -37,6 +37,29 @@ test('an existing output with the wrong bytes cannot be blessed as a recovered e
 });
 test('symlink substitution is rejected before reading or writing outside the QA operation',async t=>{
   const o=await fixture(t);await runB006Qa({...o,phase:'initial'});await stageB006Solution({...o,solutionBytes:solution(o)});
-  const outside=join(o.root,'outside.txt');await writeFile(outside,'preserve');await unlink(join(o.root,'original.json'));await symlink(outside,join(o.root,'original.json'));
-  await assert.rejects(runB006Qa({...o,phase:'execute'}),/FILE_UNSAFE/);assert.equal((await readFile(outside)).toString(),'preserve');
+  const outside=join(o.root,'outside.txt');await writeFile(outside,'preserve');await unlink(join(o.root,'original.json'));
+  try{await symlink(outside,join(o.root,'original.json'))}
+  catch(error){
+    // Non-elevated Windows processes cannot create symlinks unless Windows
+    // Developer Mode or SeCreateSymbolicLinkPrivilege is enabled. This is
+    // an OS enforcement, not a QA implementation failure. Linux CI must
+    // still create the link and assert our application rejects it.
+    if(process.platform==='win32'&&['EPERM','EACCES','ENOTSUP'].includes(error?.code)){
+      t.skip('Windows OS refuses unprivileged symlink creation before QA reader');
+      return;
+    }
+    throw error;
+  }
+  await assert.rejects(runB006Qa({...o,phase:'execute'}),/FILE_UNSAFE/);
+  assert.equal((await readFile(outside)).toString(),'preserve');
+});
+test('hardlink substitution is rejected on Linux and Windows without special privileges',async t=>{
+  const o=await fixture(t);await runB006Qa({...o,phase:'initial'});
+  await stageB006Solution({...o,solutionBytes:solution(o)});
+  const original=join(o.root,'original.json'),hardlink=join(o.root,'extra-hardlink.json');
+  const before=await readFile(original);
+  await link(original,hardlink);
+  await assert.rejects(runB006Qa({...o,phase:'execute'}),/FILE_UNSAFE/);
+  assert.deepEqual(await readFile(original),before);
+  assert.deepEqual(await readFile(hardlink),before);
 });
