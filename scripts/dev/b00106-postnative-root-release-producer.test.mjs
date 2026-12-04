@@ -21,3 +21,24 @@ j.task.status='COMPLETE';
 assert.throws(()=>candidateRootRelease({...x,claimBytes:canonicalBytes(j)}),/POSTNATIVE_GENERATION/)});
 test('expired DB rejected',()=>assert.throws(()=>candidateRootRelease({...args(),now:now+32000}),/FACTS/));
 test('bad generation rejected',()=>assert.throws(()=>candidateRootRelease({...args(),generationId:'invalid'}),/IDENTITY/));
+
+test('string-valued caller assertion is not authentication',()=>assert.throws(
+ ()=>candidateRootRelease({...args(),readerVerified:'true'}),/AUTH_REQUIRED/));
+test('renewed 13-event readback accepted under same immutable contract',()=>{
+ const x=args(),j=JSON.parse(x.readbackBytes);j.historicalEventCount=13;
+ const r=candidateRootRelease({...x,readbackBytes:canonicalBytes(j)});
+ assert.equal(r.validation,'B00106_POSTNATIVE_HANDOFF_PREPARED');
+});
+test('forged claim event ID is denied',()=>{
+ const x=args(),j=JSON.parse(x.readbackBytes);j.claimEventId='claimed:00000000-0000-4000-8000-000000000444';
+ assert.throws(()=>candidateRootRelease({...x,readbackBytes:canonicalBytes(j)}),/FACTS/);
+});
+test('insufficient lease budget denied',()=>{
+ const x=args(),c=JSON.parse(x.claimBytes),d=JSON.parse(x.readbackBytes);
+ c.task.lease_until=new Date(now+500000).toISOString();
+ d.leaseUntil=c.task.lease_until;
+ assert.throws(()=>candidateRootRelease({...x,claimBytes:canonicalBytes(c),
+ readbackBytes:canonicalBytes(d)}),/LEASE/);
+});
+test('candidate release cannot be used with unreviewed tool commit',()=>assert.throws(
+ ()=>candidateRootRelease({...args(),toolCommit:'abc'}),/IDENTITY/));

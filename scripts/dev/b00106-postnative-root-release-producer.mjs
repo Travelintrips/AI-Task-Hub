@@ -1,3 +1,5 @@
+// This pure candidate builder does not authenticate its caller; caller assertions
+// must originate from a separately verified root publisher, never HTTP input.
 import {createHash,randomUUID} from 'node:crypto';
 import {canonicalBytes,preparePostnativeGeneration,POSTNATIVE_GENERATION_INDEX} from './b00106-postnative-generation-contract.mjs';
 import {POSTNATIVE_IMMUTABLE,POSTNATIVE_RUN,POSTNATIVE_SOURCE} from '../../artifacts/api-server/src/lib/b00106-postnative-recovery.mjs';
@@ -10,7 +12,7 @@ let j;try{j=JSON.parse(b.toString('utf8'))}catch{deny('JSON')}
 if(!b.equals(canonicalBytes(j)))deny('NONCANONICAL');return j};
 export function candidateRootRelease({claimBytes,readbackBytes,planBytes,toolCommit,
 now=Date.now(),generationId=randomUUID(),producerVerified=false,readerVerified=false,rootVerified=false}={}){
-if(!producerVerified||!readerVerified||!rootVerified)deny('AUTH_REQUIRED');
+if(producerVerified!==true||readerVerified!==true||rootVerified!==true)deny('AUTH_REQUIRED');
 if(!Number.isFinite(now)||!uuid.test(generationId)||generationId===B006_RECLAIM_BRIDGE||!/^[0-9a-f]{40}$/.test(toolCommit??''))deny('IDENTITY');
 const claim=parse(claimBytes),db=parse(readbackBytes),plan=parse(planBytes);
 if(claim?.task?.id!==B006_RECLAIM_BRIDGE||!uuid.test(claim?.task?.lease_token??'')||
