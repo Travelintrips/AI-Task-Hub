@@ -65,6 +65,10 @@ class ReadbackTest(unittest.TestCase):
     def test_exact_structured_65_is_observed_but_never_authorized(self):
         v = self.run_check()
         self.assertEqual(v["numericToolExitCode"], 65)
+        self.assertEqual(v["sessionIdSha256"], hashlib.sha256(S.encode()).hexdigest())
+        self.assertEqual(v["runIdSha256"], hashlib.sha256(R.encode()).hexdigest())
+        self.assertEqual(v["sessionKeySha256"], hashlib.sha256(KEY.encode()).hexdigest())
+        self.assertNotIn("sessionKey", v)
         self.assertFalse(v["nativeToolReceiptAuthenticated"])
         self.assertFalse(v["nativeToolChildExitVerified"])
         self.assertEqual(v["releaseDecision"], "NO_GO")
@@ -96,6 +100,21 @@ class ReadbackTest(unittest.TestCase):
     def test_duplicate_calls_rejected(self):
         self.events.append(call(seq=3))
         with self.assertRaises(Denied): self.run_check()
+
+    def test_extra_unpinned_exec_is_denied_even_if_original_qa_exited_65(self):
+        extra = call(seq=3)
+        extra["data"]["args"]["command"] = "unexpected-second-exec"
+        extra["data"]["toolCallId"] = "unexpected-call"
+        self.events.append(extra)
+        with self.assertRaisesRegex(Denied, "UNPINNED_EXEC_CALL_PRESENT"):
+            self.run_check()
+
+    def test_extra_exec_result_for_other_call_rejected(self):
+        extra = result(seq=3)
+        extra["data"]["toolCallId"] = "unrelated-call"
+        self.events.append(extra)
+        with self.assertRaisesRegex(Denied, "EXACT_ONE_PINNED_QA_CALL_RESULT_REQUIRED"):
+            self.run_check()
 
     def test_duplicate_results_rejected(self):
         self.events.append(result(seq=3))
