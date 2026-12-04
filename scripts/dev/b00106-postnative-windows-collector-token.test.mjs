@@ -6,7 +6,7 @@ import {inspectB00106WindowsCollectorToken as inspect}
  from './b00106-postnative-windows-collector-token.mjs';
 
 process.env.NODE_ENV='test';process.env.APP_ENV='development';
-const sid='S-1-5-21-123456-234567-345678-1010';
+const sid='S-1-5-21-3660050100-1077864255-3161680279-1010';
 const grp=s=>'"BUILTIN\\Users","Alias","'+s+'","Mandatory group, Enabled by default, Enabled group"';
 const good={
  whoamiUser:'"DELL\\CST_B00106_COLLECTOR","'+sid+'"\r\n',
@@ -31,6 +31,10 @@ test('actual Windows token and independent local account SID must agree',()=>{
   assert.equal(a[key],false,key);
  assert.equal(a.releaseDecision,'NO_GO');
  assert.equal(a.privateKey,undefined);
+});
+test('recreated account name with a different SID is rejected',()=>{
+ const x={...good,localUser:JSON.stringify({Name:'CST_B00106_COLLECTOR',SID:sid.replace(/1010$/,'1011'),Enabled:true,PrincipalSource:'Local'})};
+ assert.throws(()=>check(x),/COLLECTOR_SID_PIN_MISMATCH/);
 });
 test('disabled staged account cannot be used to sign',()=>{
  const x={...good,localUser:JSON.stringify({
