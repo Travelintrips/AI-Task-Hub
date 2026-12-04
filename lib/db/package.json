@@ -10,7 +10,7 @@
   "scripts": {
     "push": "drizzle-kit push --config ./drizzle.config.ts",
     "push-force": "drizzle-kit push --force --config ./drizzle.config.ts",
-    "test:ssl-config": "node --experimental-strip-types --test ./src/ssl-config.test.ts"
+    "test:ssl-config": "node --experimental-strip-types --test ./tests/ssl-config.test.ts"
   },
   "dependencies": {
     "drizzle-orm": "catalog:",
