@@ -39,11 +39,13 @@ export function buildDatabaseConnectionOptions(
 
   const sslDisabled = env.DB_SSL?.trim().toLowerCase() === "false";
   if (sslDisabled) {
-    const testOnlyLoopback =
-      env.NODE_ENV === "test" && LOOPBACK_DATABASE_HOSTS.has(url.hostname);
-    if (!testOnlyLoopback) {
+    const localOnlyLoopback =
+      LOOPBACK_DATABASE_HOSTS.has(url.hostname) &&
+      (env.NODE_ENV === "test" ||
+        (env.NODE_ENV === "development" && env.APP_ENV === "development"));
+    if (!localOnlyLoopback) {
       throw new Error(
-        "DB_SSL=false is permitted only for NODE_ENV=test with a loopback database host.",
+        "DB_SSL=false is permitted only for test or local development with a loopback database host.",
       );
     }
   }
