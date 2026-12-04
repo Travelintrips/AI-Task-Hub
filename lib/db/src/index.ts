@@ -1,6 +1,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import * as schema from "./schema";
+import { createDatabaseSslConfig } from "./ssl-config";
 
 const { Pool } = pg;
 const isProduction = process.env.NODE_ENV === "production";
@@ -22,7 +23,12 @@ const intEnv = (name: string, fallback: number): number => {
 
 export const pool = new Pool({
   connectionString,
-  ssl: process.env.DB_SSL === "false" ? false : { rejectUnauthorized: false },
+  ssl: createDatabaseSslConfig({
+    nodeEnv: process.env.NODE_ENV,
+    dbSsl: process.env.DB_SSL,
+    ci: process.env.CI,
+    connectionString,
+  }),
   application_name: process.env.DB_APPLICATION_NAME?.trim() || "ai-task-hub",
   connectionTimeoutMillis: intEnv("DB_CONNECTION_TIMEOUT_MS", 10_000),
   idleTimeoutMillis: intEnv("DB_IDLE_TIMEOUT_MS", 300_000),
