@@ -603,3 +603,69 @@ Source regression:
   node --test artifacts/api-server/src/lib/b00106-postnative-signed-receiver.test.mjs
   node --test artifacts/api-server/src/lib/b00106-postnative-receiver-trust.test.mjs
   node --test artifacts/api-server/src/lib/b00106-postnative-ack-once.test.mjs
+
+## Dedicated ACK-stage read-only DB snapshot (follow-on to PR #323)
+
+The new server-internal module
+artifacts/api-server/src/lib/b00106-postnative-ack-db-reader.mjs
+reuses the existing ai_task_b00106_observer_dev PostgreSQL principal. This
+role already has narrow SELECT access under four existing RLS policies,
+scoped to the exact CST-DEV batch and bridge job. Its RLS predicates are
+based on immutable identifiers, NOT on PENDING status, so readback
+continues after FAILED / WAITING_FOR_ACK. The required columns were
+verified from the real CST-DEV PostgreSQL catalog using READ ONLY queries;
+no additional database grants, new user, password or connection were made.
+
+The module begins a PostgreSQL READ ONLY transaction on a SEPARATE client,
+requires the current_user and session_user to equal the dedicated role
+through the existing strict TLS/RLS principal checker, and reconstructs
+the exact B001-06 failure, solver, and execution proof from server-stored
+batch evidence. It checks fourth claim custody and fresh renewed Owner/
+custodian receipts, one nonce, one WORKER_FAILED, one remedy claim,
+one RESULT_RECORDED, the precise callback and result summary, and
+exactly 15 or 17 chronological pre-ACK events. A malformed renewal
+pair, wrong Owner/claim, altered event payload, earlier ACK, wrong source,
+stale DB clock, missing proof, insufficient role or non-read-only
+transaction fails closed. The transaction ALWAYS ROLLBACKs.
+
+The dormant signed ACK writer now requires TWO DIFFERENT PostgreSQL
+connections: its own dedicated minimal write role and the existing
+TLS/RLS observer read role. It takes its B001-06 job lock, obtains an
+independent readback, verifies the cryptographic digest of the entire
+15/17-event history and the exact preflight proofs against its locked
+writer snapshot, and only then proceeds to signed ACK checks. The
+source-only two-party signer checks and synthetic atomic transaction
+test continue to pass.
+
+This change does not authenticate the independent DELL native/file
+observation. It does not weaken the existing hard runtime block
+AUTHENTICATED_INDEPENDENT_ORIGIN_READER_NOT_INSTALLED. No route imports
+the writer; all B001-06 post-native flags remain OFF. There are no
+live ACKs, result writes, claims, worker runs or PROD changes.
+
+Operational maintenance staging on DEV-only paths (no credentials):
+  /etc/ai-task/b00106-postnative-trust
+  /etc/ai-task/b00106-postnative-receiver-trust
+Both roots were created empty on VPS srv1792369 with root:root, mode
+0700. They are not mounted or referenced by the current runtime;
+no trust manifest or public/private signing keys have been provisioned.
+Do not enable release flags because these empty roots are NOT trust
+credentials and no native witness signer has been authenticated.
+
+Test:
+  node --test artifacts/api-server/src/lib/b00106-postnative-ack-db-reader.test.mjs
+  node --test artifacts/api-server/src/lib/b00106-postnative-ack-once.test.mjs
+
+Additional isolated PostgreSQL 16 test (never connects to a hosted DB):
+
+    bash scripts/dev/test-b00106-ack-reader-rls-postgres16.sh
+
+This test creates a temporary container, a synthetic direct-login
+ai_task_b00106_observer_dev user and four narrow RLS policies, changes
+the synthetic B001-06 job to FAILED / WAITING_FOR_ACK, and proves the
+observer can still SELECT that exact job while it cannot SELECT B001-07
+or perform UPDATE/INSERT. The container and all synthetic credentials
+are automatically deleted when the test ends. This does not assert
+that a live receiver connection is established; live direct TLS
+principal checks and independent DELL/native source authentication
+remain mandatory.

@@ -93,6 +93,41 @@ class FakeDb{
   throw Error('UNEXPECTED_SQL:'+sql.slice(0,100));
  }
 }
+class FakeIndependentReader {
+ constructor(writer){
+  this.writer=writer;this.calls=[];this.readOnly=true;this.tx=false;
+  this.principal='ai_task_b00106_observer_dev';
+  this.forgeEvent=null;
+  this.forgeResultSummary=null;
+ }
+ async query(sql,pars=[]){
+  this.calls.push({sql,pars});
+  if(sql==='BEGIN READ ONLY'){this.tx=true;return {}}
+  if(sql==='ROLLBACK'){this.tx=false;return {}}
+  if(sql==='SHOW transaction_read_only')
+   return {rows:[{transaction_read_only:this.readOnly?'on':'off'}]};
+  if(sql.includes('FROM public.autonomous_batches a')){
+   const w=this.writer;
+   return {rowCount:1,rows:[{
+    batch_status:w.batchStatus,evidence:structuredClone(w.evidence),
+    expected_callback_id:w.callbackId,bridge_id:B006_RECLAIM_BRIDGE,
+    source:'OPENCLAW',external_id:'batch:'+B006_BATCH+':job:'+B006_JOB,
+    bridge_status:w.status,owner:'gpt02-dev',callback_id:w.callbackId,
+    result_summary:this.forgeResultSummary??w.resultSummary,
+    callback_received_at:w.status==='COMPLETED'?new Date(w.now):null,
+    result_verified_at:w.status==='COMPLETED'?new Date(w.now):null
+   }]};
+  }
+  if(sql.includes('FROM ai_task_bridge.job_events WHERE job_id=$1')){
+   const events=structuredClone(this.writer.events);
+   if(this.forgeEvent) this.forgeEvent(events);
+   return {rowCount:events.length,rows:events};
+  }
+  if(sql==='SELECT clock_timestamp() AS observed_at')
+   return {rows:[{observed_at:new Date(this.writer.now)}]};
+  throw Error('UNEXPECTED_INDEPENDENT_READ_SQL:'+sql.slice(0,90));
+ }
+}
 const env={
  NODE_ENV:'development',APP_ENV:'development',
  AI_TASK_DEV_B00106_POSTNATIVE_SIGNED_ACK_ENABLED:'true',
@@ -105,11 +140,11 @@ const env={
  AI_TASK_DEV_B00106_OPENAI_MODEL:CONFIG.model,
  AI_TASK_DEV_B00106_NODE_BIN:CONFIG.node
 };
-function setup(){
- const a=signedFixture();
- const db=new FakeDb(a);
+function setup(options={}){
+ const a=signedFixture(options);
+ const db=new FakeDb(a),reader=new FakeIndependentReader(db);
  const input={
-  client:db,observed:a.observed,receiver:a.receiver,
+  client:db,readerClient:reader,observed:a.observed,receiver:a.receiver,
   observerAttestation:a.observerAttestation,
   receiverAttestation:a.receiverAttestation,
   env:{...env},now:a.now,
@@ -119,13 +154,18 @@ function setup(){
    trustedPins:a.trustedPins
   }),
   syntheticWriterPrincipal:requireB00106SignedAckWriterPrincipal,
+  syntheticReaderPrincipalChecker:async c=>{
+   assert.equal(c,reader);
+   if(reader.principal!=='ai_task_b00106_observer_dev')
+    throw Error('SYNTHETIC_DEDICATED_DB_ROLE_REQUIRED');
+  },
   syntheticIndependentOriginVerifier:async({crossReview})=>({
    kind:'B00106_INDEPENDENT_ORIGIN_VERIFIED_TEST_ONLY',
    nativeObservationVerified:true,databaseCustodyVerified:true,
    receiverPrincipalVerified:true,resultReceiptId:crossReview.resultReceiptId
   })
  };
- return {a,db,input};
+ return {a,db,reader,input};
 }
 test('signed receiver evidence commits exactly one ACK and leaves Owner PASS untouched',async()=>{
  const {db,input}=setup();
@@ -146,6 +186,26 @@ test('signed receiver evidence commits exactly one ACK and leaves Owner PASS unt
  assert.equal(db.calls.filter(c=>c.sql==='ROLLBACK').length,0);
  assert.equal(ack.leaseToken,undefined);
  assert.equal(ack.privateKey,undefined);
+});
+test('writer and independent RLS reader use separate sessions; reader never writes and its transaction closes',async()=>{
+ const {db,reader,input}=setup();
+ await record(input);
+ assert.equal(reader.tx,false);
+ assert.deepEqual(reader.calls.map(x=>x.sql).filter(x=>/^(BEGIN|COMMIT|ROLLBACK)/.test(x)),
+  ['BEGIN READ ONLY','ROLLBACK']);
+ assert.ok(!reader.calls.some(x=>/^INSERT|^UPDATE|^DELETE|^COMMIT/i.test(x.sql)));
+ assert.equal(db.calls.filter(x=>x.sql==='COMMIT').length,1);
+});
+test('renewed fourth claim (17 events) is supported by a separate read-only observer without ACK bypass',async()=>{
+ const {db,reader,input}=setup({renewed:true});
+ assert.equal(db.events.length,17);
+ const receipt=await record(input);
+ assert.equal(receipt.bridgeStatus,'COMPLETED');
+ assert.equal(receipt.batchStatusUnchanged,'FAILED');
+ assert.equal(db.events.filter(e=>e.kind==='CALLBACK_ACK').length,1);
+ assert.equal(db.events.length,18);
+ assert.deepEqual(reader.calls.map(x=>x.sql).filter(x=>/^(BEGIN|ROLLBACK)/.test(x)),
+  ['BEGIN READ ONLY','ROLLBACK']);
 });
 test('same signed nonce/result cannot create a second ACK or second COMMIT',async()=>{
  const {db,input}=setup();
@@ -194,6 +254,12 @@ const attacks=[
  ['batch already PASS',x=>{x.db.batchStatus='PASS'}],
  ['receipt callback differs',x=>{x.db.callbackId='foreign'}],
  ['result summary differs',x=>{x.db.resultSummary='fabricated'}],
+ ['no independent reader connection',x=>{delete x.input.readerClient}],
+ ['writer connection reused as observer',x=>{x.input.readerClient=x.input.client}],
+ ['independent DB transaction not READ ONLY',x=>{x.reader.readOnly=false}],
+ ['independent DB principal is postgres',x=>{x.reader.principal='postgres'}],
+ ['independent DB history differs from locked writer',x=>{x.reader.forgeEvent=rows=>{rows[14].payload.callbackId='forged'};}],
+ ['independent DB summary differs from writer',x=>{x.reader.forgeResultSummary='other'}],
  ['mixed legacy failure proof',x=>{x.db.evidence.push(JSON.stringify({kind:'B00106_FAILURE_PROOF'}))}],
  ['old ACK event present',x=>{x.db.events[14].kind='CALLBACK_ACK'}],
  ['duplicate result event',x=>{x.db.events.push({...x.db.events[14],id:randomUUID()})}],
