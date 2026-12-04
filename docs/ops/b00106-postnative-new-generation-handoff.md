@@ -431,3 +431,55 @@ new credentials or PROD deployment.
 
 Synthetic-only regression:
     node --test artifacts/api-server/src/lib/b00106-postnative-failure-once.test.mjs
+
+## Genuine post-native failure -> existing OpenAI solver compatibility (DEV source-only)
+
+The original post-native failure writer stores its receipt as a **distinct**
+sealed B00106_POSTNATIVE_FAILURE_PROOF. It never fabricates a legacy
+B00106_FAILURE_PROOF, a legacy workerRun, a native terminal tool receipt, or
+a second initial QA result. The sealed proof contains the measured initial
+source file SHA-256, the actual new native run reference, the original blocked
+run ID, the fourth-claim receipt, the separate nonce and failure receipts,
+independent signature fingerprints, and a canonical signed anchor digest.
+
+The genuine original 83-byte UTF-8-BOM input file has the identical
+SHA-256 as B006_INPUT from the frozen QA validator. A different input is
+rejected before any WRITE/nonce consumption. This is how the recovery
+solver can use the *same* original QA input without manufacturing an
+initial report in the legacy layout.
+
+The pure server validator b00106-postnative-failure-adapter.mjs verifies:
+the sealed post-native proof's exact format and scope, its hash, the original
+run and new generation IDs, original input SHA-256, the signed anchor,
+distinct custodian and Owner receipt IDs, the active fourth claim's
+lease-fence digest, globally unique nonce receipt, WORKER_FAILED event and
+ordered event chronology. It rejects any mixture of original legacy and
+post-native failure proofs.
+
+The existing B001-06 OpenAI-solution route now has a **separate,
+default-OFF** DEV gate AI_TASK_DEV_B00106_POSTNATIVE_RECOVERY_ADAPTER_ENABLED.
+Only when that gate and the older normal B001-06 admission are explicitly
+enabled may the route use this new proof as failure context. The old
+B00106_FAILURE_PROOF path remains untouched. The solver and executor
+receive a real signed native-run ID reference with its proof hash and
+the original input digest; they do NOT receive a reconstructed/forged
+legacy workerRun. The new solver/execute session keys include the unique
+post-native generationId to avoid reusing the old initial session key.
+
+For the signed failure path, Owner acceptance is further default-BLOCKED
+until the separate AI_TASK_DEV_B00106_POSTNATIVE_RECEIVER_ENABLED flag
+and a genuine independent receiver validation are ready. This PR does not
+implement the native receiver's actual callback approval or change
+an existing ACK into a result. No new fourth claim is issued.
+
+**Do NOT enable any of these flags yet.** The existing frozen DELL
+operational checkout has not been updated, live public trust files and
+the dedicated minimal writer DB principal are not provisioned, and the
+independent new-generation receiver flow still needs end-to-end DEV proof.
+No live database, nonce, lease, OpenClaw worker, ACK, or PROD is mutated
+by this source change.
+
+Tests cover the exact proof produced by the synthetic atomic writer,
+its usage by the existing bounded solver/executor contracts, and rejection
+of forged receipts, signature references, claim fences, duplicated nonce,
+wrong Owner/custodian, stale chronology and mixed legacy/post-native proof.

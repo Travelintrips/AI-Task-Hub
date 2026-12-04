@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {B006_BATCH,B006_JOB,B006_WORKER,B006_PROJECT,scopeFor,canonicalJson,evidenceHash,sealProof,parseInitialFailure,parseSolver,parseExecution,functionalSummary,artifactPath} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {CONFIG,initialFixture,solverFixture,executionFixture} from './b00106-evidence-fixture.mjs';
+import {POSTNATIVE_RUN} from '../../artifacts/api-server/src/lib/b00106-postnative-recovery.mjs';
 import {B006_SOURCE_FILES,B006_EXTERNAL_ID,sourceManifest,sourcePlan,producerClient,workerInstruction,createB006Coordinator,receiverAck,assertBudget} from './b00106-openai-solution-orchestration.mjs';
 
 const manifest=sourceManifest(CONFIG.sourceCommit,Object.fromEntries(B006_SOURCE_FILES.map(path=>[path,'Synthetic source bytes: '+path])));
@@ -72,6 +73,43 @@ test('current acquired lease and explicit release are present from the first han
   assert.equal(i.release.leaseExpiresAt,h.tasks.initial.lease_until);assert.equal(i.release.leaseFenceHash,evidenceHash(h.tasks.initial.lease_token));
   assert.match(i.instructions[0],/OTORISASI EKSEKUSI SUDAH AKTIF/);assert.equal(i.config.sourceCommit,CONFIG.sourceCommit);
   assert.deepEqual(h.calls.filter(x=>x.method==='POST').map(x=>x.path.split('/').at(-1)),['jobs','dispatch-claim','dispatch-confirm','claim','openai-solution-failure']);
+});
+test('post-native signed failure creates a distinct solver/execute instruction without inventing the original native run',()=>{
+ const scope=scopeFor(randomUUID()),now=Date.now();
+ const task={id:scope.bridgeJobId,status:'RUNNING',owner:B006_WORKER,
+  lease_token:randomUUID(),lease_until:new Date(now+900000).toISOString()};
+ const proof={kind:'B00106_POSTNATIVE_FAILURE_PROOF',...scope,
+  sourceCommit:CONFIG.sourceCommit,proofHash:'a'.repeat(64),
+  generationId:randomUUID(),originalNativeRunId:POSTNATIVE_RUN,
+  anchorSha256:'d'.repeat(64),
+  native:{kind:'B00106_SIGNED_NATIVE_RUN_REFERENCE',runId:randomUUID()},
+  report:{kind:'B00106_POSTNATIVE_VERIFIED_FAILURE_REPORT',
+   inputSha256:evidenceHash('\uFEFF'+ '{"schemaVersion":1,"qaJob":"B001-06","items":[{"id":"qa-001","value":"ready"}]}\n'),
+   failureCode:'JSON_PARSE_ERROR'}};
+ const solve=workerInstruction({config:CONFIG,manifest,scope,phase:'solve',task,
+  failureProof:proof,now});
+ assert.equal(solve.failureProof.kind,'B00106_POSTNATIVE_FAILURE_PROOF');
+ assert.equal(solve.failureProof.native.result,undefined);
+ assert.equal(solve.resultContract.solution.failureProofHash,proof.proofHash);
+ assert.equal(solve.resultContract.solution.inputSha256,proof.report.inputSha256);
+ assert.ok(solve.openClaw.sessionKey.endsWith('-signed-postnative-'+proof.generationId));
+ const solutionProof={kind:'B00106_SOLUTION_PROOF',solution:{action:'STRIP_UTF8_BOM_TO_NEW_FILE'},
+  proofHash:'b'.repeat(64),solutionHash:'c'.repeat(64),solutionBytes:'synthetic'};
+ const execute=workerInstruction({config:CONFIG,manifest,scope,phase:'execute',task,
+  failureProof:proof,solutionProof,now});
+ assert.ok(execute.openClaw.sessionKey.endsWith('-signed-postnative-'+proof.generationId));
+ assert.equal(execute.resultContract.failureProofHash,proof.proofHash);
+ for(const broken of [
+  {...proof,report:{...proof.report,inputSha256:'f'.repeat(64)}},
+  {...proof,native:{...proof.native,kind:'B00106_FABRICATED_LEGACY_WORKER_RUN'}},
+  {...proof,native:{...proof.native,runId:'not-a-uuid'}},
+  {...proof,sourceCommit:'f'.repeat(40)},
+  {...proof,proofHash:'not-a-hash'},
+  {...proof,originalNativeRunId:randomUUID()},
+  {...proof,anchorSha256:'not-a-hash'},
+  {...proof,generationId:'bad'}
+ ])assert.throws(()=>workerInstruction({config:CONFIG,manifest,scope,phase:'solve',
+   task,failureProof:broken,now}),/B00106_SIGNED_POSTNATIVE_FAILURE_CONTEXT_REQUIRED/);
 });
 test('full synthetic adapter chain keeps one job, exact solver file, three native phases and cached completion',async()=>{
   const h=harness();await h.prepare();await h.coordinator.initial();await h.coordinator.solve();const done=await h.coordinator.execute();
