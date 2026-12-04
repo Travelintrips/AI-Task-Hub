@@ -16,4 +16,4 @@ Supabase recommends `verify-full` with the project CA certificate. See:
 
 Recheck the certificate fingerprint and validity before any future CA rotation. Never set `rejectUnauthorized: false` as a fallback.
 
-The only plaintext exception is restricted in code to a loopback database host with either `NODE_ENV=test`, or both `NODE_ENV=development` and `APP_ENV=development`. Remote Supabase hosts remain TLS-only regardless of environment, and production loopback connections cannot disable TLS.
+The only plaintext exception is a loopback database host when `NODE_ENV=test`, or when both `NODE_ENV=development` and `APP_ENV=development` with `DB_SSL=false`. Loopback test databases default to plaintext because disposable test servers may not expose TLS. Remote Supabase hosts remain TLS-only regardless of environment, and production loopback connections cannot disable TLS.
