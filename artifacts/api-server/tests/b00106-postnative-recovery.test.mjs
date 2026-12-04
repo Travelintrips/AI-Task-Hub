@@ -294,3 +294,51 @@ for(const [label,mutate,stage,mode] of negatives)test('fail closed: '+label,()=>
  };
  assert.throws(go,/B00106_POSTNATIVE_/);
 });
+
+import {verifyFreshB00106RenewedApproval} from '../../../scripts/dev/b00106-postnative-approval-reader.mjs';
+test('dedicated reader reconstructs only the new 12-event custodian+Owner claim body',()=>{
+ const f=renewal(12);
+ const actual=verifyFreshB00106RenewedApproval(f.row,f.events,renewalAt);
+ assert.equal(actual.kind,'B00106_POSTNATIVE_RENEWED_APPROVAL_OBSERVED');
+ assert.deepEqual(actual.approval,renewalClaimBody(f));
+ assert.equal(actual.eventCount,12);
+ assert.equal(actual.grantsClaim,false);
+ assert.equal(actual.releaseDecision,'NO_GO_UNTIL_EXPLICIT_PRODUCER_CLAIM');
+});
+test('reader rejects original 10-event expired Owner approval rather than reusing consent',()=>{
+ const f=renewal(10);
+ assert.throws(()=>verifyFreshB00106RenewedApproval(f.row,f.events,renewalAt),
+  /APPROVAL_READER_EXACT_TWELVE_EVENTS_REQUIRED/);
+});
+test('reader rejects 11 events with only fresh custodian, no Owner',()=>{
+ const f=renewal(11);
+ assert.throws(()=>verifyFreshB00106RenewedApproval(f.row,f.events,renewalAt),
+  /APPROVAL_READER_EXACT_TWELVE_EVENTS_REQUIRED/);
+});
+test('reader refuses a fifth claim or any 13-event history',()=>{
+ const f=renewal(13);
+ assert.throws(()=>verifyFreshB00106RenewedApproval(f.row,f.events,renewalAt),
+  /APPROVAL_READER_EXACT_TWELVE_EVENTS_REQUIRED/);
+});
+test('reader refuses expired new approval despite historic validity',()=>{
+ const f=renewal(12);
+ assert.throws(()=>verifyFreshB00106RenewedApproval(f.row,f.events,renewalAt+125000),
+  /APPROVAL_READER_INSUFFICIENT_RENEWAL_WINDOW_REMAINING/);
+});
+test('reader refuses fake Owner actor or old custodian linkage',()=>{
+ const f=renewal(12);
+ f.events[11].payload.ownerId='';
+ assert.throws(()=>verifyFreshB00106RenewedApproval(f.row,f.events,renewalAt),
+  /APPROVAL_READER_INDEPENDENT_RENEWED_TWO_PARTY_RECEIPTS_REQUIRED/);
+ const other=renewal(12);
+ other.events[11].payload.custodianReceiptId=id(9);
+ assert.throws(()=>verifyFreshB00106RenewedApproval(other.row,other.events,renewalAt),
+  /B00106_POSTNATIVE_/);
+});
+test('reader refuses wrong existing third fence without creating claim',()=>{
+ const f=renewal(12);
+ f.row.lease_token=id(70);
+ assert.throws(()=>verifyFreshB00106RenewedApproval(f.row,f.events,renewalAt),
+  /B00106_POSTNATIVE_/);
+ assert.equal(f.events.length,12);
+});
