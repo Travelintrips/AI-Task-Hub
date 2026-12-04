@@ -302,3 +302,43 @@ Pure regression commands (no DEV database or model invocation):
 
     python3 -m unittest discover -s scripts/dev -p test_b00106_native_exec_trajectory_reader.py -v
     node --test scripts/dev/b00106-postnative-evidence-binding.test.mjs
+
+## Two independently pinned Ed25519 provenance signatures (source-only)
+
+The pure `scripts/dev/b00106-postnative-signed-provenance.mjs` verifier now
+recomputes the complete B001-06 native/QA/OS/DB cross-binding before validating
+two distinct Ed25519 signatures: one from a future independent DELL native
+observer, and another from a separately authorized database custodian.
+
+Signatures are domain-separated, schema-exact, and bound to the same new
+generation UUID, native run ID, original BLOCKED run ID, fourth claim receipt,
+lease-fence hash, root-release hash, frozen database readback SHA-256,
+independent fresh DB observation, nine-file observer hash, native SQLite
+trajectory hash, Windows exit-65 witness hash, signed nonce, and timestamp
+window (at most 120 seconds). Both signer key fingerprints are required
+to be distinct SHA-256 SPKI pins from trusted server configuration.
+
+No live signing keys, secret credential, new provider, or trust anchor are
+created in this change; unit tests generate disposable Ed25519 keys only.
+Evidence-supplied public keys cannot replace the trusted pins. A signed
+MODEL BLOCKED outcome cannot become FAILED, and expired/new-leaseless
+evidence cannot be replayed as a new worker result.
+
+**Important remaining trust boundaries:** The new verifier is not imported
+by a live route. The caller must still prove that public key fingerprints
+were loaded from independent server-owned, reviewed files; that the database
+facts came directly from the dedicated TLS/RLS read-only PostgreSQL principal;
+and that the signed nonce was atomically consumed exactly once by an
+authorized server write transaction. No DEV signer has been activated.
+An independent receiver must separately verify a genuine later result and
+ACK; the two provenance signatures cannot substitute for an ACK.
+
+Even when both synthetic signatures verify, the result deliberately says
+`serverDedicatedDbPrincipalVerified:false`, `nonceAtomicallyConsumed:false`,
+`workerFailureAccepted:false`, `receiverAckVerified:false`, all grants false
+and `releaseDecision:NO_GO`. Do not enable claim/worker flags or request
+another Owner approval before these distinct operational gates are complete.
+
+Pure tests (no live database, OpenClaw, worker or network):
+
+    node --test scripts/dev/b00106-postnative-signed-provenance.test.mjs
