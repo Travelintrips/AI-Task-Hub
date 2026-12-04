@@ -32,6 +32,8 @@ function observedNativeReceiptSha256(observed,phase,config){
 }
 const MANIFEST=['kind','version','environment','projectRef','bridgeJobId',
  'collectorSid','spkiSha256'];
+const MANIFEST_V2=[...MANIFEST,'signatureAlgorithm'];
+const P256_ALGORITHM='ECDSA_P256_SHA256_P1363';
 const CLAIMS=['kind','version','environment','projectRef','batchId','jobKey',
  'bridgeJobId','generationId','sourceCommit','collectorSid','receiver',
  'resultReceiptId','observedSha256','dbHistorySha256','preflightSha256',
@@ -41,10 +43,13 @@ const CLAIMS=['kind','version','environment','projectRef','batchId','jobKey',
 const NAMES=Object.freeze(['origin-fingerprints.json','origin-public.pem',
  'sealed-origin.json']);
 const DOMAIN='CST_DEV_B00106_POSTNATIVE_SIGNED_INDEPENDENT_OS_ORIGIN_V1\n';
+const DOMAIN_V2='CST_DEV_B00106_POSTNATIVE_SIGNED_INDEPENDENT_OS_ORIGIN_V2_ECDSA_P256_SHA256_P1363\n';
 export const b00106SignedOriginBytes=claims=>{
+ const v2=claims?.version===2;
  if(!exact(claims,CLAIMS)||
-  claims.kind!=='B00106_POSTNATIVE_INDEPENDENT_OS_ORIGIN_V1'||
-  claims.version!==1||claims.environment!=='CST-DEV'||
+  claims.kind!==(v2?'B00106_POSTNATIVE_INDEPENDENT_OS_ORIGIN_V2':
+     'B00106_POSTNATIVE_INDEPENDENT_OS_ORIGIN_V1')||
+  ![1,2].includes(claims.version)||claims.environment!=='CST-DEV'||
   claims.projectRef!=='xssrfshdrtdfupgqwfdw'||
   claims.batchId!==B006_BATCH||claims.jobKey!==B006_JOB||
   claims.bridgeJobId!==B006_RECLAIM_BRIDGE||
@@ -63,7 +68,7 @@ export const b00106SignedOriginBytes=claims=>{
   new Date(claims.issuedAt).toISOString()!==claims.issuedAt||
   new Date(claims.expiresAt).toISOString()!==claims.expiresAt)
   deny('NONCANONICAL_SOURCE_CLAIMS');
- return Buffer.from(DOMAIN+canonicalJson(claims)+'\n','utf8');
+ return Buffer.from((v2?DOMAIN_V2:DOMAIN)+canonicalJson(claims)+'\n','utf8');
 };
 function folder(path,uid){
  let st;try{st=lstatSync(path)}catch{deny('ROOT_NOT_PROVISIONED')}
@@ -96,7 +101,8 @@ function json(bytes){
  return o;
 }
 /**
- * Verifies root-owned source custody, Ed25519 signing key (distinct from
+ * Verifies root-owned source custody, a pinned Ed25519 v1 key or Windows
+ * CNG-compatible ECDSA P-256 v2 key (distinct from
  * the independently pinned observer and receiver keys), exact DB and
  * native observation hashes, receiver principal name, and short freshness.
  * The trusted key must be previously enrolled to an OS-isolated DELL
@@ -137,9 +143,12 @@ export function verifyB00106IndependentOriginCustody({
    deny('INDEPENDENT_READER_AND_TWO_SIGNERS_REQUIRED');
  folder(root,ownerUid);
  const manifest=json(protectedBytes(join(root,NAMES[0]),ownerUid));
- if(!exact(manifest,MANIFEST)||
+ const v2=manifest?.version===2;
+ if(!exact(manifest,v2?MANIFEST_V2:MANIFEST)||
     manifest.kind!=='B00106_POSTNATIVE_INDEPENDENT_ORIGIN_TRUST_MANIFEST'||
-    manifest.version!==1||manifest.environment!=='CST-DEV'||
+    ![1,2].includes(manifest.version)||
+    (v2&&manifest.signatureAlgorithm!==P256_ALGORITHM)||
+    manifest.environment!=='CST-DEV'||
     manifest.projectRef!=='xssrfshdrtdfupgqwfdw'||
     manifest.bridgeJobId!==B006_RECLAIM_BRIDGE||
     !SID.test(manifest.collectorSid)||!hash(manifest.spkiSha256)||
@@ -149,8 +158,11 @@ export function verifyB00106IndependentOriginCustody({
  const publicPem=protectedBytes(join(root,NAMES[1]),ownerUid,4096).toString('utf8');
  let publicKey;try{publicKey=createPublicKey(publicPem)}
  catch{deny('ORIGIN_PUBLIC_KEY_UNTRUSTED')}
- if(publicKey.type!=='public'||publicKey.asymmetricKeyType!=='ed25519')
-  deny('ED25519_COLLECTOR_REQUIRED');
+ if(publicKey.type!=='public'||
+    (v2?(publicKey.asymmetricKeyType!=='ec'||
+       publicKey.asymmetricKeyDetails?.namedCurve!=='prime256v1'):
+      publicKey.asymmetricKeyType!=='ed25519'))
+  deny('PINNED_COLLECTOR_ALGORITHM_OR_CURVE_MISMATCH');
  const digest=Buffer.from(sha(publicKey.export({format:'der',type:'spki'})),'hex');
  if(!timingSafeEqual(digest,Buffer.from(manifest.spkiSha256,'hex')))
   deny('INDEPENDENT_COLLECTOR_PIN_MISMATCH');
@@ -160,7 +172,7 @@ export function verifyB00106IndependentOriginCustody({
     !/^[A-Za-z0-9_-]{86}$/.test(sealed.signature))
    deny('SIGNED_ORIGIN_ENVELOPE_INVALID');
  const c=sealed.claims,bytes=b00106SignedOriginBytes(c);
- if(c.collectorSid!==manifest.collectorSid||
+ if(c.version!==manifest.version||c.collectorSid!==manifest.collectorSid||
     c.generationId!==proof.generationId||
     c.resultReceiptId!==proof.resultReceiptId||
     c.receiver!==receiver||
@@ -182,7 +194,9 @@ export function verifyB00106IndependentOriginCustody({
  const signature=Buffer.from(sealed.signature,'base64url');
  if(signature.length!==64||
     signature.toString('base64url')!==sealed.signature||
-    !verify(null,bytes,publicKey,signature))
+    !verify(v2?'sha256':null,bytes,
+      v2?{key:publicKey,dsaEncoding:'ieee-p1363'}:publicKey,
+      signature))
    deny('COLLECTOR_SIGNATURE_INVALID');
  return Object.freeze({
   kind:'B00106_INDEPENDENT_ORIGIN_SIGNED_CUSTODY_VERIFIED',
