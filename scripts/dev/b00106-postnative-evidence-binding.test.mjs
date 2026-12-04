@@ -62,7 +62,9 @@ async function make(outcome='FAILED'){
  };
 }
 test('cross-bound native exec exit65 and independent DB/OS evidence remain NO_GO',async()=>{
- const {args,trajectory}=await make();
+ const {args,trajectory,instruction}=await make();
+ assert.ok(instruction.instructions.includes(
+  'Native OpenClaw exec exact command: '+pinnedPostnativeQaExecCommand(instruction)));
  const result=verify(args);
  assert.equal(result.kind,'B00106_POSTNATIVE_EVIDENCE_CROSS_BOUND');
  assert.equal(result.observedNativeExecExitCode,65);
