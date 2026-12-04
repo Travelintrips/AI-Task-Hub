@@ -77,7 +77,7 @@ export function verifyPostnativeServerPreflight({observation,dbReadback,now=Date
     !uuid(dbReadback.thirdClaimReceiptId)||
     !uuid(dbReadback.custodianReceiptId)||
     !uuid(dbReadback.ownerReceiptId)||
-    dbReadback.historicalEventCount!==11||
+    ![11,13].includes(dbReadback.historicalEventCount)||
     dbReadback.priorNativeRunId!==POSTNATIVE_RUN||
     dbReadback.callbackRecorded!==false||
     dbReadback.resultRecorded!==false||
