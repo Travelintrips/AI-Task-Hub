@@ -72,8 +72,10 @@ try{
  GRANT USAGE ON SCHEMA public,ai_task_bridge TO ${FAILURE},${ACK};
  GRANT SELECT ON public.autonomous_batches,public.autonomous_batch_jobs,
   ai_task_bridge.jobs,ai_task_bridge.job_events TO ${FAILURE},${ACK};
- GRANT UPDATE ON ai_task_bridge.jobs TO ${FAILURE},${ACK};
- GRANT UPDATE ON public.autonomous_batch_jobs TO ${FAILURE};
+ GRANT UPDATE(status,result_summary,updated_at) ON ai_task_bridge.jobs TO ${FAILURE};
+ GRANT UPDATE(status,callback_received_at,result_verified_at,updated_at)
+ ON ai_task_bridge.jobs TO ${ACK};
+ GRANT UPDATE(status,checkpoint,evidence,updated_at) ON public.autonomous_batch_jobs TO ${FAILURE};
  GRANT INSERT ON ai_task_bridge.job_events TO ${FAILURE},${ACK};
  ALTER TABLE public.autonomous_batches ENABLE ROW LEVEL SECURITY;
  ALTER TABLE public.autonomous_batch_jobs ENABLE ROW LEVEL SECURITY;
@@ -171,6 +173,13 @@ try{
     " WHERE job_key='B001-06' RETURNING job_key",FAILURE,true),'B001-06');
   assert.equal(psql("SELECT status FROM public.autonomous_batch_jobs WHERE job_key='B001-05'"),'PASS');
  });
+ await check('real TLS writer denies any UPDATE on unlisted columns',()=>{
+  refused("UPDATE ai_task_bridge.jobs SET owner='impostor' WHERE id='"+BRIDGE+"'",FAILURE);
+  refused("UPDATE ai_task_bridge.jobs SET callback_id='forged' WHERE id='"+BRIDGE+"'",FAILURE);
+  refused("UPDATE ai_task_bridge.jobs SET result_summary='forged' WHERE id='"+BRIDGE+"'",ACK);
+  refused("UPDATE ai_task_bridge.jobs SET owner='impostor' WHERE id='"+BRIDGE+"'",ACK);
+  refused("UPDATE public.autonomous_batch_jobs SET job_key='B001-99' WHERE job_key='B001-06'",FAILURE);
+ });
  await check('role-specific INSERT policies allow signed evidence kind only',()=>{
   const add=(id,kind,role,job=BRIDGE)=>psql(
     "INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender)"+
@@ -187,6 +196,10 @@ try{
   await assert.rejects(()=>requireB00106SignedAckWriterPrincipal({
     query:sql=>principal(sql,ACK)}),/DEDICATED_RECEIVER_LEAST_PRIVILEGE_TLS_REQUIRED/);
   psql("REVOKE UPDATE(payload) ON ai_task_bridge.job_events FROM "+ACK);
+  psql("GRANT UPDATE ON ai_task_bridge.jobs TO "+ACK);
+  await assert.rejects(()=>requireB00106SignedAckWriterPrincipal({
+    query:sql=>principal(sql,ACK)}),/DEDICATED_RECEIVER_LEAST_PRIVILEGE_TLS_REQUIRED/);
+  psql("REVOKE UPDATE ON ai_task_bridge.jobs FROM "+ACK);
   psql("CREATE ROLE fixture_extra NOLOGIN; GRANT fixture_extra TO "+FAILURE);
   await assert.rejects(()=>requireB00106PostnativeResultWriter({
     query:sql=>principal(sql,FAILURE)}),/DEDICATED_MINIMAL_TLS_WRITER_REQUIRED/);

@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
  b00106ForbiddenWriterGrantFields,b00106ForbiddenWriterGrantSQL,
- b00106WriterHasNoExcessGrants
+ b00106WriterHasNoExcessGrants,
+ b00106RequiredWriterColumnAuditFields,b00106RequiredWriterColumnAuditSQL,
+ b00106WriterHasExactUpdateColumns
 } from './b00106-postnative-writer-grants.mjs';
 import {B00106_RESULT_WRITER_PRINCIPAL_SQL}
  from './b00106-postnative-failure-once.mjs';
@@ -38,6 +40,14 @@ for(const [kind,sql] of [
   const grantSql=b00106ForbiddenWriterGrantSQL(kind);
   assert.ok(sql.includes(grantSql.trim()));
   assert.ok(fields.includes('has_role_membership'));
+  const updates=b00106RequiredWriterColumnAuditFields(kind);
+  const sqlUpdates=b00106RequiredWriterColumnAuditSQL(kind);
+  assert.ok(updates.length>0);
+  for(const field of updates){
+   assert.match(sql,new RegExp(field));
+   assert.match(sqlUpdates,new RegExp(field));
+  }
+  assert.match(sqlUpdates,/has_column_privilege/);
  });
  test(kind+' writer denies every privilege even if table-level legacy checks are green',()=>{
   const flags=b00106ForbiddenWriterGrantFields(kind);
@@ -68,3 +78,20 @@ test('ack denies batch-job UPDATE while allowing bridge-job UPDATE and event INS
  assert.ok(!f.includes('events_insert'));
  assert.ok(f.includes('events_column_update'));
 });
+
+// Explicit mutation allowlist: an inherited table-level UPDATE or a newly
+// granted column cannot silently expand the writer's authority.
+for(const kind of ['failure','ack']){
+ test(kind+' denies a missing/false exact UPDATE-column audit',()=>{
+  const fields=b00106RequiredWriterColumnAuditFields(kind);
+  const role=Object.fromEntries(fields.map(k=>[k,true]));
+  assert.equal(b00106WriterHasExactUpdateColumns(role,kind),true);
+  for(const field of fields){
+   assert.equal(b00106WriterHasExactUpdateColumns({...role,[field]:false},kind),
+    false,field);
+   const missing={...role};delete missing[field];
+   assert.equal(b00106WriterHasExactUpdateColumns(missing,kind),false,field+' missing');
+  }
+  assert.equal(b00106WriterHasExactUpdateColumns({},kind),false);
+ });
+}

@@ -1,0 +1,170 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,chmodSync,writeFileSync,readFileSync,rmSync,
+ symlinkSync,linkSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {generateKeyPairSync,sign,createHash} from 'node:crypto';
+import {makeSignedAckFixture} from './b00106-postnative-signed-ack-fixture.mjs';
+import {inspectB00106PostnativeSignedAck} from './b00106-postnative-signed-receiver.mjs';
+import {evidenceHash,canonicalJson,B006_BATCH,B006_JOB}
+ from './b00106-openai-solution.mjs';
+import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
+import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
+import {verifyB00106IndependentOriginCustody as verifyOrigin,
+ b00106SignedOriginBytes} from './b00106-postnative-ack-origin-custody.mjs';
+
+process.env.NODE_ENV='test';process.env.APP_ENV='development';
+const sha=x=>createHash('sha256').update(x).digest('hex');
+const canonical=x=>Buffer.from(canonicalJson(x)+'\n','utf8');
+const SID='S-1-5-21-123456789-987654321-111222333-1001';
+function make(t){
+ const f=makeSignedAckFixture(),root=mkdtempSync(join(tmpdir(),'b00106-ack-origin-custody-'));
+ chmodSync(root,0o700);t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const pair=generateKeyPairSync('ed25519'),pub=pair.publicKey.export({format:'pem',type:'spki'});
+ const digest=sha(pair.publicKey.export({format:'der',type:'spki'}));
+ const proof=inspectB00106PostnativeSignedAck({
+  preflight:f.preflight,eventRows:f.eventRows,observed:f.observed,
+  receiver:f.receiver,observerAttestation:f.observerAttestation,
+  receiverAttestation:f.receiverAttestation,trustedPins:f.trustedPins,now:f.now
+ });
+ const independent={
+  kind:'B00106_POSTNATIVE_DEDICATED_ACK_DB_READBACK',
+  roleVerifiedByPostgreSQL:false,
+  releaseDecision:'NO_GO',resultReceiptId:proof.resultReceiptId,
+  dbHistorySha256:proof.dbHistorySha256,
+  preflight:f.preflight,preflightSha256:evidenceHash(f.preflight)
+ };
+ const manifest={
+  kind:'B00106_POSTNATIVE_INDEPENDENT_ORIGIN_TRUST_MANIFEST',
+  version:1,environment:'CST-DEV',projectRef:'xssrfshdrtdfupgqwfdw',
+  bridgeJobId:B006_RECLAIM_BRIDGE,collectorSid:SID,spkiSha256:digest
+ };
+ const claims={
+  kind:'B00106_POSTNATIVE_INDEPENDENT_OS_ORIGIN_V1',version:1,
+  environment:'CST-DEV',projectRef:'xssrfshdrtdfupgqwfdw',
+  batchId:B006_BATCH,jobKey:B006_JOB,bridgeJobId:B006_RECLAIM_BRIDGE,
+  generationId:proof.generationId,sourceCommit:POSTNATIVE_SOURCE,
+  collectorSid:SID,receiver:f.receiver,resultReceiptId:proof.resultReceiptId,
+  observedSha256:proof.observedSha256,
+  dbHistorySha256:proof.dbHistorySha256,
+  preflightSha256:independent.preflightSha256,
+  observerSignatureSha256:proof.observerSignatureSha256,
+  receiverSignatureSha256:proof.receiverSignatureSha256,
+  solveNativeReceiptSha256:sha(Buffer.from(JSON.stringify(f.observed.solve.workerRun))),
+  executeNativeReceiptSha256:sha(Buffer.from(JSON.stringify(f.observed.execute.workerRun))),
+  nonce:f.common.nonce,
+  issuedAt:new Date(f.now-1000).toISOString(),
+  expiresAt:new Date(f.now+60000).toISOString()
+ };
+ const paths=['origin-fingerprints.json','origin-public.pem','sealed-origin.json'].map(x=>join(root,x));
+ const write=(index,bytes)=>{writeFileSync(paths[index],bytes,{mode:0o600});chmodSync(paths[index],0o600)};
+ const envelope=()=>({claims,
+  signature:sign(null,b00106SignedOriginBytes(claims),pair.privateKey).toString('base64url')});
+ const refresh=()=>{
+  write(0,canonical(manifest));write(1,Buffer.from(pub));write(2,canonical(envelope()));
+ };
+ refresh();
+ const options={proof,independent,observed:f.observed,
+  receiver:f.receiver,trustedPins:f.trustedPins,now:f.now,
+  root,ownerUid:process.getuid()};
+ return {f,pair,pub,digest,proof,independent,manifest,claims,paths,
+  write,refresh,options,root};
+}
+test('one valid third independently pinned signer and exact database/native source SHA grants only origin verification, never ACK',t=>{
+ const v=make(t);
+ const proof=verifyOrigin(v.options);
+ assert.equal(proof.kind,'B00106_INDEPENDENT_ORIGIN_SIGNED_CUSTODY_VERIFIED');
+ assert.equal(proof.collectorSid,SID);
+ assert.equal(proof.resultReceiptId,v.proof.resultReceiptId);
+ assert.equal(proof.nativeObservationVerified,true);
+ assert.equal(proof.databaseCustodyVerified,true);
+ assert.equal(proof.receiverPrincipalVerified,true);
+ assert.equal(proof.collectorSignatureVerified,true);
+ assert.equal(proof.distinctOriginCollectorKey,true);
+ for(const k of ['grantsClaim','grantsExecution','grantsResult','grantsAck',
+   'ownerAccepted'])assert.equal(proof[k],false);
+ assert.equal(proof.releaseDecision,'NO_GO');
+ assert.equal(proof.leaseToken,undefined);
+ assert.equal(proof.privateKey,undefined);
+});
+test('signed source cannot be transported to an unapproved database or alternate result',t=>{
+ const v=make(t);
+ for(const [key,mutation] of [
+  ['observed',x=>({...x,execute:{...x.execute,observation:{...x.execute.observation,exitCode:9}}})],
+  ['independent',x=>({...x,dbHistorySha256:'f'.repeat(64)})],
+  ['proof',x=>({...x,resultReceiptId:'00000000-0000-4000-8000-000000000099'})],
+  ['receiver',()=> 'gpt02-dev']
+ ]){
+  assert.throws(()=>verifyOrigin({...v.options,[key]:mutation(v.options[key])}),
+   /B00106_POSTNATIVE_ACK_ORIGIN_/,key);
+ }
+});
+test('sealed root custody rejects changed or missing signed claim fields',t=>{
+ const v=make(t);
+ const changes=[
+  x=>{x.claims.receiver='intruder'},
+  x=>{x.claims.collectorSid='S-1-5-21-555-666-777-888'},
+  x=>{x.claims.sourceCommit='a'.repeat(40)},
+  x=>{x.claims.resultReceiptId='00000000-0000-4000-8000-000000000099'},
+  x=>{x.claims.solveNativeReceiptSha256='0'.repeat(64)},
+  x=>{x.claims.dbHistorySha256='0'.repeat(64)},
+  x=>{x.claims.nonce='other-unauthorized-nonce-1234567890'},
+  x=>{x.claims.issuedAt=new Date(v.options.now-40000).toISOString()},
+  x=>{x.claims.expiresAt=new Date(v.options.now-1).toISOString()},
+  x=>{x.claims.ownerAccepted=true}
+ ];
+ for(const fn of changes){
+  const item=structuredClone(JSON.parse(readFileSync(v.paths[2])));
+  fn(item);
+  v.write(2,canonical(item));
+  assert.throws(()=>verifyOrigin(v.options),/B00106_POSTNATIVE_ACK_ORIGIN_/);
+  v.refresh();
+ }
+});
+test('different origin signer key is mandatory, and signature tampering cannot pass',t=>{
+ const v=make(t);
+ let e=JSON.parse(readFileSync(v.paths[2]));
+ e.signature='A'.repeat(86);
+ v.write(2,canonical(e));
+ assert.throws(()=>verifyOrigin(v.options),/COLLECTOR_SIGNATURE_INVALID/);
+ v.refresh();
+ v.manifest.spkiSha256=v.f.trustedPins.observer.spkiSha256;
+ v.refresh();
+ assert.throws(()=>verifyOrigin(v.options),/ORIGIN_MANIFEST_NOT_INDEPENDENT/);
+});
+test('root directory and files must be exact root-owned-style 0700/0600, no other content or links',t=>{
+ const v=make(t);
+ chmodSync(v.root,0o755);
+ assert.throws(()=>verifyOrigin(v.options),/ROOT_DIRECTORY_UNTRUSTED/);
+ chmodSync(v.root,0o700);
+ chmodSync(v.paths[2],0o644);
+ assert.throws(()=>verifyOrigin(v.options),/PROTECTED_ORIGIN_FILE_UNTRUSTED/);
+ v.refresh();
+ writeFileSync(join(v.root,'unexpected.txt'),'{}');
+ assert.throws(()=>verifyOrigin(v.options),/EXACT_ORIGIN_CUSTODY_FILES_REQUIRED/);
+ rmSync(join(v.root,'unexpected.txt'));
+ const spare=join(tmpdir(),'b00106-untrusted-link-'+process.pid);
+ try{
+  writeFileSync(spare,readFileSync(v.paths[2]));
+  rmSync(v.paths[2]);
+  symlinkSync(spare,v.paths[2]);
+  assert.throws(()=>verifyOrigin(v.options),/PROTECTED_ORIGIN_FILE_UNAVAILABLE|PROTECTED_ORIGIN_FILE_UNTRUSTED/);
+ }finally{rmSync(v.paths[2],{force:true});rmSync(spare,{force:true})}
+});
+test('non-test runtime cannot redirect root path to a synthetic source or enable a fake signer',t=>{
+ const v=make(t);
+ const orig=process.env.NODE_ENV;
+ try{
+  process.env.NODE_ENV='development';
+  assert.throws(()=>verifyOrigin(v.options),
+   /LIVE_ORIGIN_FLAG_DISABLED|FIXED_ROOT_REQUIRED/);
+ }finally{process.env.NODE_ENV=orig}
+});
+test('claims have exact signer domain and do not carry manual authorizations',t=>{
+ const v=make(t);
+ const bytes=b00106SignedOriginBytes(v.claims);
+ assert.ok(bytes.toString('utf8').startsWith('CST_DEV_B00106_POSTNATIVE_SIGNED_INDEPENDENT_OS_ORIGIN_V1\n'));
+ assert.throws(()=>b00106SignedOriginBytes({...v.claims,grantsAck:true}),
+  /NONCANONICAL_SOURCE_CLAIMS/);
+});

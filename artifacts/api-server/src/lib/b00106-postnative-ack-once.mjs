@@ -1,5 +1,6 @@
 // CST-DEV B001-06. Dormant atomic signed ACK, no live route or key provisioning.
-import {b00106ForbiddenWriterGrantSQL,b00106WriterHasNoExcessGrants}
+import {b00106ForbiddenWriterGrantSQL,b00106WriterHasNoExcessGrants,
+ b00106RequiredWriterColumnAuditSQL,b00106WriterHasExactUpdateColumns}
  from './b00106-postnative-writer-grants.mjs';
 import {B006_BATCH,B006_JOB,B006_WORKER,b006Admission,scopeFor,
  findProof} from './b00106-openai-solution.mjs';
@@ -11,6 +12,7 @@ import {inspectB00106PostnativeSignedAck,b00106AckEventsSha256}
 import {readB00106IndependentAckDbSnapshot}
  from './b00106-postnative-ack-db-reader.mjs';
 import {evidenceHash} from './b00106-openai-solution.mjs';
+import {verifyB00106IndependentOriginCustody} from './b00106-postnative-ack-origin-custody.mjs';
 
 const deny=x=>{throw Error('B00106_POSTNATIVE_ACK_ONCE_'+x)};
 const uuid=x=>typeof x==='string'&&
@@ -34,6 +36,7 @@ export const B00106_ACK_WRITER_PRINCIPAL_SQL=[
  "has_schema_privilege(current_user,'public','CREATE') AS public_create,",
  "has_schema_privilege(current_user,'ai_task_bridge','CREATE') AS bridge_create",
  b00106ForbiddenWriterGrantSQL('ack'),
+ b00106RequiredWriterColumnAuditSQL('ack'),
  "FROM pg_catalog.pg_roles r WHERE r.rolname=current_user"
 ].join(' ');
 export async function requireB00106SignedAckWriterPrincipal(c){
@@ -43,12 +46,13 @@ export async function requireB00106SignedAckWriterPrincipal(c){
  const p=r.rows[0];
  if(p.current_role!==WRITER||p.login_role!==WRITER||
     p.transaction_read_only!=='off'||
-    ['rolcanlogin','tls_active','job_read','job_update','event_read',
+    ['rolcanlogin','tls_active','job_read','event_read',
      'event_insert','batch_read','batch_job_read'].some(k=>p[k]!==true)||
     ['rolsuper','rolbypassrls','rolcreaterole','rolcreatedb','rolreplication',
-     'event_update','event_delete','batch_job_update','job_delete',
+     'job_update','event_update','event_delete','batch_job_update','job_delete',
      'public_create','bridge_create'].some(k=>p[k]!==false)||
-    !b00106WriterHasNoExcessGrants(p,'ack'))
+    !b00106WriterHasNoExcessGrants(p,'ack')||
+    !b00106WriterHasExactUpdateColumns(p,'ack'))
   deny('DEDICATED_RECEIVER_LEAST_PRIVILEGE_TLS_REQUIRED');
  return Object.freeze({role:WRITER,authenticated:true});
 }
@@ -166,19 +170,29 @@ export async function recordB00106SignedAckOnce({
      proof.callbackId!==scope.callbackId||
      proof.resultReceiptId!==execution.resultReceiptId)
    deny('SIGNED_ACK_NOT_FULLY_VERIFIED');
-  // The source-only reviewer explicitly says independentDataOriginVerified=false.
-  // A trusted OS/native+DB collector has NOT yet been connected in runtime;
-  // two signatures alone cannot substitute for the collector's provenance.
-  // This disposable CI hook is impossible to supply under non-test runtime.
-  if(!synthetic||typeof syntheticIndependentOriginVerifier!=='function')
-   deny('AUTHENTICATED_INDEPENDENT_ORIGIN_READER_NOT_INSTALLED');
-  const origin=await syntheticIndependentOriginVerifier({observed,events:er.rows,
-   crossReview:proof,receiver});
-  if(origin?.kind!=='B00106_INDEPENDENT_ORIGIN_VERIFIED_TEST_ONLY'||
-     origin.nativeObservationVerified!==true||
-     origin.databaseCustodyVerified!==true||
-     origin.receiverPrincipalVerified!==true||
-     origin.resultReceiptId!==proof.resultReceiptId)
+  // The live source of truth is a THIRD independently pinned, root-owned
+  // DELL collector witness, signed under a separate Ed25519 key. This is
+  // read from a fixed server custody path, never from the HTTP request/body.
+  // Without independently enrolled OS-bound key and genuine DELL files it
+  // refuses ACK. CI's old mock is used only under NODE_ENV=test.
+  const origin=synthetic?
+    (typeof syntheticIndependentOriginVerifier==='function'?
+      await syntheticIndependentOriginVerifier({observed,events:er.rows,
+       crossReview:proof,receiver}):null):
+    verifyB00106IndependentOriginCustody({
+     proof,independent,observed,receiver,trustedPins:trust.trustedPins,now:clock
+    });
+  if(origin?.kind!==(synthetic?
+     'B00106_INDEPENDENT_ORIGIN_VERIFIED_TEST_ONLY':
+     'B00106_INDEPENDENT_ORIGIN_SIGNED_CUSTODY_VERIFIED')||
+    origin.nativeObservationVerified!==true||
+    origin.databaseCustodyVerified!==true||
+    origin.receiverPrincipalVerified!==true||
+    origin.resultReceiptId!==proof.resultReceiptId||
+    (!synthetic&&(
+      origin.collectorSignatureVerified!==true||
+      origin.distinctOriginCollectorKey!==true||
+      origin.releaseDecision!=='NO_GO'||origin.grantsAck!==false)))
    deny('INDEPENDENT_ORIGIN_NOT_VERIFIED');
   const eventId='b00106-pn-signed-ack:'+proof.resultReceiptId;
   const payload={
