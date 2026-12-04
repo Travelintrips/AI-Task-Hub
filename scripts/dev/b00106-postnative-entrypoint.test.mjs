@@ -29,6 +29,11 @@ test('post-native renewal uses new independently authenticated custodian and Own
  assert.match(route,/postnative-claim',requireProducer/);
  assert.match(route,/POSTNATIVE_REFRESH_CUSTODIAN/);
  assert.match(route,/POSTNATIVE_REFRESH_OWNER/);
+ assert.match(route,/async function freshGuardClock\(c:PoolClient\)/);
+ assert.match(route,/SELECT clock_timestamp\(\) AS at/);
+ assert.match(route,/postnativeClaimIntent\(row,events,req.body,await freshGuardClock\(c\)\)/);
+ assert.match(route,/postnativeRefreshCustodianIntent\(row,events,req.body,await freshGuardClock\(c\)\)/);
+ assert.match(route,/postnativeRefreshOwnerIntent\(row,events,req.body,await freshGuardClock\(c\)\)/);
  assert.match(logic,/POSTNATIVE_APPROVAL_EXPIRED/);
  assert.match(logic,/READY_POSTNATIVE_OWNER_REAPPROVAL/);
  assert.match(logic,/POSTNATIVE_OWNER_REAPPROVED/);
