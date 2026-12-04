@@ -3,10 +3,12 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { randomInt, randomUUID } from 'node:crypto';
+import {parseDockerLoopbackPublishedPort} from './postgres-tcp-fixture.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const name='batch-recovery-fixture-'+process.pid;
-const pgPort=randomInt(30000,39999), httpPort=randomInt(40000,49999);
+const httpPort=randomInt(40000,49999);
+let pgPort;
 const batchId=randomUUID(), otherBatchId=randomUUID();
 const worker='synthetic-dell-recovery';
 const producer='synthetic-only-producer-credential-20261203';
@@ -30,7 +32,8 @@ const bridges=new Map(), callbacks=new Map(), oldLeases=new Map();
 try {
  // Reuse a locally available official image; never pull from the network during this fixture.
  run('image','inspect','postgres:16-alpine','--format','{{.Id}}');
- run('run','-d','--rm','--name',name,'-p','127.0.0.1:'+pgPort+':5432','-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
+ run('run','-d','--rm','--name',name,'-p','127.0.0.1::5432','-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
+ pgPort=parseDockerLoopbackPublishedPort(run('port',name,'5432/tcp'));
  let ready=false;
  for(let i=0;i<80;i++){
   try{sql('CREATE TABLE IF NOT EXISTS ai_tasks(id INTEGER PRIMARY KEY)');ready=true;break;}

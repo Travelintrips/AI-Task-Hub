@@ -3,11 +3,13 @@
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {randomInt,randomUUID} from 'node:crypto';
+import {parseDockerLoopbackPublishedPort} from './postgres-tcp-fixture.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import jwt from '../../artifacts/api-server/node_modules/jsonwebtoken/index.js';
 import {B005_BATCH,B005_JOB,b005FailureReason,readB005Proof,parseB005Recovered,buildB005Summary} from '../../artifacts/api-server/src/lib/b00105-failed-recovery.mjs';
 import {failedFixture,recoveredFixture,nativeFileFixture,ADMISSION} from './b00105-evidence-fixture.mjs';
-const name='b00105-failed-fixture-'+process.pid,pgPort=randomInt(30000,39999),httpPort=randomInt(40000,49999);
+const name='b00105-failed-fixture-'+process.pid,httpPort=randomInt(40000,49999);
+let pgPort;
 const batchId=B005_BATCH,jobKey=B005_JOB,worker='gpt02-dev-recovery';
 const secret='synthetic-b005-session-secret-never-hosted',producer='synthetic-b005-producer-credential-never-real',receiver='synthetic-b005-receiver-credential-never-real',recovery='synthetic-b005-recovery-credential-never-real';
 const base='http://127.0.0.1:'+httpPort+'/api';
@@ -41,7 +43,8 @@ async function start(admitted){
 }
 try{
  run('image','inspect','postgres:16-alpine','--format','{{.Id}}');
- run('run','-d','--rm','--name',name,'-p','127.0.0.1:'+pgPort+':5432','-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
+ run('run','-d','--rm','--name',name,'-p','127.0.0.1::5432','-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
+ pgPort=parseDockerLoopbackPublishedPort(run('port',name,'5432/tcp'));
  let ready=false;for(let i=0;i<80;i++){try{sql('CREATE TABLE IF NOT EXISTS ai_tasks(id INTEGER PRIMARY KEY)');ready=true;break;}catch(e){if(!/connection to server|could not connect|starting up|server closed the connection/i.test(String(e.stderr)))throw e;await delay(150);}}assert.ok(ready);
  for(const file of ['20261129_dev_autonomous_batches.sql','20261130_dev_batch_bridge_identity.sql','20261130_dev_batch_dispatch_outbox.sql']){
   run('cp','artifacts/api-server/migrations/'+file,name+':/tmp/'+file);let applied=false;

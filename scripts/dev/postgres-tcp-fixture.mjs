@@ -31,3 +31,16 @@ export async function waitForPostgresTcp(container, {timeoutMs=15000, intervalMs
   error.code = 'POSTGRES_TCP_STARTUP_TIMEOUT';
   throw error;
 }
+
+// Parse the port assigned by Docker itself, not a random application guess.
+// Docker -p 127.0.0.1::5432 atomically allocates the localhost host port.
+// The output MUST identify precisely one IPv4 loopback mapping.
+export function parseDockerLoopbackPublishedPort(output) {
+  if (typeof output !== 'string') throw Error('DISPOSABLE_PG_PUBLISHED_PORT_MISSING');
+  const match=/^127\.0\.0\.1:([0-9]{1,5})\s*$/.exec(output);
+  if (!match) throw Error('DISPOSABLE_PG_PUBLISHED_PORT_NOT_LOOPBACK');
+  const port=Number(match[1]);
+  if (!Number.isInteger(port)||port<1||port>65535)
+    throw Error('DISPOSABLE_PG_PUBLISHED_PORT_OUT_OF_RANGE');
+  return port;
+}

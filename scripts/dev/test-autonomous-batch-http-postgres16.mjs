@@ -2,13 +2,16 @@ import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {randomInt} from 'node:crypto';
+import {parseDockerLoopbackPublishedPort} from './postgres-tcp-fixture.mjs';
 import jwt from '../../artifacts/api-server/node_modules/jsonwebtoken/index.js';
-const docker='docker', name=`batch-http-pg-${process.pid}`, pgPort=randomInt(30000,40000), httpPort=randomInt(40001,50000);
+const docker='docker', name=`batch-http-pg-${process.pid}`, httpPort=randomInt(40001,50000);
+let pgPort;
 const secret='synthetic-batch-http-postgres-only-secret-long-enough';
 let app;
 const run=(...args)=>execFileSync(docker,args,{encoding:'utf8',stdio:['ignore','pipe','pipe']});
 try {
- run('run','-d','--rm','--name',name,'-p',`127.0.0.1:${pgPort}:5432`,'-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
+ run('run','-d','--rm','--name',name,'-p','127.0.0.1::5432','-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
+ pgPort=parseDockerLoopbackPublishedPort(run('port',name,'5432/tcp'));
  let ready=false;for(let i=0;i<50;i++){try{run('exec',name,'pg_isready','-U','postgres');ready=true;break;}catch{await sleep(200);}}assert.ok(ready,'postgres not ready');
  let dbCreated=false;for(let i=0;i<50;i++){try{run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-c','CREATE TABLE ai_tasks(id INTEGER PRIMARY KEY)');dbCreated=true;break;}catch{await sleep(200);}}assert.ok(dbCreated,'postgres init did not complete');
  run('cp','artifacts/api-server/migrations/20261129_dev_autonomous_batches.sql',`${name}:/tmp/migration.sql`);

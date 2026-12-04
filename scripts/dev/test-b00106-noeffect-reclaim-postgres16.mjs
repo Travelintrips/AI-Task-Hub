@@ -1,16 +1,16 @@
 // Disposable PostgreSQL16 + loopback HTTP only. No live DB, OpenClaw, or provider.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
-import {randomInt,createHash} from 'node:crypto';
+import {createHash} from 'node:crypto';
 import {createServer} from 'node:net';
 import {setTimeout as delay} from 'node:timers/promises';
 import jwt from '../../artifacts/api-server/node_modules/jsonwebtoken/index.js';
 import {CONFIG} from './b00106-evidence-fixture.mjs';
 import {B006_RECLAIM_BATCH,B006_RECLAIM_BRIDGE,B006_RECLAIM_CALLBACK,B006_RECLAIM_INSTRUCTION_SHA,B006_RECLAIM_SOURCE} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_IMMUTABLE,POSTNATIVE_RUN} from '../../artifacts/api-server/src/lib/b00106-postnative-recovery.mjs';
-import {postgresTcpArgs,waitForPostgresTcp} from './postgres-tcp-fixture.mjs';
+import {postgresTcpArgs,waitForPostgresTcp,parseDockerLoopbackPublishedPort} from './postgres-tcp-fixture.mjs';
 const name='b00106-noeffect-reclaim-fixture-'+process.pid;
-const pgPort=randomInt(30000,39999);
+let pgPort; // Assigned atomically by Docker, never guess a host port.
 let httpPort,base;
 const producer='synthetic-b006-noeffect-producer-never-real';
 const ack='synthetic-b006-noeffect-ack-never-real';
@@ -76,7 +76,8 @@ let tests=0;
 async function check(label,cb){await cb();console.log('PASS '+label);tests++}
 try{
  run('image','inspect','postgres:16-alpine','--format','{{.Id}}');
- run('run','-d','--rm','--name',name,'-p','127.0.0.1:'+pgPort+':5432','-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
+ run('run','-d','--rm','--name',name,'-p','127.0.0.1::5432','-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
+ pgPort=parseDockerLoopbackPublishedPort(run('port',name,'5432/tcp'));
  await waitForPostgresTcp(name);
  sql('CREATE TABLE IF NOT EXISTS ai_tasks(id INTEGER PRIMARY KEY)');
  for(const file of ['20261129_dev_autonomous_batches.sql','20261130_dev_batch_bridge_identity.sql','20261130_dev_batch_dispatch_outbox.sql']){
