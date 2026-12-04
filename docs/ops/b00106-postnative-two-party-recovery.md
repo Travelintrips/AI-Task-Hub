@@ -98,3 +98,50 @@ an invalid 14th event after the permitted 13-row history. This proposal
 does not disable any RLS policy, add a database login, modify passwords,
 create any actual post-native receipt or change PROD. **Source tests and
 CI passing do not authorize deployment or claim4.**
+
+
+## 4 December 2026 — downstream 13-event compatibility gate
+
+After one approved **post-native** renewal, the precise event lineage is:
+
+- Events 1–8: original three fenced claims and the two earlier no-effect
+  custodian/Owner approval pairs; original native report remains BLOCKED
+- Event 9: `B00106_POSTNATIVE_BLOCKED_VERIFIED` (original post-native custodian)
+- Event 10: `B00106_POSTNATIVE_OWNER_APPROVED` (original Owner)
+- Event 11: `B00106_POSTNATIVE_CUSTODIAN_REFRESHED` (NEW custodian)
+- Event 12: `B00106_POSTNATIVE_OWNER_REAPPROVED` (NEW Owner)
+- Event 13: **exactly one** new `JOB_CLAIMED`, if a separately approved
+  producer/lease gate allows it
+
+The old generation path continues to recognize exactly **11** events
+(8 historical + original custodian + original Owner + claim). The newer
+generation path recognizes exactly **13** with a strictly validated
+11th/12th receipt pair and the 13th claim. All other counts—including
+12 and 14—are rejected, rather than silently truncating the database
+event readback.
+
+The independent, direct-TLS, scoped PostgreSQL reader now reads up to
+**14 rows** to detect an extra event. Before it can return the readback,
+it checks the exact previous custodian and Owner IDs, renewed event
+kind/sender/event IDs, frozen source/QA hashes, third claim fence, new
+device observation freshness (120 seconds), both renewed Owner lineage
+and lease-claim timestamps (300 seconds), and the fourth claim's exact
+custodian/Owner IDs and sealed protected readback hash. The returned
+`historicalEventCount`, `custodianReceiptId`, `ownerReceiptId`, and
+`claimReceiptId` refer to the actual final generation, not the old
+approvals.
+
+Both the token-free DELL handoff and independent server preflight accept
+only **11 or 13** verified events, while rejecting mismatched receipts,
+root release hash, claim fence, unknown or forged status and any
+result/ACK promotion. **Server preflight always returns NO_GO.**
+
+This fixes a source-only incompatibility that would otherwise waste a
+one-time, 900-second lease: the downstream reader originally required
+exactly 11 rows and would reject the 13-row renewed approval path.
+The new code is deliberately not proof that the live reader has a LOGIN
+or a direct TLS/RLS identity. It creates no Supabase credential, does not
+change a permission, enable the claim flag, dispatch OpenClaw, touch PROD,
+or make an Owner approval. A live claim must not be issued before the
+actual independent reader login, new root release, source and DELL
+handoff, worker, and independent ACK path are ready.

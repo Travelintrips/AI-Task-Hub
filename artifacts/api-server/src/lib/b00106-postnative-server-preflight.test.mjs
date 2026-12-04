@@ -54,6 +54,21 @@ test('preflight preserves unknown BLOCKED native tool exit as null without resul
  assert.equal(r.workerFailureAccepted,false);
  assert.equal(r.grantsAck,false);
 });
+test('renewed 13-event preflight remains NO_GO and grants no result or ACK',()=>{
+ const f=fixture();
+ f.dbReadback.historicalEventCount=13;
+ const out=verify(f);
+ assert.equal(out.releaseDecision,'NO_GO');
+ assert.equal(out.dbReadbackAuthenticated,false);
+ assert.equal(out.nativeToolChildExitVerified,false);
+ assert.equal(out.grantsClaim,false);
+ assert.equal(out.grantsResult,false);
+ assert.equal(out.grantsAck,false);
+});
+for(const count of [10,12,14,15])test('reject unsupported preflight event count '+count,()=>{
+ const f=fixture();f.dbReadback.historicalEventCount=count;
+ assert.throws(()=>verify(f),/B00106_POSTNATIVE_SERVER_PREFLIGHT_/);
+});
 const cases=[
  ['forged PASS',f=>f.observation.modelOutcome='PASS'],
  ['BLOCKED exit text instead of number',f=>{f.observation.modelOutcome='BLOCKED';f.observation.provisionalFailure=false;f.observation.modelReportedExitCode='completed'}],

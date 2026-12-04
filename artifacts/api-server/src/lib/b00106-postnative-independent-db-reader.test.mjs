@@ -4,7 +4,9 @@ import {createHash} from 'node:crypto';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 import {readB00106PostnativeDbFacts as read} from './b00106-postnative-independent-db-reader.mjs';
 import {B006_RECLAIM_BATCH,B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
-import {POSTNATIVE_CUSTODIAN,POSTNATIVE_OWNER,POSTNATIVE_RUN} from './b00106-postnative-recovery.mjs';
+import {POSTNATIVE_CUSTODIAN,POSTNATIVE_OWNER,POSTNATIVE_RUN,
+ POSTNATIVE_REFRESH_CUSTODIAN,POSTNATIVE_REFRESH_OWNER,
+ POSTNATIVE_IMMUTABLE} from './b00106-postnative-recovery.mjs';
 import {B00106_POSTNATIVE_READER_ROLE,B00106_POSTNATIVE_READER_PRINCIPAL_SQL} from './b00106-postnative-reader-principal.mjs';
 const u=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const now='2026-12-04T01:00:00.000Z';
@@ -28,7 +30,7 @@ function dedicatedPrincipal(){
   ...Object.fromEntries(positive.map(k=>[k,true])),
   ...Object.fromEntries(negative.map(k=>[k,false]))};
 }
-function fixture(){
+function fixture({renewed=false}={}){
  const e=events();
  const historic=[
   ['JOB_CREATED','OPENCLAW'],['JOB_CLAIMED','gpt02-dev'],
@@ -51,6 +53,27 @@ function fixture(){
  e[10].payload={b006PostNativeBlockedRecovery:true,thirdClaimReceiptId:e[7].id,
   custodianReceiptId:e[8].id,ownerReceiptId:e[9].id,
   originalNativeRunId:POSTNATIVE_RUN,evidenceSha256:'a'.repeat(64)};
+ if(renewed){
+   // All first 10 event identities and timestamps remain intact.
+   Object.assign(e[8].payload,{nativeRunId:POSTNATIVE_RUN,...POSTNATIVE_IMMUTABLE});
+   e[10]={id:u(11),event_id:'b00106-postnative-custodian-refreshed-once:'+B006_RECLAIM_BRIDGE,
+     kind:POSTNATIVE_REFRESH_CUSTODIAN,sender:'cst-dev-independent-source-verifier',
+     received_at:now,payload:{...POSTNATIVE_IMMUTABLE,
+       previousCustodianReceiptId:e[8].id,previousOwnerReceiptId:e[9].id,
+       thirdClaimReceiptId:e[7].id,
+       thirdFenceSha256:sha(u(32)),nativeRunId:POSTNATIVE_RUN,
+       evidenceSha256:'a'.repeat(64),deviceObservedAt:now}};
+   e.push({id:u(12),event_id:'b00106-postnative-owner-reapproved-once:'+B006_RECLAIM_BRIDGE,
+     kind:POSTNATIVE_REFRESH_OWNER,sender:'OWNER',received_at:now,
+     payload:{thirdClaimReceiptId:e[7].id,previousOwnerReceiptId:e[9].id,
+       custodianReceiptId:e[10].id,evidenceSha256:'a'.repeat(64),ownerId:'actual-session'}});
+   e.push({id:u(13),event_id:'claimed:'+u(20),kind:'JOB_CLAIMED',sender:'gpt02-dev',
+     received_at:now,payload:{
+       b006PostNativeBlockedRecovery:true,thirdClaimReceiptId:e[7].id,
+       custodianReceiptId:e[10].id,ownerReceiptId:e[11].id,
+       originalNativeRunId:POSTNATIVE_RUN,evidenceSha256:'a'.repeat(64),
+       protectedReadbackSha256:POSTNATIVE_IMMUTABLE.protectedReadbackSha256}});
+ }
  const job={batch_id:B006_RECLAIM_BATCH,job_key:'B001-06',
   batch_status:'PENDING',evidence:[],expected_callback_id:u(30),
   bridge_id:B006_RECLAIM_BRIDGE,source:'OPENCLAW',
@@ -99,6 +122,54 @@ test('independent DB readback is strictly read-only and internal, no result auth
  assert.equal(facts.leaseFenceSha256.length,64);
  assert.equal(c.calls.length,5);
  for(const q of c.calls)assert.match(q.sql,/^(SHOW|SELECT) /);
+});
+test('renewed fourth claim can be independently read from exactly 13 real-shaped events',async()=>{
+ const f=fixture({renewed:true}),c=client(f);
+ const facts=await read(c,{now:f.now});
+ assert.equal(facts.historicalEventCount,13);
+ assert.equal(facts.claimReceiptId,u(13));
+ assert.equal(facts.claimEventId,'claimed:'+u(20));
+ assert.equal(facts.thirdClaimReceiptId,u(8));
+ assert.equal(facts.custodianReceiptId,u(11));
+ assert.equal(facts.ownerReceiptId,u(12));
+ assert.equal(facts.callbackRecorded,false);
+ assert.equal(facts.resultRecorded,false);
+ assert.equal(facts.ackRecorded,false);
+ assert.equal(c.calls.length,5);
+ for(const call of c.calls)assert.match(call.sql,/^(SHOW|SELECT) /);
+ assert.ok(c.calls.some(call=>call.sql.includes('LIMIT 14')));
+});
+const renewedInvalid=[
+ ['partial 12-event history',f=>f.e.pop()],
+ ['extra 14th event',f=>f.e.push({...f.e[12],id:u(44),event_id:'repeated:fake'})],
+ ['forged refreshed custodian event',f=>f.e[10].kind='OTHER'],
+ ['wrong refreshed custodian sender',f=>f.e[10].sender='OWNER'],
+ ['wrong custodian event id',f=>f.e[10].event_id='b00106-unknown'],
+ ['wrong referenced old custodian',f=>f.e[10].payload.previousCustodianReceiptId=u(99)],
+ ['wrong referenced old owner',f=>f.e[10].payload.previousOwnerReceiptId=u(99)],
+ ['wrong third claim on refresh',f=>f.e[10].payload.thirdClaimReceiptId=u(99)],
+ ['wrong third fence on refresh',f=>f.e[10].payload.thirdFenceSha256='f'.repeat(64)],
+ ['wrong old native run on refresh',f=>f.e[10].payload.nativeRunId=u(98)],
+ ['changed frozen capture hash',f=>f.e[10].payload.captureSha256='f'.repeat(64)],
+ ['changed evidence fingerprint',f=>f.e[10].payload.evidenceSha256='f'.repeat(64)],
+ ['missing source device observation',f=>delete f.e[10].payload.deviceObservedAt],
+ ['stale source observation',f=>f.e[10].payload.deviceObservedAt=new Date(Date.parse(now)-125000).toISOString()],
+ ['wrong refreshed owner event',f=>f.e[11].kind='OTHER'],
+ ['wrong refreshed owner sender',f=>f.e[11].sender='gpt02-dev'],
+ ['wrong refreshed owner event id',f=>f.e[11].event_id='unexpected'],
+ ['renewed Owner approves old custodian',f=>f.e[11].payload.custodianReceiptId=f.e[8].id],
+ ['renewed Owner reused old Owner receipt',f=>f.e[11].payload.previousOwnerReceiptId=f.e[8].id],
+ ['renewed Owner changes evidence hash',f=>f.e[11].payload.evidenceSha256='f'.repeat(64)],
+ ['claimed under stale Owner id',f=>f.e[12].payload.ownerReceiptId=f.e[9].id],
+ ['claimed under stale custodian id',f=>f.e[12].payload.custodianReceiptId=f.e[8].id],
+ ['changed protected readback',f=>f.e[12].payload.protectedReadbackSha256='f'.repeat(64)],
+ ['claim posted too late after custodian',f=>f.e[12].received_at=new Date(Date.parse(now)+301000).toISOString()],
+ ['duplicate renewed receipt id',f=>f.e[11].id=f.e[10].id]
+];
+for(const [label,mutate] of renewedInvalid)test('renewed thirteen-event reader fail closed: '+label,async()=>{
+ const f=fixture({renewed:true});mutate(f);
+ await assert.rejects(()=>read(client(f),{now:f.now}),
+ /(B00106_POSTNATIVE_DB_READER_|B00106_POSTNATIVE_READER_PRINCIPAL_)/);
 });
 const cases=[
  ['transaction not read-only',f=>f.readonly='off'],
