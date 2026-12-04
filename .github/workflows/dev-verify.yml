@@ -139,6 +139,8 @@ jobs:
         run: node --test artifacts/api-server/src/lib/b00106-postnative-failure-once.test.mjs scripts/dev/b00106-openai-solution-orchestration.test.mjs
       - name: Verify B001-06 independent receiver cross-review never grants post-native ACK or Owner PASS
         run: node --test artifacts/api-server/src/lib/b00106-postnative-independent-receiver.test.mjs
+      - name: Verify B001-06 two-party signed ACK, server-owned receiver pins, and default-disabled atomic writer
+        run: node --test artifacts/api-server/src/lib/b00106-postnative-signed-receiver.test.mjs artifacts/api-server/src/lib/b00106-postnative-receiver-trust.test.mjs artifacts/api-server/src/lib/b00106-postnative-ack-once.test.mjs
       - name: Verify B001-06 pinned Windows QA exit witness is non-authorizing
         run: node --test scripts/dev/b00106-postnative-exit-witness.test.mjs
       - name: Verify B001-06 server preflight stays NO-GO without authenticated native and DB proofs
