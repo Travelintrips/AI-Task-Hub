@@ -127,3 +127,13 @@ test("DEV rejects pooler port downgrade", () => {
     /DEV_DATABASE_TARGET_SCOPE_MISMATCH/,
   );
 });
+
+test("test mode preserves local synthetic DB URLs without an explicit DB_SSL flag", () => {
+  assert.equal(
+    createDatabaseSslConfig({
+      nodeEnv: "test",
+      connectionString: "postgresql://synthetic:synthetic@127.0.0.1:1/synthetic",
+    }),
+    false,
+  );
+});
