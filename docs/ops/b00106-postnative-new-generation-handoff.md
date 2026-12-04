@@ -255,3 +255,50 @@ feature flag.
 Run regressions with:
 
     python3 -m unittest discover -s scripts/dev -p "test_b00106_native_exec_trajectory_reader.py" -v
+
+## Cross-binding native SQLite trace and OS/DB evidence (source-only)
+
+The `b00106_native_exec_trajectory_reader.py` read-only SQLite reader now
+rejects any extra native `exec` call or `exec` result, even if the pinned QA
+command also exited 65. Its successful response includes only SHA-256 hashes of
+the bound session ID, session key, run ID, tool call ID and raw event records,
+plus the numeric exit code. It does not disclose raw SQL, lease tokens,
+shell contents or the session key.
+
+The pure `scripts/dev/b00106-postnative-evidence-binding.mjs` requires:
+
+1. The frozen, canonical 11/13-event independent DB snapshot whose exact
+   bytes were hashed into the root release, and a fresh second DB readback
+   with matching claim/event/fence/custodian/Owner identifiers. The fresh
+   database readback must come from the independently authenticated
+   `ai_task_b00106_observer_dev` role over TLS; the pure function itself
+   cannot authenticate that connection and must not be exposed as a route.
+2. A new-generation DELL observer bound to the same instruction, QA artifact,
+   immutable original input, and new native run. Both observations must
+   remain unprivileged and preserve the original BLOCKED evidence.
+3. The separate Windows exit witness with actual child/wrapper code 65, and
+   one SQLite native tool-call/result pair returning numeric 65, matching
+   SHA-256 of the independently observed run/session and sealed session key.
+4. The tool command must be exactly the deterministic PowerShell invocation
+   constructed from the sealed `qaCommand` by
+   `pinnedPostnativeQaExecCommand`. Different quotes, wrappers or extra
+   shell actions are not accepted; the model cannot supply a substitute hash.
+
+This is a strict prospective contract for a future fresh generation.
+Do not call native OpenClaw merely to try command variations. The existing
+BLOCKED generation is immutable. A properly authorized future generation
+must execute precisely the pinned command or fail closed; never fabricate
+a missing trace.
+
+Even with every structural check passing, the cross-binding result is always
+`releaseDecision:NO_GO`, `dbReadbackAuthenticated:false`,
+`nativeToolReceiptAuthenticated:false`, `workerFailureAccepted:false`,
+`receiverAckVerified:false` and all grants false. SQLite is not an
+authenticated custodian, the OS witness is not the OpenClaw tool receipt,
+and this change does not implement a server result route, producer signature,
+receiver ACK, new claim or lease. Finish those separate authorizations first.
+
+Pure regression commands (no DEV database or model invocation):
+
+    python3 -m unittest discover -s scripts/dev -p test_b00106_native_exec_trajectory_reader.py -v
+    node --test scripts/dev/b00106-postnative-evidence-binding.test.mjs

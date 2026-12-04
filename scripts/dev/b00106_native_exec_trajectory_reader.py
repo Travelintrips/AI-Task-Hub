@@ -111,15 +111,18 @@ def inspect_store(store, *, session_id, session_key, run_id, generation_id, qa_c
         event = _validate_event(raw, session_id=session_id, session_key=session_key, run_id=run_id)
         data = event["data"]
         if event.get("type") == "tool.call" and data.get("name") == "exec":
+            # One authorized QA command in this generation. An additional
+            # exec (even with a different command) is not an allowed repair.
             args = data.get("args")
-            if isinstance(args, dict) and isinstance(args.get("command"), str) and (
-                    _sha(args["command"]) == qa_command_sha256):
-                calls.append((event, raw))
+            if not (isinstance(args, dict) and isinstance(args.get("command"), str)
+                    and _sha(args["command"]) == qa_command_sha256):
+                deny("UNPINNED_EXEC_CALL_PRESENT")
+            calls.append((event, raw))
         if event.get("type") == "tool.result" and data.get("name") == "exec":
             results.append((event, raw))
 
-    if len(calls) != 1:
-        deny("EXACT_ONE_PINNED_QA_CALL_REQUIRED")
+    if len(calls) != 1 or len(results) != 1:
+        deny("EXACT_ONE_PINNED_QA_CALL_RESULT_REQUIRED")
     call, call_raw = calls[0]
     call_id = call["data"].get("toolCallId")
     if not isinstance(call_id, str) or not call_id or len(call_id) > 200:
@@ -146,6 +149,11 @@ def inspect_store(store, *, session_id, session_key, run_id, generation_id, qa_c
         "kind": "B00106_NATIVE_TOOL_TRAJECTORY_READBACK",
         "state": "STRUCTURED_NATIVE_TOOL_EXIT65_OBSERVED_NOT_AUTHENTICATED",
         "generationId": generation_id,
+        # Bind this non-authorizing readback to the independently pinned
+        # generation's session/run without returning the session key itself.
+        "sessionIdSha256": _sha(session_id),
+        "sessionKeySha256": _sha(session_key),
+        "runIdSha256": _sha(run_id),
         "toolCallIdSha256": _sha(call_id),
         "commandSha256": qa_command_sha256,
         "toolCallEventSha256": _sha(call_raw),

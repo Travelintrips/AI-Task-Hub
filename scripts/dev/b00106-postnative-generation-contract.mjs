@@ -126,6 +126,10 @@ export function preparePostnativeGeneration({
  const qaCommand={executable:'powershell.exe',cwd:POSTNATIVE_TOOL_ROOT,
    args:['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',
      qaWrapper,'-GenerationId',gen],expectedChildExitCode:65};
+ // Bind the native agent to ONE exact shell string. Alternate quoting or
+ // an extra shell statement will not satisfy the independent SQLite trace.
+ const pinnedQaExec='powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+
+   qaWrapper+'" -GenerationId '+gen;
 
  // Safe instruction never contains any lease token or service credential.
  const instruction={
@@ -155,6 +159,8 @@ export function preparePostnativeGeneration({
     'New post-native generation: do not open or alter the original B001-06 operation directory.',
     'Use only a separate operation folder and new OpenClaw session key for this exact generation.',
     'This release is for one new native gpt02-dev turn only. Run qaCommand exactly once with native exec using the existing OpenClaw agent, and preserve the actual OS child exit; do not mask it with shell commands.',
+    'Native OpenClaw exec exact command: '+pinnedQaExec,
+    'Never prepend or append commands, change shell quoting, use a different wrapper or execute a second exec tool call.',
     'The QA script imports the frozen B001-06 validator and writes only inside operationDir. It is an independent new generation; never replay the previous native intent.',
     'If QA reports exit 65 and JSON_PARSE_ERROR, return a structured factual outcome for this exact generation. If the native tool reports a different exit, respond BLOCKED and preserve the discrepancy.',
 
