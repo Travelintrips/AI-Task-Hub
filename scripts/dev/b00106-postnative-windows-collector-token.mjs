@@ -8,6 +8,9 @@ import {pathToFileURL} from 'node:url';
 
 const deny=x=>{throw Error('B00106_WINDOWS_COLLECTOR_TOKEN_'+x)};
 const NAME='CST_B00106_COLLECTOR';
+// Pin the originally provisioned collector identity; recreating the same account name
+// with a different SID must never inherit the old collector's trust.
+const EXPECTED_COLLECTOR_SID='S-1-5-21-3660050100-1077864255-3161680279-1010';
 const SID=/^S-1-5-21-(?:[0-9]{1,12}-){3}[0-9]{1,12}$/;
 const FORBIDDEN_GROUP_SIDS=Object.freeze([
  'S-1-5-32-544', // Administrators
@@ -57,6 +60,7 @@ function localAccount(raw){
 function checkInputs({whoamiUser,localUser,whoamiGroups}){
  const token=csvUser(whoamiUser),account=localAccount(localUser);
  if(!account.Enabled)deny('COLLECTOR_ACCOUNT_DISABLED');
+ if(account.SID!==EXPECTED_COLLECTOR_SID)deny('COLLECTOR_SID_PIN_MISMATCH');
  // Match an exact local account name and OS SID; do not pin a hostname,
  // which may change when the DELL is renamed or domain-joined.
  const parts=token.name.split('\\');
