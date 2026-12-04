@@ -8,7 +8,7 @@
 - SHA-256 file digest: `700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7`.
 - SHA-256 certificate fingerprint: `80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA`.
 
-The certificate was checked with OpenSSL and then used in a credential-free PostgreSQL STARTTLS handshake from the same Node 24 image family as the DEV API. The actual Supavisor hostname validated successfully with TLS 1.3; an unrelated system CA bundle and an incorrect hostname were both rejected. No database startup/authentication packet, password, or SQL was sent during these TLS checks.
+The runtime helper also pins the certificate's SHA-256 fingerprint and rejects any other valid CA. CA rotation therefore requires a reviewed source update. The certificate was checked with OpenSSL and then used in a credential-free PostgreSQL STARTTLS handshake from the same Node 24 image family as the DEV API. The actual Supavisor hostname validated successfully with TLS 1.3; an unrelated system CA bundle and an incorrect hostname were both rejected. No database startup/authentication packet, password, or SQL was sent during these TLS checks.
 
 Supabase recommends `verify-full` with the project CA certificate. See:
 - https://supabase.com/docs/guides/platform/ssl-enforcement
