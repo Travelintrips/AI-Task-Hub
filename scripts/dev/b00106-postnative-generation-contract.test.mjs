@@ -33,6 +33,25 @@ test('fourth claim yields token-free, separate-directory instruction bound to ne
  const parsed=JSON.parse(v.instructionBytes);
  assert.deepEqual(parsed,v.instruction);
 });
+test('renewed exact 13-event history binds a new fourth claim handoff',()=>{
+ const f=fixture();f.readback.historicalEventCount=13;
+ const v=run(f);
+ assert.equal(v.kind,'B00106_POSTNATIVE_HANDOFF_PREPARED');
+ assert.equal(v.instruction.release.custodianReceiptId,f.claim.custodianReceiptId);
+ assert.equal(v.instruction.release.ownerReceiptId,f.claim.ownerReceiptId);
+ assert.equal(v.workerInvocations,0);
+ assert.equal(v.dbMutations,0);
+ assert.equal(v.ackIssued,0);
+});
+for(const count of [10,12,14,15])test('reject unsupported event count '+count,()=>{
+ const f=fixture();f.readback.historicalEventCount=count;
+ assert.throws(()=>run(f),/B00106_POSTNATIVE_GENERATION_/);
+});
+for(const field of ['custodianReceiptId','ownerReceiptId'])test('renewed 13-event claim rejects mismatched '+field,()=>{
+ const f=fixture();f.readback.historicalEventCount=13;
+ f.readback[field]='00000000-0000-4000-8000-000000000999';
+ assert.throws(()=>run(f),/B00106_POSTNATIVE_GENERATION_/);
+});
 const cases=[
  ['unauthorized claim',f=>f.claim.accepted=false],
  ['missing post-native tag',f=>f.claim.postNative=false],
