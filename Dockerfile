@@ -18,7 +18,8 @@ RUN pnpm --filter @workspace/api-server deploy --legacy --prod /runtime/artifact
 FROM node:24-bookworm-slim AS runtime
 
 ENV NODE_ENV=production \
-    PORT=8080
+    PORT=8080 \
+    SUPABASE_DB_CA_CERT_PATH=/app/certs/supabase-prod-ca-2021.crt
 
 WORKDIR /app
 
@@ -27,6 +28,7 @@ WORKDIR /app
 RUN ln -s /app /workspace
 
 COPY --from=build --chown=node:node /runtime/ /app/
+COPY --chown=node:node certs/supabase-prod-ca-2021.crt /app/certs/supabase-prod-ca-2021.crt
 
 # esbuild worker paths are resolved from the build-stage workspace. Preserve
 # that absolute path in the runtime image without duplicating application data.
