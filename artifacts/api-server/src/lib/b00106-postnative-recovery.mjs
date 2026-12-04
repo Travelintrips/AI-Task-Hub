@@ -13,6 +13,8 @@ const date=x=>typeof x==='string'&&Number.isFinite(Date.parse(x));
 const exact=(e,k,s)=>e?.kind===k&&e?.sender===s&&uuid(e?.id);
 export const POSTNATIVE_CUSTODIAN='B00106_POSTNATIVE_BLOCKED_VERIFIED';
 export const POSTNATIVE_OWNER='B00106_POSTNATIVE_OWNER_APPROVED';
+export const POSTNATIVE_REFRESH_CUSTODIAN='B00106_POSTNATIVE_CUSTODIAN_REFRESHED';
+export const POSTNATIVE_REFRESH_OWNER='B00106_POSTNATIVE_OWNER_REAPPROVED';
 export const POSTNATIVE_RUN='3974e24f-803f-44d5-8f92-94632e1ed161';
 export const POSTNATIVE_SOURCE='3f4fd7d8bdfd9254e987b462eb93dc56da718299';
 export const POSTNATIVE_IMMUTABLE=Object.freeze({
@@ -53,7 +55,10 @@ export function basePostnative(row,events,at,{allowUnexpired=false}={}) {
   !uuid(row.lease_token)||!date(row.lease_until)||
   (!allowUnexpired&&Date.parse(row.lease_until)>=at))
     fail('EXPIRED_THIRD_LEASE_AND_EMPTY_RESULT_REQUIRED');
- if(!Array.isArray(events)||events.length<8||events.length>11)
+ // At most ONE authenticated renewal pair and ONE fourth claim.
+ // A renewed post-native run has 8 old events, 2 old approvals,
+ // 2 new approvals, then one JOB_CLAIMED. No silent fifth claim.
+ if(!Array.isArray(events)||events.length<8||events.length>13)
    fail('EXACT_HISTORICAL_EVENT_COUNT_REQUIRED');
  const old=events.slice(0,8);
  if(old.some((e,i)=>!exact(e,...history[i])||typeof e.event_id!=='string')||
@@ -86,9 +91,11 @@ export function basePostnative(row,events,at,{allowUnexpired=false}={}) {
    old[7].payload?.evidenceSha256!==old[5].payload?.evidenceSha256||
    old[7].payload?.successorJournalSha256!==old[5].payload?.successorJournalSha256)
     fail('OLD_CLAIMS_AND_TWO_APPROVALS_CHANGED');
- if(events.length<=10&&old[7].event_id!=='claimed:'+row.lease_token)
+ const hasFourthClaim=(events.length===11&&events[10]?.kind==='JOB_CLAIMED')||
+   (events.length===13&&events[12]?.kind==='JOB_CLAIMED');
+ if(!hasFourthClaim&&old[7].event_id!=='claimed:'+row.lease_token)
    fail('CURRENT_FENCE_CHANGED');
- if(events.length===11&&events[10]?.event_id!=='claimed:'+row.lease_token)
+ if(hasFourthClaim&&events[events.length-1].event_id!=='claimed:'+row.lease_token)
    fail('NEW_FENCE_CHANGED');
  return {first:old[1],third:old[7],oldEvents:old,
    oldFenceSha256:sha(old[7].event_id.slice(8))};
@@ -126,64 +133,180 @@ export function postnativeOwnerIntent(row,events,body,at) {
     fail('FRESH_CUSTODIAN_RECEIPT_REQUIRED');
  return {...base,custodian:c};
 }
-export function postnativeClaimIntent(row,events,body,at) {
- const base=basePostnative(row,events,at);
- if(events.length!==10||body?.leaseSeconds!==900)
-   fail('CLAIM_PRECONDITIONS_REQUIRED');
+// Verify frozen original 10-event chain WITHOUT extending its expired authority.
+function originalPostnativePair(base,events){
  const custodian=events[8],owner=events[9];
  if(!exact(custodian,POSTNATIVE_CUSTODIAN,'cst-dev-independent-source-verifier')||
-    !exact(owner,POSTNATIVE_OWNER,'OWNER')||
-    !hash(custodian.payload?.evidenceSha256)||
-    custodian.payload?.thirdClaimReceiptId!==base.third.id||
-    custodian.payload?.thirdFenceSha256!==base.oldFenceSha256||
-    custodian.payload?.nativeRunId!==POSTNATIVE_RUN||
-    Object.entries(POSTNATIVE_IMMUTABLE).some(([k,v])=>custodian.payload?.[k]!==v)||
-    owner.payload?.thirdClaimReceiptId!==base.third.id||
-    owner.payload?.custodianReceiptId!==custodian.id||
-    owner.payload?.evidenceSha256!==custodian.payload?.evidenceSha256||
-    body.thirdClaimReceiptId!==base.third.id||
-    body.custodianReceiptId!==custodian.id||body.ownerReceiptId!==owner.id||
-    body.evidenceSha256!==custodian.payload?.evidenceSha256||
-    !date(custodian.received_at)||!date(owner.received_at)||
-    at-Date.parse(custodian.received_at)>300000||
-    at-Date.parse(owner.received_at)>300000||
-    Date.parse(owner.received_at)<Date.parse(custodian.received_at)||
-    Date.parse(owner.received_at)>at+5000)
-    fail('NEW_TWO_PARTY_APPROVAL_REQUIRED');
+   !exact(owner,POSTNATIVE_OWNER,'OWNER')||
+   !hash(custodian.payload?.evidenceSha256)||
+   custodian.payload?.thirdClaimReceiptId!==base.third.id||
+   custodian.payload?.thirdFenceSha256!==base.oldFenceSha256||
+   custodian.payload?.nativeRunId!==POSTNATIVE_RUN||
+   Object.entries(POSTNATIVE_IMMUTABLE).some(([k,v])=>custodian.payload?.[k]!==v)||
+   owner.payload?.thirdClaimReceiptId!==base.third.id||
+   owner.payload?.custodianReceiptId!==custodian.id||
+   owner.payload?.evidenceSha256!==custodian.payload?.evidenceSha256||
+   !date(custodian.received_at)||!date(owner.received_at)||
+   Date.parse(owner.received_at)<Date.parse(custodian.received_at)||
+   Date.parse(owner.received_at)-Date.parse(custodian.received_at)>300000)
+   fail('ORIGINAL_TWO_PARTY_RECEIPTS_CHANGED');
+ return {custodian,owner};
+}
+
+function freshReceipt(receipt,at){
+ return date(receipt?.received_at)&&
+   at-Date.parse(receipt.received_at)<=300000&&
+   Date.parse(receipt.received_at)<=at+5000;
+}
+
+// For expired original consent, require a NEW device observation and a NEW
+// authenticated custodian receipt. Never rewrite or renew old receipt timestamps.
+// This function is pure: the HTTP handler owns independent custodian auth.
+export function postnativeRefreshCustodianIntent(row,events,body,at){
+ const base=basePostnative(row,events,at);
+ if(events.length!==10||!body)fail('ORIGINAL_OWNER_RECEIPT_REQUIRED');
+ const old=originalPostnativePair(base,events);
+ if(freshReceipt(old.custodian,at)&&freshReceipt(old.owner,at))
+   fail('FRESH_APPROVAL_ALREADY_PRESENT');
+ if(body.previousCustodianReceiptId!==old.custodian.id||
+   body.previousOwnerReceiptId!==old.owner.id||
+   body.thirdClaimReceiptId!==base.third.id||
+   body.thirdFenceSha256!==base.oldFenceSha256||
+   body.nativeRunId!==POSTNATIVE_RUN||
+   body.evidenceSha256!==old.custodian.payload.evidenceSha256||
+   Object.entries(POSTNATIVE_IMMUTABLE).some(([k,v])=>body[k]!==v)||
+   !date(body.deviceObservedAt)||
+   at-Date.parse(body.deviceObservedAt)>120000||
+   Date.parse(body.deviceObservedAt)>at+5000)
+   fail('NEW_FRESH_INDEPENDENT_EVIDENCE_REQUIRED');
+ return {...base,old,attestation:{
+   ...Object.fromEntries(Object.entries(POSTNATIVE_IMMUTABLE)),
+   previousCustodianReceiptId:old.custodian.id,
+   previousOwnerReceiptId:old.owner.id,
+   thirdClaimReceiptId:base.third.id,
+   thirdFenceSha256:base.oldFenceSha256,
+   nativeRunId:POSTNATIVE_RUN,
+   evidenceSha256:body.evidenceSha256,
+   deviceObservedAt:body.deviceObservedAt
+ }};
+}
+
+function renewedCustodian(base,events){
+ const old=originalPostnativePair(base,events),c=events[10];
+ if(!exact(c,POSTNATIVE_REFRESH_CUSTODIAN,'cst-dev-independent-source-verifier')||
+    c.payload?.previousCustodianReceiptId!==old.custodian.id||
+    c.payload?.previousOwnerReceiptId!==old.owner.id||
+    c.payload?.thirdClaimReceiptId!==base.third.id||
+    c.payload?.thirdFenceSha256!==base.oldFenceSha256||
+    c.payload?.nativeRunId!==POSTNATIVE_RUN||
+    c.payload?.evidenceSha256!==old.custodian.payload.evidenceSha256||
+    Object.entries(POSTNATIVE_IMMUTABLE).some(([k,v])=>c.payload?.[k]!==v)||
+    !date(c.received_at)||!date(c.payload?.deviceObservedAt)||
+    Date.parse(c.received_at)<Date.parse(old.owner.received_at)||
+    Date.parse(c.received_at)-Date.parse(c.payload.deviceObservedAt)>120000||
+    Date.parse(c.payload.deviceObservedAt)>Date.parse(c.received_at)+5000)
+   fail('REFRESH_CUSTODIAN_LINEAGE_CHANGED');
+ return {old,custodian:c};
+}
+
+// Only a NEW authenticated Owner session can consent to the renewed evidence.
+export function postnativeRefreshOwnerIntent(row,events,body,at){
+ const base=basePostnative(row,events,at);
+ if(events.length!==11||events[10]?.kind!==POSTNATIVE_REFRESH_CUSTODIAN||!body)
+   fail('RENEWED_CUSTODIAN_RECEIPT_REQUIRED');
+ const {old,custodian}=renewedCustodian(base,events);
+ if(!freshReceipt(custodian,at)||
+   body.thirdClaimReceiptId!==base.third.id||
+   body.previousOwnerReceiptId!==old.owner.id||
+   body.custodianReceiptId!==custodian.id||
+   body.evidenceSha256!==custodian.payload.evidenceSha256)
+   fail('RENEWED_OWNER_RECEIPT_REQUIRED');
+ return {...base,old,custodian};
+}
+
+function renewedPostnativePair(base,events){
+ const {old,custodian}=renewedCustodian(base,events),owner=events[11];
+ if(!exact(owner,POSTNATIVE_REFRESH_OWNER,'OWNER')||
+   owner.payload?.thirdClaimReceiptId!==base.third.id||
+   owner.payload?.previousOwnerReceiptId!==old.owner.id||
+   owner.payload?.custodianReceiptId!==custodian.id||
+   owner.payload?.evidenceSha256!==custodian.payload.evidenceSha256||
+   !date(owner.received_at)||
+   Date.parse(owner.received_at)<Date.parse(custodian.received_at)||
+   Date.parse(owner.received_at)-Date.parse(custodian.received_at)>300000)
+   fail('RENEWED_OWNER_LINEAGE_CHANGED');
+ return {custodian,owner};
+}
+
+export function postnativeClaimIntent(row,events,body,at){
+ const base=basePostnative(row,events,at);
+ if(![10,12].includes(events.length)||body?.leaseSeconds!==900)
+   fail('CLAIM_PRECONDITIONS_REQUIRED');
+ const {custodian,owner}=events.length===10?
+   originalPostnativePair(base,events):renewedPostnativePair(base,events);
+ if(body.thirdClaimReceiptId!==base.third.id||
+   body.custodianReceiptId!==custodian.id||
+   body.ownerReceiptId!==owner.id||
+   body.evidenceSha256!==custodian.payload.evidenceSha256||
+   !freshReceipt(custodian,at)||!freshReceipt(owner,at))
+   fail('NEW_TWO_PARTY_APPROVAL_REQUIRED');
  return {...base,custodian,owner,oldLeaseToken:row.lease_token};
 }
-export function postnativeReadiness(row,events,at) {
- const base=basePostnative(row,events,at,{allowUnexpired:events.length===11});
+export function postnativeReadiness(row,events,at){
+ const last=events?.[events.length-1];
+ const hasFourthClaim=(events.length===11||events.length===13)&&
+   last?.kind==='JOB_CLAIMED';
+ const base=basePostnative(row,events,at,{allowUnexpired:hasFourthClaim});
  if(events.length===8)return {enabled:true,readiness:'WAITING_POSTNATIVE_CUSTODIAN',bridgeJobId:row.id};
- if(events.length===9) {
+ if(events.length===9){
    const c=events[8];
    try{
      postnativeOwnerIntent(row,events,{thirdClaimReceiptId:base.third.id,
        custodianReceiptId:c.id,evidenceSha256:c.payload?.evidenceSha256},at);
    }catch{
-     return {enabled:true,readiness:'POSTNATIVE_EVIDENCE_EXPIRED_OR_CHANGED',
-       bridgeJobId:row.id};
+     return {enabled:true,readiness:'POSTNATIVE_EVIDENCE_EXPIRED_OR_CHANGED',bridgeJobId:row.id};
    }
    return {enabled:true,readiness:'READY_POSTNATIVE_OWNER',bridgeJobId:row.id,
      thirdClaimReceiptId:base.third.id,custodianReceiptId:c.id,
      evidenceSha256:c.payload.evidenceSha256};
  }
  if(events.length===10){
-   const c=events[8],o=events[9];
-   if(!exact(c,POSTNATIVE_CUSTODIAN,'cst-dev-independent-source-verifier')||
-      !exact(o,POSTNATIVE_OWNER,'OWNER')||
-      o.payload?.custodianReceiptId!==c.id||
-      o.payload?.evidenceSha256!==c.payload?.evidenceSha256)
-      fail('OWNER_RECEIPT_HISTORY_CHANGED');
+   const {custodian,owner}=originalPostnativePair(base,events);
+   if(!freshReceipt(custodian,at)||!freshReceipt(owner,at))
+     return {enabled:true,readiness:'POSTNATIVE_APPROVAL_EXPIRED',bridgeJobId:row.id};
    return {enabled:true,readiness:'POSTNATIVE_OWNER_APPROVED',bridgeJobId:row.id};
  }
- const e=events[10];
- if(!exact(e,'JOB_CLAIMED','gpt02-dev')||
-    e.payload?.b006PostNativeBlockedRecovery!==true||
-    e.payload?.thirdClaimReceiptId!==base.third.id||
-    e.payload?.custodianReceiptId!==events[8].id||
-    e.payload?.ownerReceiptId!==events[9].id||
-    e.payload?.evidenceSha256!==events[8].payload?.evidenceSha256)
+ if(events.length===11&&!hasFourthClaim){
+   const c=events[10],old=originalPostnativePair(base,events);
+   try{
+     postnativeRefreshOwnerIntent(row,events,{thirdClaimReceiptId:base.third.id,
+       previousOwnerReceiptId:old.owner.id,
+       custodianReceiptId:c.id,evidenceSha256:c.payload?.evidenceSha256},at);
+   }catch{
+     return {enabled:true,readiness:'POSTNATIVE_EVIDENCE_EXPIRED_OR_CHANGED',bridgeJobId:row.id};
+   }
+   return {enabled:true,readiness:'READY_POSTNATIVE_OWNER_REAPPROVAL',
+     bridgeJobId:row.id,thirdClaimReceiptId:base.third.id,
+     previousOwnerReceiptId:old.owner.id,custodianReceiptId:c.id,
+     evidenceSha256:c.payload.evidenceSha256};
+ }
+ if(events.length===12){
+   const {custodian,owner}=renewedPostnativePair(base,events);
+   return {enabled:true,readiness:
+     freshReceipt(custodian,at)&&freshReceipt(owner,at)?
+       'POSTNATIVE_OWNER_REAPPROVED':'POSTNATIVE_APPROVAL_EXPIRED',
+     bridgeJobId:row.id};
+ }
+ if(!hasFourthClaim)fail('UNEXPECTED_POSTNATIVE_EVENT_SEQUENCE');
+ const claim=events[events.length-1];
+ const pair=events.length===11?originalPostnativePair(base,events):
+   renewedPostnativePair(base,events);
+ if(!exact(claim,'JOB_CLAIMED','gpt02-dev')||
+    claim.payload?.b006PostNativeBlockedRecovery!==true||
+    claim.payload?.thirdClaimReceiptId!==base.third.id||
+    claim.payload?.custodianReceiptId!==pair.custodian.id||
+    claim.payload?.ownerReceiptId!==pair.owner.id||
+    claim.payload?.evidenceSha256!==pair.custodian.payload.evidenceSha256)
     fail('NEW_LEASE_HISTORY_CHANGED');
  return {enabled:true,readiness:Date.parse(row.lease_until)<=at?
    'POSTNATIVE_LEASE_EXPIRED':'POSTNATIVE_LEASE_CLAIMED',bridgeJobId:row.id};
