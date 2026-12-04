@@ -9,6 +9,7 @@ import {join,basename} from 'node:path';
 import {createHash} from 'node:crypto';
 import {canonicalBytes} from './b00106-postnative-generation-contract.mjs';
 import {requestFourthClaimOnce} from './b00106-postnative-producer-transport.mjs';
+import {readAuthenticatedB00106RenewedProducerApproval} from './b00106-postnative-direct-reader.mjs';
 import {B006_RECLAIM_BRIDGE} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
 
 const fail=x=>{throw Error('B00106_POSTNATIVE_CLAIM_JOURNAL_'+x)};
@@ -95,16 +96,36 @@ function validateClaimBytes(bytes,approval){
  * and a non-authorizing state may be returned to logs.
  */
 export async function captureB00106ProducerClaimOnce({
-  approval, credentialDirectory=process.env.CREDENTIALS_DIRECTORY,
+  approval:callerApproval, credentialDirectory=process.env.CREDENTIALS_DIRECTORY,
   journalParent=FOLDER,testHooks
 }={}){
  const testing=!!testHooks;
  if(testing&&process.env.NODE_TEST_CONTEXT!=='child-v8')
    fail('TEST_HOOKS_DENIED');
  if(!testing&&(process.platform!=='linux'||process.geteuid?.()!==0||
-   process.env.AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_CAPTURE_ENABLED!=='true'))
+   process.env.AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_CAPTURE_ENABLED!=='true'||
+   process.env.AI_TASK_DEV_B00106_POSTNATIVE_HOST_OPERATOR_ENABLED!=='true'||
+   process.env.AI_TASK_DEV_B00106_POSTNATIVE_ROOT_PUBLISHER_ENABLED!=='true'||
+   process.env.AI_TASK_DEV_B00106_POSTNATIVE_ROOT_STAGE_EXECUTE!=='true'))
    fail('CAPTURE_DISABLED');
- if(!testing&&journalParent!==FOLDER)fail('PROTECTED_PARENT_REQUIRED');
+ if(!testing&&(journalParent!==FOLDER||callerApproval!==undefined))
+   fail('UNTRUSTED_MANUAL_APPROVAL_DENIED');
+ // Live producer intent comes only from the separately authenticated direct
+ // PostgreSQL observer, never from caller/model-provided receipt IDs.
+ let approval=callerApproval;
+ if(!testing){
+  let observed;try{
+   observed=JSON.parse((await readAuthenticatedB00106RenewedProducerApproval(
+    {credentialsDirectory})).toString('utf8'));
+  }catch{fail('FRESH_RENEWED_DB_APPROVAL_NOT_VERIFIED')}
+  if(observed?.kind!=='B00106_POSTNATIVE_RENEWED_APPROVAL_OBSERVED'||
+     observed.eventCount!==12||observed.claimCount!==3||
+     observed.independentReadOnly!==true||observed.grantsClaim!==false||
+     observed.grantsExecution!==false||observed.grantsAck!==false||
+     observed.releaseDecision!=='NO_GO_UNTIL_EXPLICIT_PRODUCER_CLAIM')
+    fail('FRESH_RENEWED_DB_APPROVAL_NOT_VERIFIED');
+  approval=observed.approval;
+ }
  const owner=testing?{uid:process.getuid(),gid:process.getgid()}:{uid:0,gid:0};
  const approvalBytes=verifyApproval(approval);
  const loadSecret=testHooks?.secret??secretFromSystemd;
