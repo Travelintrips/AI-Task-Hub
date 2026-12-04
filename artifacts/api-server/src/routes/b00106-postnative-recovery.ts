@@ -19,6 +19,15 @@ const owner='/autonomous-batches/'+B006_RECLAIM_BATCH+'/jobs/'+B006_RECLAIM_JOB;
 function enabled() {
  return enabledPostnative(process.env)&&devBatchRecoveryBatchAllowed(process.env,B006_RECLAIM_BATCH);
 }
+// Re-evaluate evidence age AFTER inspectB006 acquired row locks. The initial
+// transaction clock can become stale if competing custodian/Owner requests wait.
+async function freshGuardClock(c:PoolClient):Promise<number>{
+ const row=(await c.query('SELECT clock_timestamp() AS at')).rows[0];
+ const date=row?.at;
+ if(!(date instanceof Date)||!Number.isFinite(date.getTime()))
+   throw Error('B00106_POSTNATIVE_DB_CLOCK_UNAVAILABLE');
+ return date.getTime();
+}
 function checkOwner(req:Request,res:Response) {
  if(req.user?.role!=='super_admin'){
   res.status(403).json({error:'OWNER_REQUIRED'});return false;
@@ -63,7 +72,7 @@ export function attachB006PostnativeRoutes(router:Router,
  router.post(bridge+'/postnative-custodian-verify',requireCustodian,async(req:Request,res:Response)=>{
   await transaction(res,async c=>{
    const {row,events,at}=await inspectB006(c);
-   const result=postnativeCustodianIntent(row,events,req.body,at);
+   const result=postnativeCustodianIntent(row,events,req.body,await freshGuardClock(c));
    const receipt=await c.query(
     "INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload,received_at) "+
     "VALUES($1,$2,$3,'cst-dev-independent-source-verifier',$4::jsonb,clock_timestamp()) RETURNING id",
@@ -77,7 +86,7 @@ export function attachB006PostnativeRoutes(router:Router,
   if(!checkOwner(req,res))return;
   await transaction(res,async c=>{
    const {row,events,at}=await inspectB006(c);
-   const valid=postnativeOwnerIntent(row,events,req.body,at);
+   const valid=postnativeOwnerIntent(row,events,req.body,await freshGuardClock(c));
    const receipt=await c.query(
     "INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload,received_at) "+
     "VALUES($1,$2,$3,'OWNER',$4::jsonb,clock_timestamp()) RETURNING id",
@@ -96,7 +105,7 @@ export function attachB006PostnativeRoutes(router:Router,
  router.post(bridge+'/postnative-refresh-custodian-verify',requireCustodian,async(req:Request,res:Response)=>{
   await transaction(res,async c=>{
    const {row,events,at}=await inspectB006(c);
-   const valid=postnativeRefreshCustodianIntent(row,events,req.body,at);
+   const valid=postnativeRefreshCustodianIntent(row,events,req.body,await freshGuardClock(c));
    const receipt=await c.query(
     "INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload,received_at) "+
     "VALUES($1,$2,$3,'cst-dev-independent-source-verifier',$4::jsonb,clock_timestamp()) RETURNING id",
@@ -112,7 +121,7 @@ export function attachB006PostnativeRoutes(router:Router,
   if(!checkOwner(req,res))return;
   await transaction(res,async c=>{
    const {row,events,at}=await inspectB006(c);
-   const valid=postnativeRefreshOwnerIntent(row,events,req.body,at);
+   const valid=postnativeRefreshOwnerIntent(row,events,req.body,await freshGuardClock(c));
    const receipt=await c.query(
     "INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload,received_at) "+
     "VALUES($1,$2,$3,'OWNER',$4::jsonb,clock_timestamp()) RETURNING id",
@@ -134,7 +143,7 @@ export function attachB006PostnativeRoutes(router:Router,
   }
   await transaction(res,async c=>{
    const {row,events,at}=await inspectB006(c);
-   const valid=postnativeClaimIntent(row,events,req.body,at);
+   const valid=postnativeClaimIntent(row,events,req.body,await freshGuardClock(c));
    const changed=await c.query(
     "UPDATE ai_task_bridge.jobs SET lease_token=gen_random_uuid(),"+
     "lease_until=clock_timestamp()+interval '900 seconds',updated_at=clock_timestamp() "+
