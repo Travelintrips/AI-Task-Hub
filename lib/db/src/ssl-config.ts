@@ -39,7 +39,7 @@ export interface DatabaseSslConfigInput {
 }
 
 function allowSyntheticPlaintext(input: DatabaseSslConfigInput): boolean {
-  if (input.dbSsl !== "false" || !input.connectionString) return false;
+  if (!input.connectionString) return false;
   try {
     const host = new URL(input.connectionString).hostname;
     const localSyntheticHost = [
@@ -49,7 +49,7 @@ function allowSyntheticPlaintext(input: DatabaseSslConfigInput): boolean {
       "synthetic-pg",
     ].includes(host);
     if (input.nodeEnv === "test") return localSyntheticHost;
-    return input.ci === "true" && host === "synthetic-pg";
+    return input.dbSsl === "false" && input.ci === "true" && host === "synthetic-pg";
   } catch {
     return false;
   }
@@ -74,10 +74,8 @@ export function createDatabaseSslConfig(
     return dbSsl === "false" ? false : { rejectUnauthorized: false };
   }
 
-  if (dbSsl === "false") {
-    if (allowSyntheticPlaintext({ nodeEnv, dbSsl, ci, connectionString })) return false;
-    throw new Error("DB_SSL_DISABLE_FORBIDDEN");
-  }
+  if (allowSyntheticPlaintext({ nodeEnv, dbSsl, ci, connectionString })) return false;
+  if (dbSsl === "false") throw new Error("DB_SSL_DISABLE_FORBIDDEN");
 
   if (!connectionString) throw new Error("DEV_DATABASE_URL_REQUIRED_FOR_TLS_SCOPE");
   let parsed: URL;
