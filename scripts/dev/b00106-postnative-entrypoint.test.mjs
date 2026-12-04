@@ -32,6 +32,7 @@ test('post-native renewal uses new independently authenticated custodian and Own
  assert.match(logic,/POSTNATIVE_APPROVAL_EXPIRED/);
  assert.match(logic,/READY_POSTNATIVE_OWNER_REAPPROVAL/);
  assert.match(logic,/POSTNATIVE_OWNER_REAPPROVED/);
+ assert.match(logic,/POSTNATIVE_RENEWAL_EXHAUSTED/);
  assert.match(logic,/events.length<8\|\|events.length>13/);
  assert.match(logic,/!freshReceipt\(custodian,at\)\|\|!freshReceipt\(owner,at\)/);
  assert.match(shared,/ORDER BY received_at,id LIMIT 14/);
