@@ -71,7 +71,7 @@ export function attachB006PostnativeRoutes(router:Router,
  });
  router.post(bridge+'/postnative-custodian-verify',requireCustodian,async(req:Request,res:Response)=>{
   await transaction(res,async c=>{
-   const {row,events,at}=await inspectB006(c);
+   const {row,events}=await inspectB006(c);
    const result=postnativeCustodianIntent(row,events,req.body,await freshGuardClock(c));
    const receipt=await c.query(
     "INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload,received_at) "+
@@ -85,7 +85,7 @@ export function attachB006PostnativeRoutes(router:Router,
  router.post(owner+'/postnative-owner-approve',requireAuth,async(req:Request,res:Response)=>{
   if(!checkOwner(req,res))return;
   await transaction(res,async c=>{
-   const {row,events,at}=await inspectB006(c);
+   const {row,events}=await inspectB006(c);
    const valid=postnativeOwnerIntent(row,events,req.body,await freshGuardClock(c));
    const receipt=await c.query(
     "INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload,received_at) "+
@@ -104,7 +104,7 @@ export function attachB006PostnativeRoutes(router:Router,
  // of an EXPIRED independent custodian+Owner pair. It does not issue a lease.
  router.post(bridge+'/postnative-refresh-custodian-verify',requireCustodian,async(req:Request,res:Response)=>{
   await transaction(res,async c=>{
-   const {row,events,at}=await inspectB006(c);
+   const {row,events}=await inspectB006(c);
    const valid=postnativeRefreshCustodianIntent(row,events,req.body,await freshGuardClock(c));
    const receipt=await c.query(
     "INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload,received_at) "+
@@ -120,7 +120,7 @@ export function attachB006PostnativeRoutes(router:Router,
  router.post(owner+'/postnative-owner-reapprove',requireAuth,async(req:Request,res:Response)=>{
   if(!checkOwner(req,res))return;
   await transaction(res,async c=>{
-   const {row,events,at}=await inspectB006(c);
+   const {row,events}=await inspectB006(c);
    const valid=postnativeRefreshOwnerIntent(row,events,req.body,await freshGuardClock(c));
    const receipt=await c.query(
     "INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload,received_at) "+
@@ -142,7 +142,7 @@ export function attachB006PostnativeRoutes(router:Router,
    res.status(404).json({error:'B00106_POSTNATIVE_CLAIM_DISABLED'});return;
   }
   await transaction(res,async c=>{
-   const {row,events,at}=await inspectB006(c);
+   const {row,events}=await inspectB006(c);
    const valid=postnativeClaimIntent(row,events,req.body,await freshGuardClock(c));
    const changed=await c.query(
     "UPDATE ai_task_bridge.jobs SET lease_token=gen_random_uuid(),"+
