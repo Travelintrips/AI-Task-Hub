@@ -36,7 +36,7 @@ export async function inspectB006(c:PoolClient){
     }))deny('PREDECESSOR_NOT_VERIFIED');
   const outbox=await c.query("SELECT status FROM autonomous_batch_dispatch_outbox WHERE batch_id=$1 AND job_key=$2",[B006_RECLAIM_BATCH,B006_RECLAIM_JOB]);
   if(outbox.rowCount!==1||outbox.rows[0].status!=='DELIVERED')deny('OUTBOX_NOT_VERIFIED');
-  const history=await c.query("SELECT id::text,event_id,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 ORDER BY received_at,id LIMIT 12",[B006_RECLAIM_BRIDGE]);
+  const history=await c.query("SELECT id::text,event_id,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 ORDER BY received_at,id LIMIT 14",[B006_RECLAIM_BRIDGE]);
   const events:Row[]=history.rows.map((e:Row)=>({...e,received_at:date(e.received_at)}));
   return {row,events,at:at.getTime()};
 }
