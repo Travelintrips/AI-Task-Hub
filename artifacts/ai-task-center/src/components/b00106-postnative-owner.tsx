@@ -117,6 +117,12 @@ export function B00106PostnativeOwner(props:Props) {
      </p>}
    {renewedApproval.isError&&
      <p role="alert" className="text-sm text-red-600">{renewedApproval.error.message}</p>}
+   {q.data?.readiness==='POSTNATIVE_RENEWAL_EXHAUSTED'&&
+     <p role="alert" className="text-sm text-red-600">
+       Kesempatan satu kali pembaruan custodian dan Owner juga sudah kedaluwarsa
+       atau tidak valid. Jangan mengulang claim; perlu pemeriksaan manual oleh
+       custodian dan Owner sebelum jalur pemulihan berikutnya dapat dirancang.
+     </p>}
    {q.data?.readiness==='POSTNATIVE_LEASE_CLAIMED'&&
      <p role="status" className="text-sm">Lease post-native telah dicatat. Hasil native dan ACK masih harus dibuktikan secara independen.</p>}
    {q.data?.readiness==='POSTNATIVE_LEASE_EXPIRED'&&
