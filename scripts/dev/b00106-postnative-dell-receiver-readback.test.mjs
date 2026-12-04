@@ -82,6 +82,12 @@ test('independently read actual local solve+execute native captures and repaired
  assert.equal(result.repairedOutputSha256,evidenceHash(B006_JSON));
  assert.equal(result.observed.solve.workerRun.runId,args.observed.solve.workerRun.runId);
  assert.equal(result.observed.execute.workerRun.runId,args.observed.execute.workerRun.runId);
+ // Match the exact canonical receipt bytes used by the independently
+ // signed origin custody gate, not an untrusted JSON string serialization.
+ const receiptSha=(phase)=>evidenceHash(canonical(projectB006Native(
+   args.observed[phase].workerRun,phase,input.preflight.config)));
+ assert.equal(result.solverNativeReceiptSha256,receiptSha('solve'));
+ assert.equal(result.executionNativeReceiptSha256,receiptSha('execute'));
  for(const k of ['observerOsPrincipalAuthenticated','senderSignatureVerified',
   'runtimeTrajectoryAuthenticated','ackIssued','ownerAccepted','grantsAck',
   'grantsClaim','grantsExecution','grantsResult'])assert.equal(result[k],false);

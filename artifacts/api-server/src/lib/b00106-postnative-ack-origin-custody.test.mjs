@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {generateKeyPairSync,sign,createHash} from 'node:crypto';
 import {makeSignedAckFixture} from './b00106-postnative-signed-ack-fixture.mjs';
 import {inspectB00106PostnativeSignedAck} from './b00106-postnative-signed-receiver.mjs';
-import {evidenceHash,canonicalJson,B006_BATCH,B006_JOB}
+import {evidenceHash,canonicalJson,projectB006Native,B006_BATCH,B006_JOB}
  from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
@@ -51,8 +51,10 @@ function make(t){
   preflightSha256:independent.preflightSha256,
   observerSignatureSha256:proof.observerSignatureSha256,
   receiverSignatureSha256:proof.receiverSignatureSha256,
-  solveNativeReceiptSha256:sha(Buffer.from(JSON.stringify(f.observed.solve.workerRun))),
-  executeNativeReceiptSha256:sha(Buffer.from(JSON.stringify(f.observed.execute.workerRun))),
+  solveNativeReceiptSha256:sha(canonical(projectB006Native(
+    f.observed.solve.workerRun,'solve',f.preflight.config))),
+  executeNativeReceiptSha256:sha(canonical(projectB006Native(
+    f.observed.execute.workerRun,'execute',f.preflight.config))),
   nonce:f.common.nonce,
   issuedAt:new Date(f.now-1000).toISOString(),
   expiresAt:new Date(f.now+60000).toISOString()
@@ -167,4 +169,27 @@ test('claims have exact signer domain and do not carry manual authorizations',t=
  assert.ok(bytes.toString('utf8').startsWith('CST_DEV_B00106_POSTNATIVE_SIGNED_INDEPENDENT_OS_ORIGIN_V1\n'));
  assert.throws(()=>b00106SignedOriginBytes({...v.claims,grantsAck:true}),
   /NONCANONICAL_SOURCE_CLAIMS/);
+});
+
+test('third signer cannot authorize a forged native SHA even with a valid fresh Ed25519 signature',t=>{
+ const v=make(t);
+ for(const key of ['solveNativeReceiptSha256','executeNativeReceiptSha256']){
+  v.claims[key]='f'.repeat(64);
+  v.refresh(); // fresh signature from the real fixture private key
+  assert.throws(()=>verifyOrigin(v.options),
+    /ORIGIN_NOT_BOUND_TO_INDEPENDENT_RECEIVER_AND_DB/,key);
+  v.claims[key]=sha(canonical(projectB006Native(
+    v.f.observed[key==='solveNativeReceiptSha256'?'solve':'execute'].workerRun,
+    key==='solveNativeReceiptSha256'?'solve':'execute',
+    v.f.preflight.config)));
+  v.refresh();
+  assert.equal(verifyOrigin(v.options).collectorSignatureVerified,true);
+ }
+});
+test('native bytes must be bound to verified OpenClaw solve/execute receipts, not freeform summaries',t=>{
+ const v=make(t);
+ const mismatched=structuredClone(v.options.observed);
+ mismatched.solve.workerRun.runId='00000000-0000-4000-8000-000000000099';
+ assert.throws(()=>verifyOrigin({...v.options,observed:mismatched}),
+  /B00106_POSTNATIVE_ACK_ORIGIN_/);
 });

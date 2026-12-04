@@ -7,7 +7,7 @@ import {constants,openSync,readFileSync,closeSync,fstatSync,lstatSync,readdirSyn
  from 'node:fs';
 import {join} from 'node:path';
 import {createHash,createPublicKey,verify,timingSafeEqual} from 'node:crypto';
-import {B006_BATCH,B006_JOB,evidenceHash,canonicalJson} from './b00106-openai-solution.mjs';
+import {B006_BATCH,B006_JOB,evidenceHash,canonicalJson,projectB006Native} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
 
@@ -20,6 +20,16 @@ const uuid=x=>typeof x==='string'&&
  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(x);
 const SID=/^S-1-5-21-(?:[0-9]{1,12}-){3}[0-9]{1,12}$/;
 const sha=x=>createHash('sha256').update(x).digest('hex');
+// Native receipts stored on DELL are the canonical, projected OpenClaw
+// terminal bytes (canonicalJson + trailing LF), not arbitrary worker JSON.
+// A third signer may only attest the exact SHA observed in the verified
+// independent DELL readback. Never trust caller-supplied receipt hashes.
+function observedNativeReceiptSha256(observed,phase,config){
+ let native;
+ try{native=projectB006Native(observed?.[phase]?.workerRun,phase,config)}
+ catch{deny('NATIVE_RECEIPT_NOT_CANONICAL')}
+ return sha(Buffer.from(canonicalJson(native)+'\n','utf8'));
+}
 const MANIFEST=['kind','version','environment','projectRef','bridgeJobId',
  'collectorSid','spkiSha256'];
 const CLAIMS=['kind','version','environment','projectRef','batchId','jobKey',
@@ -159,6 +169,10 @@ export function verifyB00106IndependentOriginCustody({
     c.preflightSha256!==independent.preflightSha256||
     c.observerSignatureSha256!==proof.observerSignatureSha256||
     c.receiverSignatureSha256!==proof.receiverSignatureSha256||
+    c.solveNativeReceiptSha256!==observedNativeReceiptSha256(
+      observed,'solve',independent.preflight.config)||
+    c.executeNativeReceiptSha256!==observedNativeReceiptSha256(
+      observed,'execute',independent.preflight.config)||
     sha(c.nonce)!==proof.signedNonceSha256)
    deny('ORIGIN_NOT_BOUND_TO_INDEPENDENT_RECEIVER_AND_DB');
  const issued=Date.parse(c.issuedAt),expires=Date.parse(c.expiresAt);
