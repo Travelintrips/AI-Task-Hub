@@ -41,9 +41,10 @@ export async function materializeCandidateOnce({
  candidate,parent=AUTHORIZED_PREFIX,owner={uid:0,gid:0},now=Date.now(),
  beforeWrite
 }={}){
- if(process.platform!=='linux'||process.geteuid?.()!==0||
-  owner?.uid!==0||owner?.gid!==0||
-  !Number.isFinite(now)||!candidate||typeof parent!=='string')
+ if(process.platform!=='linux'||process.geteuid?.()!==owner?.uid||
+  (parent===AUTHORIZED_PREFIX&&(owner.uid!==0||owner.gid!==0))||
+  !Number.isFinite(now)||!candidate||typeof parent!=='string'||
+  !Number.isInteger(owner.uid)||!Number.isInteger(owner.gid))
   DENY('PRIVILEGED_CALLER_REQUIRED');
  if(candidate.kind!=='B00106_POSTNATIVE_ROOT_RELEASE_CANDIDATE'||
   candidate.writesPerformed!==0||candidate.grantsClaim!==false||

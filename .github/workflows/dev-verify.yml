@@ -123,6 +123,8 @@ jobs:
         run: node --test artifacts/api-server/tests/b00106-postnative-recovery.test.mjs scripts/dev/b00106-postnative-entrypoint.test.mjs
       - name: Verify B001-06 post-native new root and DELL generation, one-shot worker and isolated QA
         run: node --test scripts/dev/b00106-postnative-generation-contract.test.mjs scripts/dev/b00106-postnative-root-stage.test.mjs scripts/dev/b00106-postnative-dell-stage.test.mjs scripts/dev/b00106-postnative-qa-child.test.mjs scripts/dev/b00106-postnative-worker.test.mjs scripts/dev/b00106-postnative-new-generation-entrypoint.test.mjs
+      - name: Verify B001-06 release candidate and root-owned one-shot filesystem handoff
+        run: node --test scripts/dev/b00106-postnative-root-release-producer.test.mjs scripts/dev/b00106-postnative-root-file-publisher.test.mjs
       - name: Verify B001-06 independent post-native child exit observer never grants result or ACK
         run: node --test scripts/dev/b00106-postnative-initial-observer.test.mjs scripts/dev/b00106-postnative-initial-observer-cli.test.mjs scripts/dev/b00106-postnative-cached-qa-probe.test.mjs
       - name: Verify B001-06 native OpenClaw tool trajectory is scoped and non-authorizing
