@@ -96,6 +96,10 @@ export function createDatabaseSslConfig(
   } catch {
     throw new Error("DEV_DATABASE_URL_INVALID_FOR_TLS_SCOPE");
   }
+  const projectSuffix = ".xssrfshdrtdfupgqwfdw";
+  const roleName = username.endsWith(projectSuffix)
+    ? username.slice(0, -projectSuffix.length)
+    : "";
   if (
     !["postgres:", "postgresql:"].includes(parsed.protocol) ||
     !allowedHosts.includes(parsed.hostname) ||
