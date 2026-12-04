@@ -389,3 +389,45 @@ Regression tests:
 
     node --test artifacts/api-server/src/lib/b00106-postnative-server-trust.test.mjs artifacts/api-server/src/lib/b00106-postnative-server-admission.test.mjs
     node --test scripts/dev/b00106-postnative-signed-provenance.test.mjs
+
+## Dormant atomic post-native failure writer — not runtime-authorized
+
+The source-only module artifacts/api-server/src/lib/b00106-postnative-failure-once.mjs
+defines a prospective transaction to record a genuinely observed QA failure.
+It is not mounted on HTTP and cannot be called by the live worker.
+DO NOT enable AI_TASK_DEV_B00106_POSTNATIVE_RESULT_ENABLED yet.
+
+The helper requires two independent PostgreSQL sessions and a complete,
+cryptographically validated B001-06 native/OS/DB preflight from PR #319.
+A future trusted caller must use the existing authenticated bridge-producer
+middleware and a dedicated, direct-TLS, least-privilege writer login named
+ai_task_b00106_failure_writer_dev. The currently installed aicore_dev_runtime
+and dedicated observer roles DO NOT hold the needed bridge DML privileges.
+Never substitute postgres or supabase_admin. The writer role is not
+provisioned here; no password or signing key is created or rotated.
+
+Under BEGIN, the helper checks writer role, row-locks exact bridge and batch
+job, rechecks signed fourth claim, lease, frozen expiry and 11/13-event
+history. It inserts a globally unique nonce event, then exactly one
+WORKER_FAILED event, then changes bridge and batch job to FAILED atomically.
+The already existing job_events.event_id UNIQUE constraint prevents nonce
+replay. On a stale lease, duplicate nonce, wrong role, or missing receipt,
+the transaction ROLLBACKs, without status or history changes.
+There is no ACK, no PASS and no Owner acceptance.
+
+Compatibility blocker: the existing openai-solution recovery route
+expects B00106_FAILURE_PROOF from parseInitialFailure; the post-native
+worker emits a different B00106_POSTNATIVE_INITIAL_REPORT signed receipt.
+Do not activate the writer until a separately reviewed adapter accepts
+these distinct formats without falsifying native run IDs, original bytes,
+lease epochs or source/nonce signatures. Prematurely changing the job to
+FAILED would strand B001-06 before solve, execute, and receiver ACK.
+
+The third lease expired; the prior Owner/custodian approval is insufficient
+for a fourth claim. Do not issue new claims until renewed signed approvals,
+a complete compatible solver adapter and independent receiver are ready.
+This source change made no live nonce event, DB write, native model call,
+new credentials or PROD deployment.
+
+Synthetic-only regression:
+    node --test artifacts/api-server/src/lib/b00106-postnative-failure-once.test.mjs
