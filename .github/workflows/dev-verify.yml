@@ -155,6 +155,8 @@ jobs:
           timeout --kill-after=10s 120s node scripts/dev/test-b00106-stage-nologin-writers-pg17.mjs
       - name: Verify B001-06 three-key independent signed DELL origin custody binds OS SID and exact ACK database snapshot
         run: node --test artifacts/api-server/src/lib/b00106-postnative-ack-origin-custody.test.mjs
+      - name: Verify B001-06 Windows collector OS token matches isolated local SID and rejects Desktop Commander
+        run: node --test scripts/dev/b00106-postnative-windows-collector-token.test.mjs
       - name: Verify B001-06 root-only signed ACK command uses two pinned TLS roles and a durable one-shot journal
         run: node --test scripts/dev/b00106-postnative-ack-host-once.test.mjs
       - name: Verify B001-06 two-party signed ACK, server-owned receiver pins, and default-disabled atomic writer
