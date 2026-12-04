@@ -94,12 +94,36 @@ try{
    assert.equal(scoped(role,"SELECT count(*) FROM public.autonomous_batch_jobs WHERE job_key='B001-07'"),'0');
   }
  });
+ await check('failure writer can lock exactly its batch and bridge with column-only UPDATE',()=>{
+  const proof=scoped(failure,"BEGIN; SELECT j.job_key,b.id::text FROM public.autonomous_batch_jobs j"+
+    " JOIN ai_task_bridge.jobs b ON b.id=j.bridge_job_id"+
+    " WHERE j.job_key='B001-06' FOR UPDATE OF j,b; ROLLBACK;");
+  assert.ok(proof.includes('B001-06|978fd789-c82f-487a-8a6c-ba5039f0bf5c'));
+ });
  await check('ACK writer has no batch UPDATE; failure writer only transitions B001-06 PENDING→FAILED',()=>{
   denied(ack,"UPDATE public.autonomous_batch_jobs SET status='FAILED' WHERE job_key='B001-06'");
   assert.equal(scoped(failure,"UPDATE public.autonomous_batch_jobs SET status='FAILED' WHERE job_key='B001-05' RETURNING job_key"),'');
-  assert.equal(scoped(failure,"UPDATE public.autonomous_batch_jobs SET status='FAILED' WHERE job_key='B001-06' RETURNING job_key"),'B001-06');
+  assert.equal(scoped(failure,"UPDATE public.autonomous_batch_jobs SET status='FAILED',"+
+    "checkpoint='synthetic-failure',evidence='[]'::jsonb,updated_at=clock_timestamp()"+
+    " WHERE job_key='B001-06' RETURNING job_key"),'B001-06');
+  assert.equal(scoped(failure,"UPDATE ai_task_bridge.jobs SET status='FAILED',"+
+    "result_summary='synthetic-failure',updated_at=clock_timestamp()"+
+    " WHERE id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'"+
+    " RETURNING id"),'978fd789-c82f-487a-8a6c-ba5039f0bf5c');
   assert.equal(sql("SELECT status FROM public.autonomous_batch_jobs WHERE job_key='B001-05'"),'PASS');
   assert.equal(sql("SELECT status FROM public.autonomous_batch_jobs WHERE job_key='B001-07'"),'PENDING');
+ });
+ await check('column-only UPDATE denies identity, lease, callback and foreign job mutations',()=>{
+  assert.equal(scoped(failure,"SELECT has_table_privilege(current_user,'ai_task_bridge.jobs','UPDATE')"),'f');
+  assert.equal(scoped(ack,"SELECT has_table_privilege(current_user,'ai_task_bridge.jobs','UPDATE')"),'f');
+  assert.equal(scoped(failure,"SELECT has_column_privilege(current_user,'ai_task_bridge.jobs','status','UPDATE')"),'t');
+  assert.equal(scoped(ack,"SELECT has_column_privilege(current_user,'ai_task_bridge.jobs','callback_received_at','UPDATE')"),'t');
+  denied(failure,"UPDATE ai_task_bridge.jobs SET owner='impostor' WHERE id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'");
+  denied(failure,"UPDATE ai_task_bridge.jobs SET lease_token='00000000-0000-4000-8000-000000000099' WHERE id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'");
+  denied(failure,"UPDATE public.autonomous_batch_jobs SET job_key='B001-99' WHERE job_key='B001-06'");
+  denied(ack,"UPDATE ai_task_bridge.jobs SET result_summary='forged' WHERE id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'");
+  denied(ack,"UPDATE ai_task_bridge.jobs SET owner='impostor' WHERE id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'");
+  denied(ack,"UPDATE ai_task_bridge.jobs SET callback_id='forged' WHERE id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'");
  });
  await check('nonce/WORKER_FAILED and CALLBACK_ACK INSERT kinds cannot cross role',()=>{
   assert.equal(scoped(failure,"INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender)"+
@@ -127,6 +151,12 @@ try{
   assert.equal(scoped(ack,"BEGIN;SELECT b.id FROM public.autonomous_batch_jobs j"+
     " JOIN ai_task_bridge.jobs b ON b.id=j.bridge_job_id FOR UPDATE OF b; ROLLBACK;").includes(
       '978fd789-c82f-487a-8a6c-ba5039f0bf5c'),true);
+  assert.equal(scoped(ack,"UPDATE ai_task_bridge.jobs SET status='COMPLETED',"+
+    "callback_received_at=clock_timestamp(),result_verified_at=clock_timestamp(),"+
+    "updated_at=clock_timestamp() WHERE id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'"+
+    " AND status='WAITING_FOR_ACK' RETURNING id"),
+    '978fd789-c82f-487a-8a6c-ba5039f0bf5c');
+  assert.equal(sql("SELECT status FROM public.autonomous_batch_jobs WHERE job_key='B001-05'"),'PASS');
  });
  await check('duplicate stage cannot alter or overwrite the staged role and policies',()=>{
   const before=sql("SELECT count(*) FROM pg_catalog.pg_policies WHERE policyname LIKE 'b00106_%'");

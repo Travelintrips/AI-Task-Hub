@@ -8,7 +8,8 @@ import {makeSignedAckFixture as signedFixture}
 import {B006_BATCH,B006_JOB,B006_PROJECT} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
-import {b00106ForbiddenWriterGrantFields} from './b00106-postnative-writer-grants.mjs';
+import {b00106ForbiddenWriterGrantFields,b00106RequiredWriterColumnAuditFields}
+ from './b00106-postnative-writer-grants.mjs';
 import {CONFIG} from '../../../../scripts/dev/b00106-evidence-fixture.mjs';
 import {recordB00106SignedAckOnce as record,
  requireB00106SignedAckWriterPrincipal,B00106_ACK_WRITER_PRINCIPAL_SQL,
@@ -21,11 +22,12 @@ const principal=()=>({
  login_role:'ai_task_b00106_ack_writer_dev',
  transaction_read_only:'off',tls_active:true,rolcanlogin:true,
  rolsuper:false,rolbypassrls:false,rolcreaterole:false,rolcreatedb:false,
- rolreplication:false,job_read:true,job_update:true,event_read:true,
+ rolreplication:false,job_read:true,job_update:false,event_read:true,
  event_insert:true,batch_read:true,batch_job_read:true,
  event_update:false,event_delete:false,batch_job_update:false,
  job_delete:false,public_create:false,bridge_create:false,
- ...Object.fromEntries(b00106ForbiddenWriterGrantFields('ack').map(k=>[k,false]))
+ ...Object.fromEntries(b00106ForbiddenWriterGrantFields('ack').map(k=>[k,false])),
+ ...Object.fromEntries(b00106RequiredWriterColumnAuditFields('ack').map(k=>[k,true]))
 });
 class FakeDb{
  constructor(args){
@@ -329,4 +331,20 @@ test('ACK writer locks bridge row only; batch-job remains SELECT-only',async()=>
  assert.match(rowLocks[0],/FOR UPDATE OF b$/);
  assert.doesNotMatch(rowLocks[0],/FOR UPDATE OF j|FOR SHARE OF j|FOR KEY SHARE OF j/);
  assert.equal(db.calls.filter(x=>/^UPDATE public\.autonomous_batch_jobs\b/i.test(x.sql)).length,0);
+});
+
+test('table-wide bridge UPDATE is rejected despite valid signed ACK proof',async()=>{
+ const {db,input}=setup();const before=clone(db.events);
+ db.p.job_update=true;
+ await assert.rejects(()=>record(input),/DEDICATED_RECEIVER_LEAST_PRIVILEGE_TLS_REQUIRED/);
+ assert.deepEqual(db.events,before);
+ assert.equal(db.calls.at(-1).sql,'ROLLBACK');
+});
+test('missing exact permitted ACK UPDATE columns denies receiver state transition',async()=>{
+ for(const key of b00106RequiredWriterColumnAuditFields('ack')){
+  const {db,input}=setup();const before=clone(db.events);
+  db.p[key]=false;
+  await assert.rejects(()=>record(input),/DEDICATED_RECEIVER_LEAST_PRIVILEGE_TLS_REQUIRED/);
+  assert.deepEqual(db.events,before);
+ }
 });

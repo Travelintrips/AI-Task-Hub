@@ -58,3 +58,45 @@ export function b00106WriterHasNoExcessGrants(role,kind){
  return role!==null&&typeof role==='object'&&
    b00106ForbiddenWriterGrantFields(kind).every(name=>role[name]===false);
 }
+
+// An UPDATE table grant exposes every column, including identities/lease/fence.
+// Even on a job-scoped RLS row, only these mutation columns are legitimate.
+// Compare the effective per-column UPDATE set from PostgreSQL's own catalog
+// with an exact fixed allowlist. Adding a new table column stays safe by
+// default; a new UPDATE grant or inherited privilege causes admission denial.
+const UPDATE_COLUMNS=Object.freeze({
+ failure:Object.freeze({
+  batch_jobs:Object.freeze(['checkpoint','evidence','status','updated_at']),
+  bridge_jobs:Object.freeze(['result_summary','status','updated_at'])
+ }),
+ ack:Object.freeze({
+  bridge_jobs:Object.freeze(['callback_received_at','result_verified_at',
+    'status','updated_at'])
+ })
+});
+export function b00106RequiredWriterColumnAuditFields(kind){
+ if(!UPDATE_COLUMNS[kind])
+  throw Error('B00106_POSTNATIVE_WRITER_UPDATE_UNRECOGNIZED_ROLE');
+ return Object.freeze(Object.keys(UPDATE_COLUMNS[kind]).map(
+  alias=>alias+'_update_columns_exact'));
+}
+export function b00106RequiredWriterColumnAuditSQL(kind){
+ const map=UPDATE_COLUMNS[kind];
+ if(!map)throw Error('B00106_POSTNATIVE_WRITER_UPDATE_UNRECOGNIZED_ROLE');
+ return ', '+Object.entries(map).map(([alias,expected])=>{
+  const table=TABLES.find(t=>t.alias===alias);
+  if(!table)throw Error('B00106_POSTNATIVE_WRITER_UPDATE_UNKNOWN_TABLE');
+  const expectedSql=expected.map(x=>"'"+x+"'").join(',');
+  return "(SELECT coalesce(array_agg(a.attname::text ORDER BY a.attname::text) "+
+   "FILTER (WHERE has_column_privilege(current_user,a.attrelid,a.attnum,'UPDATE')),"+
+   "ARRAY[]::text[]) = ARRAY["+expectedSql+"]::text[] "+
+   "FROM pg_catalog.pg_attribute a "+
+   "WHERE a.attrelid='"+table.name+"'::regclass "+
+   "AND a.attnum>0 AND NOT a.attisdropped) AS "+
+   alias+"_update_columns_exact";
+ }).join(',')+' ';
+}
+export function b00106WriterHasExactUpdateColumns(role,kind){
+ return role!==null&&typeof role==='object'&&
+  b00106RequiredWriterColumnAuditFields(kind).every(x=>role[x]===true);
+}

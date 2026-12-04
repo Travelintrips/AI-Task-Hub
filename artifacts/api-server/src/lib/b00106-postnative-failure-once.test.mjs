@@ -6,7 +6,8 @@ import {POSTNATIVE_FROZEN_NODE} from '../../../../scripts/dev/b00106-postnative-
 import {solverFixture,fixtureSolutionProof,executionFixture} from '../../../../scripts/dev/b00106-evidence-fixture.mjs';
 import {sourceManifest,B006_SOURCE_FILES,workerInstruction} from '../../../../scripts/dev/b00106-openai-solution-orchestration.mjs';
 import {POSTNATIVE_SOURCE,POSTNATIVE_RUN} from './b00106-postnative-recovery.mjs';
-import {b00106ForbiddenWriterGrantFields} from './b00106-postnative-writer-grants.mjs';
+import {b00106ForbiddenWriterGrantFields,b00106RequiredWriterColumnAuditFields}
+ from './b00106-postnative-writer-grants.mjs';
 import {B006_PROJECT,scopeFor,B006_INPUT,evidenceHash,b006Admission,parseSolver,parseExecution} from './b00106-openai-solution.mjs';
 import {enabledB00106PostnativeSolverBridge,
  readB00106PostnativeFailureContext,verifyB00106PostnativeFailureHistory} from
@@ -28,9 +29,10 @@ function writerPrincipal(){
  rolcreaterole:false,rolcreatedb:false,rolreplication:false,
  bridge_schema_create:false,public_schema_create:false,bridge_delete:false,
  event_update:false,event_delete:false,batch_update:false,job_delete:false,
- bridge_read:true,bridge_update:true,event_read:true,event_insert:true,
- batch_read:true,job_read:true,job_update:true,
- ...Object.fromEntries(b00106ForbiddenWriterGrantFields('failure').map(k=>[k,false]))};
+ bridge_read:true,bridge_update:false,event_read:true,event_insert:true,
+ batch_read:true,job_read:true,job_update:false,
+ ...Object.fromEntries(b00106ForbiddenWriterGrantFields('failure').map(k=>[k,false])),
+ ...Object.fromEntries(b00106RequiredWriterColumnAuditFields('failure').map(k=>[k,true]))};
 }
 class FakeWriter {
  constructor(lease,claimId,now,overrides={},db=null){
@@ -356,6 +358,26 @@ test('forbidden writer MAINTAIN and extra inherited role are separately refused'
   const {input,writer}=await setup();
   writer.principal[key]=true;
   const before=clone(writer.state);
+  await assert.rejects(()=>record(input),/DEDICATED_MINIMAL_TLS_WRITER_REQUIRED/);
+  assert.deepEqual(writer.state,before);
+ }
+});
+
+test('table-wide UPDATE on bridge or batch is rejected despite all other valid evidence',async()=>{
+ for(const key of ['bridge_update','job_update']){
+  const {input,writer}=await setup();
+  const before=clone(writer.state);
+  writer.principal[key]=true;
+  await assert.rejects(()=>record(input),/DEDICATED_MINIMAL_TLS_WRITER_REQUIRED/);
+  assert.deepEqual(writer.state,before);
+  assert.equal(writer.commands.at(-1).sql,'ROLLBACK');
+ }
+});
+test('changed or missing required UPDATE column set prevents worker failure write',async()=>{
+ for(const key of b00106RequiredWriterColumnAuditFields('failure')){
+  const {input,writer}=await setup();
+  const before=clone(writer.state);
+  writer.principal[key]=false;
   await assert.rejects(()=>record(input),/DEDICATED_MINIMAL_TLS_WRITER_REQUIRED/);
   assert.deepEqual(writer.state,before);
  }

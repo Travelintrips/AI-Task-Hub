@@ -84,10 +84,13 @@ GRANT USAGE ON SCHEMA public,ai_task_bridge
 GRANT SELECT ON public.autonomous_batches,public.autonomous_batch_jobs,
   ai_task_bridge.jobs,ai_task_bridge.job_events
   TO ai_task_b00106_failure_writer_dev,ai_task_b00106_ack_writer_dev;
-GRANT UPDATE ON public.autonomous_batch_jobs
-  TO ai_task_b00106_failure_writer_dev;
-GRANT UPDATE ON ai_task_bridge.jobs
-  TO ai_task_b00106_failure_writer_dev,ai_task_b00106_ack_writer_dev;
+-- Exact column-only grants: do not permit updating lease/callback/identity.
+GRANT UPDATE(status,checkpoint,evidence,updated_at)
+  ON public.autonomous_batch_jobs TO ai_task_b00106_failure_writer_dev;
+GRANT UPDATE(status,result_summary,updated_at)
+  ON ai_task_bridge.jobs TO ai_task_b00106_failure_writer_dev;
+GRANT UPDATE(status,callback_received_at,result_verified_at,updated_at)
+  ON ai_task_bridge.jobs TO ai_task_b00106_ack_writer_dev;
 GRANT INSERT ON ai_task_bridge.job_events
   TO ai_task_b00106_failure_writer_dev,ai_task_b00106_ack_writer_dev;
 
@@ -194,6 +197,46 @@ BEGIN
           OR 'ai_task_b00106_ack_writer_dev'=ANY(roles)
         )) <> 13 THEN
     RAISE EXCEPTION 'B00106_WRITER_POLICY_SET_NOT_EXACT';
+  END IF;
+  -- Staging must also prove the effective UPDATE columns are exactly the
+  -- mutation columns used by the signed result and ACK CAS transactions.
+  -- Table-level UPDATE is forbidden even when job-scoped RLS is present.
+  IF has_table_privilege('ai_task_b00106_failure_writer_dev',
+       'public.autonomous_batch_jobs','UPDATE')
+    OR has_table_privilege('ai_task_b00106_failure_writer_dev',
+       'ai_task_bridge.jobs','UPDATE')
+    OR has_table_privilege('ai_task_b00106_ack_writer_dev',
+       'ai_task_bridge.jobs','UPDATE')
+    OR has_any_column_privilege('ai_task_b00106_ack_writer_dev',
+       'public.autonomous_batch_jobs','UPDATE')
+    OR has_any_column_privilege('ai_task_b00106_failure_writer_dev',
+       'ai_task_bridge.job_events','UPDATE')
+    OR has_any_column_privilege('ai_task_b00106_ack_writer_dev',
+       'ai_task_bridge.job_events','UPDATE')
+    OR (SELECT coalesce(array_agg(a.attname::text ORDER BY a.attname::text)
+         FILTER (WHERE has_column_privilege('ai_task_b00106_failure_writer_dev',
+           a.attrelid,a.attnum,'UPDATE')),ARRAY[]::text[])
+        FROM pg_catalog.pg_attribute a
+        WHERE a.attrelid='public.autonomous_batch_jobs'::regclass
+          AND a.attnum>0 AND NOT a.attisdropped)
+       IS DISTINCT FROM ARRAY['checkpoint','evidence','status','updated_at']::text[]
+    OR (SELECT coalesce(array_agg(a.attname::text ORDER BY a.attname::text)
+         FILTER (WHERE has_column_privilege('ai_task_b00106_failure_writer_dev',
+           a.attrelid,a.attnum,'UPDATE')),ARRAY[]::text[])
+        FROM pg_catalog.pg_attribute a
+        WHERE a.attrelid='ai_task_bridge.jobs'::regclass
+          AND a.attnum>0 AND NOT a.attisdropped)
+       IS DISTINCT FROM ARRAY['result_summary','status','updated_at']::text[]
+    OR (SELECT coalesce(array_agg(a.attname::text ORDER BY a.attname::text)
+         FILTER (WHERE has_column_privilege('ai_task_b00106_ack_writer_dev',
+           a.attrelid,a.attnum,'UPDATE')),ARRAY[]::text[])
+        FROM pg_catalog.pg_attribute a
+        WHERE a.attrelid='ai_task_bridge.jobs'::regclass
+          AND a.attnum>0 AND NOT a.attisdropped)
+       IS DISTINCT FROM ARRAY['callback_received_at','result_verified_at',
+                              'status','updated_at']::text[]
+  THEN
+    RAISE EXCEPTION 'B00106_WRITER_EFFECTIVE_UPDATE_COLUMNS_MISMATCH';
   END IF;
 END $verify$;
 COMMIT;

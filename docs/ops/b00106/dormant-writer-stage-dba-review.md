@@ -10,7 +10,7 @@ The review-only SQL file is [stage-writer-roles-no-login-dev-review.sql](stage-w
 
 The script prepares exactly two `NOLOGIN`, `NOINHERIT`, `CONNECTION LIMIT 0` roles with **no passwords**, along with the thirteen policies and the necessary table grants, after verifying the current B001-06 10-event/3-claim expired-lease state and B001-05 PASS. It leaves the existing aicore DEV policies in place and grants no permissions to `PUBLIC`, `anon`, `authenticated`, or PROD.
 
-The failure writer may read only the B001-06 batch job, bridge and events, transition `PENDING → FAILED` and `RUNNING → FAILED`, and insert only the nonce/WORKER_FAILED events for B001-06. The ACK writer may read only the same job and events, lock/update only the bridge `WAITING_FOR_ACK → COMPLETED`, and insert only a B001-06 CALLBACK_ACK event. It cannot change any batch job or operate on B001-05, B001-07, or other tenants.
+The failure writer may read only the B001-06 batch job, bridge and events, transition `PENDING → FAILED` and `RUNNING → FAILED`, and insert only the nonce/WORKER_FAILED events for B001-06. The ACK writer may read only the same job and events, lock/update only the bridge `WAITING_FOR_ACK → COMPLETED`, and insert only a B001-06 CALLBACK_ACK event. Both roles receive **column-only UPDATE** rights, never table-wide UPDATE: the failure writer can update only `status,checkpoint,evidence,updated_at` on the batch job and `status,result_summary,updated_at` on the bridge; the ACK writer only `status,callback_received_at,result_verified_at,updated_at` on the bridge. Neither role may update identities, lease tokens, callback IDs, or other B001-06 fields even when the row matches RLS. It cannot change any other job or operate on B001-05, B001-07, or other tenants.
 
 ## Required independent review
 
@@ -31,7 +31,7 @@ node scripts/dev/test-b00106-stage-nologin-writers-pg17.mjs
 
 This creates a throwaway PostgreSQL 17 database using `writer-roles-no-login-fixture-pg17.sql`. It first verifies the migration fails without DBA marker, fails if the event count is changed, and fails if B001-05 is not PASS. Only then it enables the marker in the **disposable** session and tests NOLOGIN role definitions, 13 RLS policies, B001-06-only visibility, prevented B5/B7 changes, correct nonce/ACK inserts, ACK bridge-only row lock, and duplicate-stage refusal. A failing check must abort before staging live.
 
-Result as of 4 Dec 2026: `B00106_STAGED_NOLOGIN_WRITERS_PG17_PASS` — **10/10 checks** in an isolated PG17 container (including existing aicore runtime access), no hosted contact. Combined with the existing direct TLS writer principal test: **17/17 PG17 integration checks PASS**.
+Latest isolated evidence: `B00106_STAGED_NOLOGIN_WRITERS_PG17_PASS` — **12/12 checks** (including scoped dual-row locking, the existing aicore runtime, and rejection of identity/lease/callback column mutations). Direct TLS writer-principal PG17 test — **8/8 PASS**. Combined **20/20 PostgreSQL 17 integration checks PASS**, with no hosted database contact. The staging SQL verifies the exact effective UPDATE column allowlists before COMMIT.
 
 ## Still required after staging (NOT part of this SQL)
 
