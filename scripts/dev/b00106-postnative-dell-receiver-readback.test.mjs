@@ -122,7 +122,16 @@ test('symlink substituted for original file fails before observing results',asyn
  const {dir,input}=await make(t),p=join(dir,'original.json'),target=join(dir,'original-copy');
  await writeFile(target,await readFile(p));
  await rm(p);
- await symlink(target,p);
+ try{await symlink(target,p)}
+ catch(e){
+  // Windows without Developer Mode/SeCreateSymbolicLinkPrivilege cannot
+  // construct a synthetic symlink. Do not weaken the Linux rejection test.
+  if(process.platform==='win32'&&['EPERM','EACCES','ENOTSUP'].includes(e?.code)){
+   t.skip('Windows ACL denies symlink creation before the reader is invoked');
+   return;
+  }
+  throw e;
+ }
  await assert.rejects(()=>inspect(input),/UNTRUSTED_FILE_METADATA/);
 });
 test('missing phase receipts must not be inferred from signed model claims',async t=>{
