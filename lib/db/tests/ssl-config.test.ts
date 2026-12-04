@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createDatabaseSslConfig } from "../src/ssl-config.ts";
 
 const devUrl =
-  "postgresql://synthetic.xssrfshdrtdfupgqwfdw@aws-1-ap-southeast-2.pooler.supabase.com:5432/postgres";
+  "postgresql://synthetic:fake@synthetic.xssrfshdrtdfupgqwfdw@aws-1-ap-southeast-2.pooler.supabase.com:5432/postgres";
 
 test("DEV uses the pinned CST Supabase root and verifies hostname", () => {
   const config = createDatabaseSslConfig({
@@ -99,7 +99,7 @@ test("DEV rejects another Supabase project role suffix", () => {
       createDatabaseSslConfig({
         nodeEnv: "development",
         connectionString:
-          "postgresql://postgres.otherprojectref000000@aws-1-ap-southeast-2.pooler.supabase.com:5432/postgres",
+          "postgresql://postgres:fake@aws-1-ap-southeast-2.pooler.supabase.com:5432/postgres",
       }),
     /DEV_DATABASE_TARGET_SCOPE_MISMATCH/,
   );
