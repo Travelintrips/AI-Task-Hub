@@ -3,7 +3,9 @@
 import {createHash} from 'node:crypto';
 import {inspectB00106PostnativeServerEvidence} from './b00106-postnative-server-admission.mjs';
 import {B006_RECLAIM_BATCH,B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
-import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
+import {POSTNATIVE_SOURCE,POSTNATIVE_RUN} from './b00106-postnative-recovery.mjs';
+import {B006_INPUT,B006_WORKER,b006Admission,scopeFor,evidenceHash,sealProof} from
+ './b00106-openai-solution.mjs';
 const deny=x=>{throw Error('B00106_POSTNATIVE_FAILURE_ONCE_'+x)};
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(x);
@@ -82,6 +84,9 @@ export async function recordB00106PostnativeFailureOnce({
     review.receiverAckVerified!==false||!review.nativeObserverSignatureVerified||
     !review.independentCustodianSignatureVerified)
    deny('SIGNED_PROVENANCE_NOT_VERIFIED');
+ const config=b006Admission(env);
+ if(!config||config.sourceCommit!==POSTNATIVE_SOURCE)
+   deny('PINNED_OPENAI_SOURCE_ADMISSION_REQUIRED');
  const signed=nativeAttestation?.claims,other=custodianAttestation?.claims;
  if(!signed||signed.generationId!==review.generationId||
     signed.newNativeRunId!==other?.newNativeRunId||
@@ -89,6 +94,12 @@ export async function recordB00106PostnativeFailureOnce({
     !sha64(signed.leaseFenceSha256)||
     typeof signed.nonce!=='string'||!/^[A-Za-z0-9_-]{24,80}$/.test(signed.nonce))
    deny('SIGNED_GENERATION_NOT_BOUND');
+ // The actual 83-byte original BOM JSON file is the legacy solver's input.
+ // This verifies original input bytes, not a model statement about the input.
+ const inputSha256=evidenceHash(evidence?.originalBytes);
+ if(inputSha256!==evidenceHash(B006_INPUT)||
+    signed.oldNativeRunId!==POSTNATIVE_RUN)
+   deny('ORIGINAL_JSON_BOM_BYTES_NOT_MATCHED');
  const nonceHash=sha('CST_DEV_B00106_POSTNATIVE_NONCE_V1\n'+signed.nonce);
  const nonceEventId='b00106-pn-nonce:'+nonceHash;
  const failedEventId='b00106-pn-failed:'+signed.newNativeRunId;
@@ -98,7 +109,7 @@ export async function recordB00106PostnativeFailureOnce({
   await writerClient.query('BEGIN');
   await (syntheticWriterPrincipal??requireB00106PostnativeResultWriter)(writerClient);
   const snap=await writerClient.query(
-   "SELECT j.status AS batch_status,j.evidence,b.id::text AS bridge_id,"+
+   "SELECT j.status AS batch_status,j.evidence,j.bridge_callback_id AS expected_callback_id,b.id::text AS bridge_id,"+
    "b.source,b.status AS bridge_status,b.owner,b.lease_token::text,"+
    "b.lease_until,b.callback_id,b.callback_received_at,b.result_verified_at "+
    "FROM public.autonomous_batches a "+
@@ -112,14 +123,15 @@ export async function recordB00106PostnativeFailureOnce({
   const dbNow=new Date(clock).getTime();
   // The immutable root release contains the original fourth-claim expiry.
   // It cannot be silently extended after the independent signed readback.
-  let frozenLease;
-  try{frozenLease=JSON.parse(evidence.releaseReadbackBytes.toString('utf8')).leaseUntil}
+  let frozen;
+  try{frozen=JSON.parse(evidence.releaseReadbackBytes.toString('utf8'))}
   catch{deny('SEALED_RELEASE_READBACK_REQUIRED')}
-  if(!Number.isFinite(Date.parse(frozenLease))||
-     new Date(j.lease_until).getTime()!==Date.parse(frozenLease)||
+  if(!Number.isFinite(Date.parse(frozen?.leaseUntil))||
+     new Date(j.lease_until).getTime()!==Date.parse(frozen.leaseUntil)||
      !Number.isFinite(dbNow)||dbNow>now+5000||now-dbNow>30000||
      !uuid(j.lease_token)||sha(j.lease_token)!==signed.leaseFenceSha256||
      j.bridge_id!==B006_RECLAIM_BRIDGE||j.source!=='OPENCLAW'||
+     j.expected_callback_id!==scopeFor(B006_RECLAIM_BRIDGE).callbackId||
      j.bridge_status!=='RUNNING'||j.batch_status!=='PENDING'||
      j.owner!=='gpt02-dev'||!Array.isArray(j.evidence)||
      j.evidence.length!==0||j.callback_id!==null||
@@ -140,6 +152,25 @@ export async function recordB00106PostnativeFailureOnce({
      events.at(-1)?.kind!=='JOB_CLAIMED'||events.at(-1)?.sender!=='gpt02-dev'||
      events.at(-1)?.event_id!=='claimed:'+j.lease_token)
    deny('EXACT_FOURTH_CLAIM_EVENTS_REQUIRED');
+  const anchor=Object.freeze({
+   kind:'B00106_POSTNATIVE_SIGNED_FAILURE_ANCHOR',version:1,
+   ...scopeFor(B006_RECLAIM_BRIDGE),sourceCommit:POSTNATIVE_SOURCE,
+   generationId:signed.generationId,nativeRunId:signed.newNativeRunId,
+   originalNativeRunId:signed.oldNativeRunId,
+   claimReceiptId:signed.claimReceiptId,
+   custodianReceiptId:frozen.custodianReceiptId,
+   ownerReceiptId:frozen.ownerReceiptId,
+   leaseFenceSha256:signed.leaseFenceSha256,
+   rootReleaseSha256:signed.rootReleaseSha256,
+   originalInputSha256:inputSha256,
+   observationSha256:signed.observationSha256,
+   trajectorySha256:signed.trajectorySha256,
+   witnessSha256:signed.witnessSha256,
+   nonceSha256:nonceHash,
+   nativeSignatureSha256:sha(nativeAttestation.signature),
+   custodianSignatureSha256:sha(custodianAttestation.signature)
+  });
+  const anchorHash=evidenceHash(anchor);
   const payload={
    kind:'B00106_POSTNATIVE_VERIFIED_QA_FAILURE',
    sourceCommit:POSTNATIVE_SOURCE,
@@ -147,7 +178,8 @@ export async function recordB00106PostnativeFailureOnce({
    nativeRunId:signed.newNativeRunId,
    exitCode:65,
    failureCode:'JSON_PARSE_ERROR',
-   nonceSha256:nonceHash,
+   nonceSha256:nonceHash,anchorSha256:anchorHash,
+   originalInputSha256:inputSha256,
    nativeSignatureSha256:sha(nativeAttestation.signature),
    custodianSignatureSha256:sha(custodianAttestation.signature),
    noAck:true,noOwnerAcceptance:true
@@ -165,10 +197,26 @@ export async function recordB00106PostnativeFailureOnce({
     JSON.stringify({...payload,nonceReceiptId:nonce.rows[0].id})]);
   if(failed?.rowCount!==1||!uuid(failed.rows?.[0]?.id))
    deny('FAILURE_RECEIPT_REQUIRED');
+  // Preserve the actual, distinct post-native proof. This is NOT a legacy
+  // workerRun, native terminal receipt or fabricated B00106_FAILURE_PROOF.
+  const proof=sealProof('B00106_POSTNATIVE_FAILURE_PROOF',{
+   ...scopeFor(B006_RECLAIM_BRIDGE),...config,
+   recordedAt:new Date(dbNow).toISOString(),
+   generationId:signed.generationId,originalNativeRunId:signed.oldNativeRunId,
+   native:{kind:'B00106_SIGNED_NATIVE_RUN_REFERENCE',runId:signed.newNativeRunId},
+   report:{kind:'B00106_POSTNATIVE_VERIFIED_FAILURE_REPORT',
+     inputSha256,exitCode:65,failureCode:'JSON_PARSE_ERROR',
+     sourceCommit:POSTNATIVE_SOURCE,anchorSha256:anchorHash},
+   claimReceiptId:signed.claimReceiptId,
+   nonceReceiptId:nonce.rows[0].id,failureReceiptId:failed.rows[0].id,
+   nonceSha256:nonceHash,leaseFenceHash:signed.leaseFenceSha256,
+   rootReleaseSha256:signed.rootReleaseSha256,
+   anchor,anchorSha256:anchorHash
+  });
   const summary=JSON.stringify({kind:'B00106_POSTNATIVE_QA_FAILED',
    generationId:signed.generationId,nativeRunId:signed.newNativeRunId,
    nonceReceiptId:nonce.rows[0].id,failureReceiptId:failed.rows[0].id,
-   exitCode:65});
+   failureProofHash:proof.proofHash,exitCode:65});
   const updated=await writerClient.query(
    "UPDATE ai_task_bridge.jobs SET status='FAILED',result_summary=$3,"+
    "updated_at=clock_timestamp() WHERE id=$1 AND status='RUNNING' "+
@@ -184,7 +232,7 @@ export async function recordB00106PostnativeFailureOnce({
    "evidence=$4::jsonb,updated_at=clock_timestamp() "+
    "WHERE batch_id=$1 AND job_key=$2 AND status='PENDING' RETURNING job_key",
    [B006_RECLAIM_BATCH,'B001-06',checkpoint,
-    JSON.stringify([JSON.stringify({...payload,failureReceiptId:failed.rows[0].id})])]);
+    JSON.stringify([JSON.stringify(proof)])]);
   if(batch?.rowCount!==1)deny('BATCH_CAS_FAILURE');
   await writerClient.query('COMMIT');
   begun=false;
@@ -192,7 +240,8 @@ export async function recordB00106PostnativeFailureOnce({
    kind:'B00106_POSTNATIVE_FAILURE_RECORDED',status:'FAILED',
    generationId:signed.generationId,
    nonceReceiptId:nonce.rows[0].id,failureReceiptId:failed.rows[0].id,
-   nonceConsumed:true,receiverAckIssued:false,ownerAccepted:false,
+   failureProofHash:proof.proofHash,nonceConsumed:true,
+   receiverAckIssued:false,ownerAccepted:false,
    grantsClaim:false,grantsExecution:false,grantsAck:false
   });
  }catch(error){
