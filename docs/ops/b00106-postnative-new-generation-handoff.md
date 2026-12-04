@@ -537,3 +537,69 @@ Synthetic source regression:
     node --test artifacts/api-server/src/lib/b00106-postnative-independent-receiver.test.mjs
 Disposable HTTP:
     node scripts/dev/test-b00106-openai-solution-http-postgres16.mjs
+
+## Two-party signed receiver proof and dormant atomic ACK (source only)
+
+CST-DEV B001-06 now has a **separate source-only ACK signing protocol**:
+b00106-postnative-signed-receiver.mjs signs two domain-separated
+Ed25519 receipts, one from the independent native observation custodian,
+another from the independent receiver. They must use DISTINCT keys and
+agree on the same exact generation, batch, bridge/job identity, original
+failure, solver and execution proof hashes, result receipt UUID, callback,
+independent observed native/file bytes digest, complete database event
+history digest, result summary, one common nonce, and expiring timestamps.
+Changing any claim, signature, event, source, native run, output file,
+result or callback denies the receipt. No signature private key is in this
+repository or generated in production.
+
+The receiver trust root is a separately reviewed, root-owned path:
+  /etc/ai-task/b00106-postnative-receiver-trust
+Expected exact files:
+  receiver-fingerprints.json
+  ack-native-observer-public.pem
+  ack-receiver-public.pem
+The signed manifest fixes two different Ed25519 SPKI SHA-256 pins and
+CST-DEV scope. No signer identity is accepted from a worker payload or
+an HTTP request. The trust loader rejects absent, writable, symlinked,
+hardlinked, wrongly owned, swapped or non-Ed25519 public key files.
+
+The **dormant** recordB00106SignedAckOnce helper defines a single
+PostgreSQL transaction with exact batch/bridge row locks, fresh database
+time, exact server-persisted post-native failure/solution/execution proofs,
+the complete 15/17-event chain, two independent cryptographic receipts,
+and an explicit receiver role check. The future role is
+ai_task_b00106_ack_writer_dev (distinct from worker and observer roles);
+it must have TLS, no BYPASSRLS, no schema create, minimal read and
+bridge jobs UPDATE + immutable job_events INSERT, no UPDATE or DELETE
+of events. The role is NOT provisioned here.
+
+Inside the transaction, one unique event ID derived from the actual
+result receipt is inserted as CALLBACK_ACK, then an exact CAS updates only
+the bridge from WAITING_FOR_ACK to COMPLETED. On failure or duplicate,
+ROLLBACK restores all changes. The batch row remains FAILED pending
+separate Owner acceptance. Generic /bridge/jobs/:id/ack stays blocked
+for every B001-06 post-native nonce; the legacy job ACK path is intact.
+
+Important fail-closed boundary: a *matching* pair of signatures does not
+by itself prove that native/file readback and database evidence came from
+the independent host principal. The source-only cross-review says
+independentDataOriginVerified:false. For that reason the ACK writer
+still rejects every real runtime call with
+B00106_POSTNATIVE_ACK_ONCE_AUTHENTICATED_INDEPENDENT_ORIGIN_READER_NOT_INSTALLED.
+A synthetic-only origin verifier exercises the atomic transaction in
+CI; it is forbidden outside NODE_ENV=test. Installing the separately
+authenticated independent native/DB readback channel is a remaining
+prerequisite to activating this logic.
+
+No route imports this writer, and
+AI_TASK_DEV_B00106_POSTNATIVE_SIGNED_ACK_ENABLED,
+AI_TASK_DEV_B00106_POSTNATIVE_RECEIVER_ENABLED and
+AI_TASK_DEV_B00106_POSTNATIVE_RECOVERY_ADAPTER_ENABLED all default OFF.
+No signed keys, receiver database role, native DELL command, lease,
+new-generation artifact, callback, Owner acceptance, or PROD deployment
+were issued by this source change. Do not activate any flags yet.
+
+Source regression:
+  node --test artifacts/api-server/src/lib/b00106-postnative-signed-receiver.test.mjs
+  node --test artifacts/api-server/src/lib/b00106-postnative-receiver-trust.test.mjs
+  node --test artifacts/api-server/src/lib/b00106-postnative-ack-once.test.mjs
