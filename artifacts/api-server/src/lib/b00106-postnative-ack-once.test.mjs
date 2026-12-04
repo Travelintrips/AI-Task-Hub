@@ -57,7 +57,7 @@ class FakeDb{
    this.running=false;return {}}
   if(sql===B00106_ACK_WRITER_PRINCIPAL_SQL)
    return {rowCount:1,rows:[this.p]};
-  if(sql.includes('FOR UPDATE OF j,b')){
+  if(sql.includes('FOR UPDATE OF b')){
    return {rowCount:1,rows:[{
     batch_status:this.batchStatus,evidence:this.evidence,
     expected_callback_id:this.callbackId,
@@ -319,4 +319,14 @@ test('ACK writer column-only event UPDATE, MAINTAIN or inherited membership deni
   await assert.rejects(()=>record(input),/DEDICATED_RECEIVER_LEAST_PRIVILEGE_TLS_REQUIRED/);
   assert.deepEqual(db.events,before);
  }
+});
+
+test('ACK writer locks bridge row only; batch-job remains SELECT-only',async()=>{
+ const {db,input}=setup();
+ await record(input);
+ const rowLocks=db.calls.map(x=>x.sql).filter(x=>x.includes('FOR UPDATE OF'));
+ assert.equal(rowLocks.length,1);
+ assert.match(rowLocks[0],/FOR UPDATE OF b$/);
+ assert.doesNotMatch(rowLocks[0],/FOR UPDATE OF j|FOR SHARE OF j|FOR KEY SHARE OF j/);
+ assert.equal(db.calls.filter(x=>/^UPDATE public\.autonomous_batch_jobs\b/i.test(x.sql)).length,0);
 });

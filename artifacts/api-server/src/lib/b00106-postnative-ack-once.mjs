@@ -94,7 +94,9 @@ export async function recordB00106SignedAckOnce({
    "JOIN public.autonomous_batch_jobs j ON j.batch_id=a.id "+
    "JOIN ai_task_bridge.jobs b ON b.id=j.bridge_job_id "+
    "WHERE a.id=$1 AND a.company_id='default' AND j.job_key='B001-06' "+
-   "FOR UPDATE OF j,b",[B006_BATCH]);
+   // ACK writer intentionally has no UPDATE privilege on batch jobs.
+   // Lock only the bridge row, which owns the callback/ACK CAS transition.
+   "FOR UPDATE OF b",[B006_BATCH]);
   const j=snap?.rows?.[0],scope=scopeFor(B006_RECLAIM_BRIDGE);
   if(snap?.rowCount!==1||!j||j.bridge_id!==B006_RECLAIM_BRIDGE||
      j.source!=='OPENCLAW'||
