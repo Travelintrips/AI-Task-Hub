@@ -38,23 +38,26 @@ export function buildDatabaseConnectionOptions(
   }
 
   const sslDisabled = env.DB_SSL?.trim().toLowerCase() === "false";
-  if (sslDisabled) {
-    const localOnlyLoopback =
-      LOOPBACK_DATABASE_HOSTS.has(url.hostname) &&
-      (env.NODE_ENV === "test" ||
-        (env.NODE_ENV === "development" && env.APP_ENV === "development"));
-    if (!localOnlyLoopback) {
-      throw new Error(
-        "DB_SSL=false is permitted only for test or local development with a loopback database host.",
-      );
-    }
+  const loopbackHost = LOOPBACK_DATABASE_HOSTS.has(url.hostname);
+  const localTestDatabase = env.NODE_ENV === "test" && loopbackHost;
+  const localDevelopmentDatabase =
+    env.NODE_ENV === "development" &&
+    env.APP_ENV === "development" &&
+    loopbackHost;
+
+  if (sslDisabled && !localTestDatabase && !localDevelopmentDatabase) {
+    throw new Error(
+      "DB_SSL=false is permitted only for test or local development with a loopback database host.",
+    );
   }
 
   for (const parameter of SSL_CONNECTION_PARAMETERS) {
     url.searchParams.delete(parameter);
   }
 
-  if (sslDisabled) {
+  // Disposable loopback test databases use no TLS listener. Remote hosts,
+  // including remote databases used by tests, always require verified TLS.
+  if (localTestDatabase || (sslDisabled && localDevelopmentDatabase)) {
     return { connectionString: url.toString(), ssl: false };
   }
 
