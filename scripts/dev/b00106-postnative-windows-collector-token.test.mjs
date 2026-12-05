@@ -15,11 +15,11 @@ test('normal Windows token groups include Everyone and mandatory integrity SIDs'
   row('Mandatory Label\\\\Medium Mandatory Level','Label','S-1-16-8192','Mandatory group, Enabled by default, Enabled group'),
   row('NT AUTHORITY\\\\LOCAL','Well-known group','S-1-2-0','Mandatory group, Enabled by default, Enabled group'),
   users
- ].join('\\r\\n');
+ ].join('\r\n');
  assert.equal(check({...good,whoamiGroups:groups}).collectorSid,sid);
 });
 test('group list rejects malformed non-numeric SID',()=>{
- assert.throws(()=>check({...good,whoamiGroups:users+'\\r\\n'+row('bogus','Group','S-1-5-extra','Enabled group')}),/GROUP_CSV_MALFORMED/);
+ assert.throws(()=>check({...good,whoamiGroups:users+'\r\n'+row('bogus','Group','S-1-5-extra','Enabled group')}),/GROUP_CSV_MALFORMED/);
 });
 
 test('actual Windows token and independent local account SID must agree',()=>{const a=check();assert.equal(a.kind,'B00106_INDEPENDENT_WINDOWS_COLLECTOR_TOKEN_VERIFIED');assert.equal(a.collectorSid,sid);assert.equal(a.osTokenSidVerified,true);for(const k of ['privateKeyUsed','receiptSigned','collectorReadyToSign','grantsClaim','grantsResult','grantsAck','ownerAccepted','workerInvoked'])assert.equal(a[k],false,k);assert.equal(a.releaseDecision,'NO_GO');});
