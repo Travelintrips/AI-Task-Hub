@@ -192,3 +192,51 @@ test('reject swapped v2 Owner, stale v2 attestations, and duplicate IDs',()=>{
  const c=v2(14);c.events[13].id=c.events[12].id;
  assert.throws(()=>inspect({row:c.row,events:c.events,now:v2Now}),/DUPLICATE_OR_INVALID_EVENT/);
 });
+
+import {inspectB00106V2FifteenthEvent as inspect15} from './b00106-postnative-v2-claim-history.mjs';
+function candidate15(){
+ const f=v2(14),claimAt=stamped(v2Now-5000);
+ f.events.push({id:id(15),kind:'JOB_CLAIMED',sender:'gpt02-dev',
+   event_id:'claimed:00000000-0000-4000-8000-000000000105',
+   received_at:claimAt,payload:{
+    scope:V2_SCOPE,b006PostNativeV2Recovery:true,
+    thirdClaimReceiptId:f.events[7].id,
+    custodianReceiptId:f.events[12].id,
+    ownerReceiptId:f.events[13].id,
+    evidenceSha256:f.events[12].payload.evidenceSha256,
+    thirdFenceSha256:sha(f.events[7].event_id.slice(8))}});
+ return f;
+}
+test('v2 hypothetical fourth claim is observable but never authenticated',()=>{
+ const f=candidate15(),r=inspect15({row:f.row,events:f.events,now:v2Now});
+ assert.equal(r.eventCount,15);
+ assert.equal(r.historicalClaims,3);
+ assert.equal(r.observedFourthClaim,true);
+ assert.equal(r.claimAuthenticated,false);
+ assert.equal(r.ownerConsentAuthenticated,false);
+ for(const key of ['grantsClaim','grantLease','grantsExecution','grantsResult','grantsAck'])
+  assert.equal(r[key],false);
+ assert.equal(r.writesPerformed,0);
+});
+test('v2 event15 cannot reuse third claim fence or forged Owner receipt',()=>{
+ const a=candidate15();a.events[14].event_id=a.events[7].event_id;
+ assert.throws(()=>inspect15({row:a.row,events:a.events,now:v2Now}),/FIFTEENTH_CLAIM_LINEAGE_INVALID/);
+ const b=candidate15();b.events[14].payload.ownerReceiptId=id(99);
+ assert.throws(()=>inspect15({row:b.row,events:b.events,now:v2Now}),/FIFTEENTH_CLAIM_LINEAGE_INVALID/);
+});
+test('v2 event15 rejects duplicate UUID, extra event and premature claim',()=>{
+ const a=candidate15();a.events[14].id=a.events[12].id.toUpperCase();
+ assert.throws(()=>inspect15({row:a.row,events:a.events,now:v2Now}),/FIFTEENTH_CLAIM_LINEAGE_INVALID/);
+ const b=candidate15();b.events.push({...b.events[14],id:id(16)});
+ assert.throws(()=>inspect15({row:b.row,events:b.events,now:v2Now}),/EXACT_FIFTEEN_REQUIRED/);
+ const c=candidate15();c.events[14].received_at=stamped(v2Now-45000);
+ assert.throws(()=>inspect15({row:c.row,events:c.events,now:v2Now}),/FIFTEENTH_CLAIM_LINEAGE_INVALID/);
+});
+test('v2 event15 does not backdate an expired two-party pair',()=>{
+ const f=candidate15();f.events[14].received_at=stamped(v2Now+150000);
+ assert.throws(()=>inspect15({row:f.row,events:f.events,now:v2Now+160000}),/FIFTEENTH_CLAIM_LINEAGE_INVALID/);
+});
+test('v2 event15 refuses callback or result already recorded',()=>{
+ const a=candidate15();a.row.callback_received_at=stamped(v2Now);
+ assert.throws(()=>inspect15({row:a.row,events:a.events,now:v2Now}),/LEGACY_TWELVE_EVENT_LINEAGE_CHANGED/);
+});
