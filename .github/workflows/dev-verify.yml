@@ -32,6 +32,8 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Verify DEV PostgreSQL TLS requires pinned CA and rejects wrong scope
+        run: pnpm --filter @workspace/db test:ssl-config
       - name: Verify Hostinger DEV exact-SHA release gate (isolated, no deploy)
         run: |
           node --test scripts/dev/verify-hostinger-dev-ci-run.test.mjs
