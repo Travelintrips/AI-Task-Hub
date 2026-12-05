@@ -20,7 +20,7 @@ test('wrong session principal fails before accessing B001-06 rows',async()=>{
  const client={async query(sql){
    queries.push(sql);
    if(sql==='SHOW transaction_read_only')
-    return {rowCount:1,rows:[{transaction_read_only:'on'}]};
+    return {rowCount:null,rows:[{transaction_read_only:'on'}]};
    if(sql.startsWith('SELECT current_user AS current_role'))
     return {rowCount:1,rows:[{current_role:'postgres',login_role:'postgres'}]};
    throw Error('DID_NOT_GUARD_DATABASE_ACCESS');
