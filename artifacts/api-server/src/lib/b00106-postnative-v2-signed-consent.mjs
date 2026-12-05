@@ -135,6 +135,15 @@ export function inspectB00106V2SignedConsent({
  const trust=loadB00106V2ConsentTrust({
   root:trustRoot,ownerUid:trustOwnerUid});
  const custodian=events[12],owner=events[13];
+ // Owner consent must be issued AFTER the independent custodian receipt,
+ // not pre-signed while the custodian observation is still unavailable.
+ const custodianAt=Date.parse(custodian.received_at);
+ const ownerIssuedAt=Date.parse(owner.payload.authProof?.issuedAt);
+ const custodianIssuedAt=Date.parse(custodian.payload.authProof?.issuedAt);
+ if(!Number.isFinite(custodianAt)||!Number.isFinite(ownerIssuedAt)||
+    !Number.isFinite(custodianIssuedAt)||ownerIssuedAt<custodianAt||
+    ownerIssuedAt<custodianIssuedAt)
+  deny('OWNER_APPROVAL_PRECEDES_CUSTODIAN');
  if(custodian.payload.authProof?.nonce!==owner.payload.authProof?.nonce)
   deny('INDEPENDENT_PAIR_NONCE_MISMATCH');
  const custodianDigest=verified('custodian',custodian,trust,now);

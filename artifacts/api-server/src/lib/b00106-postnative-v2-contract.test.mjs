@@ -319,7 +319,8 @@ function signedConsentFixture(){
    b00106V2ConsentSigningBytes(role,f.events[index]),
    pair.privateKey).toString('base64url');
  }
- return {dir,...f,pins,cleanup:()=>rmSync(dir,{recursive:true,force:true})};
+ return {dir,...f,pins,issuerPrivateKey:issuer.privateKey,
+  cleanup:()=>rmSync(dir,{recursive:true,force:true})};
 }
 function testTrust(f,fn){
  const oldNode=process.env.NODE_ENV,oldApp=process.env.APP_ENV;
@@ -392,5 +393,18 @@ test('v2 trust overrides require isolated test context',()=>{
     root:args.trustRoot,ownerUid:args.trustOwnerUid}),
     /FIXED_ROOT_AND_OWNER_REQUIRED/);
   }finally{process.env.NODE_ENV=prev}
+ });
+});
+
+test('signed Owner consent cannot predate the actual custodian receipt',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const owner=f.events[13].payload.authProof;
+  owner.issuedAt=stamped(v2Now-31000);
+  owner.signature=sign(null,
+   b00106V2ConsentSigningBytes('ownerIssuer',f.events[13]),
+   f.issuerPrivateKey).toString('base64url');
+  assert.throws(()=>inspectSigned(args),
+   /OWNER_APPROVAL_PRECEDES_CUSTODIAN/);
  });
 });
