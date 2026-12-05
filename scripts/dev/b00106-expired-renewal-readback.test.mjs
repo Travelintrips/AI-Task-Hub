@@ -19,11 +19,24 @@ test('real-shaped 12-event history is NO_GO with zero grants',()=>{
  const r=inspect(fixture());
  assert.equal(r.kind,'B00106_POSTNATIVE_EXPIRED_RENEWAL_MANUAL_RECONCILIATION');
  assert.equal(r.eventCount,12);assert.equal(r.historicalClaims,3);
- assert.equal(r.ownerConsentRecorded,true);
+ assert.equal(r.ownerEventPresent,true);
+ assert.equal(r.custodianEventPresent,true);
+ assert.equal(r.ownerConsentAuthenticated,false);
+ assert.equal(r.receiptHistoryAuthenticated,false);
+ assert.equal(r.independentDbAuthenticated,false);
  assert.equal(r.releaseDecision,'NO_GO_MANUAL_RECONCILIATION_REQUIRED');
  for(const k of ['grantsClaim','grantsExecution','grantsResult','grantsAck'])
    assert.equal(r[k],false);
  assert.equal(r.writesPerformed,0);
+});
+test('missing or forged payloads cannot be advertised as verified consent',()=>{
+ const f=fixture(); // deliberately no payload or event_id fields
+ const r=inspect(f);
+ assert.equal(r.ownerEventPresent,true);
+ assert.equal(r.ownerConsentAuthenticated,false);
+ assert.equal(r.receiptHistoryAuthenticated,false);
+ assert.equal(r.independentDbAuthenticated,false);
+ assert.equal(r.grantsClaim,false);
 });
 test('fresh pair is never mistaken for expired one',()=>{
  const f=fixture();f.events[10].received_at=at(10000);
