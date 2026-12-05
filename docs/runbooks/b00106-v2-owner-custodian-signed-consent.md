@@ -39,3 +39,33 @@ signature or current Google/OTP provider status**. It returns
 `ownerSessionAuthenticated:false`, `independentDbAuthenticated:false` and
 `grantsClaim:false` without any writable endpoint. Binding to `requireAuth`
 and checking current database identity remain separate unimplemented gates.
+
+## Dedicated read-only Owner/DB snapshot — follow-up implementation
+
+`b00106-postnative-v2-owner-db-reader.mjs` joins the already reviewed source-only
+Owner/custodian signature and JWT-claim matching checks with the dedicated
+`ai_task_b00106_observer_dev` PostgreSQL reader. It takes an exclusive,
+trusted server-owned TLS database client. It opens and closes its own
+`BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` transaction, requires the
+same dedicated login/effective role, RLS SELECT policies, TLS and **no mutation
+privileges**, then reads one exact CST-DEV B001-06 job row and precisely 14
+events within that snapshot. It rejects extra/missing events, wrong issuer,
+expired signatures and mismatched signed user claims. A rejected read attempts
+`ROLLBACK`; successful reads close with `COMMIT` and disclose no lease tokens,
+event payloads, account IDs or signatures.
+
+**Hard boundary:** this module cannot itself validate the application JWT
+signature, recheck the active Supabase Auth user, issue/consume a one-shot
+Owner consent nonce, authorize a producer, or bind a live fourth lease CAS.
+Its success result deliberately reports
+`ownerJwtSignatureVerifiedByThisModule:false`,
+`ownerSessionAuthenticated:false`, `independentDbAuthenticated:false`,
+`producerCasAuthenticated:false`, `grantsClaim:false`, and `grantsAck:false`.
+The connected caller must not infer broader authorization from it. There is
+no route, migration, writer permission, trust-key installation or deployment.
+
+Local pre-CI batch: 63/63 Node source/crypto/security regression tests PASS;
+9/9 synthetic PostgreSQL16 RLS controls PASS; 8/8 disposable PostgreSQL16
+CAS gates PASS, including the two-producer race; `node --check` and
+`git diff --check` PASS. All fixture containers were temporary; no hosted DB
+or PROD mutations were attempted.

@@ -554,3 +554,167 @@ test('combined v2 precheck refuses substituted Owner identity or signed facts',(
     /OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
  });
 });
+
+import {readB00106V2OwnerSignedSnapshot as readOwnerDb}
+ from './b00106-postnative-v2-owner-db-reader.mjs';
+import {B00106_POSTNATIVE_READER_PRINCIPAL_SQL}
+ from './b00106-postnative-reader-principal.mjs';
+
+const readerPos=[
+ 'rolcanlogin','tls_active','public_usage','bridge_usage',
+ 'batches_select','batch_jobs_select','bridge_jobs_select','events_select',
+ 'batches_rls','batch_jobs_rls','bridge_jobs_rls','events_rls',
+ 'batches_scoped_policy','batch_jobs_scoped_policy',
+ 'bridge_jobs_scoped_policy','events_scoped_policy'
+];
+const readerNeg=[
+ 'rolsuper','rolbypassrls','rolcreaterole','rolcreatedb','rolreplication',
+ 'public_create','bridge_create','has_role_membership',
+ 'batches_insert','batches_update','batches_delete','batches_truncate',
+ 'batches_references','batches_trigger','batches_maintain',
+ 'batches_column_insert','batches_column_update','batches_column_references',
+ 'batch_jobs_insert','batch_jobs_update','batch_jobs_delete',
+ 'batch_jobs_truncate','batch_jobs_references','batch_jobs_trigger',
+ 'batch_jobs_maintain','batch_jobs_column_insert','batch_jobs_column_update',
+ 'batch_jobs_column_references','bridge_jobs_insert','bridge_jobs_update',
+ 'bridge_jobs_delete','bridge_jobs_truncate','bridge_jobs_references',
+ 'bridge_jobs_trigger','bridge_jobs_maintain','bridge_jobs_column_insert',
+ 'bridge_jobs_column_update','bridge_jobs_column_references',
+ 'events_insert','events_update','events_delete','events_truncate',
+ 'events_references','events_trigger','events_maintain',
+ 'events_column_insert','events_column_update','events_column_references'
+];
+async function dbOwnerFixture(f,patch={}){
+ const queries=[];
+ const role={
+  current_role:'ai_task_b00106_observer_dev',
+  login_role:'ai_task_b00106_observer_dev',
+  transaction_read_only:'on',
+  ...Object.fromEntries(readerPos.map(k=>[k,true])),
+  ...Object.fromEntries(readerNeg.map(k=>[k,false])),
+  ...patch.role
+ };
+ const client={async query(sql,params){
+  queries.push({sql,params});
+  if(sql==='BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+   return {rowCount:null,rows:[]};
+  if(sql==='COMMIT'||sql==='ROLLBACK')
+   return {rowCount:null,rows:[]};
+  if(sql==='SHOW transaction_isolation')
+   return {rowCount:1,rows:[{transaction_isolation:patch.isolation??'repeatable read'}]};
+  if(sql==='SHOW transaction_read_only')
+   return {rowCount:1,rows:[{transaction_read_only:patch.transactionMode??'on'}]};
+  if(sql===B00106_POSTNATIVE_READER_PRINCIPAL_SQL)
+   return {rowCount:1,rows:[role]};
+  if(sql.startsWith('SELECT a.id::text AS batch_id'))
+   return {rowCount:patch.jobCount??1,rows:patch.jobRows??[f.row]};
+  if(sql.startsWith('SELECT id::text,event_id,kind,sender,payload,received_at'))
+   return {rowCount:patch.eventCount??f.events.length,
+    rows:patch.eventRows??f.events};
+  if(sql==='SELECT clock_timestamp() AS observed_at')
+   return {rowCount:1,rows:[{observed_at:stamped(patch.dbNow??v2Now)}]};
+  throw Error('UNEXPECTED_QUERY_'+sql.slice(0,30));
+ }};
+ return {client,queries};
+}
+async function withOwnerDbFixture(f,cb){
+ const oldNode=process.env.NODE_ENV,oldApp=process.env.APP_ENV;
+ process.env.NODE_ENV='test';process.env.APP_ENV='development';
+ // Older test fixtures omitted received_at for the initial eight events.
+ for(let i=0;i<8;i++)
+  f.events[i].received_at=stamped(at-1800000+i*1000);
+ const s=ownerSessionFixture(f);
+ try{return await cb({row:f.row,events:f.events,user:s.user,
+  env:s.env,trustRoot:f.dir,trustOwnerUid:process.getuid()})}
+ finally{
+  if(oldNode===undefined)delete process.env.NODE_ENV;
+  else process.env.NODE_ENV=oldNode;
+  if(oldApp===undefined)delete process.env.APP_ENV;
+  else process.env.APP_ENV=oldApp;
+  f.cleanup();
+ }
+}
+test('read-only PostgreSQL snapshot combines signed v2 source with Owner claims but NO_GO',async()=>{
+ const f=signedConsentFixture();
+ await withOwnerDbFixture(f,async input=>{
+  const {client,queries}=await dbOwnerFixture(f);
+  const proof=await readOwnerDb({client,...input});
+  assert.equal(proof.kind,'B00106_V2_READ_ONLY_SIGNED_OWNER_DB_PRECHECK');
+  assert.equal(proof.eventCount,14);
+  assert.equal(proof.scopedDatabaseRoleChecked,true);
+  assert.equal(proof.repeatableReadSnapshot,true);
+  assert.equal(proof.signedOwnerSourceChecked,true);
+  assert.equal(proof.ownerJwtSignatureVerifiedByThisModule,false);
+  assert.equal(proof.ownerSessionAuthenticated,false);
+  assert.equal(proof.independentDbAuthenticated,false);
+  assert.equal(proof.producerCasAuthenticated,false);
+  assert.equal(proof.grantsClaim,false);
+  assert.equal(proof.grantsAck,false);
+  assert.equal(proof.writesPerformed,0);
+  assert.ok(queries.every(q=>q.sql.startsWith('SHOW ')||
+   q.sql.startsWith('SELECT ')||q.sql.startsWith('BEGIN ')||q.sql==='COMMIT'));
+  assert.equal(queries[0].sql,'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  assert.equal(queries.at(-1).sql,'COMMIT');
+  assert.ok(queries.some(q=>q.params?.[0]===B006_RECLAIM_BATCH));
+  assert.ok(queries.some(q=>q.params?.[0]===B006_RECLAIM_BRIDGE));
+ });
+});
+test('read-only v2 Owner reader rejects weak isolation and read-write before any row access',async()=>{
+ for(const patch of [{isolation:'read committed'},{transactionMode:'off'}]){
+  const f=signedConsentFixture();
+  await withOwnerDbFixture(f,async input=>{
+   const {client,queries}=await dbOwnerFixture(f,patch);
+   await assert.rejects(readOwnerDb({client,...input}),
+    /REPEATABLE_READ_SNAPSHOT_REQUIRED|READ_ONLY_TRANSACTION_REQUIRED/);
+   assert.ok(queries.every(q=>q.sql.startsWith('SHOW ')||
+    q.sql.startsWith('BEGIN ')||q.sql==='ROLLBACK'));
+   assert.equal(queries.at(-1).sql,'ROLLBACK');
+  });
+ }
+});
+test('read-only v2 Owner reader rejects wrong database role or absent TLS',async()=>{
+ for(const role of [{current_role:'postgres'},{tls_active:false}]){
+  const f=signedConsentFixture();
+  await withOwnerDbFixture(f,async input=>{
+   const {client,queries}=await dbOwnerFixture(f,{role});
+   await assert.rejects(readOwnerDb({client,...input}),
+    /B00106_POSTNATIVE_READER_PRINCIPAL_/);
+   assert.ok(queries.every(q=>q.sql.startsWith('SHOW ')||
+    q.sql.startsWith('BEGIN ')||q.sql==='ROLLBACK'||
+    q.sql===B00106_POSTNATIVE_READER_PRINCIPAL_SQL));
+   assert.equal(queries.at(-1).sql,'ROLLBACK');
+  });
+ }
+});
+test('read-only v2 Owner reader rejects 15th claim, duplicate scoped row, stale consent',async()=>{
+ for(const patch of [{eventCount:15},{jobCount:2},{dbNow:v2Now+160000}]){
+  const f=signedConsentFixture();
+  await withOwnerDbFixture(f,async input=>{
+   const {client}=await dbOwnerFixture(f,patch);
+   await assert.rejects(readOwnerDb({client,...input}),
+    /EXACT_NEW_TWO_PARTY_HISTORY_REQUIRED|EXACT_SCOPED_JOB_REQUIRED|FRESH_STRUCTURAL_PAIR_REQUIRED/);
+  });
+ }
+});
+test('read-only v2 Owner reader rejects substituted Google Owner account',async()=>{
+ const f=signedConsentFixture();
+ await withOwnerDbFixture(f,async input=>{
+  const {client}=await dbOwnerFixture(f);
+  await assert.rejects(readOwnerDb({client,...input,
+   user:{...input.user,authSupabaseId:'aaaaaaaa-2222-4333-8444-555555555555'}}),
+   /OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
+ });
+});
+
+test('v2 Owner reader closes its transaction with ROLLBACK after any rejected proof',async()=>{
+ const f=signedConsentFixture();
+ await withOwnerDbFixture(f,async input=>{
+  const {client,queries}=await dbOwnerFixture(f);
+  await assert.rejects(readOwnerDb({client,...input,
+   user:{...input.user,id:'forged-owner'}}),
+   /OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
+  assert.equal(queries[0].sql,'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  assert.equal(queries.at(-1).sql,'ROLLBACK');
+  assert.ok(!queries.some(q=>q.sql==='COMMIT'));
+ });
+});
