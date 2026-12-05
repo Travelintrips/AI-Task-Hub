@@ -12,6 +12,18 @@ test('patch modifies only the pinned missing-exit default and preserves exit65',
  assert.equal(r.patched.replace(REPLACEMENT,ANCHOR),fixture);
  assert.notEqual(r.sourceSha256,r.patchedSha256);
 });
+test('patched outcome fails closed for null or missing code',()=>{
+ const text=prepareExitUnknownPatch(fixture,{requirePinnedHash:false}).patched;
+ const fnSource=text.slice(text.indexOf('function buildExecExitOutcome(e)'));
+ const build=new Function('return ('+fnSource+')')();
+ for(const code of [null,undefined]){
+  const result=build({exit:{exitCode:code,reason:'exit',exitSignal:null},aggregated:'synthetic',durationMs:1});
+  assert.equal(result.status,'failed');assert.equal(result.exitCode,null);
+  assert.equal(result.failureKind,'exit-unknown');
+ }
+ assert.equal(build({exit:{exitCode:0,reason:'exit'}}),0);
+ assert.equal(build({exit:{exitCode:65,reason:'exit'}}),65);
+});
 test('real-world baseline hash is required before any change',()=>{
  assert.throws(()=>prepareExitUnknownPatch(fixture),/BASELINE_CHANGED/);
  assert.throws(()=>prepareExitUnknownPatch(fixture.replace(ANCHOR,'const t=5;'),{requirePinnedHash:false}),/ANCHOR_NOT_UNIQUE/);
