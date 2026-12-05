@@ -25,7 +25,7 @@ export function inspectPostnativeV2({row,events,now=Date.now()}={}){
  if(!Number.isFinite(now)||!row||!Array.isArray(events)||
     ![12,13,14].includes(events.length))fail('EXACT_12_13_14_ONLY');
  if(events.some(e=>!e||!uuid(e.id)||typeof e.event_id!=='string')||
-    new Set(events.map(e=>e.id)).size!==events.length||
+    new Set(events.map(e=>e.id.toLowerCase())).size!==events.length||
     new Set(events.map(e=>e.event_id)).size!==events.length)
    fail('DUPLICATE_OR_INVALID_EVENT');
  let legacy;
