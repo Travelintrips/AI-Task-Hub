@@ -179,6 +179,12 @@ test('reject wrong frozen hashes, prior Owner and v2 event identity',()=>{
  const c=v2(13);c.events[12].event_id='forged';
  assert.throws(()=>inspect({row:c.row,events:c.events,now:v2Now}),/V2_CUSTODIAN_LINEAGE_CHANGED/);
 });
+test('case-folded duplicate UUID receipts cannot impersonate a second Owner',()=>{
+ const f=v2(14);
+ f.events[13].id=f.events[12].id.toUpperCase();
+ assert.throws(()=>inspect({row:f.row,events:f.events,now:v2Now}),
+  /DUPLICATE_OR_INVALID_EVENT/);
+});
 test('reject swapped v2 Owner, stale v2 attestations, and duplicate IDs',()=>{
  const a=v2(14);a.events[13].payload.custodianReceiptId=id(99);
  assert.throws(()=>inspect({row:a.row,events:a.events,now:v2Now}),/V2_OWNER_LINEAGE_CHANGED/);
