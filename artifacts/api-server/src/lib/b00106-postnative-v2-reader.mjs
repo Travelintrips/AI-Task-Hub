@@ -19,7 +19,7 @@ const toIso=x=>{
 export async function readB00106V2Status(client){
  if(!client||typeof client.query!=='function')deny('CLIENT_REQUIRED');
  const mode=await client.query('SHOW transaction_read_only');
- if(mode?.rowCount!==1||mode.rows?.[0]?.transaction_read_only!=='on')
+ if(mode?.rows?.length!==1||mode.rows[0].transaction_read_only!=='on')
    deny('READ_ONLY_TRANSACTION_REQUIRED');
  await requireB00106DedicatedReaderPrincipal(client);
  const job=await client.query(
