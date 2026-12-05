@@ -278,3 +278,119 @@ test('v2 passive reader rejects unexpired old lease even if event15 exists',()=>
  assert.throws(()=>inspect15({row:f.row,events:f.events,now:v2Now}),
   /LEGACY_TWELVE_EVENT_LINEAGE_CHANGED/);
 });
+
+import {generateKeyPairSync,sign} from 'node:crypto';
+import {mkdtempSync,mkdirSync,chmodSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
+import {inspectB00106V2SignedConsent as inspectSigned,
+ b00106V2ConsentSigningBytes,loadB00106V2ConsentTrust}
+ from './b00106-postnative-v2-signed-consent.mjs';
+function signedConsentFixture(){
+ const dir=mkdtempSync(join(tmpdir(),'b00106-v2-consent-'));
+ chmodSync(dir,0o700);
+ const custodian=generateKeyPairSync('ed25519');
+ const issuer=generateKeyPairSync('ed25519');
+ const pins={};
+ for(const [name,pair] of [['custodian',custodian],['ownerIssuer',issuer]]){
+  const pem=pair.publicKey.export({format:'pem',type:'spki'});
+  const file=name==='custodian'?'custodian-public.pem':'owner-issuer-public.pem';
+  writeFileSync(join(dir,file),pem,{mode:0o600});
+  pins[name]=sha(pair.publicKey.export({format:'der',type:'spki'}));
+ }
+ writeFileSync(join(dir,'manifest.json'),JSON.stringify({
+  kind:'B00106_V2_CONSENT_TRUST_MANIFEST',version:1,environment:'CST-DEV',
+  bridgeJobId:B006_RECLAIM_BRIDGE,sourceCommit:POSTNATIVE_SOURCE,
+  spkiSha256:pins
+ }),{mode:0o600});
+ const f=v2(14),nonce='v2_owner_explicit_test_nonce_123456789';
+ f.events[12].payload.authProof={
+  version:1,nonce,issuedAt:stamped(v2Now-36000),
+  expiresAt:stamped(v2Now+50000),signature:''
+ };
+ f.events[13].payload.authProof={
+  version:1,nonce,issuedAt:stamped(v2Now-14000),
+  expiresAt:stamped(v2Now+60000),signature:''
+ };
+ for(const [role,index,pair] of [
+  ['custodian',12,custodian],['ownerIssuer',13,issuer]]){
+  f.events[index].payload.authProof.signature=sign(null,
+   b00106V2ConsentSigningBytes(role,f.events[index]),
+   pair.privateKey).toString('base64url');
+ }
+ return {dir,...f,pins,cleanup:()=>rmSync(dir,{recursive:true,force:true})};
+}
+function testTrust(f,fn){
+ const oldNode=process.env.NODE_ENV,oldApp=process.env.APP_ENV;
+ process.env.NODE_ENV='test';process.env.APP_ENV='development';
+ try{return fn({row:f.row,events:f.events,now:v2Now,
+  trustRoot:f.dir,trustOwnerUid:process.getuid()})}
+ finally{
+  if(oldNode===undefined)delete process.env.NODE_ENV;
+  else process.env.NODE_ENV=oldNode;
+  if(oldApp===undefined)delete process.env.APP_ENV;
+  else process.env.APP_ENV=oldApp;
+  f.cleanup();
+ }
+}
+test('separately signed v2 custodian and Owner-issuer payloads remain NO_GO',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const r=inspectSigned(args);
+  assert.equal(r.signedPayloadsVerified,true);
+  assert.equal(r.serverOwnedIndependentPublicPinsVerified,true);
+  assert.equal(r.ownerSessionAuthenticated,false);
+  assert.equal(r.independentDbAuthenticated,false);
+  assert.equal(r.producerCasAuthenticated,false);
+  assert.equal(r.grantsClaim,false);
+  assert.equal(r.grantLease,false);
+  assert.equal(r.writesPerformed,0);
+ });
+});
+test('v2 signed consent rejects forged Owner identity and swapped signatures',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  f.events[13].payload.ownerId='forged-other-identity';
+  assert.throws(()=>inspectSigned(args),/SIGNATURE_INVALID/);
+  f.events[13].payload.ownerId='synthetic-real-session-not-authenticated';
+  const original=f.events[13].payload.authProof.signature;
+  f.events[13].payload.authProof.signature=f.events[12].payload.authProof.signature;
+  assert.throws(()=>inspectSigned(args),/SIGNATURE_INVALID/);
+  f.events[13].payload.authProof.signature=original;
+ });
+});
+test('v2 signatures cannot cross nonce, expire or use wrong pinned fingerprints',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const owner=f.events[13].payload.authProof;
+  owner.nonce='forged-different-nonce_123456789';
+  assert.throws(()=>inspectSigned(args),/INDEPENDENT_PAIR_NONCE_MISMATCH/);
+  owner.nonce=f.events[12].payload.authProof.nonce;
+  owner.expiresAt=stamped(v2Now-500);
+  assert.throws(()=>inspectSigned(args),/PROOF_EXPIRED_OR_CLOCK_INVALID/);
+  owner.expiresAt=stamped(v2Now+60000);
+  const manifestPath=join(f.dir,'manifest.json');
+  writeFileSync(manifestPath,JSON.stringify({
+   kind:'B00106_V2_CONSENT_TRUST_MANIFEST',version:1,
+   environment:'CST-DEV',bridgeJobId:B006_RECLAIM_BRIDGE,
+   sourceCommit:POSTNATIVE_SOURCE,
+   spkiSha256:{custodian:f.pins.custodian,ownerIssuer:f.pins.custodian}
+  }),{mode:0o600});
+  assert.throws(()=>inspectSigned(args),/MANIFEST_OR_INDEPENDENCE_INVALID/);
+ });
+});
+test('v2 trust overrides require isolated test context',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const trust=loadB00106V2ConsentTrust({
+   root:args.trustRoot,ownerUid:args.trustOwnerUid});
+  assert.equal(trust.noPrivateKeys,true);
+  const prev=process.env.NODE_ENV;process.env.NODE_ENV='production';
+  try{
+   assert.throws(()=>loadB00106V2ConsentTrust({
+    root:args.trustRoot,ownerUid:args.trustOwnerUid}),
+    /FIXED_ROOT_AND_OWNER_REQUIRED/);
+  }finally{process.env.NODE_ENV=prev}
+ });
+});
