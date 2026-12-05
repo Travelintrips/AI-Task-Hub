@@ -57,8 +57,8 @@ export function pinnedPostnativeQaExecCommand(ins){
     c.expectedChildExitCode!==65||!Array.isArray(c.args)||
     c.args.length!==args.length||c.args.some((v,i)=>v!==args[i]))
    deny('QA_COMMAND_NOT_PINNED');
- return 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+
-    wrapper+'" -GenerationId '+ins.generationId;
+ return '& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+
+    wrapper+'" -GenerationId '+ins.generationId+'; exit $LASTEXITCODE';
 }
 
 /**
