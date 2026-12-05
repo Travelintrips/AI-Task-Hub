@@ -18,7 +18,12 @@ export function inspectB00106V2FifteenthEvent({row,events,now}={}){
  const custodianAt=Date.parse(custodian?.received_at);
  const ownerAt=Date.parse(owner?.received_at);
  const fence=claim?.event_id?.startsWith('claimed:')?claim.event_id.slice(8):null;
- if(!uuid(claim?.id)||!uuid(fence)||
+ // PostgreSQL UUID identity is case-insensitive: normalize all prior claim fences.
+ const priorFences=[events[1],events[4],events[7]].map(e=>
+   e?.event_id?.startsWith('claimed:')?e.event_id.slice(8):null);
+ const fenceReplay=!uuid(fence)||priorFences.some(old=>
+   !uuid(old)||old.toLowerCase()===fence.toLowerCase());
+ if(!uuid(claim?.id)||fenceReplay||
     claim.kind!=='JOB_CLAIMED'||claim.sender!=='gpt02-dev'||
     !Number.isFinite(claimAt)||claimAt<ownerAt||claimAt<custodianAt||
     claimAt>now+5000||claimAt-custodianAt>120000||
@@ -35,8 +40,7 @@ export function inspectB00106V2FifteenthEvent({row,events,now}={}){
     events.slice(0,14).some(e=>e.id.toLowerCase()===claim.id.toLowerCase()||
       e.event_id===claim.event_id)||
     events.filter(e=>e.kind==='JOB_CLAIMED').length!==4||
-    events.slice(0,14).some(e=>e.event_id===claim.event_id)||
-    [events[1],events[4],events[7]].some(e=>e.event_id===claim.event_id))
+    events.slice(0,14).some(e=>e.event_id===claim.event_id))
    deny('FIFTEENTH_CLAIM_LINEAGE_INVALID');
  if(row.result_verified_at!==null||row.callback_received_at!==null)
    deny('RESULT_OR_CALLBACK_ALREADY_PRESENT');

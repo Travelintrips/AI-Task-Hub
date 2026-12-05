@@ -11,7 +11,7 @@ import {inspectPostnativeV2 as inspect,V2_CUSTODIAN_KIND,V2_OWNER_KIND,
  from './b00106-postnative-v2-contract.mjs';
 const sha=s=>createHash('sha256').update(s).digest('hex'),id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const at=Date.parse('2026-12-03T16:50:00Z');
-const orig='00000000-0000-4000-8000-000000000101',second='00000000-0000-4000-8000-000000000102',third='00000000-0000-4000-8000-000000000103',next='00000000-0000-4000-8000-000000000104';
+const orig='abcdefab-1234-4000-8000-abcdefabcdef',second='00000000-0000-4000-8000-000000000102',third='00000000-0000-4000-8000-000000000103',next='00000000-0000-4000-8000-000000000104';
 const stamped=x=>new Date(x).toISOString();
 function fixture(stage=8){
  const row={batch_id:B006_RECLAIM_BATCH,job_key:'B001-06',id:B006_RECLAIM_BRIDGE,
@@ -239,4 +239,17 @@ test('v2 event15 does not backdate an expired two-party pair',()=>{
 test('v2 event15 refuses callback or result already recorded',()=>{
  const a=candidate15();a.row.callback_received_at=stamped(v2Now);
  assert.throws(()=>inspect15({row:a.row,events:a.events,now:v2Now}),/LEGACY_TWELVE_EVENT_LINEAGE_CHANGED/);
+});
+
+test('v2 fourth claim rejects case-folded replay of original hexadecimal fence',()=>{
+ const f=candidate15();
+ f.events[14].event_id='claimed:'+orig.toUpperCase();
+ assert.throws(()=>inspect15({row:f.row,events:f.events,now:v2Now}),
+  /FIFTEENTH_CLAIM_LINEAGE_INVALID/);
+});
+test('v2 fourth claim rejects case-folded replay of third hexadecimal fence',()=>{
+ const f=candidate15(),thirdFence=f.events[7].event_id.slice(8);
+ f.events[14].event_id='claimed:'+thirdFence.toUpperCase();
+ assert.throws(()=>inspect15({row:f.row,events:f.events,now:v2Now}),
+  /FIFTEENTH_CLAIM_LINEAGE_INVALID/);
 });
