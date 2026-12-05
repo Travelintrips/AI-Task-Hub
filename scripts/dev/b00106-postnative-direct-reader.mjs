@@ -8,6 +8,7 @@ import {canonicalBytes} from './b00106-postnative-generation-contract.mjs';
 import {readB00106PostnativeDbFacts} from '../../artifacts/api-server/src/lib/b00106-postnative-independent-db-reader.mjs';
 import {inspectB00106PreclaimState} from './b00106-postnative-preclaim-reader.mjs';
 import {readB00106RenewedProducerApproval} from './b00106-postnative-approval-reader.mjs';
+import {readB00106V2Status} from '../../artifacts/api-server/src/lib/b00106-postnative-v2-reader.mjs';
 import {B00106_POSTNATIVE_READER_ROLE} from '../../artifacts/api-server/src/lib/b00106-postnative-reader-principal.mjs';
 
 const DENY=x=>{throw Error('B00106_POSTNATIVE_DIRECT_READER_'+x)};
@@ -81,4 +82,9 @@ export async function readAuthenticatedB00106PreclaimState(options={}){
 }
 export async function readAuthenticatedB00106RenewedProducerApproval(options={}){
  return runVerifiedReadOnly(readB00106RenewedProducerApproval,options);
+}
+
+// CST-DEV v2 is status-only. No receipt, claim or approval is produced.
+export async function readAuthenticatedB00106V2Status(options={}){
+ return runVerifiedReadOnly(readB00106V2Status,options);
 }
