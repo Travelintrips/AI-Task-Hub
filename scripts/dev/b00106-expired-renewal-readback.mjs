@@ -1,6 +1,7 @@
 // CST-DEV B001-06: passive, source-only diagnostic of exhausted consent.
 // This function never authenticates SQL or issues an Owner/producer action.
 // A trusted caller must obtain readback independently using scoped TLS/RLS.
+// Even if event labels match, lineage and signatures remain UNVERIFIED here.
 export const EXPIRED_B00106_EVENT_KINDS=Object.freeze([
  'JOB_CREATED','JOB_CLAIMED','B00106_NO_EFFECT_VERIFIED',
  'B00106_NO_EFFECT_OWNER_APPROVED','JOB_CLAIMED',
@@ -49,8 +50,12 @@ export function inspectExpiredB00106Renewal({
    deny('FUTURE_RECEIPT');
  return Object.freeze({
   kind:'B00106_POSTNATIVE_EXPIRED_RENEWAL_MANUAL_RECONCILIATION',
-  eventCount:12,historicalClaims:3,custodianRecorded:true,
-  ownerConsentRecorded:true,receiptHistoryPreserved:true,
+  eventCount:12,historicalClaims:3,
+  custodianEventPresent:true,ownerEventPresent:true,
+  // Mere event labels cannot authenticate ownership, prior receipt linkage,
+  // native hashes, third claim fence or the DB transport identity. In
+  // particular do not treat this passive observation as renewed consent.
+  ownerConsentAuthenticated:false,receiptHistoryAuthenticated:false,
   independentDbAuthenticated:false,
   releaseDecision:'NO_GO_MANUAL_RECONCILIATION_REQUIRED',
   grantsClaim:false,grantsExecution:false,grantsResult:false,
