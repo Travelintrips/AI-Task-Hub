@@ -8,6 +8,20 @@ const row=(name,type,s,attrs)=>'"'+name+'","'+type+'","'+s+'","'+attrs+'"';
 const users=row('BUILTIN\\Users','Alias','S-1-5-32-545','Mandatory group, Enabled by default, Enabled group');
 const good={whoamiUser:'"DELL\\CST_B00106_COLLECTOR","'+sid+'"\r\n',localUser:JSON.stringify({Name:'CST_B00106_COLLECTOR',SID:sid,Enabled:true,PrincipalSource:'Local'}),whoamiGroups:users};
 const check=(facts=good)=>validate(facts);
+test('normal Windows token groups include Everyone and mandatory integrity SIDs',()=>{
+ const groups=[
+  row('Everyone','Well-known group','S-1-1-0','Mandatory group, Enabled by default, Enabled group'),
+  row('NT AUTHORITY\\\\Authenticated Users','Well-known group','S-1-5-11','Mandatory group, Enabled by default, Enabled group'),
+  row('Mandatory Label\\\\Medium Mandatory Level','Label','S-1-16-8192','Mandatory group, Enabled by default, Enabled group'),
+  row('NT AUTHORITY\\\\LOCAL','Well-known group','S-1-2-0','Mandatory group, Enabled by default, Enabled group'),
+  users
+ ].join('\\r\\n');
+ assert.equal(check({...good,whoamiGroups:groups}).collectorSid,sid);
+});
+test('group list rejects malformed non-numeric SID',()=>{
+ assert.throws(()=>check({...good,whoamiGroups:users+'\\r\\n'+row('bogus','Group','S-1-5-extra','Enabled group')}),/GROUP_CSV_MALFORMED/);
+});
+
 test('actual Windows token and independent local account SID must agree',()=>{const a=check();assert.equal(a.kind,'B00106_INDEPENDENT_WINDOWS_COLLECTOR_TOKEN_VERIFIED');assert.equal(a.collectorSid,sid);assert.equal(a.osTokenSidVerified,true);for(const k of ['privateKeyUsed','receiptSigned','collectorReadyToSign','grantsClaim','grantsResult','grantsAck','ownerAccepted','workerInvoked'])assert.equal(a[k],false,k);assert.equal(a.releaseDecision,'NO_GO');});
 test('recreated local account with different SID is rejected',()=>{const x={...good,localUser:JSON.stringify({Name:'CST_B00106_COLLECTOR',SID:sid.replace(/1010$/,'1011'),Enabled:true,PrincipalSource:'Local'})};assert.throws(()=>check(x),/COLLECTOR_SID_PIN_MISMATCH/);});
 test('recreated account with token and local SID both changed is rejected',()=>{const changed=sid.replace(/1010$/,'1011');const x={...good,whoamiUser:'"DELL\\CST_B00106_COLLECTOR","'+changed+'"',localUser:JSON.stringify({Name:'CST_B00106_COLLECTOR',SID:changed,Enabled:true,PrincipalSource:'Local'})};assert.throws(()=>check(x),/COLLECTOR_SID_PIN_MISMATCH/);});
