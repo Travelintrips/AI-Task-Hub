@@ -24,3 +24,18 @@ Temporary ephemeral keypairs are generated in memory only in isolated tests; tes
 4. Only after independent security review, complete CI/DELL/HTTP/PostgreSQL proof, and a fresh explicit Owner action may a distinct release decision be considered. No direct database claim or old 120-second timestamp relaxation. PROD untouched.
 
 Current source verifier returns `NO_GO_V2_OWNER_SESSION_AND_DB_CAS_NOT_BOUND` even with valid synthetic signatures.
+
+## Existing Owner session claim binding — local-only follow-up
+
+The source-only prospective Owner session precheck now binds the v2 issuer's
+signed `ownerId`, `ownerAuthSupabaseId`, `ownerAuthVerifiedAt`, custodian receipt
+hash and shared nonce to the fields of the **existing** application session.
+The existing `hasRecentVerifiedGpt02DevGoogleOperator` DEV gate is reused rather
+than creating a new login mechanism or resetting any credentials. A composed
+source precheck requires both the Ed25519 event signatures and matching session
+claim fields, but the pure function **does not independently validate the JWT
+signature or current Google/OTP provider status**. It returns
+`ownerJwtSignatureVerifiedByThisModule:false`,
+`ownerSessionAuthenticated:false`, `independentDbAuthenticated:false` and
+`grantsClaim:false` without any writable endpoint. Binding to `requireAuth`
+and checking current database identity remain separate unimplemented gates.

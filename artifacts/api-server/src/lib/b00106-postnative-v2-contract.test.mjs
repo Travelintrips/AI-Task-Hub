@@ -306,6 +306,8 @@ function signedConsentFixture(){
   spkiSha256:pins
  }),{mode:0o600});
  const f=v2(14),nonce='v2_owner_explicit_test_nonce_123456789';
+ f.events[13].payload.ownerAuthSupabaseId='11111111-2222-4333-8444-555555555555';
+ f.events[13].payload.ownerAuthVerifiedAt=v2Now-20000;
  f.events[12].payload.authProof={
   version:1,nonce,issuedAt:stamped(v2Now-36000),
   expiresAt:stamped(v2Now+50000),signature:''
@@ -430,5 +432,125 @@ test('tampering with custodian receipt timestamp cannot bypass signed Owner chro
   // payloads, but the issuer's signed receipt digest must now fail closed.
   f.events[12].received_at=stamped(v2Now-32000);
   assert.throws(()=>inspectSigned(args),/CUSTODIAN_RECEIPT_DIGEST_CHANGED/);
+ });
+});
+
+// New, source-only session-claims binding checks; not proof that JWT was
+// independently verified by Express middleware or accepted by the database.
+import {inspectB00106V2OwnerSessionClaims as sessionClaims,
+ inspectB00106V2OwnerSignedPreflight as combinedPreflight}
+ from './b00106-postnative-v2-owner-session.mjs';
+function ownerSessionFixture(f){
+ return {user:{
+  id:f.events[13].payload.ownerId,email:'owner-fixture@example.invalid',
+  companyId:'default',role:'super_admin',
+  authSource:'supabase_google_identity',
+  authSupabaseId:f.events[13].payload.ownerAuthSupabaseId,
+  authVerifiedAt:f.events[13].payload.ownerAuthVerifiedAt
+ },events:f.events,now:v2Now,
+ env:{NODE_ENV:'development',APP_ENV:'development',SESSION_SECRET:'dev-fixture-secret-123456789012345678901234567890'}};
+}
+test('v2 prospective Owner session claims bind to signed issuer payload without grants',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const signed=inspectSigned(args);
+  const s=sessionClaims(ownerSessionFixture(f));
+  assert.equal(s.ownerJwtClaimFieldsMatched,true);
+  assert.equal(s.ownerJwtSignatureVerifiedByThisModule,false);
+  assert.equal(s.ownerSessionAuthenticated,false);
+  assert.equal(s.ownerIssuerSignatureVerified,false);
+  assert.equal(s.independentDbAuthenticated,false);
+  assert.equal(s.producerCasAuthenticated,false);
+  assert.equal(s.grantsClaim,false);
+  assert.equal(s.grantLease,false);
+  assert.equal(s.writesPerformed,0);
+  assert.equal(signed.ownerIssuerSignedCustodianReceiptSha256,
+   b00106V2CustodianReceiptSha256(f.events[12]));
+  assert.equal(signed.grantsClaim,false);
+ });
+});
+test('v2 Owner session fails for wrong actor and different signed Google identity',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,()=>{
+  const args=ownerSessionFixture(f);
+  assert.throws(()=>sessionClaims({...args,user:{...args.user,id:'different-owner'}}),
+   /OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
+  assert.throws(()=>sessionClaims({...args,user:{...args.user,authSupabaseId:'aaaaaaaa-2222-4333-8444-555555555555'}}),
+   /OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
+  assert.throws(()=>sessionClaims({...args,user:{...args.user,authVerifiedAt:args.user.authVerifiedAt-1}}),
+   /OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
+ });
+});
+test('v2 Owner session refuses email-only, stale login and wrong company',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,()=>{
+  const args=ownerSessionFixture(f);
+  assert.throws(()=>sessionClaims({...args,user:{...args.user,authSource:'email_otp'}}),
+   /RECENT_SIGNED_APP_SESSION_REQUIRED/);
+  assert.throws(()=>sessionClaims({...args,user:{...args.user,authVerifiedAt:v2Now-11*60000}}),
+   /RECENT_SIGNED_APP_SESSION_REQUIRED/);
+  assert.throws(()=>sessionClaims({...args,user:{...args.user,role:'staff'}}),
+   /RECENT_SIGNED_APP_SESSION_REQUIRED/);
+  assert.throws(()=>sessionClaims({...args,user:{...args.user,companyId:'other-tenant'}}),
+   /WRONG_COMPANY/);
+  assert.throws(()=>sessionClaims({...args,env:{...args.env,NODE_ENV:'production'}}),
+   /RECENT_SIGNED_APP_SESSION_REQUIRED/);
+ });
+});
+test('v2 Owner session refuses mismatched receipt, nonce and expired pair',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,()=>{
+  const args=ownerSessionFixture(f);
+  const o=f.events[13].payload;
+  const original=o.custodianReceiptSha256;
+  o.custodianReceiptSha256='0'.repeat(64);
+  assert.throws(()=>sessionClaims(args),/OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
+  o.custodianReceiptSha256=original;
+  const nonce=o.authProof.nonce;
+  o.authProof.nonce='different_nonce_12345678901234567890';
+  assert.throws(()=>sessionClaims(args),/OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
+  o.authProof.nonce=nonce;
+  assert.throws(()=>sessionClaims({...args,now:v2Now+160000}),
+   /OWNER_CONSENT_CHRONOLOGY_INVALID/);
+ });
+});
+test('v2 Owner session cannot accept event 15, arbitrary proof or absent user',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,()=>{
+  const args=ownerSessionFixture(f);
+  assert.throws(()=>sessionClaims({...args,events:[...args.events,{}]}),
+   /EXACT_FOURTEEN_EVENTS_REQUIRED/);
+  assert.throws(()=>sessionClaims({...args,user:null}),
+   /RECENT_SIGNED_APP_SESSION_REQUIRED/);
+  assert.throws(()=>sessionClaims({...args,env:{...args.env,SESSION_SECRET:'short'}}),
+   /RECENT_SIGNED_APP_SESSION_REQUIRED/);
+ });
+});
+
+test('combined signed v2 source and Owner session claims still prohibit claim',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const result=combinedPreflight({...args,...ownerSessionFixture(f)});
+  assert.equal(result.signedTwoPartySourceVerified,true);
+  assert.equal(result.ownerJwtClaimFieldsMatched,true);
+  assert.equal(result.ownerJwtSignatureVerifiedByThisModule,false);
+  assert.equal(result.ownerSessionAuthenticated,false);
+  assert.equal(result.independentDbAuthenticated,false);
+  assert.equal(result.producerCasAuthenticated,false);
+  assert.equal(result.grantsClaim,false);
+  assert.equal(result.grantsAck,false);
+  assert.equal(result.writesPerformed,0);
+ });
+});
+test('combined v2 precheck refuses substituted Owner identity or signed facts',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const session=ownerSessionFixture(f),input={...args,...session};
+  const original=f.events[13].payload.ownerAuthSupabaseId;
+  f.events[13].payload.ownerAuthSupabaseId='aaaaaaaa-2222-4333-8444-555555555555';
+  assert.throws(()=>combinedPreflight(input),/SIGNATURE_INVALID/);
+  f.events[13].payload.ownerAuthSupabaseId=original;
+  assert.throws(()=>combinedPreflight({...input,user:{...input.user,id:'wrong'}}),
+    /OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
  });
 });
