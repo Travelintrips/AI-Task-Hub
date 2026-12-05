@@ -84,6 +84,18 @@ test('cross-bound native exec exit65 and independent DB/OS evidence remain NO_GO
  assert.equal(result.toolCallId,undefined);
  assert.equal(trajectory.sessionKey,undefined);
 });
+test('legacy instruction retains its exact historical native command pin',async()=>{
+ const {instruction}=await make();
+ const newCommand=pinnedPostnativeQaExecCommand(instruction);
+ assert.ok(newCommand.startsWith('& powershell.exe '));
+ assert.ok(newCommand.endsWith('; exit $LASTEXITCODE'));
+ const legacy='powershell.exe '+newCommand.slice('& powershell.exe '.length,-'; exit $LASTEXITCODE'.length);
+ const original='Native OpenClaw exec exact command: '+newCommand;
+ const historical={...instruction,instructions:instruction.instructions.map(x=>x===original?'Native OpenClaw exec exact command: '+legacy:x)};
+ assert.equal(pinnedPostnativeQaExecCommand(historical),legacy);
+ assert.throws(()=>pinnedPostnativeQaExecCommand({...historical,instructions:[...historical.instructions,original]}),/NATIVE_EXEC_COMMAND_PIN_AMBIGUOUS/);
+ assert.throws(()=>pinnedPostnativeQaExecCommand({...historical,instructions:historical.instructions.map(x=>x.startsWith('Native OpenClaw exec exact command: ')?'Native OpenClaw exec exact command: arbitrary.exe':x)}),/NATIVE_EXEC_COMMAND_PIN_CHANGED/);
+});
 test('model BLOCKED remains BLOCKED despite a structurally observed tool exit65',async()=>{
  const {args}=await make('BLOCKED');
  const r=verify(args);
