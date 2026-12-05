@@ -126,10 +126,12 @@ export function preparePostnativeGeneration({
  const qaCommand={executable:'powershell.exe',cwd:POSTNATIVE_TOOL_ROOT,
    args:['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',
      qaWrapper,'-GenerationId',gen],expectedChildExitCode:65};
- // Bind the native agent to ONE exact shell string. Alternate quoting or
- // an extra shell statement will not satisfy the independent SQLite trace.
- const pinnedQaExec='powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+
-   qaWrapper+'" -GenerationId '+gen;
+ // OpenClaw on Windows already launches PowerShell -Command. The nested
+ // powershell.exe QA wrapper must forward its exact process exit, otherwise
+ // Windows PowerShell can normalize child exit 65 to 1 or lose it.
+ // Bind the native agent to ONE exact shell string including that forwarding.
+ const pinnedQaExec='& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+
+   qaWrapper+'" -GenerationId '+gen+'; exit $LASTEXITCODE';
 
  // Safe instruction never contains any lease token or service credential.
  const instruction={

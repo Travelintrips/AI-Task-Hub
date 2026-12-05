@@ -57,8 +57,21 @@ export function pinnedPostnativeQaExecCommand(ins){
     c.expectedChildExitCode!==65||!Array.isArray(c.args)||
     c.args.length!==args.length||c.args.some((v,i)=>v!==args[i]))
    deny('QA_COMMAND_NOT_PINNED');
- return 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+
+ const legacyCommand='powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+
     wrapper+'" -GenerationId '+ins.generationId;
+ const forwardedCommand='& '+legacyCommand+'; exit $LASTEXITCODE';
+ const prefix='Native OpenClaw exec exact command: ';
+ // Prior signed generations retain their original command digest. Future
+ // generations must use the forwarded command. Never silently reinterpret
+ // an old instruction as new or accept both pins in one release.
+ if(!Array.isArray(ins.instructions)||
+    ins.instructions.some(x=>typeof x!=='string')||
+    ins.instructions.filter(x=>x.startsWith(prefix)).length!==1)
+   deny('NATIVE_EXEC_COMMAND_PIN_AMBIGUOUS');
+ const pinned=ins.instructions.find(x=>x.startsWith(prefix));
+ if(pinned===prefix+forwardedCommand)return forwardedCommand;
+ if(pinned===prefix+legacyCommand)return legacyCommand;
+ deny('NATIVE_EXEC_COMMAND_PIN_CHANGED');
 }
 
 /**
