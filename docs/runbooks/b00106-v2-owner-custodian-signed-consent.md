@@ -9,6 +9,7 @@ This step implements a root-pinned **Ed25519 verification boundary** for the pro
 - The real verification root is fixed at `/etc/ai-task/b00106-v2-consent-trust` and must be independently provisioned by the authorized custodian. Code never generates or installs private signing keys.
 - Root-owned `manifest.json` must pin the exact B001-06 bridge, CST-DEV, source commit, and two distinct SPKI SHA-256 fingerprints. The `custodian-public.pem` and `owner-issuer-public.pem` keys must be Ed25519, match the manifest and pass filesystem ownership and symlink checks.
 - Two distinct signing domains prevent reusing a custodian signature as an Owner signature. Signatures bind the exact v2 event kind/id and all prospective event payload facts, including frozen native hashes, predecessor receipt IDs, Owner ID, common nonce and bounded timestamps.
+- The Owner issuer must additionally sign `custodianReceiptSha256`, the canonical digest of the **entire recorded custodian event** (receipt UUID, kind, event_id, sender, signed payload and `received_at`). A changed database timestamp without a matching new Owner-issuer signature fails closed; this cryptographically binds the issuer to the observed receipt but **does not authenticate the database transport**.
 - Cryptographic signature success does **not** prove that an active Owner Google/OTP session actually requested the approval, nor that independently authenticated PostgreSQL/RLS was used to obtain the event history. It gives **zero lease, claim, result or ACK grants**.
 
 ## Verification

@@ -285,7 +285,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
 import {inspectB00106V2SignedConsent as inspectSigned,
- b00106V2ConsentSigningBytes,loadB00106V2ConsentTrust}
+ b00106V2ConsentSigningBytes,b00106V2CustodianReceiptSha256,
+ loadB00106V2ConsentTrust}
  from './b00106-postnative-v2-signed-consent.mjs';
 function signedConsentFixture(){
  const dir=mkdtempSync(join(tmpdir(),'b00106-v2-consent-'));
@@ -315,6 +316,10 @@ function signedConsentFixture(){
  };
  for(const [role,index,pair] of [
   ['custodian',12,custodian],['ownerIssuer',13,issuer]]){
+  // The issuer signs the exact custodian receipt AFTER it is recorded.
+  if(role==='ownerIssuer')
+   f.events[13].payload.custodianReceiptSha256=
+    b00106V2CustodianReceiptSha256(f.events[12]);
   f.events[index].payload.authProof.signature=sign(null,
    b00106V2ConsentSigningBytes(role,f.events[index]),
    pair.privateKey).toString('base64url');
@@ -341,6 +346,8 @@ test('separately signed v2 custodian and Owner-issuer payloads remain NO_GO',()=
   const r=inspectSigned(args);
   assert.equal(r.signedPayloadsVerified,true);
   assert.equal(r.serverOwnedIndependentPublicPinsVerified,true);
+  assert.equal(r.ownerIssuerSignedCustodianReceiptSha256,
+   b00106V2CustodianReceiptSha256(f.events[12]));
   assert.equal(r.ownerSessionAuthenticated,false);
   assert.equal(r.independentDbAuthenticated,false);
   assert.equal(r.producerCasAuthenticated,false);
@@ -406,5 +413,22 @@ test('signed Owner consent cannot predate the actual custodian receipt',()=>{
    f.issuerPrivateKey).toString('base64url');
   assert.throws(()=>inspectSigned(args),
    /OWNER_APPROVAL_PRECEDES_CUSTODIAN/);
+ });
+});
+
+test('tampering with custodian receipt timestamp cannot bypass signed Owner chronology',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  // A newly signed approval deliberately predates the real custodian receipt.
+  const owner=f.events[13].payload.authProof;
+  owner.issuedAt=stamped(v2Now-31000);
+  owner.signature=sign(null,
+   b00106V2ConsentSigningBytes('ownerIssuer',f.events[13]),
+   f.issuerPrivateKey).toString('base64url');
+  assert.throws(()=>inspectSigned(args),/OWNER_APPROVAL_PRECEDES_CUSTODIAN/);
+  // Alter just the DB timestamp. Both signatures remain valid for their own
+  // payloads, but the issuer's signed receipt digest must now fail closed.
+  f.events[12].received_at=stamped(v2Now-32000);
+  assert.throws(()=>inspectSigned(args),/CUSTODIAN_RECEIPT_DIGEST_CHANGED/);
  });
 });

@@ -107,6 +107,23 @@ export function b00106V2ConsentSigningBytes(role,event){
   }}
  })+'\n','utf8');
 }
+// The Owner-issuer must sign the full *recorded* custodian event, including
+// its database receipt timestamp, immutable receipt ID and custodian signature.
+// This binds claimed chronology without pretending the database is authenticated.
+export function b00106V2CustodianReceiptSha256(event){
+ if(!event||event.kind!==V2_CUSTODIAN_KIND||
+    event.event_id!==V2_CUSTODIAN_EVENT_ID||
+    event.sender!==roles.custodian.sender||
+    typeof event.id!=='string'||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(event.id)||
+    !iso(event.received_at)||!event.payload||
+    typeof event.payload!=='object'||Array.isArray(event.payload))
+  deny('CUSTODIAN_RECEIPT_RECORD_INVALID');
+ return sha(canonicalJson({
+  id:event.id,eventId:event.event_id,kind:event.kind,
+  sender:event.sender,payload:event.payload,receivedAt:event.received_at
+ }));
+}
 function verified(role,event,trust,now){
  const bytes=b00106V2ConsentSigningBytes(role,event);
  const p=event.payload.authProof,issued=Date.parse(p.issuedAt),
@@ -135,6 +152,9 @@ export function inspectB00106V2SignedConsent({
  const trust=loadB00106V2ConsentTrust({
   root:trustRoot,ownerUid:trustOwnerUid});
  const custodian=events[12],owner=events[13];
+ const receiptDigest=b00106V2CustodianReceiptSha256(custodian);
+ if(owner.payload?.custodianReceiptSha256!==receiptDigest)
+  deny('CUSTODIAN_RECEIPT_DIGEST_CHANGED');
  // Owner consent must be issued AFTER the independent custodian receipt,
  // not pre-signed while the custodian observation is still unavailable.
  const custodianAt=Date.parse(custodian.received_at);
@@ -155,6 +175,7 @@ export function inspectB00106V2SignedConsent({
   serverOwnedIndependentPublicPinsVerified:true,
   custodianSignedPayloadSha256:custodianDigest,
   ownerIssuerSignedPayloadSha256:ownerDigest,
+  ownerIssuerSignedCustodianReceiptSha256:receiptDigest,
   pairNonceSha256:sha(custodian.payload.authProof.nonce),
   ownerSessionAuthenticated:false,
   independentDbAuthenticated:false,
