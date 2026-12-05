@@ -37,6 +37,21 @@ function syncRenewedRelease(f){
  // The separate root release must sign the exact refreshed readback bytes.
  f.release.dbReadbackSha256=sha(canonicalBytes(f.readback));
 }
+test('new native command explicitly forwards PowerShell child exit to OpenClaw',()=>{
+ const v=run(fixture());
+ const cmd=v.instruction.instructions.find(s=>s.startsWith('Native OpenClaw exec exact command: '));
+ assert.ok(cmd,'pinned native command missing');
+ assert.match(cmd,/^Native OpenClaw exec exact command: & powershell\\.exe /);
+ assert.ok(cmd.endsWith('; exit $LASTEXITCODE'),'native status must be explicitly forwarded');
+ assert.match(cmd,/-GenerationId [0-9a-f-]+; exit \\$LASTEXITCODE$/);
+ // The canonical QA executable/args and frozen child contract stay unchanged.
+ assert.equal(v.instruction.qaCommand.executable,'powershell.exe');
+ assert.equal(v.instruction.qaCommand.expectedChildExitCode,65);
+ assert.ok(!v.instruction.qaCommand.args.includes('; exit $LASTEXITCODE'));
+ assert.equal(v.grantsExecution,false);
+ assert.equal(v.workerInvocations,0);
+ assert.equal(v.ackIssued,0);
+});
 test('renewed exact 13-event history binds a new fourth claim handoff',()=>{
  const f=fixture();f.readback.historicalEventCount=13;
  syncRenewedRelease(f);
