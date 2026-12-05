@@ -1,0 +1,194 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {POSTNATIVE_CUSTODIAN,POSTNATIVE_OWNER,
+ POSTNATIVE_REFRESH_CUSTODIAN,POSTNATIVE_REFRESH_OWNER,POSTNATIVE_RUN,
+ POSTNATIVE_IMMUTABLE} from './b00106-postnative-recovery.mjs';
+import {B006_RECLAIM_BATCH,B006_RECLAIM_BRIDGE,B006_RECLAIM_CALLBACK,
+ B006_RECLAIM_INSTRUCTION_SHA} from './b00106-noeffect-reclaim.mjs';
+import {inspectPostnativeV2 as inspect,V2_CUSTODIAN_KIND,V2_OWNER_KIND,
+ V2_CUSTODIAN_EVENT_ID,V2_OWNER_EVENT_ID,V2_SCOPE}
+ from './b00106-postnative-v2-contract.mjs';
+const sha=s=>createHash('sha256').update(s).digest('hex'),id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const at=Date.parse('2026-12-03T16:50:00Z');
+const orig='00000000-0000-4000-8000-000000000101',second='00000000-0000-4000-8000-000000000102',third='00000000-0000-4000-8000-000000000103',next='00000000-0000-4000-8000-000000000104';
+const stamped=x=>new Date(x).toISOString();
+function fixture(stage=8){
+ const row={batch_id:B006_RECLAIM_BATCH,job_key:'B001-06',id:B006_RECLAIM_BRIDGE,
+   source:'OPENCLAW',external_id:'batch:'+B006_RECLAIM_BATCH+':job:B001-06',
+   expected_callback_id:B006_RECLAIM_CALLBACK,batch_status:'PENDING',bridge_status:'RUNNING',
+   owner:'gpt02-dev',callback_id:null,callback_received_at:null,result_verified_at:null,
+   evidence:[],lease_token:third,lease_until:stamped(at-1800000)};
+ const events=[
+  {id:id(1),kind:'JOB_CREATED',sender:'OPENCLAW',event_id:'created:'+B006_RECLAIM_BRIDGE,payload:{}},
+  {id:id(2),kind:'JOB_CLAIMED',sender:'gpt02-dev',event_id:'claimed:'+orig,payload:{}},
+  {id:id(3),kind:'B00106_NO_EFFECT_VERIFIED',sender:'cst-dev-independent-source-verifier',event_id:'verify-original',payload:{
+    originalClaimReceiptId:id(2),originalFenceSha256:sha(orig),instructionSha256:B006_RECLAIM_INSTRUCTION_SHA,evidenceSha256:'a'.repeat(64)}},
+  {id:id(4),kind:'B00106_NO_EFFECT_OWNER_APPROVED',sender:'OWNER',event_id:'owner-original',payload:{
+    originalClaimReceiptId:id(2),custodianReceiptId:id(3),evidenceSha256:'a'.repeat(64)}},
+  {id:id(5),kind:'JOB_CLAIMED',sender:'gpt02-dev',event_id:'claimed:'+second,payload:{
+    b006NoEffectReclaim:true,originalClaimReceiptId:id(2),custodianReceiptId:id(3),ownerReceiptId:id(4),evidenceSha256:'a'.repeat(64)}},
+  {id:id(6),kind:'B00106_NO_EFFECT_RETRY1_VERIFIED',sender:'cst-dev-independent-source-verifier',event_id:'verify-retry1',payload:{
+    originalClaimReceiptId:id(2),currentClaimReceiptId:id(5),currentFenceSha256:sha(second),
+    successorJournalSha256:POSTNATIVE_IMMUTABLE.retry1JournalSha256,evidenceSha256:'b'.repeat(64)}},
+  {id:id(7),kind:'B00106_NO_EFFECT_RETRY1_OWNER_APPROVED',sender:'OWNER',event_id:'owner-retry1',payload:{
+    currentClaimReceiptId:id(5),custodianReceiptId:id(6),evidenceSha256:'b'.repeat(64)}},
+  {id:id(8),kind:'JOB_CLAIMED',sender:'gpt02-dev',event_id:'claimed:'+third,payload:{
+    b006NoEffectRetry1:true,currentClaimReceiptId:id(5),custodianReceiptId:id(6),ownerReceiptId:id(7),
+    evidenceSha256:'b'.repeat(64),successorJournalSha256:POSTNATIVE_IMMUTABLE.retry1JournalSha256}}
+ ];
+ const body={thirdClaimReceiptId:id(8),thirdFenceSha256:sha(third),nativeRunId:POSTNATIVE_RUN,
+   ...POSTNATIVE_IMMUTABLE,evidenceSha256:'c'.repeat(64),deviceObservedAt:stamped(at-30000)};
+ if(stage>=9)events.push({id:id(9),kind:POSTNATIVE_CUSTODIAN,sender:'cst-dev-independent-source-verifier',
+   event_id:'b00106-postnative-verified:'+B006_RECLAIM_BRIDGE,
+   received_at:stamped(at-25000),payload:{...body}});
+ if(stage>=10)events.push({id:id(10),kind:POSTNATIVE_OWNER,sender:'OWNER',
+   event_id:'b00106-postnative-owner-approved:'+B006_RECLAIM_BRIDGE,
+   received_at:stamped(at-10000),payload:{
+     thirdClaimReceiptId:id(8),custodianReceiptId:id(9),evidenceSha256:body.evidenceSha256,ownerId:'google_owner'}});
+ if(stage>=11){
+   events.push({id:id(11),kind:'JOB_CLAIMED',sender:'gpt02-dev',event_id:'claimed:'+next,
+     payload:{b006PostNativeBlockedRecovery:true,thirdClaimReceiptId:id(8),
+       custodianReceiptId:id(9),ownerReceiptId:id(10),evidenceSha256:body.evidenceSha256}});
+   row.lease_token=next;row.lease_until=stamped(at+900000);
+ }
+ return {row,events,body};
+}
+
+const renewalAt=at+310000;
+function renewal(stage=10){
+ const f=fixture(10);
+ f.refresh={
+   ...POSTNATIVE_IMMUTABLE,
+   previousCustodianReceiptId:id(9),
+   previousOwnerReceiptId:id(10),
+   thirdClaimReceiptId:id(8),
+   thirdFenceSha256:sha(third),
+   nativeRunId:POSTNATIVE_RUN,
+   evidenceSha256:f.body.evidenceSha256,
+   deviceObservedAt:stamped(at+280000)
+ };
+ if(stage>=11){
+   f.events.push({id:id(11),kind:POSTNATIVE_REFRESH_CUSTODIAN,
+     sender:'cst-dev-independent-source-verifier',
+     event_id:'refreshed-custodian-once',
+     received_at:stamped(at+285000),
+     payload:{...f.refresh}});
+ }
+ if(stage>=12){
+   f.events.push({id:id(12),kind:POSTNATIVE_REFRESH_OWNER,
+     sender:'OWNER',event_id:'refreshed-owner-once',
+     received_at:stamped(at+300000),
+     payload:{
+       thirdClaimReceiptId:id(8),
+       previousOwnerReceiptId:id(10),
+       custodianReceiptId:id(11),
+       evidenceSha256:f.body.evidenceSha256,
+       ownerId:'genuine-new-owner-session'
+     }});
+ }
+ if(stage>=13){
+   f.events.push({id:id(13),kind:'JOB_CLAIMED',
+     sender:'gpt02-dev',event_id:'claimed:'+next,
+     received_at:stamped(at+305000),
+     payload:{
+       b006PostNativeBlockedRecovery:true,
+       thirdClaimReceiptId:id(8),
+       custodianReceiptId:id(11),
+       ownerReceiptId:id(12),
+       evidenceSha256:f.body.evidenceSha256
+     }});
+   f.row.lease_token=next;
+   f.row.lease_until=stamped(at+1200000);
+ }
+ return f;
+}
+const renewalClaimBody=f=>({
+  leaseSeconds:900,thirdClaimReceiptId:id(8),
+  custodianReceiptId:id(11),ownerReceiptId:id(12),
+  evidenceSha256:f.body.evidenceSha256
+});
+
+const v2Now=renewalAt+310000;
+function v2(stage=12){
+ const f=renewal(12),first12=f.events;
+ if(stage>=13){
+   first12.push({id:id(13),kind:V2_CUSTODIAN_KIND,
+    sender:'cst-dev-independent-source-verifier',
+    event_id:V2_CUSTODIAN_EVENT_ID,received_at:stamped(v2Now-30000),
+    payload:{...POSTNATIVE_IMMUTABLE,scope:V2_SCOPE,
+      previousCustodianReceiptId:first12[10].id,
+      previousOwnerReceiptId:first12[11].id,
+      thirdClaimReceiptId:first12[7].id,
+      thirdFenceSha256:sha(first12[7].event_id.slice(8)),
+      nativeRunId:POSTNATIVE_RUN,
+      evidenceSha256:first12[10].payload.evidenceSha256,
+      deviceObservedAt:stamped(v2Now-35000)}
+   });
+ }
+ if(stage>=14){
+   first12.push({id:id(14),kind:V2_OWNER_KIND,sender:'OWNER',
+     event_id:V2_OWNER_EVENT_ID,received_at:stamped(v2Now-10000),
+     payload:{scope:V2_SCOPE,custodianReceiptId:id(13),
+       previousOwnerReceiptId:id(12),thirdClaimReceiptId:id(8),
+       evidenceSha256:f.body.evidenceSha256,ownerId:'synthetic-real-session-not-authenticated'}
+   });
+ }
+ return f;
+}
+test('fully checked expired legacy 12 stays NO_GO without consent grants',()=>{
+ const f=v2(12),r=inspect({row:f.row,events:f.events,now:v2Now});
+ assert.equal(r.readiness,'V2_NEW_TWO_PARTY_REVIEW_REQUIRED');
+ assert.equal(r.legacyLineageStructurallyChecked,true);
+ assert.equal(r.independentDbAuthenticated,false);
+ assert.equal(r.ownerConsentAuthenticated,false);
+ assert.equal(r.grantsClaim,false);
+ assert.equal(r.grantsExecution,false);
+ assert.equal(r.grantsAck,false);
+ assert.equal(r.writesPerformed,0);
+});
+test('new v2 custodian may only be observed, never authorized',()=>{
+ const f=v2(13),r=inspect({row:f.row,events:f.events,now:v2Now});
+ assert.equal(r.readiness,'V2_OWNER_RECEIPT_REQUIRED');
+ assert.equal(r.eventCount,13);
+ assert.equal(r.custodianAuthenticated,false);
+ assert.equal(r.grantsClaim,false);
+});
+test('new v2 pair remains passive and does not authenticate Owner',()=>{
+ const f=v2(14),r=inspect({row:f.row,events:f.events,now:v2Now});
+ assert.equal(r.readiness,'V2_PAIR_STRUCTURALLY_PRESENT_NOT_AUTHENTICATED');
+ assert.equal(r.ownerConsentAuthenticated,false);
+ assert.equal(r.releaseDecision,'NO_GO_V2_CUSTODY_REVIEW_REQUIRED');
+ assert.equal(r.grantLease,false);
+});
+test('reject extra fifteenth claim and any mutable result',()=>{
+ const f=v2(14);f.events.push({id:id(15),kind:'JOB_CLAIMED'});
+ assert.throws(()=>inspect({row:f.row,events:f.events,now:v2Now}),/EXACT_12_13_14_ONLY/);
+ const g=v2(14);g.row.result_verified_at=stamped(v2Now);
+ assert.throws(()=>inspect({row:g.row,events:g.events,now:v2Now}),/LEGACY_TWELVE_EVENT_LINEAGE_CHANGED/);
+});
+test('reject forged old receipt linkage before examining v2',()=>{
+ const f=v2(14);f.events[11].payload.custodianReceiptId=id(99);
+ assert.throws(()=>inspect({row:f.row,events:f.events,now:v2Now}),/LEGACY_TWELVE_EVENT_LINEAGE_CHANGED/);
+});
+test('reject wrong frozen hashes, prior Owner and v2 event identity',()=>{
+ const a=v2(13);a.events[12].payload.receiptSha256='e'.repeat(64);
+ assert.throws(()=>inspect({row:a.row,events:a.events,now:v2Now}),/V2_CUSTODIAN_LINEAGE_CHANGED/);
+ const b=v2(13);b.events[12].payload.previousOwnerReceiptId=id(99);
+ assert.throws(()=>inspect({row:b.row,events:b.events,now:v2Now}),/V2_CUSTODIAN_LINEAGE_CHANGED/);
+ const c=v2(13);c.events[12].event_id='forged';
+ assert.throws(()=>inspect({row:c.row,events:c.events,now:v2Now}),/V2_CUSTODIAN_LINEAGE_CHANGED/);
+});
+test('case-folded duplicate UUID receipts cannot impersonate a second Owner',()=>{
+ const f=v2(14);
+ f.events[13].id=f.events[12].id.toUpperCase();
+ assert.throws(()=>inspect({row:f.row,events:f.events,now:v2Now}),
+  /DUPLICATE_OR_INVALID_EVENT/);
+});
+test('reject swapped v2 Owner, stale v2 attestations, and duplicate IDs',()=>{
+ const a=v2(14);a.events[13].payload.custodianReceiptId=id(99);
+ assert.throws(()=>inspect({row:a.row,events:a.events,now:v2Now}),/V2_OWNER_LINEAGE_CHANGED/);
+ const b=v2(14);assert.equal(inspect({row:b.row,events:b.events,now:v2Now+160000}).readiness,'V2_RECEIPT_WINDOW_EXPIRED');
+ const c=v2(14);c.events[13].id=c.events[12].id;
+ assert.throws(()=>inspect({row:c.row,events:c.events,now:v2Now}),/DUPLICATE_OR_INVALID_EVENT/);
+});
