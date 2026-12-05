@@ -97,6 +97,24 @@ test('consistent OS exit65 remains non-authorizing probe',()=>{
   assert.equal(r.grantsRetry,false);
   assert.equal(r.grantsAck,false);
 });
+// Disposable DELL observations on 2026-12-05: native OpenClaw exec returned zero
+// for both an explicit PowerShell exit65 and a cmd.exe /c exit /b 65.
+// Neither observation authorizes rewriting the preserved B001-06 run.
+for(const [shell,runId] of [
+ ['powershell','01a757a6-fb84-4c7c-aa5c-c2e2580f0967'],
+ ['cmd','0eddf48a-6989-42cd-8927-7b8a6471a374']
+])test('real-shaped disposable native OpenClaw '+shell+' exit0 cannot pass a child65',()=>{
+ const toolResult={status:'completed',exitCode:0,exitReason:'exit'};
+ const classified=classifyPostnativeOpenClawExec({toolResult,artifactExitCode:65});
+ assert.equal(classified.outcome,'CHILD_AND_TOOL_EXIT_MISMATCH',runId);
+ assert.equal(classified.nativeToolChildExitVerified,false,runId);
+ assert.equal(classified.grantsClaim,false,runId);
+ assert.equal(classified.grantsResult,false,runId);
+ assert.equal(classified.grantsAck,false,runId);
+ const reconciled=reconcileChildExit({...exitInput(),execToolExitCode:0,agentReportedExitCode:0});
+ assert.equal(reconciled.outcome,'CHILD_EXIT_MASKED_BY_WRAPPER',runId);
+ assert.equal(reconciled.decision,'NO_GO',runId);
+});
 test('masked tool exit0 is rejected even if stdout and QA say 65',()=>{
   const r=reconcileChildExit({...exitInput(),execToolExitCode:0,agentReportedExitCode:0});
   assert.equal(r.outcome,'CHILD_EXIT_MASKED_BY_WRAPPER');
