@@ -264,3 +264,17 @@ test('v2 event15 never treats a historical lease snapshot as fourth lease proof'
  assert.equal(r.producerCasAuthenticated,false);
  assert.equal(r.grantLease,false);
 });
+
+test('v2 passive reader rejects fourth-token row as unverified DB transition',()=>{
+ const f=candidate15();
+ f.row.lease_token=f.events[14].event_id.slice(8);
+ f.row.lease_until=stamped(v2Now+900000);
+ assert.throws(()=>inspect15({row:f.row,events:f.events,now:v2Now}),
+  /LEGACY_TWELVE_EVENT_LINEAGE_CHANGED/);
+});
+test('v2 passive reader rejects unexpired old lease even if event15 exists',()=>{
+ const f=candidate15();
+ f.row.lease_until=stamped(v2Now+900000);
+ assert.throws(()=>inspect15({row:f.row,events:f.events,now:v2Now}),
+  /LEGACY_TWELVE_EVENT_LINEAGE_CHANGED/);
+});
