@@ -48,6 +48,9 @@ export function inspectB00106V2FifteenthEvent({row,events,now}={}){
   kind:'B00106_POSTNATIVE_V2_FIFTEENTH_EVENT_PASSIVE_READBACK',
   eventCount:15,historicalClaims:3,observedFourthClaim:true,
   claimStructurallyPresent:true,claimAuthenticated:false,
+  // The legacy 12-event helper requires the *old* lease token on row.
+  // This readback therefore cannot certify a live fourth CAS/lease update.
+  fourthLeaseBoundToDb:false,producerCasAuthenticated:false,
   custodianAuthenticated:false,ownerConsentAuthenticated:false,
   independentDbAuthenticated:false,independentOsAuthenticated:false,
   grantsClaim:false,grantLease:false,grantsExecution:false,

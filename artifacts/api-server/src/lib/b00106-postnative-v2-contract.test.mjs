@@ -214,6 +214,8 @@ test('v2 hypothetical fourth claim is observable but never authenticated',()=>{
  assert.equal(r.observedFourthClaim,true);
  assert.equal(r.claimAuthenticated,false);
  assert.equal(r.ownerConsentAuthenticated,false);
+ assert.equal(r.fourthLeaseBoundToDb,false);
+ assert.equal(r.producerCasAuthenticated,false);
  for(const key of ['grantsClaim','grantLease','grantsExecution','grantsResult','grantsAck'])
   assert.equal(r[key],false);
  assert.equal(r.writesPerformed,0);
@@ -252,4 +254,13 @@ test('v2 fourth claim rejects case-folded replay of third hexadecimal fence',()=
  f.events[14].event_id='claimed:'+thirdFence.toUpperCase();
  assert.throws(()=>inspect15({row:f.row,events:f.events,now:v2Now}),
   /FIFTEENTH_CLAIM_LINEAGE_INVALID/);
+});
+
+test('v2 event15 never treats a historical lease snapshot as fourth lease proof',()=>{
+ const f=candidate15(),r=inspect15({row:f.row,events:f.events,now:v2Now});
+ assert.equal(f.row.lease_token,f.events[7].event_id.slice(8));
+ assert.equal(r.observedFourthClaim,true);
+ assert.equal(r.fourthLeaseBoundToDb,false);
+ assert.equal(r.producerCasAuthenticated,false);
+ assert.equal(r.grantLease,false);
 });
