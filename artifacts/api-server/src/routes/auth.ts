@@ -6,6 +6,7 @@ import jwt from "jsonwebtoken";
 import { recentGoogleOAuthEvidenceAt } from "../lib/vps-storage-google-session";
 import { hasRecentVerifiedGpt02DevGoogleOperator } from "../lib/gpt02-google-auth-gate.mjs";
 import { classifyExistingGpt02GoogleAppSession } from "../lib/gpt02-google-session-status.mjs";
+import { inspectB00106V2LiveOwnerIdentity } from "../lib/b00106-postnative-v2-live-owner-identity.mjs";
 import {
   selectUniqueActiveGoogleDevProfile,
   trustedGoogleDevProfilePin,
@@ -371,6 +372,11 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
       res.status(403).json({ error: "SUPER_ADMIN_REQUIRED" });
       return;
     }
+    // A role label alone or an old email-only app JWT is never consent.
+    if (!hasRecentVerifiedGpt02DevGoogleOperator(req.user)) {
+      res.status(403).json({ error: "GPT02_FRESH_GOOGLE_OPERATOR_REQUIRED" });
+      return;
+    }
     const { accessToken } = req.body as { accessToken?: unknown };
     if (typeof accessToken !== "string" || accessToken.length < 20 || accessToken.length > 8192) {
       res.status(400).json({ error: "VERIFIED_GOOGLE_IDENTITY_REQUIRED" });
@@ -396,10 +402,15 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
         res.status(403).json({ error: "INDEPENDENT_GOOGLE_IDENTITY_NOT_VERIFIED" });
         return;
       }
-      const [activeAdmin] = await db.select({
+      // Do not select the first of two duplicate normalized email records.
+      // The user must still be active in the CURRENT database.
+      const matchingAdmins = await db.select({
         id: usersTable.id, email: usersTable.email, role: usersTable.role,
         companyId: usersTable.companyId, isActive: usersTable.isActive,
-      }).from(usersTable).where(eq(usersTable.email, email)).limit(1);
+        loginStatus: sql<string>`"users"."status"`,
+      }).from(usersTable)
+        .where(sql`lower(btrim(${usersTable.email})) = ${email}`).limit(2);
+      const activeAdmin = matchingAdmins.length === 1 ? matchingAdmins[0] : null;
       if (!activeAdmin || !activeAdmin.isActive || activeAdmin.role !== "super_admin" ||
           String(activeAdmin.id) !== String(req.user.id) ||
           activeAdmin.email.trim().toLowerCase() !== req.user.email.trim().toLowerCase() ||
@@ -407,10 +418,28 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
         res.status(403).json({ error: "SUPER_ADMIN_ACCOUNT_MISMATCH" });
         return;
       }
+      // getUser(accessToken) authenticated the Supabase response. Decoded
+      // AMR is only consulted AFTER that network authentication succeeds.
+      const googleJwt = jwt.decode(accessToken);
+      const methods = googleJwt && typeof googleJwt === "object" ? googleJwt.amr : undefined;
+      const verifiedGoogleAt = recentGoogleOAuthEvidenceAt(
+        methods, googleUser.identities, providers, Date.now(), googleUser.last_sign_in_at,
+      );
+      try {
+        inspectB00106V2LiveOwnerIdentity({
+          signedAppUser: req.user, liveSupabaseUser: googleUser,
+          activeDbUser: activeAdmin, verifiedGoogleAt,
+        });
+      } catch {
+        res.status(403).json({ error: "B00106_V2_OWNER_IDENTITY_NOT_BOUND" });
+        return;
+      }
       res.status(200).json({
         environment: "DEV",
         identityMatched: true,
         independentProvider: "google",
+        liveOwnerIdentityFieldsRechecked: true,
+        commandBoundConsentVerified: false,
         // A provider identity is NOT command-bound consent.
         operatorApprovalRecorded: false,
         issuerPermitted: false, dispatchPermitted: false,

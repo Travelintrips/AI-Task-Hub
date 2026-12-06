@@ -4,7 +4,7 @@
 // Only the separately gated claim-approved-once mode may issue claim4.
 // No mode issues Owner consent, OpenClaw native worker, result or ACK.
 import {lstat,readdir} from 'node:fs/promises';
-import {join} from 'node:path';
+import {join,posix} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {canonicalBytes} from './b00106-postnative-generation-contract.mjs';
 import {verifyFrozenSource} from './b00106-root-reclaim-custody.mjs';
@@ -163,7 +163,8 @@ export async function postclaimB00106RootHandoffOnce({testHooks}={}){
    prepared.grantsAck!==false||typeof prepared.generationId!=='string')
    fail('ROOT_BOUND_RELEASE_UNVERIFIED');
  const stage=testHooks?.stage??stagePostnativeRoot;
- const verified=await stage({authorizedDir:join(AUTHORIZED_PREFIX,prepared.generationId)});
+ // This is an absolute VPS Linux path, even when the synthetic tests run on DELL Windows.
+ const verified=await stage({authorizedDir:posix.join(AUTHORIZED_PREFIX,prepared.generationId)});
  if(verified?.stage!=='B00106_POSTNATIVE_ROOT_HANDOFF_STAGED'||
    verified.generationId!==prepared.generationId||
    verified.workerInvocations!==0||verified.claimsIssued!==0||
