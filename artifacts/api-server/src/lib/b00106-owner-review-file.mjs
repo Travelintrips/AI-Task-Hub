@@ -12,18 +12,22 @@ export function loadB00106TrustedReviewFile({filePath=ROOT,
  if(typeof expectedSourceSha256!=='string'||
   !/^[a-f0-9]{64}$/.test(expectedSourceSha256)||
   !Number.isSafeInteger(nowMs)||nowMs<=0)deny('PINNED_SOURCE_OR_CLOCK_REQUIRED');
+ // Ephemeral test fixtures belong to the test runner, not necessarily root.
+ // The fixed runtime path ALWAYS requires root ownership, even in tests.
+ const fixture=process.env.NODE_ENV==='test'&&filePath!==ROOT;
+ const requiredUid=fixture&&typeof process.getuid==='function'?process.getuid():0;
  let dir,fd;
  try{
   dir=lstatSync(dirname(filePath));
   if(!dir.isDirectory()||dir.isSymbolicLink()||
     (process.platform!=='win32'&&
-      (dir.uid!==0||((dir.mode&0o777)!==0o700))))
+      (dir.uid!==requiredUid||((dir.mode&0o777)!==0o700))))
    deny('ROOT_DIRECTORY_CUSTODY_REQUIRED');
   fd=openSync(filePath,constants.O_RDONLY|(constants.O_NOFOLLOW??0));
   const st=fstatSync(fd);
   if(!st.isFile()||st.nlink!==1||st.size<64||st.size>8192||
     (process.platform!=='win32'&&
-      (st.uid!==0||((st.mode&0o777)!==0o600))))
+      (st.uid!==requiredUid||((st.mode&0o777)!==0o600))))
    deny('ROOT_FILE_CUSTODY_REQUIRED');
   let document;
   try{document=JSON.parse(readFileSync(fd,{encoding:'utf8'}))}

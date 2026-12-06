@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,chmodSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,dirname} from 'node:path';
 import {randomBytes,createHash,createHmac} from 'node:crypto';
 import {canonicalJson} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
@@ -55,4 +55,23 @@ test('missing file, relaxed or injected environment and extra claims never grant
  x.save({...x.body,ownerApproved:true});
  assert.throws(()=>load(args));
  assert.throws(()=>load({...args,filePath:join(tmpdir(),'missing-review.json')}));
+});
+
+test('non-test runtime cannot supply a user-owned alternate review path',t=>{
+ const x=fixture(t);const original=process.env.NODE_ENV;
+ try{
+  process.env.NODE_ENV='development';
+  assert.throws(()=>load({filePath:x.filePath,
+   expectedSourceSha256:sourceCommit,serverReviewSecretBase64url:secret,nowMs}),
+   /B00106_TRUSTED_REVIEW_FILE_FIXED_ROOT_REQUIRED/);
+ }finally{process.env.NODE_ENV=original}
+});
+test('POSIX review custody rejects relaxed file and directory permissions',t=>{
+ if(process.platform==='win32')return;
+ const x=fixture(t);
+ const args={filePath:x.filePath,expectedSourceSha256:sourceCommit,
+  serverReviewSecretBase64url:secret,nowMs};
+ chmodSync(x.filePath,0o644);assert.throws(()=>load(args));
+ chmodSync(x.filePath,0o600);
+ chmodSync(dirname(x.filePath),0o755);assert.throws(()=>load(args));
 });
