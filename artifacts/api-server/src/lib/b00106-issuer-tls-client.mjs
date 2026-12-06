@@ -5,6 +5,7 @@
 import pg from 'pg';
 import {createHash} from 'node:crypto';
 import {inspectB00106IssuerDirectConnection} from './b00106-issuer-direct-readiness.mjs';
+import {classifyB00106IssuerEndpoint} from './b00106-issuer-pooler-transport.mjs';
 const deny=x=>{throw Error('B00106_ISSUER_TLS_CLIENT_'+x)};
 const ROLE='ai_task_b00106_v2_owner_issuer_dev';
 const keys=['host','port','database','user','password','caPem','tlsServerName','caSha256'];
@@ -21,7 +22,7 @@ export async function connectB00106DirectIssuer({
    typeof tlsServerName!=='string'||tlsServerName.length<3||
    tlsServerName.length>253||/[^A-Za-z0-9.:-]/.test(tlsServerName)||
    !Number.isInteger(port)||port<1||port>65535||
-   database!=='postgres'||user!==ROLE||
+   database!=='postgres'||
    typeof password!=='string'||password.length<16||
    password.length>4096||typeof caPem!=='string'||
    !caPem.includes('-----BEGIN CERTIFICATE-----')||
@@ -29,6 +30,11 @@ export async function connectB00106DirectIssuer({
    typeof caSha256!=='string'||!/^[a-f0-9]{64}$/.test(caSha256)||
    sha(caPem)!==caSha256)
   deny('DIRECT_TLS_PIN_OR_ISSUER_CONFIG_INVALID');
+ let endpoint;
+ try{endpoint=classifyB00106IssuerEndpoint({host,port,user})}
+ catch{deny('ISSUER_ENDPOINT_NOT_ALLOWED')}
+ if(host!=='127.0.0.1'&&host!=='localhost'&&tlsServerName!==host)
+  deny('TLS_SERVER_NAME_MUST_MATCH_HOST')
  if(createClient!==undefined&&process.env.NODE_ENV!=='test')
   deny('TEST_CLIENT_INJECTION_NOT_ALLOWED');
  const factory=createClient??(o=>new pg.Client(o));

@@ -2,6 +2,7 @@
 // Stops a source-only writer from pretending a NOLOGIN role has an active
 // TLS PostgreSQL connection. No login creation, password, policy or grant.
 // The caller must supply a direct TLS client; this cannot attest the CA pin.
+import {inspectB00106IssuerTransport} from './b00106-issuer-pooler-transport.mjs';
 const deny=x=>{throw Error('B00106_ISSUER_READY_'+x)};
 const ROLE='ai_task_b00106_v2_owner_issuer_dev';
 export const B00106_ISSUER_READINESS_SQL=`
@@ -19,9 +20,13 @@ FROM pg_roles r
 JOIN pg_class c ON c.oid='ai_task_bridge.b00106_owner_otp_issue_reservations'::regclass
 LEFT JOIN pg_stat_ssl s ON s.pid=pg_backend_pid()
 WHERE r.rolname=current_user`.trim();
-export async function inspectB00106IssuerDirectConnection({client}={}){
+export async function inspectB00106IssuerDirectConnection({client,syntheticTransport}={}){
  if(!client||typeof client.query!=='function')
   deny('DEDICATED_CLIENT_REQUIRED');
+ let transport;
+ try{transport=inspectB00106IssuerTransport(client,{syntheticProof:
+  syntheticTransport??(process.env.NODE_ENV==='test'?client.__b00106TestTlsProof:undefined)})}
+ catch{deny('VERIFIED_CLIENT_TLS_REQUIRED')}
  let result;
  try{result=await client.query(B00106_ISSUER_READINESS_SQL)}
  catch{deny('POSTGRES_READINESS_UNAVAILABLE')}
@@ -33,9 +38,16 @@ export async function inspectB00106IssuerDirectConnection({client}={}){
   'can_update','can_delete','insert_policy_count'];
  if(Object.keys(r).sort().join('|')!==exactKeys.slice().sort().join('|'))
   deny('UNEXPECTED_READINESS_RESULT');
+ // Supavisor terminates TLS on its client-facing hop. pg_stat_ssl
+ // reports the pooler-to-Postgres hop, which can be plaintext even when
+ // the Node client's TLSSocket was authenticated with a pinned CA.
+ const observedBackendTls=r.tls_active===true&&
+  ['TLSv1.2','TLSv1.3'].includes(r.tls_version);
+ const poolerBackendAllowed=transport.mode==='SUPAVISOR_SESSION'&&
+  r.tls_active===false&&r.tls_version===null;
  const eligible=r.actor===ROLE&&r.login===ROLE&&r.can_login===true&&
-  r.unprivileged===true&&r.tls_active===true&&
-  ['TLSv1.2','TLSv1.3'].includes(r.tls_version)&&
+  r.unprivileged===true&&transport.clientTlsAuthenticated===true&&
+  (observedBackendTls||poolerBackendAllowed)&&
   r.rls_enabled===true&&r.force_rls===true&&
   r.can_insert===true&&r.can_select===false&&
   r.can_update===false&&r.can_delete===false&&
@@ -45,6 +57,9 @@ export async function inspectB00106IssuerDirectConnection({client}={}){
   eligibleForSeparateAuthenticatedWriter:eligible,
   directIssuerRoleObserved:r.actor===ROLE&&r.login===ROLE,
   tlsReportedByDatabase:r.tls_active===true,
+  clientTlsAuthenticated:transport.clientTlsAuthenticated===true,
+  clientTransportMode:transport.mode,
+  poolerBackendTlsNotConfusedWithClientTls:poolerBackendAllowed,
   tlsCaPinAuthenticatedByThisModule:false,
   proofFromAuthenticatedClientOnly:false,
   ownerGoogleAuthenticated:false,reviewerProvenanceAuthenticated:false,

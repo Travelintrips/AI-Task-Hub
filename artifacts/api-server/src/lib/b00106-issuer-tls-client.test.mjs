@@ -14,7 +14,7 @@ const ready=()=>({actor:'ai_task_b00106_v2_owner_issuer_dev',
  rls_enabled:true,force_rls:true,can_insert:true,can_select:false,
  can_update:false,can_delete:false,insert_policy_count:1});
 const factory=(spy,overrides={})=>opts=>{
- spy.opts=opts;return {connect:async()=>{spy.connected=true},
+ spy.opts=opts;return {__b00106TestTlsProof:{mode:opts.host.endsWith('.pooler.supabase.com')?'SUPAVISOR_SESSION':'DIRECT',clientTlsAuthenticated:true},connect:async()=>{spy.connected=true},
   query:async(sql)=>{assert.equal(sql,B00106_ISSUER_READINESS_SQL);
     return {rowCount:1,rows:[{...ready(),...overrides}]}},
   end:async()=>{spy.closed=true}};
@@ -36,7 +36,7 @@ test('reject missing CA pin, wrong issuer, broad DB, implicit defaults before co
   {tlsServerName:''},{port:0},{password:'x'.repeat(5000)}]){
    let called=false;
    await assert.rejects(connect({settings:{...settings(),...changed},
-     createClient:()=>{called=true}}),/DIRECT_TLS_PIN_OR_ISSUER_CONFIG_INVALID/);
+     createClient:()=>{called=true}}),/DIRECT_TLS_PIN_OR_ISSUER_CONFIG_INVALID|ISSUER_ENDPOINT_NOT_ALLOWED/);
    assert.equal(called,false);
  }
  await assert.rejects(connect({settings:{...settings(),ssl:{rejectUnauthorized:false}}}),
@@ -65,4 +65,35 @@ test('client substitution is never permitted outside tests',async()=>{
  try{await assert.rejects(connect({settings:settings(),createClient:()=>{}}),
    /TEST_CLIENT_INJECTION_NOT_ALLOWED/)}
  finally{process.env.NODE_ENV=old}
+});
+
+test('session pooler login uses project suffix, validated hostname and backend SSL separation',async()=>{
+ const host='aws-0-ap-southeast-1.pooler.supabase.com';
+ const cfg={...settings(),host,port:5432,tlsServerName:host,
+  user:'ai_task_b00106_v2_owner_issuer_dev.xssrfshdrtdfupgqwfdw'};
+ const spy={};
+ const client=await connect({settings:cfg,createClient:factory(spy,{
+  tls_active:false,tls_version:null
+ })});
+ assert.equal(spy.opts.user,cfg.user);
+ assert.equal(spy.opts.ssl.servername,host);
+ assert.equal(spy.opts.ssl.rejectUnauthorized,true);
+ assert.equal(spy.closed,undefined);
+ await client.end();
+ assert.equal(spy.closed,true);
+});
+test('pooler denies wrong project, transaction port or hostname substitution',async()=>{
+ const host='aws-0-ap-southeast-1.pooler.supabase.com';
+ const valid={...settings(),host,port:5432,tlsServerName:host,
+  user:'ai_task_b00106_v2_owner_issuer_dev.xssrfshdrtdfupgqwfdw'};
+ for(const update of [
+  {port:6543},{user:'postgres.xssrfshdrtdfupgqwfdw'},
+  {user:'ai_task_b00106_v2_owner_issuer_dev.attacker'},
+  {tlsServerName:'other.pooler.supabase.com'}]){
+  let used=false;
+  await assert.rejects(connect({settings:{...valid,...update},
+   createClient:()=>{used=true}}),
+   /ISSUER_ENDPOINT_NOT_ALLOWED|TLS_SERVER_NAME_MUST_MATCH_HOST/);
+  assert.equal(used,false);
+ }
 });
