@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
+import {B00106_ISSUER_READINESS_SQL as READY_SQL} from './b00106-issuer-direct-readiness.mjs';
 import {reserveB00106OwnerOtpIssueOnce as reserve,
  makeB00106OwnerIssueReservationPort as makePort,
  B00106_OWNER_ISSUE_INSERT_SQL as SQL} from './b00106-owner-otp-issue-db.mjs';
@@ -10,8 +11,12 @@ const details=()=>({bridgeJobId:B006_RECLAIM_BRIDGE,
  ownerIdSha256:'a'.repeat(64),ownerSessionSha256:'b'.repeat(64),
  reviewDigestSha256:'c'.repeat(64),ticketId:'d'.repeat(64),
  nonceSha256:'e'.repeat(64),expiresAt:at});
+const readyRow=()=>({actor,login:actor,can_login:true,unprivileged:true,
+ tls_active:true,tls_version:'TLSv1.3',rls_enabled:true,force_rls:true,
+ can_insert:true,can_select:false,can_update:false,can_delete:false,
+ insert_policy_count:1});
 const client=(count=1)=>({query:async(sql,args)=>{
- if(sql.startsWith('SELECT current_user'))return {rowCount:1,rows:[{actor,login:actor}]};
+ if(sql===READY_SQL)return {rowCount:1,rows:[readyRow()]};
  assert.equal(sql,SQL);
  assert.deepEqual(args,[B006_RECLAIM_BRIDGE,
   'a'.repeat(64),'b'.repeat(64),'c'.repeat(64),'d'.repeat(64),'e'.repeat(64),at]);
@@ -37,9 +42,9 @@ test('privileged SET ROLE or runtime principal cannot impersonate direct issuer'
   {actor:'aicore_dev_runtime',login:'aicore_dev_runtime'}]){
   let write=false;
   await assert.rejects(reserve({details:details(),client:{query:async sql=>{
-   if(sql.startsWith('SELECT'))return {rowCount:1,rows:[pair]};
+   if(sql===READY_SQL)return {rowCount:1,rows:[{...readyRow(),...pair}]};
    write=true;return {command:'INSERT',rowCount:1};
-  }}}),/DIRECT_ISSUER_LOGIN_REQUIRED/);
+  }}}),/DIRECT_ISSUER_LOGIN_TLS_RLS_REQUIRED/);
   assert.equal(write,false);
  }
 });
@@ -60,9 +65,9 @@ test('wrong job, missing or extra fields, invalid digest and timestamp refuse be
 test('no connection, SQL errors or forged rowcount fail closed',async()=>{
  await assert.rejects(reserve({details:details()}),/AUTHENTICATED_CLIENT_REQUIRED/);
  await assert.rejects(reserve({details:details(),client:{query:async()=>{throw Error('NOLOGIN')}}}),
-  /DB_IDENTITY_UNAVAILABLE/);
+  /POSTGRES_READINESS_UNAVAILABLE/);
  const c=client();
- const original=c.query;c.query=async(sql,args)=>sql.startsWith('SELECT')?
+ const original=c.query;c.query=async(sql,args)=>sql===READY_SQL?
  original(sql,args):{command:'UPDATE',rowCount:1};
  await assert.rejects(reserve({details:details(),client:c}),/UNTRUSTED_INSERT_RESULT/);
 });
@@ -71,7 +76,7 @@ test('exact OTP issue callback is mapped to digest-only PostgreSQL values',async
  const clock=1800000000000,session='b'.repeat(64),review='c'.repeat(64);
  let params;
  const client={query:async(sql,values)=>{
-  if(sql.startsWith('SELECT current_user'))return {rowCount:1,rows:[{actor,login:actor}]};
+  if(sql===READY_SQL)return {rowCount:1,rows:[readyRow()]};
   params=values;return {command:'INSERT',rowCount:1};
  }};
  const port=makePort({client,nowMs:clock});

@@ -3,6 +3,7 @@
 // HTTP routes, SMTP credentials, approval, claim, worker or ACK authority.
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {createHash} from 'node:crypto';
+import {inspectB00106IssuerDirectConnection} from './b00106-issuer-direct-readiness.mjs';
 const fail=x=>{throw Error('B00106_OWNER_ISSUE_DB_'+x)};
 const DIGEST=/^[a-f0-9]{64}$/;
 const ROLE='ai_task_b00106_v2_owner_issuer_dev';
@@ -26,12 +27,12 @@ export async function reserveB00106OwnerOtpIssueOnce({client,details}={}){
     new Date(details.expiresAt).toISOString()!==details.expiresAt)
   fail('EXACT_SCOPED_DIGEST_VALUES_REQUIRED');
  if(!client||typeof client.query!=='function')fail('AUTHENTICATED_CLIENT_REQUIRED');
- let identity;
- try{identity=await client.query('SELECT current_user AS actor, session_user AS login')}
- catch{fail('DB_IDENTITY_UNAVAILABLE')}
- if(identity?.rowCount!==1||identity.rows?.length!==1||
-  identity.rows[0].actor!==ROLE||identity.rows[0].login!==ROLE)
-  fail('DIRECT_ISSUER_LOGIN_REQUIRED');
+ // Check effective and login roles, TLS, RLS and the exact one-table
+ // INSERT-only grant in the SAME connection immediately before writing.
+ // This precheck is necessary but not sufficient proof of server TLS CA pin.
+ const admission=await inspectB00106IssuerDirectConnection({client});
+ if(admission.eligibleForSeparateAuthenticatedWriter!==true)
+  fail('DIRECT_ISSUER_LOGIN_TLS_RLS_REQUIRED');
  const values=[details.bridgeJobId,details.ownerIdSha256,
   details.ownerSessionSha256,details.reviewDigestSha256,
   details.ticketId,details.nonceSha256,details.expiresAt];
