@@ -165,8 +165,7 @@ const ATTEMPT_EXPECTED_KEYS=[
  ...ATTEMPT_FIELDS.map(x=>'read_'+x),'read_created_at',
  'reader_policy_count','issuer_policy_count','other_policy_count','reader_scope'
 ];
-export async function readB00106OwnerOtpAttemptEvidence({client,record}={}){
- const value=verifyB00106AttemptRecord(record);
+export async function inspectB00106OtpAttemptReaderReady({client}={}){
  // Existing independent approval-reader verifier checks actual TLS peer,
  // session_user=current_user, RLS and read-only permissions on approval table.
  await verify(client,'reader');
@@ -184,6 +183,12 @@ export async function readB00106OwnerOtpAttemptEvidence({client,record}={}){
   r.reader_policy_count!==1||r.issuer_policy_count!==1||
   r.other_policy_count!==0||r.reader_scope!==EXPECTED_ATTEMPT_SCOPE)
   fail('OTP_ATTEMPT_READER_SCOPE_OR_GRANTS_MISMATCH');
+ return Object.freeze({ready:true,grantsClaim:false,grantsAck:false,
+  releaseDecision:'NO_GO_OWNER_APPROVAL_NOT_BOUND'});
+}
+export async function readB00106OwnerOtpAttemptEvidence({client,record}={}){
+ const value=verifyB00106AttemptRecord(record);
+ await inspectB00106OtpAttemptReaderReady({client});
  let result;
  try{result=await client.query(B00106_ATTEMPT_READ_SQL,[value[0],value[1],value[4]])}
  catch{fail('OTP_ATTEMPT_INDEPENDENT_READBACK_UNAVAILABLE')}

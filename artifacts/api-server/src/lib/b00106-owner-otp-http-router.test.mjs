@@ -8,6 +8,8 @@ import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {issueB00106OwnerHttpCsrf} from './b00106-owner-http-guard.mjs';
 import {createB00106OwnerOtpHttpRouter as make} from './b00106-owner-otp-http-router.mjs';
 import {makeB00106HttpRateReservationPort,B00106_HTTP_RATE_SQL} from './b00106-owner-otp-http-rate-db.mjs';
+import {B00106_APPROVAL_ROLE_SQL,B00106_ATTEMPT_READINESS_SQL,
+ B00106_ATTEMPT_READ_SQL} from './b00106-owner-approval-evidence.mjs';
 process.env.NODE_ENV='test';
 const ts=1800000000000;
 const secretBase64url=randomBytes(32).toString('base64url');
@@ -40,20 +42,55 @@ const row=()=>({actor:'ai_task_b00106_v2_owner_issuer_dev',
  insert_policy_count:1});
 const body=()=>({csrf:issueB00106OwnerHttpCsrf({authorization:bearer,appUser:owner,env:env()}),
  googleAccessToken:'synthetic-google-provider-access-token',consent:'APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1'});
-async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,sessionMismatch=false,rateAllowed=true,realRatePort=false}={}){
+async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,sessionMismatch=false,rateAllowed=true,realRatePort=false,readerHealthy=true}={}){
  const e=env();if(!enabled)e.B00106_OWNER_OTP_HTTP_BINDING_ENABLED='false';
- const state={issue:0,attempt:0,sent:0,verify:0,review:0,opened:0,closed:0,rate:0,rateOpened:0,rateClosed:0,otp:null};
+ const state={issue:0,attempt:0,sent:0,verify:0,review:0,opened:0,closed:0,rate:0,rateOpened:0,rateClosed:0,readerOpened:0,readerClosed:0,readback:0,readerHealthy,attemptRecord:null,otp:null};
  const fakeClient=()=>({__b00106TestTlsProof:{mode:'DIRECT',clientTlsAuthenticated:true},
-  query:async(sql)=>{
+  query:async(sql,values)=>{
    if(sql.startsWith('SELECT current_user'))return {rowCount:1,rows:[row()]};
    if(sql.startsWith('INSERT INTO '+table1)){
     return {command:'INSERT',rowCount:state.issue++===0?1:0};
    }
    if(sql.startsWith('INSERT INTO '+table2)){
+    if(state.attempt===0)state.attemptRecord={
+     job_id:values[0],nonce_sha256:values[1],otp_subject_sha256:values[2],
+     explicit_consent_sha256:values[3],ticket_jti_sha256:values[4]};
     return {command:'INSERT',rowCount:state.attempt++===0?1:0};
    }
    throw Error('UNEXPECTED_SQL');
   },end:async()=>{state.closed++}});
+ const fakeReader=()=>({__b00106ApprovalSyntheticTls:true,
+  query:async(sql,values)=>{
+   if(!state.readerHealthy)throw Error('READ_ONLY_DB_UNAVAILABLE');
+   if(sql===B00106_APPROVAL_ROLE_SQL)
+    return {rowCount:1,rows:[{
+     actor:'ai_task_b00106_owner_approval_reader_dev',
+     login:'ai_task_b00106_owner_approval_reader_dev',
+     can_login:true,unprivileged:true,tls_active:true,tls_version:'TLSv1.3',
+     rls_enabled:true,force_rls:true,can_insert:false,can_select:true,
+     can_update:false,can_delete:false,can_truncate:false,can_create:false,
+     insert_policy_count:1,select_policy_count:1,other_policy_count:0
+    }]};
+   if(sql===B00106_ATTEMPT_READINESS_SQL)
+    return {rowCount:1,rows:[{
+     rls_enabled:true,force_rls:true,broad_select:false,can_insert:false,
+     can_update:false,can_delete:false,can_truncate:false,can_trigger:false,
+     can_create:false,read_job_id:true,read_nonce_sha256:true,
+     read_otp_subject_sha256:true,read_explicit_consent_sha256:true,
+     read_ticket_jti_sha256:true,read_created_at:false,
+     reader_policy_count:1,issuer_policy_count:1,other_policy_count:0,
+     reader_scope:"(job_id = '"+B006_RECLAIM_BRIDGE+"'::uuid)"
+    }]};
+   if(sql===B00106_ATTEMPT_READ_SQL){
+    state.readback++;
+    assert.deepEqual(values,[state.attemptRecord.job_id,
+     state.attemptRecord.nonce_sha256,state.attemptRecord.ticket_jti_sha256]);
+    return {rowCount:1,rows:[state.attemptRecord]};
+   }
+   throw Error('UNEXPECTED_APPROVAL_READER_QUERY');
+  },
+  end:async()=>{state.readerClosed++}
+ });
  const deps={env:e,now:()=>ts,secretBase64url,serverReviewSecretBase64url,
   reserveHttpAttemptOnce:async({phase,sessionToken,ownerId,nowMs})=>{
    assert.ok(phase==='issue'||phase==='confirm');
@@ -69,6 +106,7 @@ async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,
   loadTrustedReview:async()=>{state.review++;
    return {review,reviewReceipt:reviewValid?receipt:{...receipt,macBase64url:'A'.repeat(43)}}},
   withIssuer:async()=>{state.opened++;return fakeClient()},
+  withApprovalReader:async()=>{state.readerOpened++;return fakeReader()},
   deliverOwnerOtp:async()=>async({to,subject,text})=>{
    assert.equal(to,owner.email);assert.equal(subject,'Persetujuan B001-06 CST-DEV');
    assert.match(text,/^Kode B001-06: [0-9]{8}$/);
@@ -151,13 +189,63 @@ test('real loopback HTTP issue then confirm, database one shot and no approval',
   const confirmed=await h.request('confirm',{...body(),ticket:issued.json.ticket,otp:h.state.otp});
   assert.equal(confirmed.status,200,JSON.stringify(confirmed.json));
   assert.equal(confirmed.json.otpPortReportedConsumed,true);
+  assert.equal(confirmed.json.otpIndependentlyDbVerified,true);
   assert.equal(confirmed.json.ownerApprovalRecorded,false);
+  assert.equal(h.state.readback,1);
+  assert.equal(h.state.readerOpened,2);
+  assert.equal(h.state.readerClosed,2);
   const replay=await h.request('confirm',{...body(),ticket:issued.json.ticket,otp:h.state.otp});
   assert.equal(replay.status,403);
   assert.equal(h.state.issue,1);
   assert.equal(h.state.attempt,2);
   assert.equal(h.state.sent,1);
   assert.equal(h.state.opened,h.state.closed);
+  assert.equal(h.state.readerOpened,h.state.readerClosed);
+ }finally{await h.close()}
+});
+test('wrong OTP burns attempt but never calls independent reader',async()=>{
+ const h=await serve();
+ try{
+  const issued=await h.request('issue');
+  assert.equal(issued.status,200);
+  const wrong=h.state.otp==='00000000'?'99999999':'00000000';
+  const denied=await h.request('confirm',{...body(),ticket:issued.json.ticket,otp:wrong});
+  assert.equal(denied.status,403);
+  assert.equal(h.state.attempt,1);
+  assert.equal(h.state.readerOpened,1);
+  assert.equal(h.state.readback,0);
+  const replay=await h.request('confirm',{...body(),ticket:issued.json.ticket,otp:h.state.otp});
+  assert.equal(replay.status,403);
+  assert.equal(h.state.attempt,2);
+  assert.equal(h.state.readerOpened,1);
+  assert.equal(h.state.opened,h.state.closed);
+ }finally{await h.close()}
+});
+test('independent reader failure refuses confirmation and preserves NO_GO',async()=>{
+ const h=await serve();
+ try{
+  const issued=await h.request('issue');
+  assert.equal(issued.status,200);
+  h.state.readerHealthy=false;
+  const denied=await h.request('confirm',{...body(),ticket:issued.json.ticket,otp:h.state.otp});
+  assert.equal(denied.status,403);
+  assert.equal(denied.json.ownerApprovalRecorded,false);
+  assert.equal(h.state.readerOpened,2);
+  assert.equal(h.state.readerClosed,2);
+  assert.equal(h.state.opened,h.state.closed);
+ }finally{await h.close()}
+});
+test('reader preflight unavailable blocks issue before reservation or email',async()=>{
+ const h=await serve({readerHealthy:false});
+ try{
+  const denied=await h.request('issue');
+  assert.equal(denied.status,403);
+  assert.equal(denied.json.ownerApprovalRecorded,false);
+  assert.equal(h.state.issue,0);
+  assert.equal(h.state.sent,0);
+  assert.equal(h.state.readerOpened,1);
+  assert.equal(h.state.readerClosed,1);
+  assert.equal(h.state.opened,0);
  }finally{await h.close()}
 });
 test('default OFF and absent trusted review never query DB, send or verify Google',async()=>{

@@ -3,14 +3,18 @@
 // No real email, authenticated Google, operational credentials or claims.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import pg from 'pg';
 import {randomBytes,createHash,createHmac} from 'node:crypto';
 import {connectB00106DirectIssuer} from '../../artifacts/api-server/src/lib/b00106-issuer-tls-client.mjs';
 import {issueB00106SingleOwnerOtp as issue,
  inspectB00106SingleOwnerOtpOnce as confirm} from '../../artifacts/api-server/src/lib/b00106-single-owner-otp.mjs';
 import {reserveB00106OwnerAttemptOnce} from '../../artifacts/api-server/src/lib/b00106-single-owner-db-attempt.mjs';
+import {readB00106OwnerOtpAttemptEvidence} from '../../artifacts/api-server/src/lib/b00106-owner-approval-evidence.mjs';
 import {makeB00106OwnerIssueReservationPort} from '../../artifacts/api-server/src/lib/b00106-owner-otp-issue-db.mjs';
 import {canonicalJson} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
+// Synthetic host override is strictly limited to the disposable QA cluster.
+process.env.NODE_ENV='test';
 const [certPath,portText]=process.argv.slice(2);
 assert.ok(certPath&&/^\d{4,5}$/.test(portText??''));
 const port=Number(portText),certificate=readFileSync(certPath);
@@ -77,21 +81,43 @@ assert.equal(successes[0].value.grantsClaim,false);
 assert.equal(successes[0].value.ownerApprovalRecorded,false);
 await assert.rejects(request(),/ISSUE_NOT_ATOMICALLY_RESERVED/);
 assert.equal(mailCount,1);
+// Real PostgreSQL TLS/SCRAM independent reader, distinct from OTP issuer.
+let independentReads=0;
+const readAttemptOnce=async record=>{
+ const reader=new pg.Client({host:'127.0.0.1',port,database:'postgres',
+  user:'ai_task_b00106_owner_approval_reader_dev',
+  password:'QA_ONLY_B00106_APPROVAL_READER_2026',
+  ssl:{ca:certificate.toString('utf8'),rejectUnauthorized:true,
+   servername:'localhost',minVersion:'TLSv1.2'},
+  connectionTimeoutMillis:5000,statement_timeout:6000});
+ await reader.connect();
+ try{
+  assert.equal(reader.connection.stream.authorized,true);
+  reader.__b00106ApprovalSyntheticTls=true; // local endpoint only
+  const proof=await readB00106OwnerOtpAttemptEvidence({client:reader,record});
+  independentReads++;
+  return proof;
+ }finally{await reader.end()}
+};
 // Actual one-shot OTP consumption in the same disposable PostgreSQL17 DB.
 const attempt=async(otp)=>{
  const client=await connection();
  try{return await confirm({user,sessionToken:'s'.repeat(64),review,
   reviewReceipt,serverReviewSecretBase64url,nowMs:now+2000,env,
   secretBase64url,ticket:successes[0].value.ticket,otp,
-  reserveAttemptOnce:record=>reserveB00106OwnerAttemptOnce({client,record})});
+  reserveAttemptOnce:record=>reserveB00106OwnerAttemptOnce({client,record}),
+  readAttemptOnce});
  }finally{await client.end()}
 };
 assert.match(otpCode,/^[0-9]{8}$/);
 const confirmation=await attempt(otpCode);
 assert.equal(confirmation.otpPortReportedConsumed,true);
+assert.equal(confirmation.otpIndependentlyDbVerified,true);
+assert.equal(independentReads,1);
 assert.equal(confirmation.ownerApprovalRecorded,false);
 assert.equal(confirmation.grantsClaim,false);
 await assert.rejects(attempt(otpCode),/REPLAY_OR_ATOMIC_ATTEMPT_DENIED/);
+assert.equal(independentReads,1);
 assert.equal(mailCount,1);
 console.log(JSON.stringify({
  kind:'B00106_PG17_TLS_DIRECT_ISSUER_REAL_E2E',
@@ -100,5 +126,6 @@ console.log(JSON.stringify({
  rejectedConcurrentRequests:1,rejectedRetry:true,
  syntheticDeliveryCount:1,realEmailSent:false,
  successfulOtpAttemptReservations:1,replayedOtpDenied:true,
+ independentReadbackAuthenticated:true,otpCodeVerifiedByReader:false,
  ownerApprovalRecorded:false,grantsClaim:false,releaseDecision:'NO_GO'
 }));

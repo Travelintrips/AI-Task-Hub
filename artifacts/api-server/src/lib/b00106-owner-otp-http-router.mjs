@@ -6,6 +6,8 @@ import {inspectB00106OwnerIssueHttpRequest} from './b00106-owner-http-guard.mjs'
 import {issueB00106SingleOwnerOtp,inspectB00106SingleOwnerOtpOnce} from './b00106-single-owner-otp.mjs';
 import {makeB00106OwnerIssueReservationPort} from './b00106-owner-otp-issue-db.mjs';
 import {reserveB00106OwnerAttemptOnce} from './b00106-single-owner-db-attempt.mjs';
+import {readB00106OwnerOtpAttemptEvidence,
+ inspectB00106OtpAttemptReaderReady} from './b00106-owner-approval-evidence.mjs';
 const deny=x=>{throw Error('B00106_OWNER_HTTP_HANDLER_'+x)};
 const reply=(res,status,error)=>res.status(status).json({error,
   ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false,releaseDecision:'NO_GO'});
@@ -14,7 +16,7 @@ const exact=(x,keys)=>x&&typeof x==='object'&&!Array.isArray(x)&&
 const extraConfirmKeys=['csrf','googleAccessToken','consent','ticket','otp'];
 const GET_REVIEW_FIELDS=['review','reviewReceipt'];
 export function createB00106OwnerOtpHttpRouter({
- requireAuth,verifyOwner,loadTrustedReview,withIssuer,deliverOwnerOtp,
+ requireAuth,verifyOwner,loadTrustedReview,withIssuer,withApprovalReader,deliverOwnerOtp,
  reserveHttpAttemptOnce,
  serverReviewSecretBase64url,secretBase64url,
  env=process.env,now=Date.now
@@ -26,7 +28,8 @@ export function createB00106OwnerOtpHttpRouter({
   env.B00106_OWNER_OTP_HTTP_BINDING_ENABLED==='true';
  const complete=()=>typeof reserveHttpAttemptOnce==='function'&&
   typeof verifyOwner==='function'&&typeof loadTrustedReview==='function'&&
-  typeof withIssuer==='function'&&typeof deliverOwnerOtp==='function'&&
+  typeof withIssuer==='function'&&typeof withApprovalReader==='function'&&
+  typeof deliverOwnerOtp==='function'&&
   typeof serverReviewSecretBase64url==='string'&&
   typeof secretBase64url==='string'&&typeof now==='function';
  const handler=(phase)=>async(req,res)=>{
@@ -48,7 +51,7 @@ export function createB00106OwnerOtpHttpRouter({
       body.ticket.length>4096||typeof body.otp!=='string'||!/^[0-9]{8}$/.test(body.otp)))
     deny('EXACT_CONFIRM_BODY_REQUIRED');
   }catch{return reply(res,403,'B00106_OWNER_REQUEST_DENIED')}
-  let client;
+  let client,independentReader;
   try{
    // An atomic server-owned limiter must charge every syntactically valid
    // issue/confirm request, including invalid Google/review/OTP attempts.
@@ -78,6 +81,15 @@ export function createB00106OwnerOtpHttpRouter({
     review:review.review,reviewReceipt:review.reviewReceipt,
     serverReviewSecretBase64url,secretBase64url,env,nowMs:now()};
    if(phase==='issue'){
+    // Do not burn the sole issuance or send mail when the independent
+    // reader is unavailable: validate its role/RLS before the INSERT.
+    independentReader=await withApprovalReader();
+    if(!independentReader||typeof independentReader.query!=='function'||
+     typeof independentReader.end!=='function')deny('INDEPENDENT_READ_ONLY_CLIENT_REQUIRED');
+    const ready=await inspectB00106OtpAttemptReaderReady({client:independentReader});
+    if(ready.ready!==true)deny('INDEPENDENT_ATTEMPT_READER_NOT_READY');
+    await independentReader.end();
+    independentReader=null;
     client=await withIssuer();
     if(!client||typeof client.query!=='function'||typeof client.end!=='function')
      deny('SCOPED_ISSUER_CLIENT_REQUIRED');
@@ -96,14 +108,23 @@ export function createB00106OwnerOtpHttpRouter({
     deny('SCOPED_ISSUER_CLIENT_REQUIRED');
    const result=await inspectB00106SingleOwnerOtpOnce({...context,
     ticket:body.ticket,otp:body.otp,
-    reserveAttemptOnce:record=>reserveB00106OwnerAttemptOnce({client,record})});
+    reserveAttemptOnce:record=>reserveB00106OwnerAttemptOnce({client,record}),
+    readAttemptOnce:async record=>{
+     independentReader=await withApprovalReader();
+     if(!independentReader||typeof independentReader.query!=='function'||
+      typeof independentReader.end!=='function')deny('INDEPENDENT_READ_ONLY_CLIENT_REQUIRED');
+     return readB00106OwnerOtpAttemptEvidence({client:independentReader,record});
+    }});
    return res.status(200).json({kind:result.kind,
     otpPortReportedConsumed:result.otpPortReportedConsumed,
+    otpIndependentlyDbVerified:result.otpIndependentlyDbVerified,
     ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false,
     releaseDecision:'NO_GO_INDEPENDENT_APPROVAL_EVENT_NOT_RECORDED'});
   }catch{
    return reply(res,403,'B00106_OWNER_OTP_DENIED');
   }finally{
+   if(independentReader&&typeof independentReader.end==='function')
+    await independentReader.end().catch(()=>{});
    if(client)await client.end().catch(()=>{});
   }
  };

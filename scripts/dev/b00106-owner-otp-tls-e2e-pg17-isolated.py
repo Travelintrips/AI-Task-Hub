@@ -12,8 +12,11 @@ ROOT=Path(__file__).resolve().parents[2]
 BIN=Path(r"C:\Program Files\PostgreSQL\17\bin")
 PORT=55464
 ROLE="ai_task_b00106_v2_owner_issuer_dev"
+APPROVAL_READER="ai_task_b00106_owner_approval_reader_dev"
+APPROVAL_WRITER="ai_task_b00106_owner_approval_writer_dev"
 JOB="978fd789-c82f-487a-8a6c-ba5039f0bf5c"
 SQL=ROOT/"scripts"/"dev"/"b00106-owner-otp-issue-reservations-dormant.sql"
+APPROVAL_SQL=ROOT/"scripts"/"dev"/"b00106-owner-approval-evidence-dormant.sql"
 def run(argv,timeout=35,check=True,env=None):
  return subprocess.run([str(v) for v in argv],capture_output=True,text=True,
    timeout=timeout,check=check,env=env)
@@ -48,6 +51,8 @@ try:
  hba.write_text(
    f"hostnossl postgres {ROLE} 127.0.0.1/32 reject\n"
    f"hostssl postgres {ROLE} 127.0.0.1/32 scram-sha-256\n"
+   f"hostnossl postgres {APPROVAL_READER} 127.0.0.1/32 reject\n"
+   f"hostssl postgres {APPROVAL_READER} 127.0.0.1/32 scram-sha-256\n"
    +hba.read_text(encoding="utf8"),encoding="utf8")
  with (root/"start.log").open("wb") as log:
   subprocess.run([BIN/"pg_ctl.exe","-D",data,"-o",
@@ -59,7 +64,10 @@ try:
    "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; "
    "CREATE ROLE service_role NOLOGIN; CREATE ROLE aicore_dev_runtime NOLOGIN; "
    f"CREATE ROLE {ROLE} LOGIN NOINHERIT NOBYPASSRLS CONNECTION LIMIT 1 "
-   "PASSWORD 'QA_ONLY_B00106_ISSUER_2026'"))
+   "PASSWORD 'QA_ONLY_B00106_ISSUER_2026'; "
+   f"CREATE ROLE {APPROVAL_WRITER} NOLOGIN NOINHERIT NOBYPASSRLS; "
+   f"CREATE ROLE {APPROVAL_READER} LOGIN NOINHERIT NOBYPASSRLS CONNECTION LIMIT 2 "
+   "PASSWORD 'QA_ONLY_B00106_APPROVAL_READER_2026'"))
  run([BIN/"psql.exe","-X","-w","-v","ON_ERROR_STOP=1","-h","127.0.0.1",
   "-p",str(PORT),"-U","qa_admin","-d","postgres","-f",SQL])
  table="ai_task_bridge.b00106_owner_otp_issue_reservations"
@@ -83,6 +91,25 @@ try:
  GRANT INSERT ON {attempt} TO {ROLE};
  CREATE POLICY issuer_attempt_insert_qa ON {attempt} FOR INSERT TO {ROLE}
  WITH CHECK (job_id='{JOB}'::uuid);"""))
+ # Add an independent TLS approval reader in this DISPOSABLE database only.
+ # This reader can SELECT exactly five OTP digest columns; the issuer remains
+ # INSERT-only. The approval evidence table exists only for reader provenance.
+ run([BIN/"psql.exe","-X","-w","-v","ON_ERROR_STOP=1",
+  "-h","127.0.0.1","-p",str(PORT),"-U","qa_admin","-d","postgres",
+  "-f",APPROVAL_SQL])
+ approval="ai_task_bridge.b00106_owner_approval_evidence"
+ run(psql(f"""GRANT USAGE ON SCHEMA ai_task_bridge TO {APPROVAL_READER},{APPROVAL_WRITER};
+ GRANT SELECT ON {approval} TO {APPROVAL_READER};
+ GRANT INSERT ON {approval} TO {APPROVAL_WRITER};
+ CREATE POLICY qa_approval_reader ON {approval}
+  FOR SELECT TO {APPROVAL_READER} USING(job_id='{JOB}'::uuid);
+ CREATE POLICY qa_approval_writer ON {approval}
+  FOR INSERT TO {APPROVAL_WRITER} WITH CHECK(job_id='{JOB}'::uuid);
+ GRANT SELECT(job_id,nonce_sha256,otp_subject_sha256,
+  explicit_consent_sha256,ticket_jti_sha256)
+  ON {attempt} TO {APPROVAL_READER};
+ CREATE POLICY qa_otp_attempt_reader ON {attempt}
+  FOR SELECT TO {APPROVAL_READER} USING(job_id='{JOB}'::uuid);"""))
  # For a controlled two-connection race in this QA cluster ONLY.
  run(psql(f"ALTER ROLE {ROLE} CONNECTION LIMIT 3"))
  local_env=os.environ.copy()

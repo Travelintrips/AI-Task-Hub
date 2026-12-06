@@ -6,6 +6,7 @@ export function createB00106OwnerOtpHttpRouter(options:{
    ownerId:string;nowMs:number})=>Promise<boolean>;
  loadTrustedReview?: (args:unknown)=>Promise<unknown>;
  withIssuer?: ()=>Promise<unknown>;
+ withApprovalReader?: ()=>Promise<unknown>;
  deliverOwnerOtp?: (args:unknown)=>Promise<unknown>;
  serverReviewSecretBase64url?:string;
  secretBase64url?:string;

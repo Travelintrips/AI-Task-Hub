@@ -2,6 +2,7 @@ export interface B00106OwnerRuntimePorts {
  serverReviewSecretBase64url?:string;
  secretBase64url?:string;
  withIssuer?:()=>Promise<unknown>;
+ withApprovalReader?:()=>Promise<unknown>;
  reserveHttpAttemptOnce?:(args:{phase:'issue'|'confirm';ownerId:string;
    sessionToken:string;nowMs:number})=>Promise<boolean>;
  loadTrustedReview?:(args:{owner:unknown;phase:'issue'|'confirm'})=>Promise<unknown>;

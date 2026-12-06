@@ -136,3 +136,46 @@ test('forged receipt and expired review cannot consume a one-shot attempt',async
    reserveAttemptOnce:()=>{reserved=true;return reserve()}}),/RECEIPT_UNBOUND_OR_EXPIRED/);
  assert.equal(reserved,false);
 });
+
+const readProof=()=>({
+ kind:'B00106_OTP_ATTEMPT_INDEPENDENT_READBACK_SOURCE_ONLY',
+ exactPersistedAttemptMatched:true,authenticatedReaderReportedByClient:true,
+ otpCodeVerifiedByThisModule:false,realOwnerAuthenticatedByThisModule:false,
+ ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false,
+ releaseDecision:'NO_GO_OTP_VALUE_AND_OWNER_APPROVAL_NOT_BOUND'
+});
+test('correct OTP calls independent attempt readback exactly once and never approves',async()=>{
+ const {result,code}=await issued();let burned=0,read=0,record,observed;
+ const confirmed=await confirm({...auth(),ticket:result.ticket,otp:code,
+  reserveAttemptOnce:async r=>{burned++;record=r;return reserve()},
+  readAttemptOnce:async r=>{read++;observed=r;return readProof()}});
+ assert.equal(burned,1);assert.equal(read,1);
+ assert.deepEqual(observed,record);
+ assert.equal(confirmed.otpIndependentlyDbVerified,true);
+ assert.equal(confirmed.ownerApprovalRecorded,false);
+ assert.equal(confirmed.grantsClaim,false);
+ assert.match(confirmed.releaseDecision,/^NO_GO_/);
+});
+test('wrong OTP burns attempt and NEVER touches independent reader',async()=>{
+ const {result,code}=await issued();
+ const wrong=code==='00000000'?'99999999':'00000000';
+ let burned=0,read=0;
+ await assert.rejects(confirm({...auth(),ticket:result.ticket,otp:wrong,
+  reserveAttemptOnce:()=>{burned++;return reserve()},
+  readAttemptOnce:async()=>{read++;return readProof()}}),/OTP_WRONG_ATTEMPT_BURNED/);
+ assert.equal(burned,1);assert.equal(read,0);
+});
+test('readback failure or forged proof rejects after burning, not an approval',async()=>{
+ const {result,code}=await issued();let burned=0;
+ for(const readAttemptOnce of [
+  async()=>{throw Error('db-unavailable')},
+  async()=>({...readProof(),authenticatedReaderReportedByClient:false}),
+  async()=>({...readProof(),ownerApprovalRecorded:true}),
+  async()=>({...readProof(),exactPersistedAttemptMatched:false})
+ ]){
+  await assert.rejects(confirm({...auth(),ticket:result.ticket,otp:code,
+   reserveAttemptOnce:()=>{burned++;return reserve()},readAttemptOnce}),
+   /INDEPENDENT_ATTEMPT_READBACK_(UNAVAILABLE|NOT_VERIFIED)/);
+ }
+ assert.equal(burned,4);
+});

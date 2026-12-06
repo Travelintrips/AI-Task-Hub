@@ -107,9 +107,11 @@ export async function issueB00106SingleOwnerOtp({
 }
 export async function inspectB00106SingleOwnerOtpOnce({
  user,sessionToken,review,reviewReceipt,serverReviewSecretBase64url,
- nowMs,env,secretBase64url,ticket,otp,reserveAttemptOnce
+ nowMs,env,secretBase64url,ticket,otp,reserveAttemptOnce,readAttemptOnce
 }={}){
  if(typeof reserveAttemptOnce!=='function')fail('ATOMIC_ATTEMPT_PORT_REQUIRED');
+ if(readAttemptOnce!==undefined&&typeof readAttemptOnce!=='function')
+  fail('INDEPENDENT_READBACK_PORT_REQUIRED');
  const {k,...who}=base({user,sessionToken,review,reviewReceipt,
   serverReviewSecretBase64url,nowMs,env,secretBase64url});
  const body=parse(ticket,k,nowMs);
@@ -135,7 +137,25 @@ export async function inspectB00106SingleOwnerOtpOnce({
  const valid=typeof otp==='string'&&/^[0-9]{8}$/.test(otp)&&
   eq(mac(k,'OTP',body.ticketId+'\n'+body.nonce+'\n'+otp),Buffer.from(body.otpMac,'hex'));
  if(!valid)fail('OTP_WRONG_ATTEMPT_BURNED');
+ // Only a CORRECT code may request independent readback. The attempt has
+ // already been burned by the restricted issuer, even for a wrong code.
+ // The callback is server-only and must use a distinct authenticated reader.
+ let readbackMatched=false;
+ if(readAttemptOnce!==undefined){
+  let checked;
+  try{checked=await readAttemptOnce(record)}
+  catch{fail('INDEPENDENT_ATTEMPT_READBACK_UNAVAILABLE')}
+  if(!checked||checked.kind!=='B00106_OTP_ATTEMPT_INDEPENDENT_READBACK_SOURCE_ONLY'||
+    checked.exactPersistedAttemptMatched!==true||
+    checked.authenticatedReaderReportedByClient!==true||
+    checked.otpCodeVerifiedByThisModule!==false||
+    checked.ownerApprovalRecorded!==false||checked.grantsClaim!==false||
+    checked.grantsAck!==false||
+    checked.releaseDecision!=='NO_GO_OTP_VALUE_AND_OWNER_APPROVAL_NOT_BOUND')
+   fail('INDEPENDENT_ATTEMPT_READBACK_NOT_VERIFIED');
+  readbackMatched=true;
+ }
  return Object.freeze({kind:'B00106_SINGLE_OWNER_OTP_SOURCE_PRECHECK',
   commandSha256:sha(canonicalJson(record)),otpPortReportedConsumed:true,
-  otpIndependentlyDbVerified:false,...rejected});
+  otpIndependentlyDbVerified:readbackMatched,...rejected});
 }
