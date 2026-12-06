@@ -6,6 +6,7 @@ import {createHash,createHmac,randomBytes,randomInt,timingSafeEqual} from 'node:
 import {canonicalJson} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {inspectB00106SimplifiedOwnerPolicy,B00106_SIMPLE_OWNER_POLICY} from './b00106-simple-owner-review-policy.mjs';
+import {verifyB00106OpenClawReviewReceipt} from './b00106-openclaw-review-receipt.mjs';
 const fail=x=>{throw Error('B00106_SINGLE_OWNER_OTP_'+x)};
 const action='APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1';
 const prefix='b00106-one-owner-v1.';
@@ -29,9 +30,14 @@ function identity({user,sessionToken,review,nowMs,env}){
  return {ownerId:String(user.id),ownerSessionSha256:sha(sessionToken),
   reviewDigestSha256:proof.reviewDigestSha256,sourceCommit:review.sourceCommit};
 }
-function base({user,sessionToken,review,nowMs,env,secretBase64url}){
+function base({user,sessionToken,review,reviewReceipt,serverReviewSecretBase64url,nowMs,env,secretBase64url}){
  if(!Number.isSafeInteger(nowMs)||nowMs<=0)fail('SERVER_CLOCK_REQUIRED');
- return {...identity({user,sessionToken,review,nowMs,env}),k:key(secretBase64url)};
+ const provenance=verifyB00106OpenClawReviewReceipt({review,receipt:reviewReceipt,nowMs,
+  serverReviewSecretBase64url});
+ const owner=identity({user,sessionToken,review,nowMs,env});
+ if(provenance.reviewDigestSha256!==owner.reviewDigestSha256)
+  fail('REVIEW_RECEIPT_MISMATCH');
+ return {...owner,k:key(secretBase64url)};
 }
 function serialize(body,k){
  const b=Buffer.from(canonicalJson(body)).toString('base64url');
@@ -72,11 +78,13 @@ const rejected=Object.freeze({grantsClaim:false,grantsLease:false,
  grantsExecution:false,grantsAck:false,ownerApprovalRecorded:false,
  independentDbAuthenticated:false,releaseDecision:'NO_GO_AUTHENTICATED_DB_OWNER_EVENT_REQUIRED'});
 export async function issueB00106SingleOwnerOtp({
- user,sessionToken,review,nowMs,env,secretBase64url,reserveIssueOnce,deliverOtp
+ user,sessionToken,review,reviewReceipt,serverReviewSecretBase64url,
+ nowMs,env,secretBase64url,reserveIssueOnce,deliverOtp
 }={}){
  if(typeof reserveIssueOnce!=='function'||typeof deliverOtp!=='function')
   fail('DURABLE_ISSUE_AND_DELIVERY_PORTS_REQUIRED');
- const {k,...who}=base({user,sessionToken,review,nowMs,env,secretBase64url});
+ const {k,...who}=base({user,sessionToken,review,reviewReceipt,
+  serverReviewSecretBase64url,nowMs,env,secretBase64url});
  const nonce=randomBytes(32).toString('base64url');
  const ticketId=randomBytes(16).toString('hex');
  const expiresAt=nowMs+90000;
@@ -98,11 +106,12 @@ export async function issueB00106SingleOwnerOtp({
   ticket:serialize(body,k),expiresAt,issuePortReportedAccepted:true,...rejected});
 }
 export async function inspectB00106SingleOwnerOtpOnce({
- user,sessionToken,review,nowMs,env,secretBase64url,
- ticket,otp,reserveAttemptOnce
+ user,sessionToken,review,reviewReceipt,serverReviewSecretBase64url,
+ nowMs,env,secretBase64url,ticket,otp,reserveAttemptOnce
 }={}){
  if(typeof reserveAttemptOnce!=='function')fail('ATOMIC_ATTEMPT_PORT_REQUIRED');
- const {k,...who}=base({user,sessionToken,review,nowMs,env,secretBase64url});
+ const {k,...who}=base({user,sessionToken,review,reviewReceipt,
+  serverReviewSecretBase64url,nowMs,env,secretBase64url});
  const body=parse(ticket,k,nowMs);
  for(const field of ['ownerId','ownerSessionSha256','reviewDigestSha256','sourceCommit'])
   if(body[field]!==who[field])fail('OWNER_OR_REVIEW_CHANGED');

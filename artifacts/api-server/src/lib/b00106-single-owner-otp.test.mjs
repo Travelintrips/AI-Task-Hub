@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHmac,createHash} from 'node:crypto';
+import {canonicalJson} from './b00106-openai-solution.mjs';
+import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {issueB00106SingleOwnerOtp as issue,
  inspectB00106SingleOwnerOtpOnce as confirm} from './b00106-single-owner-otp.mjs';
 const now=1800000000000;
@@ -11,8 +13,18 @@ const user={id:'cst-owner',role:'super_admin',email:'owner@example.invalid',comp
  authVerifiedAt:now-1000};
 const review={reviewer:'cst-engineering-reviewer',reviewRunId:'reviewRun_123456',
  sourceCommit:'a'.repeat(64),scope:'SOURCE_ONLY',verdict:'PASS_SCOPED_SOURCE_ONLY'};
-const auth=()=>({user:{...user},sessionToken:'s'.repeat(64),review:{...review},nowMs:now,env,
- secretBase64url});
+const serverReviewSecretBase64url=randomBytes(32).toString('base64url');
+const makeReceipt=(r=review)=>{
+ const claims={kind:'B00106_OPENCLAW_REVIEW_HMAC_RECEIPT_V1',version:1,
+  jobId:B006_RECLAIM_BRIDGE,reviewRunId:r.reviewRunId,sourceCommit:r.sourceCommit,
+  reviewSha256:createHash('sha256').update(JSON.stringify(r)).digest('hex'),
+  issuedAtMs:now-1000,expiresAtMs:now+120000};
+ return {...claims,macBase64url:createHmac('sha256',Buffer.from(serverReviewSecretBase64url,'base64url'))
+   .update('CST_DEV_B00106_OPENCLAW_ADVISORY_REVIEW_RECEIPT_V1\n'+canonicalJson(claims))
+   .digest('base64url')};
+};
+const auth=()=>({user:{...user},sessionToken:'s'.repeat(64),review:{...review},
+ reviewReceipt:makeReceipt(),serverReviewSecretBase64url,nowMs:now,env,secretBase64url});
 const reserve=()=>({accepted:true,rowCount:1});
 async function issued(){
  let code;
@@ -46,6 +58,9 @@ test('wrong Owner session or review cannot consume attempt',async()=>{
  const wrong={...auth(),sessionToken:'x'.repeat(64),ticket:result.ticket,otp:code,reserveAttemptOnce:()=>{used=true;return reserve()}};
  await assert.rejects(confirm(wrong),/OWNER_OR_REVIEW_CHANGED/);
  const a={...auth(),review:{...review,sourceCommit:'b'.repeat(64)},ticket:result.ticket,otp:code,reserveAttemptOnce:()=>{used=true;return reserve()}};
+ // Even a fresh valid review receipt for a different commit cannot validate
+ // an OTP ticket cryptographically bound to the original commit.
+ a.reviewReceipt=makeReceipt(a.review);
  await assert.rejects(confirm(a),/OWNER_OR_REVIEW_CHANGED/);
  assert.equal(used,false);
 });
@@ -55,7 +70,7 @@ test('invalid review and unavailable durable issue port fail before email',async
  deliverOtp:()=>{delivered=true;return {ok:true}}}),/ISSUE_NOT_ATOMICALLY_RESERVED/);
  const a=auth();a.review={...review,verdict:'APPROVED'};
  await assert.rejects(issue({...a,reserveIssueOnce:reserve,
- deliverOtp:()=>{delivered=true;return {ok:true}}}),/SCOPED_OPENCLAW_REVIEW_REQUIRED/);
+ deliverOtp:()=>{delivered=true;return {ok:true}}}),/B00106_OPENCLAW_REVIEW_RECEIPT_REVIEW_SCOPE_OR_SOURCE_INVALID/);
  assert.equal(delivered,false);
 });
 test('wrong time and purpose refuse tickets before attempt',async()=>{
@@ -102,4 +117,22 @@ test('attempt reservation matches exactly existing restricted PostgreSQL columns
  for(const k of Object.keys(record).filter(x=>x!=='job_id'))
   assert.match(record[k],/^[a-f0-9]{64}$/);
  assert.equal(JSON.stringify(record).includes('owner@example.invalid'),false);
+});
+
+test('plain OpenClaw review without server MAC cannot issue OTP or reserve',async()=>{
+ let emailed=false,reserved=false;
+ const input=auth();delete input.reviewReceipt;
+ await assert.rejects(issue({...input,reserveIssueOnce:()=>{reserved=true;return reserve()},
+  deliverOtp:()=>{emailed=true;return {ok:true}}}),/RECEIPT_UNBOUND_OR_EXPIRED/);
+ assert.equal(emailed,false);assert.equal(reserved,false);
+});
+test('forged receipt and expired review cannot consume a one-shot attempt',async()=>{
+ const {result,code}=await issued();let reserved=false;
+ const forged=auth();forged.reviewReceipt.macBase64url='A'.repeat(43);
+ await assert.rejects(confirm({...forged,ticket:result.ticket,otp:code,
+   reserveAttemptOnce:()=>{reserved=true;return reserve()}}),/RECEIPT_MAC_INVALID/);
+ const stale=auth();stale.reviewReceipt.expiresAtMs=now;
+ await assert.rejects(confirm({...stale,ticket:result.ticket,otp:code,
+   reserveAttemptOnce:()=>{reserved=true;return reserve()}}),/RECEIPT_UNBOUND_OR_EXPIRED/);
+ assert.equal(reserved,false);
 });
