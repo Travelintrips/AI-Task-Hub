@@ -1,0 +1,23 @@
+# B001-06 — Owner tunggal + OpenClaw reviewer (CST-DEV only)
+
+## Decision
+
+Owner approved changing the *target design* on 6 December 2026: exactly one Google-verified Super Admin approves the B001-06 command with purpose-bound email OTP. OpenClaw (`cst-engineering-reviewer`) gives an independent **technical advisory review**, not an owner signature or a cryptographic custodian attestation. No new custom Windows signer or OS service.
+
+This is a **source-only alternative policy**, not a new live approval endpoint or deployment approval. The earlier two-key v2 implementation remains locked in the existing DEV runtime until an independently reviewed migration replaces it. Passing this precheck is never an execution grant.
+
+## Minimum implementation gates
+
+1. Reuse existing verified Google Super Admin identity and the existing narrow active-Owner database identity reader. Exactly one active Owner. Require the existing server-verified JWT and a fresh signed-in Google session; a caller-supplied `user` object does not prove authentication.
+2. Review using `cst-engineering-reviewer`, with immutable source SHA, run ID, tool provenance and exact B001-06 job. Advisory PASS is not a signature. Store a durable server-authenticated review record that cannot be spoofed by user requests or modified after issuance.
+3. Add a B001-06-specific Owner action (not `APPROVED_DESIGN_ONLY`), email OTP tied to the exact immutable command digest and current Owner session, one-shot issuance and attempt reservations in the existing authenticated RLS PostgreSQL ledger. Reject wrong OTP and replay atomically, and define a legitimate fresh-ticket recovery procedure.
+4. Commit an Owner approval in the **existing DEV database**, with authenticated issuer authority, immutable event evidence and readback. Do not silently relabel the old event13/14 cryptographic pair as valid under the new design; implement and test the new event schema/migration with compatibility and rollback protection.
+5. Separate operational review and claim gate: independently read the actual event, nonce, one-time CAS and signed-in Owner evidence, then require distinct explicit release approval before lease/worker/ACK. Preserve historical 12 events. Never weaken existing CI assertions to obtain PASS.
+
+## Explicit stop conditions
+
+No trust root enrollment, no candidate custodian key use, no Windows WDAC changes, no DEV worker/claim activation, no production effects. Source-only review `PASS_SCOPED_SOURCE_ONLY` and the new `inspectB00106SimplifiedOwnerPolicy` precheck **never** grant permission. If any step is missing, remain `NO_GO`.
+
+## Local-first evidence
+
+Worktree created from PR #350 SHA `68530125d2c66bddfc09dfb7e84b36dd600d099c`. New standalone fail-closed source policy and tests are isolated from existing two-party runtime; no live endpoint and no database changes. A verified Owner login, purpose-specific OTP, review provenance and independent database authorization still require actual integration and live test evidence.
