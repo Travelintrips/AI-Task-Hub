@@ -123,6 +123,8 @@ jobs:
         run: node --test artifacts/api-server/src/lib/b00106-postnative-v2-contract.test.mjs artifacts/api-server/src/lib/b00106-postnative-v2-reader.test.mjs artifacts/api-server/src/lib/b00106-v2-public-trust-candidate.test.mjs artifacts/api-server/src/lib/b00106-v2-public-key-possession.test.mjs
       - name: Verify B001-06 additive Owner approval evidence is append-only, readback-only and NO-GO
         run: node --test artifacts/api-server/src/lib/b00106-owner-approval-evidence.test.mjs
+      - name: Verify B001-06 root-owned review custody permits nonroot read only, no group write
+        run: node --test artifacts/api-server/src/lib/b00106-owner-review-file.test.mjs
       - name: Verify B001-06 correct OTP requires independent durable reader and never grants approval
         run: |
           node --test artifacts/api-server/src/lib/b00106-single-owner-otp.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-http-router.test.mjs artifacts/api-server/src/lib/b00106-owner-runtime-ports.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-reader-tls-client.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-writer-tls-client.test.mjs
