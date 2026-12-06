@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {reserveB00106HttpAttemptOnce as reserve,
+ B00106_HTTP_RATE_SQL} from './b00106-owner-otp-http-rate-db.mjs';
+const base={ownerId:'owner-7',sessionToken:'s'.repeat(64),
+ nowMs:1800000000000,admit:async()=>true};
+function mock(){
+ const counts=new Map();const calls=[];
+ const client={query:async(sql,values)=>{
+  assert.equal(sql,B00106_HTTP_RATE_SQL);calls.push(values);
+  const key=values.slice(0,3).join(':');
+  const n=counts.get(key)||0;
+  if(n>=values[3])return {command:'INSERT',rowCount:0,rows:[]};
+  counts.set(key,n+1);
+  return {command:'INSERT',rowCount:1,rows:[{attempt_count:n+1}]};
+ }};
+ return {client,calls};
+}
+test('issue budget is 3 per fifteen minutes, separate confirmation budget is 5',async()=>{
+ const {client,calls}=mock();
+ for(let i=0;i<3;i++)assert.equal(await reserve({...base,client,phase:'issue'}),true);
+ assert.equal(await reserve({...base,client,phase:'issue'}),false);
+ for(let i=0;i<5;i++)assert.equal(await reserve({...base,client,phase:'confirm'}),true);
+ assert.equal(await reserve({...base,client,phase:'confirm'}),false);
+ assert.equal(calls.length,10);
+ assert.equal(calls[0][0].length,64);
+ assert.equal(calls[0][3],3);assert.equal(calls[4][3],5);
+});
+test('session renewal cannot evade owner quota, next bucket starts fresh',async()=>{
+ const {client}=mock();
+ for(let i=0;i<3;i++)assert.equal(await reserve({...base,client,phase:'issue',sessionToken:String(i).repeat(64)}),true);
+ assert.equal(await reserve({...base,client,phase:'issue'}),false);
+ assert.equal(await reserve({...base,client,phase:'issue',nowMs:base.nowMs+900000}),true);
+});
+test('missing trusted admission, invalid request, failed DB and unexpected counts never pass',async()=>{
+ const {client}=mock();
+ await assert.rejects(reserve({...base,client,phase:'issue',admit:async()=>false}));
+ await assert.rejects(reserve({...base,client,phase:'issue',sessionToken:'short'}));
+ await assert.rejects(reserve({...base,client,phase:'wrong'}));
+ await assert.rejects(reserve({...base,client,phase:'issue',admit:async()=>{throw Error('down')}}));
+ await assert.rejects(reserve({...base,client:{query:async()=>{throw Error('down')}},phase:'issue'}));
+ await assert.rejects(reserve({...base,client:{query:async()=>({command:'INSERT',rowCount:1,rows:[{attempt_count:999}]})},phase:'issue'}));
+});
