@@ -44,11 +44,12 @@ const row=()=>({actor:'ai_task_b00106_v2_owner_issuer_dev',
  insert_policy_count:1});
 const body=()=>({csrf:issueB00106OwnerHttpCsrf({authorization:bearer,appUser:owner,env:env()}),
  googleAccessToken:'synthetic-google-provider-access-token',consent:'APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1'});
-async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,sessionMismatch=false,rateAllowed=true,realRatePort=false,readerHealthy=true,writerHealthy=true,confirmedConsentEnabled=false,consentPort=false}={}){
+async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,sessionMismatch=false,rateAllowed=true,realRatePort=false,readerHealthy=true,writerHealthy=true,confirmedConsentEnabled=false,consentPort=false,consentPreflightAbsent=false}={}){
  const e=env();
  if(confirmedConsentEnabled)e.B00106_CONFIRMED_CONSENT_STAGE_ENABLED='true';
  if(!enabled)e.B00106_OWNER_OTP_HTTP_BINDING_ENABLED='false';
- const state={issue:0,attempt:0,sent:0,verify:0,review:0,opened:0,closed:0,rate:0,rateOpened:0,rateClosed:0,readerOpened:0,readerClosed:0,readback:0,readerHealthy,writerOpened:0,writerClosed:0,writerHealthy,approvalInsert:0,approvalRead:0,approvalEvidence:null,attemptRecord:null,otp:null,confirmedConsentCalls:0};
+ const state={issue:0,attempt:0,sent:0,verify:0,review:0,opened:0,closed:0,rate:0,rateOpened:0,rateClosed:0,readerOpened:0,readerClosed:0,readback:0,readerHealthy,writerOpened:0,writerClosed:0,writerHealthy,approvalInsert:0,approvalRead:0,approvalEvidence:null,attemptRecord:null,otp:null,confirmedConsentCalls:0,consentPreflightCalls:0,
+  consentPreflightHealthy:true,consentPreflightProofDrift:{}};
  const fakeClient=()=>({__b00106TestTlsProof:{mode:'DIRECT',clientTlsAuthenticated:true},
   query:async(sql,values)=>{
    if(sql.startsWith('SELECT current_user'))return {rowCount:1,rows:[row()]};
@@ -162,6 +163,15 @@ async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,
    },admit:async()=>true
   });
  }
+ if(confirmedConsentEnabled&&consentPort&&!consentPreflightAbsent)
+  deps.preflightConfirmedConsent=async()=>{
+   state.consentPreflightCalls++;
+   if(!state.consentPreflightHealthy)throw Error('CONSENT_ROLE_NOLOGIN_OR_TLS_FAILED');
+   return {kind:'B00106_CONSENT_TWO_ROLES_PREFLIGHT',ready:true,
+    writerAuthenticated:true,readerAuthenticated:true,
+    ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false,
+    releaseDecision:'NO_GO',...state.consentPreflightProofDrift};
+  };
  if(confirmedConsentEnabled&&consentPort)deps.recordConfirmedConsentOnce=async consent=>{
   state.confirmedConsentCalls++;
   return {kind:'B00106_CONFIRMED_OWNER_CONSENT_INDEPENDENT_DB_READBACK',
@@ -426,4 +436,86 @@ test('HTTP synthetic consent proof requires correct OTP and readback but never a
   assert.equal(replay.status,403);
   assert.equal(valid.state.confirmedConsentCalls,1);
  }finally{await valid.close()}
+});
+
+test('stage ON without consent preflight port returns 503 before rate/DB/SMTP',async()=>{
+ const h=await serve({
+  confirmedConsentEnabled:true,consentPort:true,consentPreflightAbsent:true
+ });
+ try{
+  for(const route of ['issue','confirm']){
+   const res=await h.request(route);
+   assert.equal(res.status,503);
+   assert.equal(res.json.error,'B00106_TRUSTED_SERVER_PORTS_NOT_BOUND');
+   assert.equal(res.json.ownerApprovalRecorded,false);
+  }
+  for(const key of ['rate','verify','review','opened','issue','attempt',
+    'sent','approvalInsert','confirmedConsentCalls'])
+   assert.equal(h.state[key],0,key);
+ }finally{await h.close()}
+});
+test('NOLOGIN consent role blocks OTP issue before reservation and email',async()=>{
+ const h=await serve({confirmedConsentEnabled:true,consentPort:true});
+ try{
+  h.state.consentPreflightHealthy=false;
+  const denied=await h.request('issue');
+  assert.equal(denied.status,403);
+  assert.equal(denied.json.ownerApprovalRecorded,false);
+  assert.equal(denied.json.grantsClaim,false);
+  assert.equal(h.state.consentPreflightCalls,1);
+  assert.equal(h.state.issue,0);
+  assert.equal(h.state.sent,0);
+  assert.equal(h.state.attempt,0);
+  assert.equal(h.state.approvalInsert,0);
+  assert.equal(h.state.confirmedConsentCalls,0);
+  assert.equal(h.state.opened,0);
+  assert.equal(h.state.writerOpened,0);
+  assert.equal(h.state.readerOpened,0);
+ }finally{await h.close()}
+});
+test('forged consent role preflight cannot authorize OTP issuance',async()=>{
+ for(const drift of [
+  {ready:false},{writerAuthenticated:false},{readerAuthenticated:false},
+  {ownerApprovalRecorded:true},{grantsClaim:true},{grantsAck:true},
+  {releaseDecision:'GO'},{kind:'FORGED'},{extra:'unexpected'}
+ ]){
+  const h=await serve({confirmedConsentEnabled:true,consentPort:true});
+  try{
+   h.state.consentPreflightProofDrift=drift;
+   const denied=await h.request('issue');
+   assert.equal(denied.status,403,JSON.stringify(drift));
+   assert.equal(h.state.issue,0,JSON.stringify(drift));
+   assert.equal(h.state.sent,0,JSON.stringify(drift));
+   assert.equal(h.state.approvalInsert,0,JSON.stringify(drift));
+   assert.equal(h.state.confirmedConsentCalls,0,JSON.stringify(drift));
+  }finally{await h.close()}
+ }
+});
+test('consent outage after issue blocks confirmation BEFORE burning OTP; retry works',async()=>{
+ const h=await serve({confirmedConsentEnabled:true,consentPort:true});
+ try{
+  const issued=await h.request('issue');
+  assert.equal(issued.status,200,JSON.stringify(issued.json));
+  assert.equal(h.state.consentPreflightCalls,1);
+  assert.equal(h.state.issue,1);
+  assert.equal(h.state.sent,1);
+  h.state.consentPreflightHealthy=false;
+  const transient=await h.request('confirm',{
+   ...body(),ticket:issued.json.ticket,otp:h.state.otp});
+  assert.equal(transient.status,403);
+  assert.equal(transient.json.ownerApprovalRecorded,false);
+  assert.equal(h.state.attempt,0);
+  assert.equal(h.state.approvalInsert,0);
+  assert.equal(h.state.confirmedConsentCalls,0);
+  h.state.consentPreflightHealthy=true;
+  const confirmed=await h.request('confirm',{
+   ...body(),ticket:issued.json.ticket,otp:h.state.otp});
+  assert.equal(confirmed.status,200,JSON.stringify(confirmed.json));
+  assert.equal(confirmed.json.ownerApprovalRecorded,true);
+  assert.equal(confirmed.json.grantsClaim,false);
+  assert.equal(confirmed.json.grantsAck,false);
+  assert.equal(h.state.consentPreflightCalls,3);
+  assert.equal(h.state.confirmedConsentCalls,1);
+  assert.equal(h.state.attempt,1);
+ }finally{await h.close()}
 });

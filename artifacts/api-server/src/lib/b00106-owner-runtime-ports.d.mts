@@ -10,6 +10,7 @@ export interface B00106OwnerRuntimePorts {
  deliverOwnerOtp?:(args:{owner:unknown})=>Promise<unknown>;
  // Absent unless separate explicit CST-DEV consent stage and credentials.
  recordConfirmedConsentOnce?:(consent:unknown)=>Promise<unknown>;
+ preflightConfirmedConsent?:()=>Promise<unknown>;
 }
 export function createB00106OwnerRuntimePorts(options?:{
  env?:NodeJS.ProcessEnv;

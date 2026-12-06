@@ -185,6 +185,38 @@ export function makeB00106ConfirmedConsentPort({withWriter,withReader}={}){
   }
  };
 }
+// A separate read-only admission check BEFORE single-use OTP issuance.
+// Both exact dedicated roles must really connect and pass TLS/FORCE RLS/ACL
+// before the only issuance reservation or outbound SMTP can occur.
+export function makeB00106ConsentPreflightPort({withWriter,withReader}={}){
+ if(typeof withWriter!=='function'||typeof withReader!=='function')
+  deny('PREFLIGHT_TWO_DEDICATED_PORTS_REQUIRED');
+ return async()=>{
+  let writerClient,readerClient;
+  try{
+   writerClient=await withWriter();
+   readerClient=await withReader();
+   if(!writerClient||!readerClient||writerClient===readerClient)
+    deny('PREFLIGHT_DISTINCT_SESSIONS_REQUIRED');
+   const writer=await inspectB00106ConsentRole({client:writerClient,kind:'writer'});
+   const reader=await inspectB00106ConsentRole({client:readerClient,kind:'reader'});
+   if(writer?.eligible!==true||reader?.eligible!==true||
+      writer.authenticatedRole!=='writer'||reader.authenticatedRole!=='reader'||
+      writer.grantsClaim!==false||reader.grantsClaim!==false)
+    deny('PREFLIGHT_ROLE_READINESS_UNPROVEN');
+   return Object.freeze({
+    kind:'B00106_CONSENT_TWO_ROLES_PREFLIGHT',ready:true,
+    writerAuthenticated:true,readerAuthenticated:true,
+    ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false,
+    releaseDecision:'NO_GO'
+   });
+  }finally{
+   for(const client of [readerClient,writerClient])
+    if(client&&typeof client.end==='function')await client.end().catch(()=>{});
+  }
+ };
+}
+
 export async function connectB00106ConsentClient({kind,settings,createClient}={}){
  if(!['reader','writer'].includes(kind)||!keysEqual(settings,
    ['host','port','database','user','password','caPem','tlsServerName','caSha256']))

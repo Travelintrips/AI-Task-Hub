@@ -8,7 +8,8 @@ import {prepareB00106ConfirmedOwnerConsent,
 import {
  B00106_CONSENT_ROLE_SQL,B00106_CONSENT_INSERT_SQL,B00106_CONSENT_READ_SQL,
  inspectB00106ConsentRole,recordB00106ConfirmedConsentOnce,
- makeB00106ConfirmedConsentPort,connectB00106ConsentClient
+ makeB00106ConfirmedConsentPort,makeB00106ConsentPreflightPort,
+ connectB00106ConsentClient
 } from './b00106-owner-confirmed-consent-db.mjs';
 process.env.NODE_ENV='test';
 const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -171,4 +172,59 @@ test('config is pinned to direct DEV TLS, exact role, CA digest and no admin fal
   {password:'short'}
  ])await assert.rejects(connectB00106ConsentClient({
   kind:'reader',settings:{...settings,...drift},createClient:()=>fake}),/B00106_CONSENT_DB_/);
+});
+
+test('pre-issue consent role readiness uses real role SQL but never INSERTs or SELECTs consent',async()=>{
+ const d=setup();
+ const port=makeB00106ConsentPreflightPort({
+  withWriter:async()=>d.writer,withReader:async()=>d.reader
+ });
+ const result=await port();
+ assert.deepEqual(result,{
+  kind:'B00106_CONSENT_TWO_ROLES_PREFLIGHT',ready:true,
+  writerAuthenticated:true,readerAuthenticated:true,
+  ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false,
+  releaseDecision:'NO_GO'
+ });
+ assert.equal(d.state.preflightWriter,1);
+ assert.equal(d.state.preflightReader,1);
+ assert.equal(d.state.insert,0);
+ assert.equal(d.state.read,0);
+ assert.equal(d.state.close,2);
+});
+test('preflight refuses NOLOGIN, wrong role or policy drift before any consent write',async()=>{
+ for(const drift of [
+  {writer:{can_login:false}},
+  {reader:{can_login:false}},
+  {writer:{login:'postgres'}},
+  {reader:{actor:'postgres'}},
+  {writer:{rls_enabled:false}},
+  {reader:{extra_policy_count:1}},
+  {reader:{reader_scoped_count:0}},
+  {writer:{audit_fk_count:0}},
+  {reader:{tls_active:false}}
+ ]){
+  const d=setup({proofDrift:drift});
+  const port=makeB00106ConsentPreflightPort({
+   withWriter:async()=>d.writer,withReader:async()=>d.reader
+  });
+  await assert.rejects(port(),/B00106_CONSENT_DB_/);
+  assert.equal(d.state.insert,0);
+  assert.equal(d.state.read,0);
+  assert.equal(d.state.close,2);
+ }
+});
+test('preflight refuses unavailable or same writer/reader session and always closes opened clients',async()=>{
+ const d=setup();
+ await assert.rejects(makeB00106ConsentPreflightPort({
+  withWriter:async()=>d.writer,
+  withReader:async()=>{throw Error('NOLOGIN_CONNECT_REJECTED')}
+ })(),/NOLOGIN_CONNECT_REJECTED/);
+ assert.equal(d.state.close,1);
+ const s=setup();
+ await assert.rejects(makeB00106ConsentPreflightPort({
+  withWriter:async()=>s.writer,
+  withReader:async()=>s.writer
+ })(),/PREFLIGHT_DISTINCT_SESSIONS_REQUIRED/);
+ assert.equal(s.state.insert,0);
 });

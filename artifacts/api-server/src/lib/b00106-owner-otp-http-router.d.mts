@@ -12,6 +12,8 @@ export function createB00106OwnerOtpHttpRouter(options:{
  // This port is absent by default; only explicit CST-DEV stage credentials
  // can bind it. The active runtime remains disabled.
  recordConfirmedConsentOnce?: (consent:unknown)=>Promise<unknown>;
+ // Read-only consent writer+reader login/TLS/RLS preflight before OTP use.
+ preflightConfirmedConsent?: ()=>Promise<unknown>;
  serverReviewSecretBase64url?:string;
  secretBase64url?:string;
  env?:NodeJS.ProcessEnv;
