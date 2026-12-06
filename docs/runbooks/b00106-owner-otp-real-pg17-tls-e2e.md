@@ -11,3 +11,28 @@ Observed: `B00106_PG17_TLS_DIRECT_ISSUER_REAL_E2E` with one issued OTP, one dura
 **Operational limitations:** This test uses disposable PostgreSQL 17 logins and a local certificate only. Read-only CST-DEV inspection on 6 Dec 2026 found the issuer role is now LOGIN with scoped INSERT policies, but the live container has both OTP flags OFF and lacks the protected issuer/reader/SMTP/CA/review credentials. No real Owner email or OTP is issued. The Google app user, OpenClaw review and HMAC receipt used by Node are synthetic and do not prove real Owner consent or independent reviewer provenance. The test certificate is not the Supabase CA, and the test SMTP callback cannot prove Hostinger delivery.
 
 The end-to-end QA is *local source correctness evidence*, not a DEV activation, Owner approval or release decision. Before live use, bind server-controlled Google and reviewer provenance, a separately authenticated least-privileged PostgreSQL issuer with pinned CA, approved SMTP credentials, an immutable Owner intent/event/readback, and a distinct release gate. Do not reuse `postgres` or the existing Engineering Owner OTP login to bypass this.
+
+## Integrated same-cluster Owner OTP and audit candidate QA
+
+The disposable DELL PostgreSQL 17 suite now exercises OTP issuance, consumption,
+independent attempt readback, append-only evidence insertion under a distinct
+writer login, and exact evidence readback under the independent reader login
+**within one PostgreSQL cluster** for each synthetic test scenario.
+
+Run both cases:
+- `python scripts/dev/b00106-owner-otp-tls-e2e-pg17-isolated.py correct`
+  expects exactly one issued ticket, one consumed attempt, **one audit candidate
+  row**, exact reader verification, and replay denial.
+- `python scripts/dev/b00106-owner-otp-tls-e2e-pg17-isolated.py wrong`
+  expects one burned attempt, **zero audit candidate rows**, zero independent
+  OTP readbacks, and rejection of the same ticket even if the correct code is
+  supplied afterwards.
+
+Each run creates its own temporary loopback database, generates test-only TLS
+material, authenticates issuer, reader and writer as separate SCRAM logins,
+verifies FORCE RLS and rejects excess table privileges, then stops and removes
+the cluster. No shared CST-DEV/PROD database is contacted. It is a core-path
+integration test, **not a live HTTP Google/SMTP test** and not a single
+multi-role PostgreSQL transaction. Both cases always return `NO_GO`, no
+Owner approval, no claim, no worker and no ACK. Do not substitute this
+synthetic evidence for an independent OpenClaw review or real Owner consent.

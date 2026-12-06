@@ -3,7 +3,7 @@ Never connects to CST-DEV or PROD, no real SMTP, claim or credentials persisted.
 """
 from pathlib import Path
 from datetime import datetime,timedelta,timezone
-import socket,subprocess,tempfile,shutil,ipaddress,os
+import socket,subprocess,tempfile,shutil,ipaddress,os,sys
 from cryptography import x509
 from cryptography.x509.oid import NameOID
 from cryptography.hazmat.primitives import hashes,serialization
@@ -17,6 +17,9 @@ APPROVAL_WRITER="ai_task_b00106_owner_approval_writer_dev"
 JOB="978fd789-c82f-487a-8a6c-ba5039f0bf5c"
 SQL=ROOT/"scripts"/"dev"/"b00106-owner-otp-issue-reservations-dormant.sql"
 APPROVAL_SQL=ROOT/"scripts"/"dev"/"b00106-owner-approval-evidence-dormant.sql"
+SCENARIO=sys.argv[1] if len(sys.argv)>1 else 'correct'
+if SCENARIO not in ('correct','wrong'):
+ raise SystemExit('B00106_EXACT_LOCAL_TEST_SCENARIO_REQUIRED')
 def run(argv,timeout=35,check=True,env=None):
  return subprocess.run([str(v) for v in argv],capture_output=True,text=True,
    timeout=timeout,check=check,env=env)
@@ -53,6 +56,8 @@ try:
    f"hostssl postgres {ROLE} 127.0.0.1/32 scram-sha-256\n"
    f"hostnossl postgres {APPROVAL_READER} 127.0.0.1/32 reject\n"
    f"hostssl postgres {APPROVAL_READER} 127.0.0.1/32 scram-sha-256\n"
+   f"hostnossl postgres {APPROVAL_WRITER} 127.0.0.1/32 reject\n"
+   f"hostssl postgres {APPROVAL_WRITER} 127.0.0.1/32 scram-sha-256\n"
    +hba.read_text(encoding="utf8"),encoding="utf8")
  with (root/"start.log").open("wb") as log:
   subprocess.run([BIN/"pg_ctl.exe","-D",data,"-o",
@@ -65,7 +70,8 @@ try:
    "CREATE ROLE service_role NOLOGIN; CREATE ROLE aicore_dev_runtime NOLOGIN; "
    f"CREATE ROLE {ROLE} LOGIN NOINHERIT NOBYPASSRLS CONNECTION LIMIT 1 "
    "PASSWORD 'QA_ONLY_B00106_ISSUER_2026'; "
-   f"CREATE ROLE {APPROVAL_WRITER} NOLOGIN NOINHERIT NOBYPASSRLS; "
+   f"CREATE ROLE {APPROVAL_WRITER} LOGIN NOINHERIT NOBYPASSRLS CONNECTION LIMIT 2 "
+   "PASSWORD 'QA_ONLY_B00106_APPROVAL_WRITER_2026'; "
    f"CREATE ROLE {APPROVAL_READER} LOGIN NOINHERIT NOBYPASSRLS CONNECTION LIMIT 2 "
    "PASSWORD 'QA_ONLY_B00106_APPROVAL_READER_2026'"))
  run([BIN/"psql.exe","-X","-w","-v","ON_ERROR_STOP=1","-h","127.0.0.1",
@@ -115,12 +121,18 @@ try:
  local_env=os.environ.copy()
  local_env.pop("PGPASSWORD",None)
  node=run(["node",ROOT/"scripts"/"dev"/"b00106-owner-otp-tls-e2e.mjs",
-  cert_path,str(PORT)],timeout=70,env=local_env,check=False)
+  cert_path,str(PORT),SCENARIO],timeout=70,env=local_env,check=False)
  if node.returncode!=0:
   print("NODE_E2E_ERROR_TAIL="+node.stderr[-1600:].replace("QA_ONLY_B00106_ISSUER_2026","[REDACTED]"))
   raise RuntimeError("NODE_E2E_FAILURE")
  print(node.stdout.strip())
- assert "B00106_PG17_TLS_DIRECT_ISSUER_REAL_E2E" in node.stdout
+ if SCENARIO=='correct':
+  assert "B00106_PG17_TLS_DIRECT_ISSUER_REAL_E2E" in node.stdout
+  assert '"auditCandidateIndependentlyRead":true' in node.stdout
+ else:
+  assert "B00106_PG17_WRONG_OTP_ONE_SHOT_BURN" in node.stdout
+  assert '"oneShotAttemptBurned":true' in node.stdout
+  assert '"auditCandidateRows":0' in node.stdout
  count=run(psql(f"SELECT count(*) FROM {table}",tuples=True)).stdout.strip()
  assert count=="1",f"INVALID_ISSUE_ROW_COUNT_{count}"
  attempt_count=run(psql("SELECT count(*) FROM ai_task_bridge.v2_owner_nonce_intents",tuples=True)).stdout.strip()
@@ -134,8 +146,19 @@ try:
   f"has_table_privilege('{ROLE}','ai_task_bridge.v2_owner_nonce_intents','UPDATE')::int,"
   f"has_table_privilege('{ROLE}','ai_task_bridge.v2_owner_nonce_intents','DELETE')::int",tuples=True)).stdout.strip()
  assert attempt_rights=="0|0|0",attempt_rights
+ audit_count=run(psql(f"SELECT count(*) FROM {approval}",tuples=True)).stdout.strip()
+ expected_audit='1' if SCENARIO=='correct' else '0'
+ assert audit_count==expected_audit,f"INVALID_AUDIT_CANDIDATE_ROWS_{audit_count}"
+ writer_rights=run(psql(f"SELECT has_table_privilege('{APPROVAL_WRITER}','{approval}','SELECT')::int,"
+  f"has_table_privilege('{APPROVAL_WRITER}','{approval}','UPDATE')::int,"
+  f"has_table_privilege('{APPROVAL_WRITER}','{approval}','DELETE')::int",tuples=True)).stdout.strip()
+ assert writer_rights=="0|0|0",writer_rights
+ reader_rights=run(psql(f"SELECT has_table_privilege('{APPROVAL_READER}','{approval}','INSERT')::int,"
+  f"has_table_privilege('{APPROVAL_READER}','{approval}','UPDATE')::int,"
+  f"has_table_privilege('{APPROVAL_READER}','{approval}','DELETE')::int",tuples=True)).stdout.strip()
+ assert reader_rights=="0|0|0",reader_rights
  print("POSTGRES17_TLS_SCRAM_FORCE_RLS_ISSUER_AND_ATTEMPT=PASS")
- print("ISSUE_ROWS=1; ATTEMPT_ROWS=1; REPLAY_DENIED=TRUE; NO_SELECT_UPDATE_DELETE=TRUE; NO_REAL_EMAIL=TRUE; DEV_PROD_UNCHANGED=TRUE")
+ print(f"SCENARIO={SCENARIO}; ISSUE_ROWS=1; ATTEMPT_ROWS=1; AUDIT_CANDIDATE_ROWS={audit_count}; REPLAY_DENIED=TRUE; NO_SELECT_UPDATE_DELETE=TRUE; NO_REAL_EMAIL=TRUE; DEV_PROD_UNCHANGED=TRUE")
 finally:
  if started:
   with (root/"stop.log").open("wb") as log:
