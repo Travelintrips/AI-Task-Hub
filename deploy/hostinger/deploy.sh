@@ -108,6 +108,33 @@ if [ "$TARGET" = "development" ] &&
   COMPOSE_FILES+=(-f "$TRUST_OVERRIDE")
 fi
 
+# B001-06 is deliberately separate from GPT02 public trust. No implicit
+# mounting, file creation, credential provisioning or production fallback.
+# An absent or unsafe host manifest must deny BEFORE docker build/up.
+if [ "$TARGET" = "development" ] &&
+   [ "${B00106_OWNER_REVIEW_MOUNT_ENABLED:-false}" = "true" ]; then
+  B00106_REVIEW_OVERRIDE="deploy/hostinger/docker-compose.development.b00106-review.yml"
+  B00106_REVIEW_DIR="/etc/ai-task/b00106-owner-otp"
+  B00106_REVIEW_FILE="$B00106_REVIEW_DIR/review.json"
+  if [ ! -f "$B00106_REVIEW_OVERRIDE" ] ||
+     [ ! -d "$B00106_REVIEW_DIR" ] ||
+     [ -L "$B00106_REVIEW_DIR" ] ||
+     [ ! -f "$B00106_REVIEW_FILE" ] ||
+     [ -L "$B00106_REVIEW_FILE" ] ||
+     [ ! -d /etc/ai-task ] ||
+     [ -L /etc/ai-task ]; then
+    echo "B00106 DEV review mount blocked: trusted root-owned manifest missing." >&2
+    exit 1
+  fi
+  if [ "$(stat -c '%u:%g:%a' /etc/ai-task)" != "0:0:750" ] ||
+     [ "$(stat -c '%u:%g:%a' "$B00106_REVIEW_DIR")" != "0:1000:750" ] ||
+     [ "$(stat -c '%u:%g:%a:%h' "$B00106_REVIEW_FILE")" != "0:1000:640:1" ]; then
+    echo "B00106 DEV review mount blocked: root/service group custody mismatch." >&2
+    exit 1
+  fi
+  COMPOSE_FILES+=(-f "$B00106_REVIEW_OVERRIDE")
+fi
+
 BUILD_ARGS=()
 if [ "$TARGET" = "development" ]; then
   BUILD_ARGS+=(--build-arg "AI_TASK_DEV_BUILD_SHA=$AI_TASK_DEV_EXPECTED_SHA")
