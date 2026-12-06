@@ -21,3 +21,11 @@ No trust root enrollment, no candidate custodian key use, no Windows WDAC change
 ## Local-first evidence
 
 Worktree created from PR #350 SHA `68530125d2c66bddfc09dfb7e84b36dd600d099c`. New standalone fail-closed source policy and tests are isolated from existing two-party runtime; no live endpoint and no database changes. A verified Owner login, purpose-specific OTP, review provenance and independent database authorization still require actual integration and live test evidence.
+
+## Source-only OTP prototype (follow-up)
+
+The independent `b00106-single-owner-otp.mjs` module issues a purpose-specific, 90-second HMAC ticket under an injected durable issuance permit and checks a separate injected one-shot atomic attempt **before** comparing the 8-digit code. A wrong code burns its sole attempt. The module rechecks current Owner session claims, exact review digest and source commit on confirmation and always returns `NO_GO`.
+
+The input ports (`reserveIssueOnce`, `deliverOtp`, `reserveAttemptOnce`) are **unconnected** to live authenticated email/PostgreSQL services; success from a mock callback is not database proof. A verified OpenClaw review *text* is not authentic provenance. Do not expose this prototype through a route or reinterpret the old custodian-dependent OTP ticket as the new Owner consent.
+
+Operational integration requires a server-trusted review record, authenticated active Owner JWT/provider evidence, a real shared persistent rate/attempt ledger with duplicate prevention, a safe fresh-ticket recovery flow after wrong OTP, and a separate command-specific Owner approval event plus independent DB readback. None is authorized by source-only tests.
