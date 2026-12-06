@@ -16,7 +16,11 @@ OTP salah tetap menghabiskan percobaan. **Jangan menghapus catatan lama atau men
 
 ## Batas yang dipertahankan
 
-- SQL `scripts/dev/b00106-single-owner-recovery-generations-dormant.sql` adalah **DORMANT / SOURCE ONLY**: tanpa GRANT ataupun RLS policy yang mengizinkan INSERT. Jangan terapkan di CST-DEV aktif sebelum migrasi dan review lengkap.
+- SQL `scripts/dev/b00106-single-owner-recovery-generations-dormant.sql` adalah **DORMANT / SOURCE ONLY**: tanpa GRANT ataupun RLS policy yang mengizinkan INSERT. Struktur tabel telah dipasang dalam keadaan **DORMANT** pada CST-DEV (6 Desember 2026), tanpa GRANT, tanpa policy yang mengizinkan INSERT, dan tanpa perubahan pada ledger lama. Jangan memberikan hak akses atau mengaktifkan runtime sebelum review integrasi terpisah.
 - `b00106-single-owner-otp-recovery.mjs` hanyalah pemeriksaan kontrak dari data yang diberikan pemanggil; **bukan** bukti autentikasi Google, review OpenClaw, riwayat database, atau konsumsi nonce.
 - Script `scripts/dev/b00106-single-owner-recovery-pg17-isolated.py` menjalankan PG17 sementara di loopback, membuat policy test-only hanya di cluster sementara, menguji INSERT ganda, dan membersihkan cluster. Tidak menyentuh Supabase/PROD.
 - Skema operasi baru, pengiriman email sungguhan, recovery persistence, source review provenance, event approval, dan CAS/worker tetap **BELUM DIIKAT**. Keputusan aktivasi `NO_GO`, claim false.
+
+## Verifikasi setelah migrasi CST-DEV — 6 Desember 2026
+
+Migrasi `b00106_single_owner_otp_recovery_dormant_dev_20261206` berhasil. Pemeriksaan SELECT independen: `ENABLE RLS=true`, `FORCE RLS=true`, jumlah policy `0`, baris tabel pemulihan `0`, baris ledger lama `0`. Role issuer masih `NOLOGIN`; `INSERT` ditolak untuk issuer, runtime, `anon`, dan `authenticated`. Ini hanya persiapan skema, **bukan aktivasi email OTP maupun persetujuan Owner**. Claim dan worker tetap tidak diizinkan.
