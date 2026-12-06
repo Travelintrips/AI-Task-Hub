@@ -35,3 +35,11 @@ Operational integration requires a server-trusted review record, authenticated a
 Direct read-only database inspection on 6 December 2026 shows `ai_task_bridge.v2_owner_nonce_intents` already has the five non-nullable command fields `job_id`, `nonce_sha256`, `otp_subject_sha256`, `explicit_consent_sha256`, and `ticket_jti_sha256`, plus generated `created_at`. The new source-only attempt port now passes exactly those five fields; no new table was created. Existing uniqueness on `job_id`, nonce, and ticket is required and must not be disabled.
 
 **Recovery blocker:** uniqueness on `job_id` permits only one consumed attempt for B001-06 across its lifetime. A wrong code therefore needs a separately authorized recovery design before real email OTP can be enabled; do not delete/overwrite the old row or drop the unique constraint as an expedient retry mechanism. Existing issuer role remains NOLOGIN and is not made operational by this source contract.
+
+## Isolated actual PostgreSQL 17.12 QA (6 December 2026)
+
+The source-only `b00106-single-owner-db-attempt.mjs` adapter now requires exact five-column digests, B001-06 bridge UUID, direct PostgreSQL `current_user=session_user=ai_task_b00106_v2_owner_issuer_dev`, and a single parameterized `INSERT ... ON CONFLICT DO NOTHING`. No `SET ROLE` shortcut, SELECT/UPDATE/DELETE or approval/claim grant. Passing a mocked client response does **not** constitute authenticated DB evidence.
+
+A separate disposable local PostgreSQL 17.12 cluster (loopback only) tested the same SQL constraints and INSERT shape with two concurrent actual psql processes using a temporary LOGIN role *only within the disposable cluster*: exactly one `INSERT 0 1`, one `INSERT 0 0`, one persisted row. Test stopped and removed its cluster; no CST-DEV/PROD database modified. Re-run using `python scripts/dev/b00106-single-owner-pg17-isolated.py` from the worktree.
+
+**Operational blocks remain:** the real CST-DEV issuer is still NOLOGIN, and this adapter cannot legitimately access it; trust/TTL and dedicated TLS session attestation, source-reviewed OpenClaw provenance, live Owner Google session and email OTP delivery, wrong-OTP recovery generation, new approval event schema and independent readback are not bound. Releasing this source code grants nothing.
