@@ -1,0 +1,103 @@
+// CST-DEV B001-06: composable HTTP issue/confirm handler.
+// Server-only ports MUST provide provider-verified Owner, trusted OpenClaw
+// review and issuer PostgreSQL connection. No live mount or deployment here.
+import {Router} from 'express';
+import {inspectB00106OwnerIssueHttpRequest} from './b00106-owner-http-guard.mjs';
+import {issueB00106SingleOwnerOtp,inspectB00106SingleOwnerOtpOnce} from './b00106-single-owner-otp.mjs';
+import {makeB00106OwnerIssueReservationPort} from './b00106-owner-otp-issue-db.mjs';
+import {reserveB00106OwnerAttemptOnce} from './b00106-single-owner-db-attempt.mjs';
+const deny=x=>{throw Error('B00106_OWNER_HTTP_HANDLER_'+x)};
+const reply=(res,status,error)=>res.status(status).json({error,
+  ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false,releaseDecision:'NO_GO'});
+const exact=(x,keys)=>x&&typeof x==='object'&&!Array.isArray(x)&&
+ Object.keys(x).sort().join('|')===keys.slice().sort().join('|');
+const extraConfirmKeys=['csrf','googleAccessToken','consent','ticket','otp'];
+const GET_REVIEW_FIELDS=['review','reviewReceipt'];
+export function createB00106OwnerOtpHttpRouter({
+ requireAuth,verifyOwner,loadTrustedReview,withIssuer,deliverOwnerOtp,
+ serverReviewSecretBase64url,secretBase64url,
+ env=process.env,now=Date.now
+}={}){
+ const router=Router();
+ if(typeof requireAuth!=='function')deny('EXISTING_REQUIRE_AUTH_REQUIRED');
+ const enabled=()=>env.NODE_ENV==='development'&&env.APP_ENV==='development'&&
+  env.B00106_OWNER_OTP_ISSUE_ENABLED==='true'&&
+  env.B00106_OWNER_OTP_HTTP_BINDING_ENABLED==='true';
+ const complete=()=>typeof verifyOwner==='function'&&typeof loadTrustedReview==='function'&&
+  typeof withIssuer==='function'&&typeof deliverOwnerOtp==='function'&&
+  typeof serverReviewSecretBase64url==='string'&&
+  typeof secretBase64url==='string'&&typeof now==='function';
+ const handler=(phase)=>async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  // Check OFF gate first, before any reviewer, DB or email actions.
+  if(!enabled())return reply(res,404,'B00106_DEV_OTP_HTTP_DISABLED');
+  if(!complete())return reply(res,503,'B00106_TRUSTED_SERVER_PORTS_NOT_BOUND');
+  const body=req.body;
+  let shape;
+  try{
+   const common=phase==='confirm'&&exact(body,extraConfirmKeys)
+    ?{csrf:body.csrf,googleAccessToken:body.googleAccessToken,consent:body.consent}
+    :body;
+   shape=inspectB00106OwnerIssueHttpRequest({
+    method:req.method,headers:req.headers,body:common,appUser:req.user,env
+   });
+   if(phase==='confirm'&&(!exact(body,extraConfirmKeys)||
+      typeof body.ticket!=='string'||body.ticket.length<60||
+      body.ticket.length>4096||typeof body.otp!=='string'||!/^[0-9]{8}$/.test(body.otp)))
+    deny('EXACT_CONFIRM_BODY_REQUIRED');
+  }catch{return reply(res,403,'B00106_OWNER_REQUEST_DENIED')}
+  let client;
+  try{
+   // This callback MUST call live Supabase getUser and unique active DB Owner
+   // matching signed requireAuth JWT; a callback result is never accepted
+   // from HTTP JSON. It returns a verified server-only app context.
+   const owner=await verifyOwner({req,googleAccessToken:shape.googleAccessToken});
+   if(!owner||typeof owner!=='object'||!owner.user||
+    String(owner.user.id)!==String(req.user.id)||
+    owner.user.email!==req.user.email||
+    typeof owner.sessionToken!=='string'||owner.sessionToken.length<48||
+    owner.sessionToken!==req.headers.authorization?.slice(7)||
+    owner.verifiedGoogleOwner!==true)
+    deny('GOOGLE_OWNER_NOT_AUTHENTICATED');
+   // REVIEW MUST be fetched by trusted server—not request body or Owner.
+   const review=await loadTrustedReview({owner,phase});
+   if(!exact(review,GET_REVIEW_FIELDS))deny('TRUSTED_REVIEW_MISSING');
+   // Existing OTP source independently validates review receipt HMAC and
+   // policy binding, before reserving the issue or attempt.
+   const context={user:owner.user,sessionToken:owner.sessionToken,
+    review:review.review,reviewReceipt:review.reviewReceipt,
+    serverReviewSecretBase64url,secretBase64url,env,nowMs:now()};
+   if(phase==='issue'){
+    client=await withIssuer();
+    if(!client||typeof client.query!=='function'||typeof client.end!=='function')
+     deny('SCOPED_ISSUER_CLIENT_REQUIRED');
+    const port=makeB00106OwnerIssueReservationPort({client,nowMs:context.nowMs});
+    const deliver=await deliverOwnerOtp({owner});
+    if(typeof deliver!=='function')deny('TRUSTED_EMAIL_PORT_REQUIRED');
+    const result=await issueB00106SingleOwnerOtp({...context,
+      reserveIssueOnce:port,deliverOtp:deliver});
+    return res.status(200).json({kind:result.kind,
+      ticket:result.ticket,expiresAt:result.expiresAt,
+      ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false,
+      releaseDecision:'NO_GO_OWNER_OTP_SOURCE_ONLY'});
+   }
+   client=await withIssuer();
+   if(!client||typeof client.query!=='function'||typeof client.end!=='function')
+    deny('SCOPED_ISSUER_CLIENT_REQUIRED');
+   const result=await inspectB00106SingleOwnerOtpOnce({...context,
+    ticket:body.ticket,otp:body.otp,
+    reserveAttemptOnce:record=>reserveB00106OwnerAttemptOnce({client,record})});
+   return res.status(200).json({kind:result.kind,
+    otpPortReportedConsumed:result.otpPortReportedConsumed,
+    ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false,
+    releaseDecision:'NO_GO_INDEPENDENT_APPROVAL_EVENT_NOT_RECORDED'});
+  }catch{
+   return reply(res,403,'B00106_OWNER_OTP_DENIED');
+  }finally{
+   if(client)await client.end().catch(()=>{});
+  }
+ };
+ router.post('/issue',requireAuth,handler('issue'));
+ router.post('/confirm',requireAuth,handler('confirm'));
+ return router;
+}

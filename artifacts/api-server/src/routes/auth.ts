@@ -9,6 +9,7 @@ import { classifyExistingGpt02GoogleAppSession } from "../lib/gpt02-google-sessi
 import { inspectB00106V2LiveOwnerIdentity } from "../lib/b00106-postnative-v2-live-owner-identity.mjs";
 import { bindB00106OwnerMailRecipient } from "../lib/b00106-owner-mail-identity.mjs";
 import { issueB00106OwnerHttpCsrf } from "../lib/b00106-owner-http-guard.mjs";
+import { createB00106OwnerOtpHttpRouter } from "../lib/b00106-owner-otp-http-router.mjs";
 import {
   selectUniqueActiveGoogleDevProfile,
   trustedGoogleDevProfilePin,
@@ -488,6 +489,12 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
   });
 
 // ─── POST /auth/logout ─────────────────────────────────────────────────────────
+
+// B001-06 staged only: NO server-only Google/review/issuer/email ports yet.
+// Default OFF returns 404; even if enabled prematurely, missing trusted
+// ports return 503 before any OTP, DB write, email or Owner approval.
+router.use("/auth/gpt02/b00106-owner-otp",
+  createB00106OwnerOtpHttpRouter({ requireAuth }));
 
 router.post("/auth/logout", (_req: Request, res: Response): void => {
   res.json({ message: "Logged out. Please clear your token on the client." });
