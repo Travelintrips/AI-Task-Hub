@@ -78,3 +78,27 @@ ACK and PROD gates denied until their independent approvals are validated.
 - GitHub CI executes deterministic adapter/source checks. The isolated
   Windows PostgreSQL 17 script is a separate LOCAL FIRST gate and remains
   required before any reviewed DB migration.
+
+
+## Architecture decision — Owner-approved B001-06 SDK exception (7 Dec 2026)
+
+Owner explicitly answered **"boleh"** to the narrow proposal recorded on
+PR #355: allow the existing B001-06 server-only direct PostgreSQL `pg`
+connectors to communicate **only** with CST-DEV Supabase PostgreSQL.
+The policy is now recorded under the strict SDK rule in root AGENTS.md.
+It lists five exact source files, pins the CST-DEV project/host/port,
+requires dedicated nonprivileged sessions with TLS/CA/RLS verification,
+and prohibits admin, service-role, fallback, PROD or new connectors without
+another explicit Owner decision.
+
+This is *SDK architecture compatibility approval only*. It is **not**
+permission to bypass distinct GitHub code review, turn on OTP or consent
+flags, re-enable consent LOGIN while relocked, publish a trusted reviewer
+manifest, send real email, approve a release, or claim/execute/ACK a job.
+
+PR #355 GitHub reviewer P1 on `sport_center` namespace is resolved: that
+schema directive belongs to the separate Sport Center section of AGENTS.md.
+The AI Task `ai_task_bridge` consent table is bound to the existing audit FK.
+The global SDK P1 requires re-review of this explicit narrow exception.
+The consent roles currently remain **NOLOGIN** on CST-DEV after safety relock;
+the table exists with FORCE RLS and zero consent rows. Keep operational NO_GO.
