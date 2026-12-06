@@ -30,8 +30,11 @@ It does **not** create a second Owner, signer or OpenClaw approver.
 - `B00106_CONFIRMED_CONSENT_STAGE_ENABLED` defaults to OFF.
 - When that flag is ON without `recordConfirmedConsentOnce`, the HTTP route
   returns 503 **before OTP reservation, database writes or SMTP**.
-- The live `createB00106OwnerRuntimePorts` intentionally **does not** supply
-  this consent port yet. Live B001-06 OTP issue/HTTP flags also remain OFF.
+- The source `createB00106OwnerRuntimePorts` can compose this port **only**
+  when a separate consent-stage flag is explicitly true and two exact,
+  individually scoped PostgreSQL login configurations are provided.
+  It supplies no consent port by default. The running CST-DEV container
+  does not contain these new source changes and its OTP flags remain OFF.
 - `scripts/dev/b00106-owner-confirmed-consent-dormant.sql` is a candidate
   only. No consent table, role or access policy has been applied to CST-DEV.
 - Tests with synthetic callbacks demonstrate contract behavior but **do not
@@ -45,8 +48,33 @@ It does **not** create a second Owner, signer or OpenClaw approver.
 ## Next integration acceptance gate
 
 Provision the dormant consent table and independent writer/reader privileges
-only after a reviewed migration; implement a host-authenticated consent port
-with verified TLS roles and exact independent database row readback; run full
-local HTTP/PG17 regressions. Then separately verify live Google Owner, signed
+only after a reviewed migration; enable the separately authenticated consent port only after protected
+role provisioning and independent reviewed migration; run live TLS role
+preflights and full HTTP/PG17 regressions. Then separately verify live Google Owner, signed
 review, email delivery and one-shot consent in CST-DEV. Keep claim, worker,
 ACK and PROD gates denied until their independent approvals are validated.
+
+## Separate PostgreSQL writer/reader adapter — isolated QA added
+
+- `b00106-owner-confirmed-consent-db.mjs` implements distinct connector
+  credentials, direct CST-DEV endpoint pin, CA SHA-256 pin, TLS 1.2+,
+  current_user=session_user, LOGIN, NOINHERIT, no BYPASSRLS and strict FORCE RLS.
+- Exact PostgreSQL policy counts **and exact job-scoped expressions** must match
+  one writer INSERT policy and one reader SELECT policy; extra policies or grants
+  fail closed. The audit-event foreign key must still exist.
+- Both roles must pass read-only catalog preflight **before** inserting anything.
+  Writer performs only one parameterized INSERT ON CONFLICT DO NOTHING; reader
+  independently SELECTs the same job, event, twelve exact fields and hashes.
+  Different or missing rows, duplicate one-shot, or changed timestamps reject.
+- `b00106-owner-confirmed-consent-dormant-roles.sql` is a **source-only**
+  candidate creating roles as NOLOGIN, NOINHERIT, NOBYPASSRLS; no passwords.
+  It has not been applied to CST-DEV. No credentials for these roles exist live.
+- Disposable **PostgreSQL 17 + TLS/SCRAM** on DELL has exercised the real Node
+  adapter and its exact SQL using test-only loopback role credentials. It proved
+  one insert, duplicate rejection, unique audit FK and independent readback;
+  writer SELECT and reader INSERT were rejected. Only the hostname check is
+  replaced by a test-only fixture; real TLS and database role/RLS readback
+  are verified. This is not a live CST-DEV E2E.
+- GitHub CI executes deterministic adapter/source checks. The isolated
+  Windows PostgreSQL 17 script is a separate LOCAL FIRST gate and remains
+  required before any reviewed DB migration.

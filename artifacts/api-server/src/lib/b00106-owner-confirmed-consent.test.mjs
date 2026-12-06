@@ -108,3 +108,17 @@ test('dormant consent DDL remains append-only FORCE RLS without runtime grants',
  assert.doesNotMatch(source,/^\s*CREATE ROLE\b/m);
  assert.doesNotMatch(source,/\bprod\b.*\bGRANT\b/i);
 });
+
+test('dormant consent role migration creates ONLY NOLOGIN writer and reader with job-scoped RLS',()=>{
+ const src=readFileSync(new URL('../../../../scripts/dev/b00106-owner-confirmed-consent-dormant-roles.sql',
+  import.meta.url),'utf8');
+ assert.match(src,/CREATE ROLE ai_task_b00106_consent_writer_dev\s+NOLOGIN NOINHERIT/);
+ assert.match(src,/CREATE ROLE ai_task_b00106_consent_reader_dev\s+NOLOGIN NOINHERIT/);
+ assert.match(src,/GRANT INSERT ON ai_task_bridge\.b00106_owner_confirmed_consents\s+TO ai_task_b00106_consent_writer_dev/);
+ assert.match(src,/GRANT SELECT ON ai_task_bridge\.b00106_owner_confirmed_consents\s+TO ai_task_b00106_consent_reader_dev/);
+ assert.match(src,/WITH CHECK\(job_id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'::uuid\)/);
+ assert.match(src,/USING\(job_id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'::uuid\)/);
+ assert.doesNotMatch(src,/\bPASSWORD\b|\bLOGIN\s+PASSWORD\b/i);
+ assert.doesNotMatch(src,/\bBYPASSRLS\b(?!\s*;)/);
+ assert.doesNotMatch(src,/GRANT\s+UPDATE|GRANT\s+DELETE|GRANT\s+EXECUTE/i);
+});
