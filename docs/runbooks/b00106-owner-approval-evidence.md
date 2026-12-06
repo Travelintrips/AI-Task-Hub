@@ -16,7 +16,7 @@ The writer cannot read or mutate existing rows; the reader cannot insert or alte
 
 `insertB00106ApprovalEvidenceOnce` accepts only the exact bridge UUID and well-formed digest record, and runs a parameterized `INSERT ... ON CONFLICT DO NOTHING`. Its result *never* asserts live Owner consent. `readB00106ApprovalEvidence` independently checks the database role and compares all returned digest fields. A conflicting row or missing event is rejected; receipt spoofing cannot satisfy source readback.
 
-These are intentionally not connected to HTTP `POST /confirm`, because the current OTP result still contains `otpIndependentlyDbVerified:false`, and the active DEV issuer has no LOGIN privilege. Until the separate authenticated OTP-attempt readback, Google identity, genuine reviewer provenance, and database credentials are fully bound, writing an "approved" event would be unsafe. The event is therefore a source-only candidate rather than an operational approval.
+These are intentionally not connected to HTTP `POST /confirm`, because the current OTP result still contains `otpIndependentlyDbVerified:false` and the authenticated OTP-attempt readback is not bound. A live read-only CST-DEV check on 6 Dec 2026 found that the issuer role now has LOGIN with narrowly scoped INSERT privileges, but the running DEV container still lacks protected issuer credentials, TLS CA, OTP and SMTP configuration; both HTTP feature flags are OFF. Until the separate authenticated OTP-attempt readback, Google identity, genuine reviewer provenance, and database credentials are fully bound, writing an "approved" event would be unsafe. The event is therefore a source-only candidate rather than an operational approval.
 
 ## Validation
 
