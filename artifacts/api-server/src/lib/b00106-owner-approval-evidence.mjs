@@ -121,3 +121,84 @@ export async function readB00106ApprovalEvidence({client,evidence}={}){
   releaseDecision:'NO_GO_OWNER_AND_RELEASE_PROOFS_NOT_BOUND'
  });
 }
+
+// Independent readback of the *attempt* is needed before an approval event.
+// Reuse the existing approval evidence reader LOGIN; do not create a third role.
+// Important: a stored OTP attempt also exists after a WRONG code; this function
+// never validates the OTP value or authorizes an approval.
+import {verifyB00106AttemptRecord} from './b00106-single-owner-db-attempt.mjs';
+const ATTEMPT='ai_task_bridge.v2_owner_nonce_intents';
+const ATTEMPT_FIELDS=['job_id','nonce_sha256','otp_subject_sha256',
+ 'explicit_consent_sha256','ticket_jti_sha256'];
+const READER=ROLES.reader,ISSUER='ai_task_b00106_v2_owner_issuer_dev';
+export const B00106_ATTEMPT_READ_SQL='SELECT '+ATTEMPT_FIELDS.join(',')+
+ ' FROM '+ATTEMPT+' WHERE job_id=$1::uuid AND nonce_sha256=$2 AND ticket_jti_sha256=$3';
+export const B00106_ATTEMPT_READINESS_SQL=[
+ 'SELECT c.relrowsecurity AS rls_enabled,c.relforcerowsecurity AS force_rls,',
+ "has_table_privilege(current_user,c.oid,'SELECT') AS broad_select,",
+ "has_table_privilege(current_user,c.oid,'INSERT') AS can_insert,",
+ "has_table_privilege(current_user,c.oid,'UPDATE') AS can_update,",
+ "has_table_privilege(current_user,c.oid,'DELETE') AS can_delete,",
+ "has_table_privilege(current_user,c.oid,'TRUNCATE') AS can_truncate,",
+ "has_table_privilege(current_user,c.oid,'TRIGGER') AS can_trigger,",
+ "has_schema_privilege(current_user,'ai_task_bridge','CREATE') AS can_create,",
+ ...ATTEMPT_FIELDS.map(x=>"has_column_privilege(current_user,c.oid,'"+x+"','SELECT') AS read_"+x+","),
+ "has_column_privilege(current_user,c.oid,'created_at','SELECT') AS read_created_at,",
+ "(SELECT count(*)::int FROM pg_policy p WHERE p.polrelid=c.oid AND p.polcmd='r'",
+ " AND p.polroles=ARRAY[(SELECT oid FROM pg_roles WHERE rolname='"+READER+"')]) AS reader_policy_count,",
+ "(SELECT count(*)::int FROM pg_policy p WHERE p.polrelid=c.oid AND p.polcmd='a'",
+ " AND p.polroles=ARRAY[(SELECT oid FROM pg_roles WHERE rolname='"+ISSUER+"')]) AS issuer_policy_count,",
+ "(SELECT count(*)::int FROM pg_policy p WHERE p.polrelid=c.oid AND NOT (",
+ " (p.polcmd='r' AND p.polroles=ARRAY[(SELECT oid FROM pg_roles WHERE rolname='"+READER+"')])",
+ " OR (p.polcmd='a' AND p.polroles=ARRAY[(SELECT oid FROM pg_roles WHERE rolname='"+ISSUER+"')])",
+ " )) AS other_policy_count,",
+ "(SELECT pg_get_expr(p.polqual,p.polrelid) FROM pg_policy p",
+ " WHERE p.polrelid=c.oid AND p.polcmd='r' AND",
+ " p.polroles=ARRAY[(SELECT oid FROM pg_roles WHERE rolname='"+READER+"')]",
+ " LIMIT 1) AS reader_scope",
+ "FROM pg_class c WHERE c.oid='"+ATTEMPT+"'::regclass"
+].join(' ');
+const EXPECTED_ATTEMPT_SCOPE="(job_id = '"+B006_RECLAIM_BRIDGE+"'::uuid)";
+const ATTEMPT_EXPECTED_KEYS=[
+ 'rls_enabled','force_rls','broad_select','can_insert','can_update',
+ 'can_delete','can_truncate','can_trigger','can_create',
+ ...ATTEMPT_FIELDS.map(x=>'read_'+x),'read_created_at',
+ 'reader_policy_count','issuer_policy_count','other_policy_count','reader_scope'
+];
+export async function readB00106OwnerOtpAttemptEvidence({client,record}={}){
+ const value=verifyB00106AttemptRecord(record);
+ // Existing independent approval-reader verifier checks actual TLS peer,
+ // session_user=current_user, RLS and read-only permissions on approval table.
+ await verify(client,'reader');
+ let check;
+ try{check=await client.query(B00106_ATTEMPT_READINESS_SQL)}
+ catch{fail('OTP_ATTEMPT_READER_PREFLIGHT_UNAVAILABLE')}
+ if(check?.rowCount!==1||check.rows?.length!==1)
+  fail('OTP_ATTEMPT_READER_PREFLIGHT_MISSING');
+ const r=check.rows[0];
+ if(Object.keys(r).sort().join('|')!==ATTEMPT_EXPECTED_KEYS.slice().sort().join('|')||
+  r.rls_enabled!==true||r.force_rls!==true||
+  [r.broad_select,r.can_insert,r.can_update,r.can_delete,
+   r.can_truncate,r.can_trigger,r.can_create,r.read_created_at].some(x=>x!==false)||
+  ATTEMPT_FIELDS.some(x=>r['read_'+x]!==true)||
+  r.reader_policy_count!==1||r.issuer_policy_count!==1||
+  r.other_policy_count!==0||r.reader_scope!==EXPECTED_ATTEMPT_SCOPE)
+  fail('OTP_ATTEMPT_READER_SCOPE_OR_GRANTS_MISMATCH');
+ let result;
+ try{result=await client.query(B00106_ATTEMPT_READ_SQL,[value[0],value[1],value[4]])}
+ catch{fail('OTP_ATTEMPT_INDEPENDENT_READBACK_UNAVAILABLE')}
+ if(result?.rowCount!==1||result.rows?.length!==1||!result.rows[0]||
+  Object.keys(result.rows[0]).sort().join('|')!==ATTEMPT_FIELDS.slice().sort().join('|')||
+  ATTEMPT_FIELDS.some((k,i)=>result.rows[0][k]!==value[i]))
+  fail('OTP_ATTEMPT_MISSING_OR_DIGEST_MISMATCH');
+ return Object.freeze({
+  kind:'B00106_OTP_ATTEMPT_INDEPENDENT_READBACK_SOURCE_ONLY',
+  exactPersistedAttemptMatched:true,
+  authenticatedReaderReportedByClient:true,
+  // The OTP may have been wrong and the attempt burned: NEVER an approval.
+  otpCodeVerifiedByThisModule:false,
+  realOwnerAuthenticatedByThisModule:false,
+  ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false,
+  releaseDecision:'NO_GO_OTP_VALUE_AND_OWNER_APPROVAL_NOT_BOUND'
+ });
+}

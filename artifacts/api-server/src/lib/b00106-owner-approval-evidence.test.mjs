@@ -6,8 +6,11 @@ import {
  B00106_APPROVAL_INSERT_SQL as INSERT,
  B00106_APPROVAL_READ_SQL as READ,
  B00106_APPROVAL_ROLE_SQL as ROLE,
+ B00106_ATTEMPT_READ_SQL as OTP_READ,
+ B00106_ATTEMPT_READINESS_SQL as OTP_READY,
  insertB00106ApprovalEvidenceOnce as insert,
- readB00106ApprovalEvidence as read
+ readB00106ApprovalEvidence as read,
+ readB00106OwnerOtpAttemptEvidence as readOtpAttempt
 } from './b00106-owner-approval-evidence.mjs';
 process.env.NODE_ENV='test';
 const writer='ai_task_b00106_owner_approval_writer_dev';
@@ -91,4 +94,71 @@ test('SQL is fixed scope: no write outside the additive evidence table',()=>{
  assert.match(ROLE,/^SELECT /);
  assert.doesNotMatch(ROLE,/\bSET ROLE\b|INSERT INTO|DELETE FROM/i);
  assert.doesNotMatch(INSERT,/job_events|UPDATE|DELETE|RETURNING|claim/i);
+});
+
+const attempt=()=>({job_id:B006_RECLAIM_BRIDGE,
+ nonce_sha256:'a'.repeat(64),otp_subject_sha256:'b'.repeat(64),
+ explicit_consent_sha256:'c'.repeat(64),ticket_jti_sha256:'d'.repeat(64)});
+const attFields=['job_id','nonce_sha256','otp_subject_sha256',
+ 'explicit_consent_sha256','ticket_jti_sha256'];
+const attScope="(job_id = '"+B006_RECLAIM_BRIDGE+"'::uuid)";
+const attReadiness=()=>({
+ rls_enabled:true,force_rls:true,broad_select:false,
+ can_insert:false,can_update:false,can_delete:false,
+ can_truncate:false,can_trigger:false,can_create:false,
+ ...Object.fromEntries(attFields.map(x=>['read_'+x,true])),
+ read_created_at:false,reader_policy_count:1,issuer_policy_count:1,
+ other_policy_count:0,reader_scope:attScope
+});
+function attemptClient(record,extra={},state={}){
+ return {__b00106ApprovalSyntheticTls:true,query:async(sql,params)=>{
+  if(sql===ROLE)return {rowCount:1,rows:[{...checkrow(reader),...(state.role??{})}]};
+  if(sql===OTP_READY)return {rowCount:1,rows:[{...attReadiness(),...extra}]};
+  if(sql===OTP_READ){
+   assert.deepEqual(params,[record.job_id,record.nonce_sha256,record.ticket_jti_sha256]);
+   if(state.missing)return {rowCount:0,rows:[]};
+   return {rowCount:1,rows:[state.row??record]};
+  }
+  throw Error('UNEXPECTED_APPROVAL_ATTEMPT_SQL');
+ }};
+}
+test('independent OTP attempt readback never proves a correct OTP',async()=>{
+ const record=attempt();
+ const result=await readOtpAttempt({client:attemptClient(record),record});
+ assert.equal(result.exactPersistedAttemptMatched,true);
+ assert.equal(result.otpCodeVerifiedByThisModule,false);
+ assert.equal(result.ownerApprovalRecorded,false);
+ assert.equal(result.grantsClaim,false);assert.equal(result.grantsAck,false);
+ assert.match(result.releaseDecision,/^NO_GO_/);
+});
+test('OTP reader rejects wrong scope, excess grants, missing row and altered digests',async()=>{
+ const record=attempt();
+ for(const changed of [
+  {reader_scope:'true'},{reader_policy_count:0},{reader_policy_count:2},
+  {issuer_policy_count:0},{other_policy_count:1},
+  {rls_enabled:false},{force_rls:false},
+  {broad_select:true},{can_insert:true},{can_update:true},
+  {can_delete:true},{can_truncate:true},{can_trigger:true},{can_create:true},
+  {read_created_at:true},{read_nonce_sha256:false}
+ ]){
+  await assert.rejects(readOtpAttempt({
+   client:attemptClient(record,changed),record
+  }),/OTP_ATTEMPT_READER_SCOPE_OR_GRANTS_MISMATCH/,JSON.stringify(changed));
+ }
+ await assert.rejects(readOtpAttempt({client:attemptClient(record,{},{
+  role:{login:'postgres'}}),record}),/WRITER_READER_IDENTITY_OR_GRANTS_NOT_PROVEN/);
+ await assert.rejects(readOtpAttempt({client:attemptClient(record,{},{
+  missing:true}),record}),/OTP_ATTEMPT_MISSING_OR_DIGEST_MISMATCH/);
+ await assert.rejects(readOtpAttempt({client:attemptClient(record,{},{
+  row:{...record,otp_subject_sha256:'f'.repeat(64)}}),record}),
+  /OTP_ATTEMPT_MISSING_OR_DIGEST_MISMATCH/);
+ await assert.rejects(readOtpAttempt({client:attemptClient(record),
+  record:{...record,nonce_sha256:'WRONG'}}),/EXACT_DEV_RECORD_REQUIRED/);
+});
+test('OTP attempt reader SQL is parameterized SELECT and no mutable grant',()=>{
+ assert.match(OTP_READY,/^SELECT /);
+ assert.match(OTP_READ,/^SELECT /);
+ assert.match(OTP_READ,/WHERE job_id=\$1::uuid AND nonce_sha256=\$2/);
+ assert.doesNotMatch(OTP_READ,/INSERT|UPDATE|DELETE|SET ROLE|TRUNCATE/i);
+ assert.doesNotMatch(OTP_READY,/INSERT INTO|UPDATE |DELETE FROM|SET ROLE|CREATE ROLE/i);
 });

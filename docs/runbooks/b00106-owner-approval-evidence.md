@@ -27,3 +27,13 @@ These are intentionally not connected to HTTP `POST /confirm`, because the curre
 ## Remaining gates
 
 A safe activation needs an approved additive DEV migration, verified restricted credentials, immutable record after a **real successful** purpose-specific OTP verification and authenticated readback of the OTP-attempt ledger, trusted OpenClaw advisory evidence, an independent source review, and a separately authorized command/claim decision. Existing historical events must not be relabeled or bypassed. If any evidence is missing, return `NO_GO`.
+
+## Independent OTP attempt readback using the SAME audit reader
+
+The existing audit reader role `ai_task_b00106_owner_approval_reader_dev` can be narrowly extended, after separate review, to SELECT only the five B001-06 digest columns on `ai_task_bridge.v2_owner_nonce_intents`. Its `created_at` column remains hidden. This introduces **no third runtime principal**, and never gives the INSERT-only OTP issuer SELECT privileges.
+
+`readB00106OwnerOtpAttemptEvidence` verifies the approval-reader's real TLS/session identity, then checks FORCE RLS on the attempt table, exactly one B001-06-restricted reader SELECT policy, exactly one existing issuer INSERT policy, no unexpected policies, and only the five required column-read grants. It independently queries the exact job, nonce and ticket digests and compares all five stored fields. Missing rows, stale or forged digests, overly broad grants, loose policies and SET ROLE impostors are rejected.
+
+**Critical distinction:** the attempt row is written *before* the OTP code is compared, including when the code is wrong. An exact persisted attempt therefore proves only durable consumption, **never a correct OTP, Owner approval or release authority**. This source component returns `otpCodeVerifiedByThisModule:false` and `NO_GO` even after successful database readback.
+
+Verified in disposable PostgreSQL 17 using the same reader TLS/SCRAM connection as the independent approval audit readback, with RLS and a job-scoped policy. Real DEV has no SELECT policy on the legacy attempt table, so this code is not operational there. No live database policy, historical event, claim, worker or PROD change was made.

@@ -73,6 +73,36 @@ try:
   f"WITH CHECK(job_id='{JOB}'::uuid); "
   f"CREATE POLICY b00106_read_qa ON {TABLE} FOR SELECT TO {R} "
   f"USING(job_id='{JOB}'::uuid);"))
+ # Recreate only the five digest fields already present in CST-DEV.
+ # Reuse the existing approval READER identity, but only add exact
+ # column SELECT and job-specific RLS for the isolated OTP attempt table.
+ attempt="ai_task_bridge.v2_owner_nonce_intents"
+ run(psql(f"""CREATE ROLE ai_task_b00106_v2_owner_issuer_dev NOLOGIN NOBYPASSRLS;
+ CREATE TABLE {attempt}(
+ job_id uuid PRIMARY KEY,
+ nonce_sha256 text NOT NULL UNIQUE,
+ otp_subject_sha256 text NOT NULL,
+ explicit_consent_sha256 text NOT NULL,
+ ticket_jti_sha256 text NOT NULL UNIQUE,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp());
+ ALTER TABLE {attempt} ENABLE ROW LEVEL SECURITY;
+ ALTER TABLE {attempt} FORCE ROW LEVEL SECURITY;
+ CREATE POLICY qa_issuer_insert ON {attempt}
+  FOR INSERT TO ai_task_b00106_v2_owner_issuer_dev
+  WITH CHECK(job_id='{JOB}'::uuid);
+ CREATE POLICY qa_reader_select ON {attempt}
+  FOR SELECT TO {R} USING(job_id='{JOB}'::uuid);
+ GRANT SELECT(job_id,nonce_sha256,otp_subject_sha256,
+              explicit_consent_sha256,ticket_jti_sha256) ON {attempt} TO {R};
+ INSERT INTO {attempt}(job_id,nonce_sha256,otp_subject_sha256,
+                       explicit_consent_sha256,ticket_jti_sha256)
+  VALUES('{JOB}',repeat('a',64),repeat('b',64),repeat('c',64),repeat('d',64));"""))
+ rights=run(psql(
+  f"SELECT has_table_privilege('{R}','{attempt}','SELECT')::int,"
+  f"has_column_privilege('{R}','{attempt}','created_at','SELECT')::int,"
+  f"has_column_privilege('{R}','{attempt}','nonce_sha256','SELECT')::int",
+  tuples=True)).stdout.strip()
+ assert rights=="0|0|1",rights
  node=run(["node",ROOT/"artifacts"/"api-server"/"src"/"lib"/
   "b00106-owner-approval-pg17-qa.mjs",certpath,str(PORT)],timeout=45,check=False)
  if node.returncode!=0:
@@ -81,7 +111,9 @@ try:
    "QA_ONLY_B00106_APPROVAL_READER_2026","[REDACTED]"))
   raise AssertionError("B00106_APPROVAL_PG17_NODE_FAILED")
  assert "B00106_APPROVAL_PG17_TLS_SCRAM_RLS=PASS" in node.stdout,node.stdout
+ assert "OTP_ATTEMPT_INDEPENDENT_READBACK=PASS" in node.stdout,node.stdout
  assert run(psql(f"SELECT count(*) FROM {TABLE}",tuples=True)).stdout.strip()=="1"
+ assert run(psql(f"SELECT count(*) FROM {attempt}",tuples=True)).stdout.strip()=="1"
  print(node.stdout.strip())
  print("PG17_TABLE_ROWS=1; IMMUTABLE_ROLE_PERMISSIONS=PASS; RELEASE=NO_GO")
 finally:
