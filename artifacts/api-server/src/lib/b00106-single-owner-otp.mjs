@@ -107,9 +107,18 @@ export async function inspectB00106SingleOwnerOtpOnce({
  for(const field of ['ownerId','ownerSessionSha256','reviewDigestSha256','sourceCommit'])
   if(body[field]!==who[field])fail('OWNER_OR_REVIEW_CHANGED');
  // Atomic attempt reservation MUST precede OTP comparison, even for a wrong code.
- const record=Object.freeze({bridgeJobId:B006_RECLAIM_BRIDGE,
-  ticketId:body.ticketId,nonceSha256:sha(body.nonce),
-  ownerId:who.ownerId,reviewDigestSha256:who.reviewDigestSha256});
+ // Exact existing ai_task_bridge.v2_owner_nonce_intents column contract.
+ // The injected port still MUST be a real authenticated RLS transaction.
+ const record=Object.freeze({
+  job_id:B006_RECLAIM_BRIDGE,
+  nonce_sha256:sha(body.nonce),
+  otp_subject_sha256:mac(k,'OTP_SUBJECT',who.ownerId+'\n'+user.email.trim().toLowerCase()).toString('hex'),
+  explicit_consent_sha256:sha(canonicalJson({action,policy:B00106_SIMPLE_OWNER_POLICY,
+   jobId:B006_RECLAIM_BRIDGE,ownerId:who.ownerId,
+   reviewDigestSha256:who.reviewDigestSha256,sourceCommit:who.sourceCommit,
+   nonceSha256:sha(body.nonce)})),
+  ticket_jti_sha256:sha(body.ticketId)
+ });
  let reserved;try{reserved=await reserveAttemptOnce(record)}
  catch{fail('ATTEMPT_RESERVATION_UNAVAILABLE')}
  if(reserved?.accepted!==true||reserved?.rowCount!==1)

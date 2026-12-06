@@ -35,8 +35,8 @@ test('purpose-bound one-owner OTP issue and one-shot check remain NO_GO',async()
 });
 test('wrong OTP consumes exactly one attempt before denial; second request rejected',async()=>{
  const {result,code}=await issued();const seen=new Set();
- const reserveAttemptOnce=r=>{if(seen.has(r.ticketId))return {accepted:false,rowCount:0};
- seen.add(r.ticketId);return reserve()};
+ const reserveAttemptOnce=r=>{if(seen.has(r.ticket_jti_sha256))return {accepted:false,rowCount:0};
+ seen.add(r.ticket_jti_sha256);return reserve()};
  await assert.rejects(confirm({...auth(),ticket:result.ticket,otp:'00000000'===code?'99999999':'00000000',reserveAttemptOnce}),/OTP_WRONG_ATTEMPT_BURNED/);
  await assert.rejects(confirm({...auth(),ticket:result.ticket,otp:code,reserveAttemptOnce}),/REPLAY_OR_ATOMIC_ATTEMPT_DENIED/);
  assert.equal(seen.size,1);
@@ -89,4 +89,17 @@ test('a successful OTP source precheck never turns a callback into DB proof',asy
  assert.equal(out.grantsLease,false);
  assert.equal(out.grantsExecution,false);
  assert.equal(out.grantsAck,false);
+});
+
+test('attempt reservation matches exactly existing restricted PostgreSQL columns',async()=>{
+ const {result,code}=await issued();let record;
+ await confirm({...auth(),ticket:result.ticket,otp:code,
+  reserveAttemptOnce:r=>{record=r;return reserve()}});
+ assert.deepEqual(Object.keys(record).sort(),[
+  'job_id','nonce_sha256','otp_subject_sha256',
+  'explicit_consent_sha256','ticket_jti_sha256'].sort());
+ assert.match(record.job_id,/^[0-9a-f-]{36}$/);
+ for(const k of Object.keys(record).filter(x=>x!=='job_id'))
+  assert.match(record[k],/^[a-f0-9]{64}$/);
+ assert.equal(JSON.stringify(record).includes('owner@example.invalid'),false);
 });

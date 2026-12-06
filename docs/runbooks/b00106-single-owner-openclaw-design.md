@@ -29,3 +29,9 @@ The independent `b00106-single-owner-otp.mjs` module issues a purpose-specific, 
 The input ports (`reserveIssueOnce`, `deliverOtp`, `reserveAttemptOnce`) are **unconnected** to live authenticated email/PostgreSQL services; success from a mock callback is not database proof. A verified OpenClaw review *text* is not authentic provenance. Do not expose this prototype through a route or reinterpret the old custodian-dependent OTP ticket as the new Owner consent.
 
 Operational integration requires a server-trusted review record, authenticated active Owner JWT/provider evidence, a real shared persistent rate/attempt ledger with duplicate prevention, a safe fresh-ticket recovery flow after wrong OTP, and a separate command-specific Owner approval event plus independent DB readback. None is authorized by source-only tests.
+
+## CST-DEV ledger read-only confirmation
+
+Direct read-only database inspection on 6 December 2026 shows `ai_task_bridge.v2_owner_nonce_intents` already has the five non-nullable command fields `job_id`, `nonce_sha256`, `otp_subject_sha256`, `explicit_consent_sha256`, and `ticket_jti_sha256`, plus generated `created_at`. The new source-only attempt port now passes exactly those five fields; no new table was created. Existing uniqueness on `job_id`, nonce, and ticket is required and must not be disabled.
+
+**Recovery blocker:** uniqueness on `job_id` permits only one consumed attempt for B001-06 across its lifetime. A wrong code therefore needs a separately authorized recovery design before real email OTP can be enabled; do not delete/overwrite the old row or drop the unique constraint as an expedient retry mechanism. Existing issuer role remains NOLOGIN and is not made operational by this source contract.
