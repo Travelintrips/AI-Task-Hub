@@ -7,6 +7,7 @@ import { recentGoogleOAuthEvidenceAt } from "../lib/vps-storage-google-session";
 import { hasRecentVerifiedGpt02DevGoogleOperator } from "../lib/gpt02-google-auth-gate.mjs";
 import { classifyExistingGpt02GoogleAppSession } from "../lib/gpt02-google-session-status.mjs";
 import { inspectB00106V2LiveOwnerIdentity } from "../lib/b00106-postnative-v2-live-owner-identity.mjs";
+import { bindB00106OwnerMailRecipient } from "../lib/b00106-owner-mail-identity.mjs";
 import {
   selectUniqueActiveGoogleDevProfile,
   trustedGoogleDevProfilePin,
@@ -430,6 +431,12 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
           signedAppUser: req.user, liveSupabaseUser: googleUser,
           activeDbUser: activeAdmin, verifiedGoogleAt,
         });
+        // Server constructs the future OTP mail recipient from its own unique
+        // active DB Owner record; never from a browser-supplied email field.
+        bindB00106OwnerMailRecipient({
+          signedAppUser: req.user, liveSupabaseUser: googleUser,
+          activeDbUser: activeAdmin, verifiedGoogleAt,
+        });
       } catch {
         res.status(403).json({ error: "B00106_V2_OWNER_IDENTITY_NOT_BOUND" });
         return;
@@ -446,6 +453,8 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
         b00106SingleOwner: {
           policy: "CST_DEV_B00106_SINGLE_OWNER_OPENCLAW_REVIEW_V1",
           providerAndActiveOwnerMatched: true,
+          ownerEmailMatchedToCurrentDbProfile: true,
+          smtpSendingEnabled: false,
           openclawReviewProvenanceAuthenticated: false,
           purposeSpecificOtpVerified: false,
           durableOtpAttemptVerified: false,
