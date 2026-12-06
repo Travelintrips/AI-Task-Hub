@@ -18,7 +18,7 @@ import {B006_RECLAIM_BRIDGE} from '../../artifacts/api-server/src/lib/b00106-noe
 process.env.NODE_ENV='test';
 const [certPath,portText,scenario='correct']=process.argv.slice(2);
 assert.ok(certPath&&/^\d{4,5}$/.test(portText??''));
-assert.ok(['correct','wrong'].includes(scenario),'EXACT_SYNTHETIC_SCENARIO_REQUIRED');
+assert.ok(['correct','wrong','scope-drift','extra-grant','rls-disabled'].includes(scenario),'EXACT_SYNTHETIC_SCENARIO_REQUIRED');
 const port=Number(portText),certificate=readFileSync(certPath);
 const config={host:'127.0.0.1',port,database:'postgres',
  user:'ai_task_b00106_v2_owner_issuer_dev',password:'QA_ONLY_B00106_ISSUER_2026',
@@ -150,6 +150,26 @@ if(scenario==='wrong'){
  assert.equal(mailCount,1);
  console.log(JSON.stringify({kind:'B00106_PG17_WRONG_OTP_ONE_SHOT_BURN',
   scenario:'wrong',oneShotAttemptBurned:true,independentReads:0,
+  auditCandidateRows:0,realEmailSent:false,ownerApprovalRecorded:false,
+  grantsClaim:false,grantsAck:false,releaseDecision:'NO_GO'}));
+}else if(scenario==='rls-disabled'){
+ await assert.rejects(attempt(otpCode),/ATTEMPT_RESERVATION_UNAVAILABLE/);
+ assert.equal(independentReads,0);
+ assert.equal(auditCandidateReadbacks,0);
+ assert.equal(mailCount,1);
+ console.log(JSON.stringify({kind:'B00106_PG17_READER_MISCONFIG_DENIED',
+  scenario,rejectedBeforeAttempt:true,oneShotAttemptBurned:false,
+  independentReads:0,auditCandidateRows:0,realEmailSent:false,
+  ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false,
+  releaseDecision:'NO_GO'}));
+}else if(scenario!=='correct'){
+ await assert.rejects(attempt(otpCode),/INDEPENDENT_ATTEMPT_READBACK_UNAVAILABLE/);
+ assert.equal(independentReads,0);
+ assert.equal(auditCandidateReadbacks,0);
+ await assert.rejects(attempt(otpCode),/REPLAY_OR_ATOMIC_ATTEMPT_DENIED/);
+ assert.equal(mailCount,1);
+ console.log(JSON.stringify({kind:'B00106_PG17_READER_MISCONFIG_DENIED',
+  scenario,oneShotAttemptBurned:true,independentReaderDenied:true,
   auditCandidateRows:0,realEmailSent:false,ownerApprovalRecorded:false,
   grantsClaim:false,grantsAck:false,releaseDecision:'NO_GO'}));
 }else{

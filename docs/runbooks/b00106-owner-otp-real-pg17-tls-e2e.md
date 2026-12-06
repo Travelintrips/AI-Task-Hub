@@ -36,3 +36,28 @@ integration test, **not a live HTTP Google/SMTP test** and not a single
 multi-role PostgreSQL transaction. Both cases always return `NO_GO`, no
 Owner approval, no claim, no worker and no ACK. Do not substitute this
 synthetic evidence for an independent OpenClaw review or real Owner consent.
+
+## PostgreSQL 17 configuration-drift rejection
+
+The same disposable, loopback-only test cluster supports three additional
+negative QA cases without provisioning any live Supabase role or API secret:
+
+- `python scripts/dev/b00106-owner-otp-tls-e2e-pg17-isolated.py scope-drift`:
+  widen the exact B001-06 reader SELECT policy to `USING (true)`;
+  the independent reader rejects it, one OTP attempt is consumed and
+  **zero** audit candidate rows are allowed.
+- `python scripts/dev/b00106-owner-otp-tls-e2e-pg17-isolated.py extra-grant`:
+  add unwanted DELETE permission to the reader; authenticated admission
+  rejects the privilege drift, and no audit candidate is accepted.
+- `python scripts/dev/b00106-owner-otp-tls-e2e-pg17-isolated.py rls-disabled`:
+  disable row-level security on the attempt table. The **issuer's own
+  preflight blocks the attempt reservation before INSERT** (zero attempts),
+  so this case does not claim that an attempt was burned or replay-checked.
+  Audit candidate rows must remain zero.
+
+All paths still use the real local PostgreSQL TLS/SCRAM identities and
+permission checks and **must** assert `ownerApprovalRecorded:false`,
+`grantsClaim:false`, `grantsAck:false` and `NO_GO`.
+No DEV/PROD schema or credentials are modified. These are negative
+source-configuration tests, not proof of live Owner consent, SMTP delivery,
+OpenClaw review, or execution authorization.

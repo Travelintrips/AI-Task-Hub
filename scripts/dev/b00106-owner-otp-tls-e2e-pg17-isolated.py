@@ -18,7 +18,7 @@ JOB="978fd789-c82f-487a-8a6c-ba5039f0bf5c"
 SQL=ROOT/"scripts"/"dev"/"b00106-owner-otp-issue-reservations-dormant.sql"
 APPROVAL_SQL=ROOT/"scripts"/"dev"/"b00106-owner-approval-evidence-dormant.sql"
 SCENARIO=sys.argv[1] if len(sys.argv)>1 else 'correct'
-if SCENARIO not in ('correct','wrong'):
+if SCENARIO not in ('correct','wrong','scope-drift','extra-grant','rls-disabled'):
  raise SystemExit('B00106_EXACT_LOCAL_TEST_SCENARIO_REQUIRED')
 def run(argv,timeout=35,check=True,env=None):
  return subprocess.run([str(v) for v in argv],capture_output=True,text=True,
@@ -116,6 +116,15 @@ try:
   ON {attempt} TO {APPROVAL_READER};
  CREATE POLICY qa_otp_attempt_reader ON {attempt}
   FOR SELECT TO {APPROVAL_READER} USING(job_id='{JOB}'::uuid);"""))
+ # Inject each misconfiguration only in this disposable QA cluster.
+ # The source reader must reject the drift, consume a correct OTP once,
+ # and write zero approval evidence.
+ if SCENARIO=='scope-drift':
+  run(psql(f"ALTER POLICY qa_otp_attempt_reader ON {attempt} USING (true)"))
+ elif SCENARIO=='extra-grant':
+  run(psql(f"GRANT DELETE ON {attempt} TO {APPROVAL_READER}"))
+ elif SCENARIO=='rls-disabled':
+  run(psql(f"ALTER TABLE {attempt} DISABLE ROW LEVEL SECURITY"))
  # For a controlled two-connection race in this QA cluster ONLY.
  run(psql(f"ALTER ROLE {ROLE} CONNECTION LIMIT 3"))
  local_env=os.environ.copy()
@@ -129,14 +138,24 @@ try:
  if SCENARIO=='correct':
   assert "B00106_PG17_TLS_DIRECT_ISSUER_REAL_E2E" in node.stdout
   assert '"auditCandidateIndependentlyRead":true' in node.stdout
- else:
+ elif SCENARIO=='wrong':
   assert "B00106_PG17_WRONG_OTP_ONE_SHOT_BURN" in node.stdout
   assert '"oneShotAttemptBurned":true' in node.stdout
+  assert '"auditCandidateRows":0' in node.stdout
+ elif SCENARIO=='rls-disabled':
+  assert "B00106_PG17_READER_MISCONFIG_DENIED" in node.stdout
+  assert '"rejectedBeforeAttempt":true' in node.stdout
+  assert '"oneShotAttemptBurned":false' in node.stdout
+  assert '"auditCandidateRows":0' in node.stdout
+ else:
+  assert "B00106_PG17_READER_MISCONFIG_DENIED" in node.stdout
+  assert '"independentReaderDenied":true' in node.stdout
   assert '"auditCandidateRows":0' in node.stdout
  count=run(psql(f"SELECT count(*) FROM {table}",tuples=True)).stdout.strip()
  assert count=="1",f"INVALID_ISSUE_ROW_COUNT_{count}"
  attempt_count=run(psql("SELECT count(*) FROM ai_task_bridge.v2_owner_nonce_intents",tuples=True)).stdout.strip()
- assert attempt_count=="1",f"INVALID_ATTEMPT_ROW_COUNT_{attempt_count}"
+ expected_attempt='0' if SCENARIO=='rls-disabled' else '1'
+ assert attempt_count==expected_attempt,f"INVALID_ATTEMPT_ROW_COUNT_{attempt_count}"
  rights=run(psql(f"SELECT has_table_privilege('{ROLE}','{table}','SELECT')::int,"
   f"has_table_privilege('{ROLE}','{table}','UPDATE')::int,"
   f"has_table_privilege('{ROLE}','{table}','DELETE')::int",
@@ -158,7 +177,8 @@ try:
   f"has_table_privilege('{APPROVAL_READER}','{approval}','DELETE')::int",tuples=True)).stdout.strip()
  assert reader_rights=="0|0|0",reader_rights
  print("POSTGRES17_TLS_SCRAM_FORCE_RLS_ISSUER_AND_ATTEMPT=PASS")
- print(f"SCENARIO={SCENARIO}; ISSUE_ROWS=1; ATTEMPT_ROWS=1; AUDIT_CANDIDATE_ROWS={audit_count}; REPLAY_DENIED=TRUE; NO_SELECT_UPDATE_DELETE=TRUE; NO_REAL_EMAIL=TRUE; DEV_PROD_UNCHANGED=TRUE")
+ replay='N/A_ATTEMPT_BLOCKED' if SCENARIO=='rls-disabled' else 'TRUE'
+ print(f"SCENARIO={SCENARIO}; ISSUE_ROWS=1; ATTEMPT_ROWS={attempt_count}; AUDIT_CANDIDATE_ROWS={audit_count}; REPLAY_DENIED={replay}; NO_SELECT_UPDATE_DELETE=TRUE; NO_REAL_EMAIL=TRUE; DEV_PROD_UNCHANGED=TRUE")
 finally:
  if started:
   with (root/"stop.log").open("wb") as log:
