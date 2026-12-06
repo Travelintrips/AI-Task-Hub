@@ -1,6 +1,7 @@
 // CST-DEV B001-06. Server-only, atomic PostgreSQL HTTP attempt budget.
 // Table and grants are dormant. Never authorize an Owner event or worker.
 import {createHash} from 'node:crypto';
+import {inspectB00106RateWriterConnection} from './b00106-owner-otp-rate-readiness.mjs';
 const fail=x=>{throw Error('B00106_HTTP_RATE_'+x)};
 const phases={issue:3,confirm:5};
 export const B00106_HTTP_RATE_SQL=
@@ -45,8 +46,12 @@ export async function reserveB00106HttpAttemptOnce({phase,ownerId,sessionToken,n
  * No process-global state, privileged-role fallback, or live mounting.
  */
 export function makeB00106HttpRateReservationPort({withRateWriter,admit}={}){
- if(typeof withRateWriter!=='function'||typeof admit!=='function')
+ if(typeof withRateWriter!=='function'||
+  (admit!==undefined&&(process.env.NODE_ENV!=='test'||typeof admit!=='function')))
   fail('TRUSTED_RATE_WRITER_PORT_REQUIRED');
+ // Production requires database-derived login/TLS/RLS evidence, never a
+ // caller-controlled boolean. Admission injection is test-mode only.
+ const verify=admit??(async client=>(await inspectB00106RateWriterConnection({client})).eligibleForRateWrite);
  return async function reserveHttpAttemptOnce({phase,ownerId,sessionToken,nowMs}={}){
   let client;
   try{
@@ -54,7 +59,7 @@ export function makeB00106HttpRateReservationPort({withRateWriter,admit}={}){
    if(!client||typeof client.query!=='function'||typeof client.end!=='function')
     fail('DEDICATED_RATE_WRITER_CLIENT_REQUIRED');
    return await reserveB00106HttpAttemptOnce({
-    phase,ownerId,sessionToken,nowMs,client,admit
+    phase,ownerId,sessionToken,nowMs,client,admit:verify
    });
   }finally{
    if(client&&typeof client.end==='function')await client.end().catch(()=>{});

@@ -7,7 +7,9 @@ CST-DEV only; candidate schema is dormant and un-applied. No privileges, deploym
 - A syntactically valid request reserves one rate attempt *before* Google Owner and reviewer verification. A denial returns 429, with no subsequent verification, OTP issuance or SMTP.
 - `b00106-owner-otp-http-rate-db.mjs` provides an optional source adapter using PostgreSQL `INSERT .. ON CONFLICT DO UPDATE WHERE attempt_count < limit RETURNING`.
 - Buckets are per trusted server-side Owner identity digest and request phase; changing app session does not refresh quota. Limits: issue 3 / 15 min; confirm 5 / 15 min.
-- The adapter requires a separate, independently proven dedicated TLS/RLS DB admission callback. Never use an in-memory fallback or a privileged client with `SET ROLE`.
+- The rate writer uses its own role, `ai_task_b00106_owner_rate_dev`, distinct from the OTP issuer. Built-in read-only admission verifies actual `current_user = session_user`, authenticated TLS, `FORCE RLS`, three role-specific policies and minimal column grants; a callback that blindly returns `true` is permitted only in local test mode.
+- PostgreSQL 17 confirmed `ON CONFLICT` needs SELECT on the three conflict-key columns and `attempt_count`. The rate writer needs INSERT on four columns, SELECT on four columns, UPDATE only on `attempt_count`, and must have no DELETE/TRUNCATE/TRIGGER, schema CREATE, broad table privileges, or permission to update Owner identity. Do not grant these permissions to the existing OTP issuer.
+- No in-memory fallback or privileged `SET ROLE` impersonation is accepted. The read-only SQL credential check is separate from an independently verified TLS CA pin and from actual Owner authentication.
 - The staged SQL revokes all grants and turns FORCE RLS on. Before any live deployment, DBA must create appropriate least-privilege scoped INSERT/SELECT/UPDATE role and policies, with independent verification. The existing OTP issuer role remains NOLOGIN.
 - This rate limiter is *not* the OTP one-attempt burn ledger or immutable Owner approval log. All remain separate gates.
 

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {reserveB00106HttpAttemptOnce as reserve,
  B00106_HTTP_RATE_SQL,makeB00106HttpRateReservationPort as makePort} from './b00106-owner-otp-http-rate-db.mjs';
+process.env.NODE_ENV='test';
 const base={ownerId:'owner-7',sessionToken:'s'.repeat(64),
  nowMs:1800000000000,admit:async()=>true};
 function mock(){
@@ -52,7 +53,7 @@ test('server port opens and closes dedicated rate writer after allow and budget 
  assert.equal(opened,4);assert.equal(closed,4);
 });
 test('server port fails closed on missing writer, rejected admission, DB errors',async()=>{
- assert.throws(()=>makePort({withRateWriter:async()=>{}}));
+ assert.throws(()=>makePort({}));
  let closed=0,sqlCalls=0;
  const port=makePort({withRateWriter:async()=>({query:async()=>{sqlCalls++},
   end:async()=>{closed++}}),admit:async()=>false});
@@ -62,4 +63,13 @@ test('server port fails closed on missing writer, rejected admission, DB errors'
   end:async()=>{closed++}}),admit:async()=>true});
  await assert.rejects(broken({...base,phase:'issue'}));
  assert.equal(closed,2);
+});
+
+test('development runtime cannot substitute an always-true admission callback',()=>{
+ const original=process.env.NODE_ENV;
+ try{
+  process.env.NODE_ENV='development';
+  assert.throws(()=>makePort({withRateWriter:async()=>({}),admit:async()=>true}),
+   /B00106_HTTP_RATE_TRUSTED_RATE_WRITER_PORT_REQUIRED/);
+ }finally{process.env.NODE_ENV=original}
 });
