@@ -199,12 +199,18 @@ test('cross origin, different bearer, recipient injection and wrong CSRF denied 
 test('existing application auth router stages B001-06 behind requireAuth with no trusted ports',async()=>{
  const {readFileSync}=await import('node:fs');
  const source=readFileSync(new URL('../routes/auth.ts',import.meta.url),'utf8');
- assert.match(source,/router\.use\("\/auth\/gpt02\/b00106-owner-otp",\s*createB00106OwnerOtpHttpRouter\(\{ requireAuth \}\)\)/);
+ assert.match(source,/router\.use\("\/auth\/gpt02\/b00106-owner-otp",\s*createB00106OwnerOtpHttpRouter\(\{ requireAuth,\s*verifyOwner: verifyB00106HttpOwner,\s*\.\.\.createB00106OwnerRuntimePorts\(\) \}\)\)/);
  const start=source.indexOf('router.use("/auth/gpt02/b00106-owner-otp"');
  const end=source.indexOf('router.post("/auth/logout"',start);
  assert.ok(start>=0&&end>start);
  const mount=source.slice(start,end);
  for(const secret of ['serverReviewSecretBase64url','secretBase64url','withIssuer',
-  'deliverOwnerOtp','loadTrustedReview','verifyOwner'])
+  'deliverOwnerOtp','loadTrustedReview','reserveHttpAttemptOnce'])
   assert.equal(mount.includes(secret),false);
+ const provider=source.slice(source.indexOf('async function verifyB00106HttpOwner('),start);
+ assert.match(provider,/supabase\.auth\.getUser\(googleAccessToken\)/);
+ assert.match(provider,/matchingProfiles\.length !== 1/);
+ assert.match(provider,/hasRecentVerifiedGpt02DevGoogleOperator\(req\.user\)/);
+ assert.match(provider,/bindB00106OwnerMailRecipient\(/);
+ assert.match(provider,/verifiedGoogleOwner: true/);
 });

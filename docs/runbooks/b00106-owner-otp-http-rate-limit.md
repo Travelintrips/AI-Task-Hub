@@ -18,7 +18,7 @@ CST-DEV only; candidate schema is dormant and un-applied. No privileges, deploym
 - Disposable Windows PostgreSQL 17 test: 12 concurrent issue attempts, exactly 3 accepted and 9 denied; default RLS DENY; issue and confirmation phase isolated.
 - PostgreSQL test created ephemeral loopback server, cleaned up after test; CST-DEV and PROD unchanged.
 - Linux-only native regression `process.getuid` is not runnable on Windows and remains a separate gate.
-- The candidate adapter is not wired into a real runtime host; all feature flags remain OFF.
+- The candidate adapter is now composed into the existing HTTP auth router through a default-disabled, server-only runtime factory. When protected DEV secrets are missing, the factory returns no ports and the HTTP router remains fail-closed. Both live feature flags are OFF.
 
 ## Required remaining gates
 - Provenance-bound Google Super Admin session; trustworthy OpenClaw review receipt; dedicated authenticated TLS/RLS DB rate writer plus issuer and attempts; server-owned SMTP; immutable Owner approval event with independent readback; Linux regression; complete local tests, then single GitHub push and independent review.

@@ -10,6 +10,7 @@ import { inspectB00106V2LiveOwnerIdentity } from "../lib/b00106-postnative-v2-li
 import { bindB00106OwnerMailRecipient } from "../lib/b00106-owner-mail-identity.mjs";
 import { issueB00106OwnerHttpCsrf } from "../lib/b00106-owner-http-guard.mjs";
 import { createB00106OwnerOtpHttpRouter } from "../lib/b00106-owner-otp-http-router.mjs";
+import { createB00106OwnerRuntimePorts } from "../lib/b00106-owner-runtime-ports.mjs";
 import {
   selectUniqueActiveGoogleDevProfile,
   trustedGoogleDevProfilePin,
@@ -490,11 +491,81 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
 
 // ─── POST /auth/logout ─────────────────────────────────────────────────────────
 
-// B001-06 staged only: NO server-only Google/review/issuer/email ports yet.
-// Default OFF returns 404; even if enabled prematurely, missing trusted
-// ports return 503 before any OTP, DB write, email or Owner approval.
+// Reuse the same authenticated Supabase Google and unique-current-Owner
+// checks as /operator-identity-preflight. This is one live provider callback,
+// NOT a browser-supplied Owner identity or permission to issue OTP.
+async function verifyB00106HttpOwner({ req, googleAccessToken }: {
+  req: Request; googleAccessToken: string;
+}): Promise<{ user: AuthUser; sessionToken: string; verifiedGoogleOwner: true;
+  verifiedOwnerEmail: string }> {
+  if (isProduction || process.env.APP_ENV !== "development" ||
+      process.env.B00106_OWNER_OTP_ISSUE_ENABLED !== "true" ||
+      process.env.B00106_OWNER_OTP_HTTP_BINDING_ENABLED !== "true" ||
+      !req.user || req.user.role !== "super_admin" ||
+      !hasRecentVerifiedGpt02DevGoogleOperator(req.user)) {
+    throw new Error("B00106_VERIFIED_OWNER_REQUIRED");
+  }
+  if (typeof googleAccessToken !== "string" ||
+      googleAccessToken.length < 20 || googleAccessToken.length > 8192)
+    throw new Error("B00106_PROVIDER_ACCESS_TOKEN_REQUIRED");
+  const { supabaseUrl, publishableKey } = getSupabaseAuthConfig();
+  if (!supabaseUrl || !publishableKey)
+    throw new Error("B00106_GOOGLE_PROVIDER_UNAVAILABLE");
+  const supabase = createClient(supabaseUrl, publishableKey, {
+    auth: { persistSession: false, autoRefreshToken: false,
+      detectSessionInUrl: false },
+  });
+  const { data, error } = await supabase.auth.getUser(googleAccessToken);
+  const googleUser = data.user;
+  const normalizedEmail = googleUser?.email?.trim().toLowerCase();
+  const providers = googleUser?.app_metadata?.providers;
+  const hasGoogleIdentity = googleUser?.app_metadata?.provider === "google" ||
+    (Array.isArray(providers) && providers.includes("google")) ||
+    googleUser?.identities?.some(x => x.provider === "google") === true;
+  if (error || !googleUser || !normalizedEmail ||
+      !googleUser.email_confirmed_at || !hasGoogleIdentity)
+    throw new Error("B00106_GOOGLE_PROVIDER_REJECTED");
+  // LIMIT 2 intentionally rejects duplicate normalized email rows.
+  const matchingProfiles = await db.select({
+    id: usersTable.id, email: usersTable.email, role: usersTable.role,
+    companyId: usersTable.companyId, isActive: usersTable.isActive,
+    loginStatus: sql<string>`"users"."status"`,
+  }).from(usersTable)
+    .where(sql`lower(btrim(${usersTable.email})) = ${normalizedEmail}`).limit(2);
+  if (matchingProfiles.length !== 1)
+    throw new Error("B00106_UNIQUE_ACTIVE_OWNER_REQUIRED");
+  const googleJwt = jwt.decode(googleAccessToken);
+  const methods = googleJwt && typeof googleJwt === "object"
+    ? googleJwt.amr : undefined;
+  const verifiedGoogleAt = recentGoogleOAuthEvidenceAt(
+    methods, googleUser.identities, providers, Date.now(),
+    googleUser.last_sign_in_at,
+  );
+  // Both reuse existing validators and require fresh signed app JWT,
+  // provider identity, current active Super Admin and canonical email.
+  inspectB00106V2LiveOwnerIdentity({
+    signedAppUser: req.user, liveSupabaseUser: googleUser,
+    activeDbUser: matchingProfiles[0], verifiedGoogleAt,
+  });
+  const mail = bindB00106OwnerMailRecipient({
+    signedAppUser: req.user, liveSupabaseUser: googleUser,
+    activeDbUser: matchingProfiles[0], verifiedGoogleAt,
+  });
+  const authorization = req.headers.authorization;
+  if (typeof authorization !== "string" ||
+      !authorization.startsWith("Bearer ") || authorization.length < 55)
+    throw new Error("B00106_SIGNED_APP_BEARER_REQUIRED");
+  return { user: req.user, sessionToken: authorization.slice(7),
+    verifiedGoogleOwner: true, verifiedOwnerEmail: mail.verifiedOwnerEmail };
+}
+
+// B001-06 staged: real DEV server ports, no process/DB/email side effects at mount.
+// Default OFF returns 404. Missing any protected credential or role returns 503.
+// Unverified Owner, OpenClaw, DB or SMTP fail closed; no approval/claim/ACK.
 router.use("/auth/gpt02/b00106-owner-otp",
-  createB00106OwnerOtpHttpRouter({ requireAuth }));
+  createB00106OwnerOtpHttpRouter({ requireAuth,
+    verifyOwner: verifyB00106HttpOwner,
+    ...createB00106OwnerRuntimePorts() }));
 
 router.post("/auth/logout", (_req: Request, res: Response): void => {
   res.json({ message: "Logged out. Please clear your token on the client." });
