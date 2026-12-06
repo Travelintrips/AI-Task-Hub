@@ -6,7 +6,8 @@ import {join,dirname} from 'node:path';
 import {randomBytes,createHash,createHmac} from 'node:crypto';
 import {canonicalJson} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
-import {loadB00106TrustedReviewFile as load} from './b00106-owner-review-file.mjs';
+import {loadB00106TrustedReviewFile as load,
+ inspectB00106ReviewPosixCustody as inspectCustody} from './b00106-owner-review-file.mjs';
 process.env.NODE_ENV='test';
 const nowMs=1800000000000;
 const secret=randomBytes(32).toString('base64url');
@@ -74,4 +75,36 @@ test('POSIX review custody rejects relaxed file and directory permissions',t=>{
  chmodSync(x.filePath,0o644);assert.throws(()=>load(args));
  chmodSync(x.filePath,0o600);
  chmodSync(dirname(x.filePath),0o755);assert.throws(()=>load(args));
+});
+
+test('Linux root-only custody and root:service-group read-only custody are separately pinned',()=>{
+ const root={dirUid:0,dirGid:0,dirMode:0o40700,
+  fileUid:0,fileGid:0,fileMode:0o100600,
+  runtimeUid:0,runtimeGid:0};
+ assert.equal(inspectCustody(root),true);
+ assert.equal(inspectCustody({...root,runtimeUid:1000,runtimeGid:1000}),false);
+ const group={dirUid:0,dirGid:1000,dirMode:0o40750,
+  fileUid:0,fileGid:1000,fileMode:0o100640,
+  runtimeUid:1000,runtimeGid:1000};
+ assert.equal(inspectCustody(group),true);
+ assert.equal(inspectCustody({...group,runtimeGid:2000}),false);
+ assert.equal(inspectCustody({...group,runtimeUid:0}),false);
+});
+test('root:service-group cannot write, change owners, broaden world permissions or set special bits',()=>{
+ const valid={dirUid:0,dirGid:1000,dirMode:0o40750,
+  fileUid:0,fileGid:1000,fileMode:0o100640,
+  runtimeUid:1000,runtimeGid:1000};
+ for(const drift of [
+  {dirUid:1000},{fileUid:1000},{dirGid:2000},{fileGid:2000},
+  {dirMode:0o40770},{dirMode:0o40755},{dirMode:0o41750},
+  {fileMode:0o100660},{fileMode:0o100644},{fileMode:0o102640}
+ ])assert.equal(inspectCustody({...valid,...drift}),false,JSON.stringify(drift));
+});
+test('runner-owned 0700/0600 fixture is accepted ONLY when marked test fixture',()=>{
+ const runner={dirUid:1000,dirGid:1000,dirMode:0o40700,
+  fileUid:1000,fileGid:1000,fileMode:0o100600,
+  runtimeUid:1000,runtimeGid:1000};
+ assert.equal(inspectCustody({...runner,fixture:true}),true);
+ assert.equal(inspectCustody(runner),false);
+ assert.equal(inspectCustody({...runner,fixture:true,fileMode:0o100640}),false);
 });
