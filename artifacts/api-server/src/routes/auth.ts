@@ -8,6 +8,7 @@ import { hasRecentVerifiedGpt02DevGoogleOperator } from "../lib/gpt02-google-aut
 import { classifyExistingGpt02GoogleAppSession } from "../lib/gpt02-google-session-status.mjs";
 import { inspectB00106V2LiveOwnerIdentity } from "../lib/b00106-postnative-v2-live-owner-identity.mjs";
 import { bindB00106OwnerMailRecipient } from "../lib/b00106-owner-mail-identity.mjs";
+import { issueB00106OwnerHttpCsrf } from "../lib/b00106-owner-http-guard.mjs";
 import {
   selectUniqueActiveGoogleDevProfile,
   trustedGoogleDevProfilePin,
@@ -441,6 +442,15 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
         res.status(403).json({ error: "B00106_V2_OWNER_IDENTITY_NOT_BOUND" });
         return;
       }
+      // Only after authenticated getUser + current active Owner DB match.
+      // The challenge remains unavailable unless the dedicated DEV feature
+      // is explicitly enabled; it never sends mail or approves the job.
+      const b00106HttpCsrfChallenge = process.env.B00106_OWNER_OTP_ISSUE_ENABLED === "true"
+        ? issueB00106OwnerHttpCsrf({
+          authorization: req.headers.authorization,
+          appUser: req.user,
+          env: process.env,
+        }) : null;
       res.status(200).json({
         environment: "DEV",
         identityMatched: true,
@@ -455,6 +465,7 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
           providerAndActiveOwnerMatched: true,
           ownerEmailMatchedToCurrentDbProfile: true,
           smtpSendingEnabled: false,
+          httpCsrfChallenge: b00106HttpCsrfChallenge,
           openclawReviewProvenanceAuthenticated: false,
           purposeSpecificOtpVerified: false,
           durableOtpAttemptVerified: false,
