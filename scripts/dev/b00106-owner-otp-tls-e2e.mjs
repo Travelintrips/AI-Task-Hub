@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {randomBytes,createHash,createHmac} from 'node:crypto';
-import pg from 'pg';
+import {connectB00106DirectIssuer} from '../../artifacts/api-server/src/lib/b00106-issuer-tls-client.mjs';
 import {issueB00106SingleOwnerOtp as issue} from '../../artifacts/api-server/src/lib/b00106-single-owner-otp.mjs';
 import {makeB00106OwnerIssueReservationPort} from '../../artifacts/api-server/src/lib/b00106-owner-otp-issue-db.mjs';
 import {canonicalJson} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
@@ -14,8 +14,9 @@ assert.ok(certPath&&/^\d{4,5}$/.test(portText??''));
 const port=Number(portText),certificate=readFileSync(certPath);
 const config={host:'127.0.0.1',port,database:'postgres',
  user:'ai_task_b00106_v2_owner_issuer_dev',password:'QA_ONLY_B00106_ISSUER_2026',
- ssl:{ca:certificate,rejectUnauthorized:true,servername:'localhost'},
- connectionTimeoutMillis:6000,statement_timeout:6000};
+ caPem:certificate.toString('utf8'),tlsServerName:'localhost',
+ caSha256:createHash('sha256').update(certificate).digest('hex')};
+const connection=()=>connectB00106DirectIssuer({settings:config});
 const now=Date.now();
 const review={reviewer:'cst-engineering-reviewer',reviewRunId:'pg17TlsRealE2eRun123',
  scope:'SOURCE_ONLY',sourceCommit:'a'.repeat(64),verdict:'PASS_SCOPED_SOURCE_ONLY'};
@@ -44,8 +45,7 @@ const deliverOtp=async({to,subject,text})=>{
  return {ok:true}; // in-memory mailbox only, no SMTP/socket.
 };
 const request=async()=>{
- const client=new pg.Client(config);
- await client.connect();
+ const client=await connection();
  try{
   return await issue({user,sessionToken:'s'.repeat(64),review,
    reviewReceipt,serverReviewSecretBase64url,nowMs:now,env,
@@ -54,10 +54,16 @@ const request=async()=>{
  }finally{await client.end()}
 };
 // Credential/TLS negative: client must reject wrong password; no insecure fallback.
-await assert.rejects(async()=>{
- const bad=new pg.Client({...config,password:'wrong-QA-password'});
- try{await bad.connect()}finally{await bad.end().catch(()=>{})}
-});
+await assert.rejects(
+ connectB00106DirectIssuer({settings:{...config,password:'wrong-QA-password'}})
+);
+// Wrong hostname and certificate must fail before any OTP request.
+await assert.rejects(
+ connectB00106DirectIssuer({settings:{...config,tlsServerName:'wrong-hostname.invalid'}})
+);
+await assert.rejects(
+ connectB00106DirectIssuer({settings:{...config,caSha256:'0'.repeat(64)}})
+);
 const outcomes=await Promise.allSettled([request(),request()]);
 const successes=outcomes.filter(x=>x.status==='fulfilled');
 const failures=outcomes.filter(x=>x.status==='rejected');
