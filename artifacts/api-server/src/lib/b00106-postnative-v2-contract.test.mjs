@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {POSTNATIVE_CUSTODIAN,POSTNATIVE_OWNER,
  POSTNATIVE_REFRESH_CUSTODIAN,POSTNATIVE_REFRESH_OWNER,POSTNATIVE_RUN,
  POSTNATIVE_IMMUTABLE} from './b00106-postnative-recovery.mjs';
@@ -277,4 +278,818 @@ test('v2 passive reader rejects unexpired old lease even if event15 exists',()=>
  f.row.lease_until=stamped(v2Now+900000);
  assert.throws(()=>inspect15({row:f.row,events:f.events,now:v2Now}),
   /LEGACY_TWELVE_EVENT_LINEAGE_CHANGED/);
+});
+
+import {generateKeyPairSync,sign} from 'node:crypto';
+import {mkdtempSync,mkdirSync,chmodSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
+import {inspectB00106V2SignedConsent as inspectSigned,
+ b00106V2ConsentSigningBytes,b00106V2CustodianReceiptSha256,
+ loadB00106V2ConsentTrust}
+ from './b00106-postnative-v2-signed-consent.mjs';
+function signedConsentFixture(){
+ const dir=mkdtempSync(join(tmpdir(),'b00106-v2-consent-'));
+ chmodSync(dir,0o700);
+ const custodian=generateKeyPairSync('ed25519');
+ const issuer=generateKeyPairSync('ed25519');
+ const pins={};
+ for(const [name,pair] of [['custodian',custodian],['ownerIssuer',issuer]]){
+  const pem=pair.publicKey.export({format:'pem',type:'spki'});
+  const file=name==='custodian'?'custodian-public.pem':'owner-issuer-public.pem';
+  writeFileSync(join(dir,file),pem,{mode:0o600});
+  pins[name]=sha(pair.publicKey.export({format:'der',type:'spki'}));
+ }
+ writeFileSync(join(dir,'manifest.json'),JSON.stringify({
+  kind:'B00106_V2_CONSENT_TRUST_MANIFEST',version:1,environment:'CST-DEV',
+  bridgeJobId:B006_RECLAIM_BRIDGE,sourceCommit:POSTNATIVE_SOURCE,
+  spkiSha256:pins
+ }),{mode:0o600});
+ const f=v2(14),nonce='v2_owner_explicit_test_nonce_123456789';
+ f.events[13].payload.ownerAuthSupabaseId='11111111-2222-4333-8444-555555555555';
+ f.events[13].payload.ownerAuthVerifiedAt=v2Now-20000;
+ f.events[12].payload.authProof={
+  version:1,nonce,issuedAt:stamped(v2Now-36000),
+  expiresAt:stamped(v2Now+50000),signature:''
+ };
+ f.events[13].payload.authProof={
+  version:1,nonce,issuedAt:stamped(v2Now-14000),
+  expiresAt:stamped(v2Now+60000),signature:''
+ };
+ for(const [role,index,pair] of [
+  ['custodian',12,custodian],['ownerIssuer',13,issuer]]){
+  // The issuer signs the exact custodian receipt AFTER it is recorded.
+  if(role==='ownerIssuer')
+   f.events[13].payload.custodianReceiptSha256=
+    b00106V2CustodianReceiptSha256(f.events[12]);
+  f.events[index].payload.authProof.signature=sign(null,
+   b00106V2ConsentSigningBytes(role,f.events[index]),
+   pair.privateKey).toString('base64url');
+ }
+ return {dir,...f,pins,issuerPrivateKey:issuer.privateKey,
+  cleanup:()=>rmSync(dir,{recursive:true,force:true})};
+}
+function testTrust(f,fn){
+ const oldNode=process.env.NODE_ENV,oldApp=process.env.APP_ENV;
+ process.env.NODE_ENV='test';process.env.APP_ENV='development';
+ try{return fn({row:f.row,events:f.events,now:v2Now,
+  trustRoot:f.dir,trustOwnerUid:(typeof process.getuid==='function'?process.getuid():0)})}
+ finally{
+  if(oldNode===undefined)delete process.env.NODE_ENV;
+  else process.env.NODE_ENV=oldNode;
+  if(oldApp===undefined)delete process.env.APP_ENV;
+  else process.env.APP_ENV=oldApp;
+  f.cleanup();
+ }
+}
+test('separately signed v2 custodian and Owner-issuer payloads remain NO_GO',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const r=inspectSigned(args);
+  assert.equal(r.signedPayloadsVerified,true);
+  assert.equal(r.serverOwnedIndependentPublicPinsVerified,true);
+  assert.equal(r.ownerIssuerSignedCustodianReceiptSha256,
+   b00106V2CustodianReceiptSha256(f.events[12]));
+  assert.equal(r.ownerSessionAuthenticated,false);
+  assert.equal(r.independentDbAuthenticated,false);
+  assert.equal(r.producerCasAuthenticated,false);
+  assert.equal(r.grantsClaim,false);
+  assert.equal(r.grantLease,false);
+  assert.equal(r.writesPerformed,0);
+ });
+});
+test('v2 signed consent rejects forged Owner identity and swapped signatures',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  f.events[13].payload.ownerId='forged-other-identity';
+  assert.throws(()=>inspectSigned(args),/SIGNATURE_INVALID/);
+  f.events[13].payload.ownerId='synthetic-real-session-not-authenticated';
+  const original=f.events[13].payload.authProof.signature;
+  f.events[13].payload.authProof.signature=f.events[12].payload.authProof.signature;
+  assert.throws(()=>inspectSigned(args),/SIGNATURE_INVALID/);
+  f.events[13].payload.authProof.signature=original;
+ });
+});
+test('v2 signatures cannot cross nonce, expire or use wrong pinned fingerprints',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const owner=f.events[13].payload.authProof;
+  owner.nonce='forged-different-nonce_123456789';
+  assert.throws(()=>inspectSigned(args),/INDEPENDENT_PAIR_NONCE_MISMATCH/);
+  owner.nonce=f.events[12].payload.authProof.nonce;
+  owner.expiresAt=stamped(v2Now-500);
+  assert.throws(()=>inspectSigned(args),/PROOF_EXPIRED_OR_CLOCK_INVALID/);
+  owner.expiresAt=stamped(v2Now+60000);
+  const manifestPath=join(f.dir,'manifest.json');
+  writeFileSync(manifestPath,JSON.stringify({
+   kind:'B00106_V2_CONSENT_TRUST_MANIFEST',version:1,
+   environment:'CST-DEV',bridgeJobId:B006_RECLAIM_BRIDGE,
+   sourceCommit:POSTNATIVE_SOURCE,
+   spkiSha256:{custodian:f.pins.custodian,ownerIssuer:f.pins.custodian}
+  }),{mode:0o600});
+  assert.throws(()=>inspectSigned(args),/MANIFEST_OR_INDEPENDENCE_INVALID/);
+ });
+});
+test('v2 trust overrides require isolated test context',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const trust=loadB00106V2ConsentTrust({
+   root:args.trustRoot,ownerUid:args.trustOwnerUid});
+  assert.equal(trust.noPrivateKeys,true);
+  const prev=process.env.NODE_ENV;process.env.NODE_ENV='production';
+  try{
+   assert.throws(()=>loadB00106V2ConsentTrust({
+    root:args.trustRoot,ownerUid:args.trustOwnerUid}),
+    /FIXED_ROOT_AND_OWNER_REQUIRED/);
+  }finally{process.env.NODE_ENV=prev}
+ });
+});
+
+test('signed Owner consent cannot predate the actual custodian receipt',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const owner=f.events[13].payload.authProof;
+  owner.issuedAt=stamped(v2Now-31000);
+  owner.signature=sign(null,
+   b00106V2ConsentSigningBytes('ownerIssuer',f.events[13]),
+   f.issuerPrivateKey).toString('base64url');
+  assert.throws(()=>inspectSigned(args),
+   /OWNER_APPROVAL_PRECEDES_CUSTODIAN/);
+ });
+});
+
+test('tampering with custodian receipt timestamp cannot bypass signed Owner chronology',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  // A newly signed approval deliberately predates the real custodian receipt.
+  const owner=f.events[13].payload.authProof;
+  owner.issuedAt=stamped(v2Now-31000);
+  owner.signature=sign(null,
+   b00106V2ConsentSigningBytes('ownerIssuer',f.events[13]),
+   f.issuerPrivateKey).toString('base64url');
+  assert.throws(()=>inspectSigned(args),/OWNER_APPROVAL_PRECEDES_CUSTODIAN/);
+  // Alter just the DB timestamp. Both signatures remain valid for their own
+  // payloads, but the issuer's signed receipt digest must now fail closed.
+  f.events[12].received_at=stamped(v2Now-32000);
+  assert.throws(()=>inspectSigned(args),/CUSTODIAN_RECEIPT_DIGEST_CHANGED/);
+ });
+});
+
+// New, source-only session-claims binding checks; not proof that JWT was
+// independently verified by Express middleware or accepted by the database.
+import {inspectB00106V2OwnerSessionClaims as sessionClaims,
+ inspectB00106V2OwnerSignedPreflight as combinedPreflight}
+ from './b00106-postnative-v2-owner-session.mjs';
+function ownerSessionFixture(f){
+ return {user:{
+  id:f.events[13].payload.ownerId,email:'owner-fixture@example.invalid',
+  companyId:'default',role:'super_admin',
+  authSource:'supabase_google_identity',
+  authSupabaseId:f.events[13].payload.ownerAuthSupabaseId,
+  authVerifiedAt:f.events[13].payload.ownerAuthVerifiedAt
+ },events:f.events,now:v2Now,
+ env:{NODE_ENV:'development',APP_ENV:'development',SESSION_SECRET:'dev-fixture-secret-123456789012345678901234567890'}};
+}
+test('v2 prospective Owner session claims bind to signed issuer payload without grants',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const signed=inspectSigned(args);
+  const s=sessionClaims(ownerSessionFixture(f));
+  assert.equal(s.ownerJwtClaimFieldsMatched,true);
+  assert.equal(s.ownerJwtSignatureVerifiedByThisModule,false);
+  assert.equal(s.ownerSessionAuthenticated,false);
+  assert.equal(s.ownerIssuerSignatureVerified,false);
+  assert.equal(s.independentDbAuthenticated,false);
+  assert.equal(s.producerCasAuthenticated,false);
+  assert.equal(s.grantsClaim,false);
+  assert.equal(s.grantLease,false);
+  assert.equal(s.writesPerformed,0);
+  assert.equal(signed.ownerIssuerSignedCustodianReceiptSha256,
+   b00106V2CustodianReceiptSha256(f.events[12]));
+  assert.equal(signed.grantsClaim,false);
+ });
+});
+test('v2 Owner session fails for wrong actor and different signed Google identity',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,()=>{
+  const args=ownerSessionFixture(f);
+  assert.throws(()=>sessionClaims({...args,user:{...args.user,id:'different-owner'}}),
+   /OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
+  assert.throws(()=>sessionClaims({...args,user:{...args.user,authSupabaseId:'aaaaaaaa-2222-4333-8444-555555555555'}}),
+   /OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
+  assert.throws(()=>sessionClaims({...args,user:{...args.user,authVerifiedAt:args.user.authVerifiedAt-1}}),
+   /OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
+ });
+});
+test('v2 Owner session refuses email-only, stale login and wrong company',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,()=>{
+  const args=ownerSessionFixture(f);
+  assert.throws(()=>sessionClaims({...args,user:{...args.user,authSource:'email_otp'}}),
+   /RECENT_SIGNED_APP_SESSION_REQUIRED/);
+  assert.throws(()=>sessionClaims({...args,user:{...args.user,authVerifiedAt:v2Now-11*60000}}),
+   /RECENT_SIGNED_APP_SESSION_REQUIRED/);
+  assert.throws(()=>sessionClaims({...args,user:{...args.user,role:'staff'}}),
+   /RECENT_SIGNED_APP_SESSION_REQUIRED/);
+  assert.throws(()=>sessionClaims({...args,user:{...args.user,companyId:'other-tenant'}}),
+   /WRONG_COMPANY/);
+  assert.throws(()=>sessionClaims({...args,env:{...args.env,NODE_ENV:'production'}}),
+   /RECENT_SIGNED_APP_SESSION_REQUIRED/);
+ });
+});
+test('v2 Owner session refuses mismatched receipt, nonce and expired pair',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,()=>{
+  const args=ownerSessionFixture(f);
+  const o=f.events[13].payload;
+  const original=o.custodianReceiptSha256;
+  o.custodianReceiptSha256='0'.repeat(64);
+  assert.throws(()=>sessionClaims(args),/OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
+  o.custodianReceiptSha256=original;
+  const nonce=o.authProof.nonce;
+  o.authProof.nonce='different_nonce_12345678901234567890';
+  assert.throws(()=>sessionClaims(args),/OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
+  o.authProof.nonce=nonce;
+  assert.throws(()=>sessionClaims({...args,now:v2Now+160000}),
+   /OWNER_CONSENT_CHRONOLOGY_INVALID/);
+ });
+});
+test('v2 Owner session cannot accept event 15, arbitrary proof or absent user',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,()=>{
+  const args=ownerSessionFixture(f);
+  assert.throws(()=>sessionClaims({...args,events:[...args.events,{}]}),
+   /EXACT_FOURTEEN_EVENTS_REQUIRED/);
+  assert.throws(()=>sessionClaims({...args,user:null}),
+   /RECENT_SIGNED_APP_SESSION_REQUIRED/);
+  assert.throws(()=>sessionClaims({...args,env:{...args.env,SESSION_SECRET:'short'}}),
+   /RECENT_SIGNED_APP_SESSION_REQUIRED/);
+ });
+});
+
+test('combined signed v2 source and Owner session claims still prohibit claim',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const result=combinedPreflight({...args,...ownerSessionFixture(f)});
+  assert.equal(result.signedTwoPartySourceVerified,true);
+  assert.equal(result.ownerJwtClaimFieldsMatched,true);
+  assert.equal(result.ownerJwtSignatureVerifiedByThisModule,false);
+  assert.equal(result.ownerSessionAuthenticated,false);
+  assert.equal(result.independentDbAuthenticated,false);
+  assert.equal(result.producerCasAuthenticated,false);
+  assert.equal(result.grantsClaim,false);
+  assert.equal(result.grantsAck,false);
+  assert.equal(result.writesPerformed,0);
+ });
+});
+test('combined v2 precheck refuses substituted Owner identity or signed facts',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const session=ownerSessionFixture(f),input={...args,...session};
+  const original=f.events[13].payload.ownerAuthSupabaseId;
+  f.events[13].payload.ownerAuthSupabaseId='aaaaaaaa-2222-4333-8444-555555555555';
+  assert.throws(()=>combinedPreflight(input),/SIGNATURE_INVALID/);
+  f.events[13].payload.ownerAuthSupabaseId=original;
+  assert.throws(()=>combinedPreflight({...input,user:{...input.user,id:'wrong'}}),
+    /OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
+ });
+});
+
+import {readB00106V2OwnerSignedSnapshot as readOwnerDb}
+ from './b00106-postnative-v2-owner-db-reader.mjs';
+import {B00106_POSTNATIVE_READER_PRINCIPAL_SQL}
+ from './b00106-postnative-reader-principal.mjs';
+
+const readerPos=[
+ 'rolcanlogin','tls_active','public_usage','bridge_usage',
+ 'batches_select','batch_jobs_select','bridge_jobs_select','events_select',
+ 'batches_rls','batch_jobs_rls','bridge_jobs_rls','events_rls',
+ 'batches_scoped_policy','batch_jobs_scoped_policy',
+ 'bridge_jobs_scoped_policy','events_scoped_policy'
+];
+const readerNeg=[
+ 'rolsuper','rolbypassrls','rolcreaterole','rolcreatedb','rolreplication',
+ 'public_create','bridge_create','has_role_membership',
+ 'batches_insert','batches_update','batches_delete','batches_truncate',
+ 'batches_references','batches_trigger','batches_maintain',
+ 'batches_column_insert','batches_column_update','batches_column_references',
+ 'batch_jobs_insert','batch_jobs_update','batch_jobs_delete',
+ 'batch_jobs_truncate','batch_jobs_references','batch_jobs_trigger',
+ 'batch_jobs_maintain','batch_jobs_column_insert','batch_jobs_column_update',
+ 'batch_jobs_column_references','bridge_jobs_insert','bridge_jobs_update',
+ 'bridge_jobs_delete','bridge_jobs_truncate','bridge_jobs_references',
+ 'bridge_jobs_trigger','bridge_jobs_maintain','bridge_jobs_column_insert',
+ 'bridge_jobs_column_update','bridge_jobs_column_references',
+ 'events_insert','events_update','events_delete','events_truncate',
+ 'events_references','events_trigger','events_maintain',
+ 'events_column_insert','events_column_update','events_column_references'
+];
+async function dbOwnerFixture(f,patch={}){
+ const queries=[];
+ const role={
+  current_role:'ai_task_b00106_observer_dev',
+  login_role:'ai_task_b00106_observer_dev',
+  transaction_read_only:'on',
+  ...Object.fromEntries(readerPos.map(k=>[k,true])),
+  ...Object.fromEntries(readerNeg.map(k=>[k,false])),
+  ...patch.role
+ };
+ const client={async query(sql,params){
+  queries.push({sql,params});
+  if(sql==='BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+   return {rowCount:null,rows:[]};
+  if(sql==='COMMIT'||sql==='ROLLBACK')
+   return {rowCount:null,rows:[]};
+  if(sql==='SHOW transaction_isolation')
+   return {rowCount:1,rows:[{transaction_isolation:patch.isolation??'repeatable read'}]};
+  if(sql==='SHOW transaction_read_only')
+   return {rowCount:1,rows:[{transaction_read_only:patch.transactionMode??'on'}]};
+  if(sql===B00106_POSTNATIVE_READER_PRINCIPAL_SQL)
+   return {rowCount:1,rows:[role]};
+  if(sql.startsWith('SELECT a.id::text AS batch_id'))
+   return {rowCount:patch.jobCount??1,rows:patch.jobRows??[f.row]};
+  if(sql.startsWith('SELECT id::text,event_id,kind,sender,payload,received_at'))
+   return {rowCount:patch.eventCount??f.events.length,
+    rows:patch.eventRows??f.events};
+  if(sql==='SELECT clock_timestamp() AS observed_at')
+   return {rowCount:1,rows:[{observed_at:stamped(patch.dbNow??v2Now)}]};
+  throw Error('UNEXPECTED_QUERY_'+sql.slice(0,30));
+ }};
+ return {client,queries};
+}
+async function withOwnerDbFixture(f,cb){
+ const oldNode=process.env.NODE_ENV,oldApp=process.env.APP_ENV;
+ process.env.NODE_ENV='test';process.env.APP_ENV='development';
+ // Older test fixtures omitted received_at for the initial eight events.
+ for(let i=0;i<8;i++)
+  f.events[i].received_at=stamped(at-1800000+i*1000);
+ const s=ownerSessionFixture(f);
+ try{return await cb({row:f.row,events:f.events,user:s.user,
+  env:s.env,trustRoot:f.dir,trustOwnerUid:(typeof process.getuid==='function'?process.getuid():0)})}
+ finally{
+  if(oldNode===undefined)delete process.env.NODE_ENV;
+  else process.env.NODE_ENV=oldNode;
+  if(oldApp===undefined)delete process.env.APP_ENV;
+  else process.env.APP_ENV=oldApp;
+  f.cleanup();
+ }
+}
+test('read-only PostgreSQL snapshot combines signed v2 source with Owner claims but NO_GO',async()=>{
+ const f=signedConsentFixture();
+ await withOwnerDbFixture(f,async input=>{
+  const {client,queries}=await dbOwnerFixture(f);
+  const proof=await readOwnerDb({client,...input});
+  assert.equal(proof.kind,'B00106_V2_READ_ONLY_SIGNED_OWNER_DB_PRECHECK');
+  assert.equal(proof.eventCount,14);
+  assert.equal(proof.scopedDatabaseRoleChecked,true);
+  assert.equal(proof.repeatableReadSnapshot,true);
+  assert.equal(proof.signedOwnerSourceChecked,true);
+  assert.equal(proof.ownerJwtSignatureVerifiedByThisModule,false);
+  assert.equal(proof.ownerSessionAuthenticated,false);
+  assert.equal(proof.independentDbAuthenticated,false);
+  assert.equal(proof.producerCasAuthenticated,false);
+  assert.equal(proof.grantsClaim,false);
+  assert.equal(proof.grantsAck,false);
+  assert.equal(proof.writesPerformed,0);
+  assert.ok(queries.every(q=>q.sql.startsWith('SHOW ')||
+   q.sql.startsWith('SELECT ')||q.sql.startsWith('BEGIN ')||q.sql==='COMMIT'));
+  assert.equal(queries[0].sql,'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  assert.equal(queries.at(-1).sql,'COMMIT');
+  assert.ok(queries.some(q=>q.params?.[0]===B006_RECLAIM_BATCH));
+  assert.ok(queries.some(q=>q.params?.[0]===B006_RECLAIM_BRIDGE));
+ });
+});
+test('read-only v2 Owner reader rejects weak isolation and read-write before any row access',async()=>{
+ for(const patch of [{isolation:'read committed'},{transactionMode:'off'}]){
+  const f=signedConsentFixture();
+  await withOwnerDbFixture(f,async input=>{
+   const {client,queries}=await dbOwnerFixture(f,patch);
+   await assert.rejects(readOwnerDb({client,...input}),
+    /REPEATABLE_READ_SNAPSHOT_REQUIRED|READ_ONLY_TRANSACTION_REQUIRED/);
+   assert.ok(queries.every(q=>q.sql.startsWith('SHOW ')||
+    q.sql.startsWith('BEGIN ')||q.sql==='ROLLBACK'));
+   assert.equal(queries.at(-1).sql,'ROLLBACK');
+  });
+ }
+});
+test('read-only v2 Owner reader rejects wrong database role or absent TLS',async()=>{
+ for(const role of [{current_role:'postgres'},{tls_active:false}]){
+  const f=signedConsentFixture();
+  await withOwnerDbFixture(f,async input=>{
+   const {client,queries}=await dbOwnerFixture(f,{role});
+   await assert.rejects(readOwnerDb({client,...input}),
+    /B00106_POSTNATIVE_READER_PRINCIPAL_/);
+   assert.ok(queries.every(q=>q.sql.startsWith('SHOW ')||
+    q.sql.startsWith('BEGIN ')||q.sql==='ROLLBACK'||
+    q.sql===B00106_POSTNATIVE_READER_PRINCIPAL_SQL));
+   assert.equal(queries.at(-1).sql,'ROLLBACK');
+  });
+ }
+});
+test('read-only v2 Owner reader rejects 15th claim, duplicate scoped row, stale consent',async()=>{
+ for(const patch of [{eventCount:15},{jobCount:2},{dbNow:v2Now+160000}]){
+  const f=signedConsentFixture();
+  await withOwnerDbFixture(f,async input=>{
+   const {client}=await dbOwnerFixture(f,patch);
+   await assert.rejects(readOwnerDb({client,...input}),
+    /EXACT_NEW_TWO_PARTY_HISTORY_REQUIRED|EXACT_SCOPED_JOB_REQUIRED|FRESH_STRUCTURAL_PAIR_REQUIRED/);
+  });
+ }
+});
+test('read-only v2 Owner reader rejects substituted Google Owner account',async()=>{
+ const f=signedConsentFixture();
+ await withOwnerDbFixture(f,async input=>{
+  const {client}=await dbOwnerFixture(f);
+  await assert.rejects(readOwnerDb({client,...input,
+   user:{...input.user,authSupabaseId:'aaaaaaaa-2222-4333-8444-555555555555'}}),
+   /OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
+ });
+});
+
+test('v2 Owner reader closes its transaction with ROLLBACK after any rejected proof',async()=>{
+ const f=signedConsentFixture();
+ await withOwnerDbFixture(f,async input=>{
+  const {client,queries}=await dbOwnerFixture(f);
+  await assert.rejects(readOwnerDb({client,...input,
+   user:{...input.user,id:'forged-owner'}}),
+   /OWNER_IDENTITY_OR_RECEIPT_BINDING_CHANGED/);
+  assert.equal(queries[0].sql,'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  assert.equal(queries.at(-1).sql,'ROLLBACK');
+  assert.ok(!queries.some(q=>q.sql==='COMMIT'));
+ });
+});
+
+test('dormant v2 Owner nonce SQL reuses only existing single-job role and relation',()=>{
+ const src=readFileSync(new URL('../../../../scripts/dev/b00106-v2-owner-issuer-dormant-nonce-rls.sql',import.meta.url),'utf8');
+ assert.match(src,/cst\.b00106_v2_owner_nonce_staging/);
+ assert.match(src,/DEV_SOURCE_REVIEWED_ONCE/);
+ assert.match(src,/ai_task_b00106_v2_owner_issuer_dev/);
+ assert.match(src,/v2_owner_nonce_intents/);
+ assert.match(src,/c\.relforcerowsecurity/);
+ assert.match(src,/NOT rolcanlogin/);
+ assert.match(src,/NOT rolinherit/);
+ assert.match(src,/NOT rolbypassrls/);
+ assert.match(src,/rolconnlimit=0/);
+ assert.match(src,/member='postgres'::regrole/);
+ assert.match(src,/NOT inherit_option AND NOT set_option/);
+ assert.match(src,/B00106_OWNER_NONCE_OTHER_SCHEMA_PRIVILEGES_FORBIDDEN/);
+ assert.match(src,/B00106_OWNER_NONCE_OTHER_ROUTINE_EXECUTE_FORBIDDEN/);
+ assert.equal((src.match(/CREATE POLICY /g)||[]).length,1);
+ assert.match(src,/b00106_v2_owner_nonce_once_insert_dev/);
+ assert.match(src,/FOR INSERT TO ai_task_b00106_v2_owner_issuer_dev/);
+ assert.match(src,/WITH CHECK \(job_id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'::uuid\)/);
+ assert.equal((src.match(/GRANT INSERT \(/g)||[]).length,1);
+ assert.match(src,/GRANT INSERT \(job_id,nonce_sha256,otp_subject_sha256,\s*explicit_consent_sha256,ticket_jti_sha256\)/);
+ for(const denied of [
+  /ALTER ROLE\s+ai_task_b00106_v2_owner_issuer_dev\s+LOGIN/i,
+  /GRANT\s+SELECT\s+ON\s+ai_task_bridge/i,
+  /GRANT\s+UPDATE\s+ON\s+ai_task_bridge/i,
+  /GRANT\s+DELETE\s+ON\s+ai_task_bridge/i,
+  /GRANT\s+INSERT\s+ON\s+ai_task_bridge\.job_events/i,
+  /GRANT\s+.+\s+TO\s+engineering_owner_otp_dev_login\s*;/i,
+  /ALTER TABLE\s+ai_task_bridge\.v2_owner_nonce_intents\s+DISABLE\s+ROW\s+LEVEL\s+SECURITY/i,
+ ]) assert.doesNotMatch(src,denied);
+});
+
+import {randomBytes} from 'node:crypto';
+import {inspectB00106V2SignedCustodianForOwnerOtp}
+ from './b00106-postnative-v2-signed-consent.mjs';
+import {issueB00106V2OwnerCommandOtp,inspectB00106V2OwnerCommandOtp,
+ B00106_V2_OWNER_OTP_ACTION} from './b00106-v2-owner-command-otp.mjs';
+
+const testOtpEnv={NODE_ENV:'development',APP_ENV:'development',
+ SESSION_SECRET:'synthetic-only-dev-session-secret-32-bytes'};
+const testOtpSecret=randomBytes(32).toString('base64url');
+const testSessionToken='test-only-signed-app-JWT-placeholder-not-actual-authentication-12345678';
+function testTrustAsync(f,fn){
+ const oldNode=process.env.NODE_ENV,oldApp=process.env.APP_ENV;
+ process.env.NODE_ENV='test';process.env.APP_ENV='development';
+ const scope={row:f.row,events:f.events.slice(0,13),now:v2Now,
+  trustRoot:f.dir,trustOwnerUid:(typeof process.getuid==='function'?process.getuid():0)};
+ return Promise.resolve().then(()=>fn(scope)).finally(()=>{
+  if(oldNode===undefined)delete process.env.NODE_ENV;
+  else process.env.NODE_ENV=oldNode;
+  if(oldApp===undefined)delete process.env.APP_ENV;
+  else process.env.APP_ENV=oldApp;
+  f.cleanup();
+ });
+}
+function ticketArgs(f,input,extra={}){
+ return {...input,
+  user:{...ownerSessionFixture(f).user},
+  sessionToken:testSessionToken,env:testOtpEnv,
+  secretBase64url:testOtpSecret,nowMs:v2Now,
+  // Synthetic-only stand-in, not a durable shared production limiter.
+  reserveIssuePermit:async()=>({accepted:true}),
+  ...extra};
+}
+function testMailBox(){
+ let code=null,delivered=0;
+ return {
+  deliverOtp:async msg=>{
+   delivered++;
+   assert.equal(msg.to,'owner-fixture@example.invalid');
+   assert.match(msg.subject,/B001-06/);
+   assert.match(msg.text,/CST-DEV/);
+   const m=msg.text.match(/\b\d{8}\b/);
+   assert.ok(m,'eight digit OTP must be delivered to email port only');
+   code=m[0];return {ok:true};
+  },
+  get code(){return code},
+  get delivered(){return delivered}
+ };
+}
+
+test('v2 Owner command OTP requires the real signed 13th custodian receipt and never grants',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,input=>{
+  const s=inspectB00106V2SignedCustodianForOwnerOtp({...input,events:f.events.slice(0,13)});
+  assert.equal(s.signedCustodianSourceVerified,true);
+  assert.equal(s.custodianReceiptSha256,b00106V2CustodianReceiptSha256(f.events[12]));
+  assert.equal(s.custodianSignatureExpiresAt,f.events[12].payload.authProof.expiresAt);
+  assert.equal(s.grantsClaim,false);
+  assert.equal(s.ownerConsentRecorded,false);
+  assert.equal(s.independentDbAuthenticated,false);
+  assert.equal(s.writesPerformed,0);
+ });
+});
+test('v2 signed custodian-only admission rejects 12, 14, forged or expired records',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,input=>{
+  input={...input,events:f.events.slice(0,13)};
+  assert.throws(()=>inspectB00106V2SignedCustodianForOwnerOtp({
+   ...input,events:input.events.slice(0,12)}),/THIRTEENTH_CUSTODIAN/);
+  assert.throws(()=>inspectB00106V2SignedCustodianForOwnerOtp({
+   ...input,now:v2Now+200000}),/FRESH_CUSTODIAN_STRUCTURE_REQUIRED|PROOF_EXPIRED/);
+  const sig=f.events[12].payload.authProof.signature;
+  f.events[12].payload.authProof.signature='A'.repeat(86);
+  assert.throws(()=>inspectB00106V2SignedCustodianForOwnerOtp({
+   ...input,events:f.events.slice(0,13)}),/SIGNATURE_INVALID/);
+  f.events[12].payload.authProof.signature=sig;
+  f.events[12].payload.evidenceSha256='d'.repeat(64);
+  assert.throws(()=>inspectB00106V2SignedCustodianForOwnerOtp({
+   ...input,events:f.events.slice(0,13)}),/V2_CUSTODIAN_LINEAGE_CHANGED|SIGNATURE_INVALID/);
+ });
+});
+test('command-bound Owner OTP sends code only to email port and returns no approval',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),args=ticketArgs(f,input,{deliverOtp:box.deliverOtp});
+  const issued=await issueB00106V2OwnerCommandOtp(args);
+  assert.equal(box.delivered,1);
+  assert.match(box.code,/^\d{8}$/);
+  assert.equal(issued.kind,'B00106_V2_OWNER_COMMAND_OTP_CHALLENGE_ISSUED');
+  assert.equal(issued.action,B00106_V2_OWNER_OTP_ACTION);
+  assert.equal(issued.ownerOtpDelivered,true);
+  assert.equal(issued.ownerSessionAuthenticatedByThisModule,false);
+  assert.equal(issued.ownerIssuerSignatureCreated,false);
+  assert.equal(issued.ownerApprovalRecorded,false);
+  assert.equal(issued.grantsClaim,false);
+  assert.equal(issued.writesPerformed,0);
+  assert.ok(!JSON.stringify(issued).includes(box.code));
+  assert.ok(!JSON.stringify(issued).includes('owner-fixture@example.invalid'));
+  const result=inspectB00106V2OwnerCommandOtp({
+   ...ticketArgs(f,input),ticket:issued.ticket,
+   otp:box.code,explicitAction:B00106_V2_OWNER_OTP_ACTION
+  });
+  assert.equal(result.kind,'B00106_V2_OWNER_OTP_COMMAND_SOURCE_PRECHECK');
+  assert.equal(result.ownerOtpCodeMatched,true);
+  assert.equal(result.custodialSignatureSourceVerified,true);
+  for(const name of ['nonceSha256','otpSubjectSha256',
+    'explicitConsentSha256','ticketJtiSha256'])
+   assert.match(result[name],/^[a-f0-9]{64}$/);
+  assert.equal(result.noncePersistedOrConsumed,false);
+  assert.equal(result.googleProviderAuthenticatedByThisModule,false);
+  assert.equal(result.ownerApprovalRecorded,false);
+  assert.equal(result.grantsClaim,false);
+  assert.equal(result.grantsAck,false);
+  assert.equal(result.writesPerformed,0);
+ });
+});
+test('Owner command ticket is bound to receipt, Google app session, explicit action and OTP',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),args=ticketArgs(f,input);
+  const issued=await issueB00106V2OwnerCommandOtp({...args,deliverOtp:box.deliverOtp});
+  const valid={...args,ticket:issued.ticket,otp:box.code,
+   explicitAction:B00106_V2_OWNER_OTP_ACTION};
+  const inspectBad=change=>assert.throws(
+   ()=>inspectB00106V2OwnerCommandOtp({...valid,...change}),/B00106_V2_(OWNER_COMMAND_OTP|SIGNED_CONSENT)_/);
+  inspectBad({otp:'00000000'===box.code?'00000001':'00000000'});
+  inspectBad({otp:'bad'});
+  inspectBad({explicitAction:'APPROVED_DESIGN_ONLY'});
+  inspectBad({explicitAction:'APPROVE_ALL_DEV_JOBS'});
+  inspectBad({sessionToken:args.sessionToken+'-changed'});
+  inspectBad({user:{...args.user,id:'other-owner'}});
+  inspectBad({user:{...args.user,role:'company_admin'}});
+  inspectBad({user:{...args.user,authSource:'email_otp'}});
+  inspectBad({user:{...args.user,authSupabaseId:'aaaaaaaa-2222-4333-8444-555555555555'}});
+  inspectBad({secretBase64url:randomBytes(32).toString('base64url')});
+  inspectBad({ticket:issued.ticket.slice(0,-1)+(issued.ticket.at(-1)==='A'?'B':'A')});
+  inspectBad({ticket:'APPROVED_DESIGN_ONLY'});
+  inspectBad({events:input.events.slice(0,12)});
+  const mutated=input.events.map(e=>({...e,payload:{...e.payload}}));
+  mutated[12].received_at=new Date(Date.parse(mutated[12].received_at)-1000).toISOString();
+  inspectBad({events:mutated});
+ });
+});
+test('valid OTP ticket expires with the short custodial evidence window',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),base=ticketArgs(f,input);
+  const issued=await issueB00106V2OwnerCommandOtp({...base,deliverOtp:box.deliverOtp});
+  const expiry=Date.parse(issued.expiresAt);
+  assert.ok(expiry>v2Now&&expiry-v2Now<=90000);
+  const next={...base,nowMs:expiry,
+   ticket:issued.ticket,otp:box.code,explicitAction:B00106_V2_OWNER_OTP_ACTION};
+  assert.throws(()=>inspectB00106V2OwnerCommandOtp(next),
+   /OTP_TICKET_EXPIRED_OR_FUTURE|FRESH_CUSTODIAN_STRUCTURE_REQUIRED|PROOF_EXPIRED/);
+ });
+});
+test('no signed custodian, no existing dedicated email port, or failed delivery means no ticket',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),base=ticketArgs(f,input);
+  await assert.rejects(issueB00106V2OwnerCommandOtp({
+   ...base,events:input.events.slice(0,12),deliverOtp:box.deliverOtp}),/THIRTEENTH_CUSTODIAN/);
+  assert.equal(box.delivered,0);
+  await assert.rejects(issueB00106V2OwnerCommandOtp(base),/EXISTING_EMAIL_PORT_REQUIRED/);
+  await assert.rejects(issueB00106V2OwnerCommandOtp({
+   ...base,deliverOtp:async()=>({ok:false})}),/EMAIL_DELIVERY_NOT_CONFIRMED/);
+ });
+});
+test('the new OTP contract does not share a purpose with DESIGN_ONLY or sign a v2 Owner event',()=>{
+ const fsSource=readFileSync(new URL('./b00106-v2-owner-command-otp.mjs',import.meta.url),'utf8');
+ assert.match(fsSource,/APPROVE_EXACT_CST_DEV_B00106_V2_CUSTODIAN_RECEIPT/);
+ assert.match(fsSource,/NO_GO_LEDGER_CAS_AND_OWNER_ISSUER_SIGNATURE_REQUIRED/);
+ for(const forbidden of ['APPROVED_DESIGN_ONLY','sign(null','db.insert(', 'ALTER ROLE',
+  'setTimeout(', 'grantLease:true','grantsClaim:true'])
+  assert.ok(!fsSource.includes(forbidden));
+});
+
+import {inspectB00106V2OwnerCommandOtpOnce} from './b00106-v2-owner-command-otp.mjs';
+
+test('B001-06 one-shot OTP burns first wrong attempt without creating Owner approval',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),base=ticketArgs(f,input);
+  const issued=await issueB00106V2OwnerCommandOtp({...base,deliverOtp:box.deliverOtp});
+  const rows=new Map();let calls=0;
+  const reserveAttemptOnce=async record=>{
+   calls++;
+   assert.deepEqual(Object.keys(record).sort(),[
+    'jobId','nonceSha256','otpSubjectSha256','explicitConsentSha256','ticketJtiSha256'].sort());
+   assert.equal(record.jobId,B006_RECLAIM_BRIDGE);
+   for(const [name,value] of Object.entries(record)){
+    if(name!=='jobId')assert.match(value,/^[0-9a-f]{64}$/);
+   }
+   if(rows.has(record.jobId))return {accepted:false,rowCount:0};
+   rows.set(record.jobId,record);
+   return {accepted:true,rowCount:1};
+  };
+  const args={...base,reserveAttemptOnce,ticket:issued.ticket,
+   explicitAction:B00106_V2_OWNER_OTP_ACTION};
+  const wrong='00000000'===box.code?'00000001':'00000000';
+  await assert.rejects(inspectB00106V2OwnerCommandOtpOnce({...args,otp:wrong}),
+   /OTP_INVALID_ONE_SHOT_BURNED/);
+  await assert.rejects(inspectB00106V2OwnerCommandOtpOnce({...args,otp:box.code}),
+   /ATOMIC_ATTEMPT_NOT_UNIQUELY_RECORDED/);
+  assert.equal(calls,2);
+  assert.equal(rows.size,1);
+  assert.equal(box.delivered,1);
+ });
+});
+test('B001-06 concurrent correct OTP confirmation has at most one one-shot source precheck',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),base=ticketArgs(f,input);
+  const issued=await issueB00106V2OwnerCommandOtp({...base,deliverOtp:box.deliverOtp});
+  let occupied=false;
+  const reserveAttemptOnce=async()=>{
+   await Promise.resolve(); // concurrent tasks take turns at the shared test ledger
+   if(occupied)return {accepted:false,rowCount:0};
+   occupied=true;return {accepted:true,rowCount:1};
+  };
+  const args={...base,reserveAttemptOnce,ticket:issued.ticket,otp:box.code,
+   explicitAction:B00106_V2_OWNER_OTP_ACTION};
+  const r=await Promise.allSettled([
+   inspectB00106V2OwnerCommandOtpOnce(args),
+   inspectB00106V2OwnerCommandOtpOnce(args)
+  ]);
+  const ok=r.filter(x=>x.status==='fulfilled');
+  const denied=r.filter(x=>x.status==='rejected');
+  assert.equal(ok.length,1);
+  assert.equal(denied.length,1);
+  assert.match(String(denied[0].reason),/ATOMIC_ATTEMPT_NOT_UNIQUELY_RECORDED/);
+  assert.equal(ok[0].value.otpAttemptReservationPortReported,true);
+  assert.equal(ok[0].value.otpAttemptConsumptionIndependentlyVerified,false);
+  assert.equal(ok[0].value.ownerApprovalRecorded,false);
+  assert.equal(ok[0].value.ownerIssuerSignatureCreated,false);
+  assert.equal(ok[0].value.grantsClaim,false);
+  assert.equal(ok[0].value.grantsAck,false);
+  assert.match(ok[0].value.releaseDecision,/^NO_GO_/);
+ });
+});
+test('one-shot OTP refuses missing, unverified, ambiguous or throwing attempt port',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),base=ticketArgs(f,input);
+  const issued=await issueB00106V2OwnerCommandOtp({...base,deliverOtp:box.deliverOtp});
+  const args={...base,ticket:issued.ticket,otp:box.code,
+   explicitAction:B00106_V2_OWNER_OTP_ACTION};
+  await assert.rejects(inspectB00106V2OwnerCommandOtpOnce(args),
+   /ATOMIC_DB_ATTEMPT_PORT_REQUIRED/);
+  for(const value of [null,{},false,{accepted:true,rowCount:0},
+    {accepted:true,rowCount:2},{accepted:'true',rowCount:1}]){
+   await assert.rejects(inspectB00106V2OwnerCommandOtpOnce({
+    ...args,reserveAttemptOnce:async()=>value}),
+    /ATOMIC_ATTEMPT_NOT_UNIQUELY_RECORDED/);
+  }
+  await assert.rejects(inspectB00106V2OwnerCommandOtpOnce({
+   ...args,reserveAttemptOnce:async()=>{throw Error('TEST_DB_ERROR')}}),
+   /ATOMIC_ATTEMPT_RESERVATION_UNAVAILABLE/);
+ });
+});
+test('invalid authentication, custodian, purpose or expired ticket never burns a one-shot attempt',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),base=ticketArgs(f,input);
+  const issued=await issueB00106V2OwnerCommandOtp({...base,deliverOtp:box.deliverOtp});
+  let invoked=0;
+  const reserveAttemptOnce=async()=>{invoked++;return {accepted:true,rowCount:1}};
+  const args={...base,ticket:issued.ticket,otp:box.code,reserveAttemptOnce,
+   explicitAction:B00106_V2_OWNER_OTP_ACTION};
+  for(const updates of [
+   {explicitAction:'APPROVED_DESIGN_ONLY'},
+   {user:{...args.user,id:'different-owner'}},
+   {events:input.events.slice(0,12)},
+   {ticket:issued.ticket.slice(1)},
+   {nowMs:Date.parse(issued.expiresAt)}
+  ]){
+   await assert.rejects(inspectB00106V2OwnerCommandOtpOnce({...args,...updates}));
+  }
+  assert.equal(invoked,0);
+ });
+});
+
+test('OTP issuance refuses missing, rejected or failing server-only rate-limit port before email',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),base=ticketArgs(f,input,{deliverOtp:box.deliverOtp});
+  await assert.rejects(issueB00106V2OwnerCommandOtp({
+   ...base,reserveIssuePermit:undefined}),/DURABLE_OTP_ISSUE_RATE_LIMIT_PORT_REQUIRED/);
+  await assert.rejects(issueB00106V2OwnerCommandOtp({
+   ...base,reserveIssuePermit:async()=>({accepted:false})}),/OTP_ISSUE_RATE_LIMIT_NOT_RESERVED/);
+  await assert.rejects(issueB00106V2OwnerCommandOtp({
+   ...base,reserveIssuePermit:async()=>null}),/OTP_ISSUE_RATE_LIMIT_NOT_RESERVED/);
+  await assert.rejects(issueB00106V2OwnerCommandOtp({
+   ...base,reserveIssuePermit:async()=>{throw Error('test-only-storage-down')}}),
+   /OTP_ISSUE_RATE_LIMIT_UNAVAILABLE/);
+  assert.equal(box.delivered,0);
+ });
+});
+test('same signed custodian Owner OTP delivery scope can be issued only once with shared rate permit',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),seen=new Set();
+  const reserveIssuePermit=async fields=>{
+   assert.equal(fields.jobId,B006_RECLAIM_BRIDGE);
+   assert.deepEqual(Object.keys(fields).sort(),
+    ['jobId','ownerEmailHmac','signedAppSessionHmac','custodianReceiptSha256',
+     'custodianReceiptId','expiresAt'].sort());
+   assert.match(fields.ownerEmailHmac,/^[a-f0-9]{64}$/);
+   assert.match(fields.signedAppSessionHmac,/^[a-f0-9]{64}$/);
+   assert.match(fields.custodianReceiptSha256,/^[a-f0-9]{64}$/);
+   const unique=fields.jobId+'/'+fields.custodianReceiptSha256;
+   if(seen.has(unique))return {accepted:false};
+   seen.add(unique);return {accepted:true};
+  };
+  const base=ticketArgs(f,input,{reserveIssuePermit,deliverOtp:box.deliverOtp});
+  const issued=await issueB00106V2OwnerCommandOtp(base);
+  assert.equal(issued.ownerOtpDelivered,true);
+  assert.equal(issued.issueRateLimitPortReportedAccepted,true);
+  assert.equal(issued.issueRateLimitIndependentlyVerified,false);
+  assert.equal(issued.ownerApprovalRecorded,false);
+  assert.equal(issued.grantsClaim,false);
+  await assert.rejects(issueB00106V2OwnerCommandOtp(base),
+   /OTP_ISSUE_RATE_LIMIT_NOT_RESERVED/);
+  assert.equal(box.delivered,1);
+  assert.equal(seen.size,1);
+ });
+});
+test('if email delivery fails, issued rate-limit reservation is not automatically released for retry',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  let issued=0,send=0;
+  const reserveIssuePermit=async()=>({accepted:++issued===1});
+  const deliverOtp=async()=>{send++;return {ok:false}};
+  const base=ticketArgs(f,input,{reserveIssuePermit,deliverOtp});
+  await assert.rejects(issueB00106V2OwnerCommandOtp(base),
+   /EMAIL_DELIVERY_NOT_CONFIRMED/);
+  await assert.rejects(issueB00106V2OwnerCommandOtp(base),
+   /OTP_ISSUE_RATE_LIMIT_NOT_RESERVED/);
+  assert.equal(issued,2);
+  assert.equal(send,1);
+ });
 });

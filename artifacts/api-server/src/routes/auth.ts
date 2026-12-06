@@ -6,6 +6,11 @@ import jwt from "jsonwebtoken";
 import { recentGoogleOAuthEvidenceAt } from "../lib/vps-storage-google-session";
 import { hasRecentVerifiedGpt02DevGoogleOperator } from "../lib/gpt02-google-auth-gate.mjs";
 import { classifyExistingGpt02GoogleAppSession } from "../lib/gpt02-google-session-status.mjs";
+import { inspectB00106V2LiveOwnerIdentity } from "../lib/b00106-postnative-v2-live-owner-identity.mjs";
+import { bindB00106OwnerMailRecipient } from "../lib/b00106-owner-mail-identity.mjs";
+import { issueB00106OwnerHttpCsrf } from "../lib/b00106-owner-http-guard.mjs";
+import { createB00106OwnerOtpHttpRouter } from "../lib/b00106-owner-otp-http-router.mjs";
+import { createB00106OwnerRuntimePorts } from "../lib/b00106-owner-runtime-ports.mjs";
 import {
   selectUniqueActiveGoogleDevProfile,
   trustedGoogleDevProfilePin,
@@ -371,6 +376,11 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
       res.status(403).json({ error: "SUPER_ADMIN_REQUIRED" });
       return;
     }
+    // A role label alone or an old email-only app JWT is never consent.
+    if (!hasRecentVerifiedGpt02DevGoogleOperator(req.user)) {
+      res.status(403).json({ error: "GPT02_FRESH_GOOGLE_OPERATOR_REQUIRED" });
+      return;
+    }
     const { accessToken } = req.body as { accessToken?: unknown };
     if (typeof accessToken !== "string" || accessToken.length < 20 || accessToken.length > 8192) {
       res.status(400).json({ error: "VERIFIED_GOOGLE_IDENTITY_REQUIRED" });
@@ -396,10 +406,15 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
         res.status(403).json({ error: "INDEPENDENT_GOOGLE_IDENTITY_NOT_VERIFIED" });
         return;
       }
-      const [activeAdmin] = await db.select({
+      // Do not select the first of two duplicate normalized email records.
+      // The user must still be active in the CURRENT database.
+      const matchingAdmins = await db.select({
         id: usersTable.id, email: usersTable.email, role: usersTable.role,
         companyId: usersTable.companyId, isActive: usersTable.isActive,
-      }).from(usersTable).where(eq(usersTable.email, email)).limit(1);
+        loginStatus: sql<string>`"users"."status"`,
+      }).from(usersTable)
+        .where(sql`lower(btrim(${usersTable.email})) = ${email}`).limit(2);
+      const activeAdmin = matchingAdmins.length === 1 ? matchingAdmins[0] : null;
       if (!activeAdmin || !activeAdmin.isActive || activeAdmin.role !== "super_admin" ||
           String(activeAdmin.id) !== String(req.user.id) ||
           activeAdmin.email.trim().toLowerCase() !== req.user.email.trim().toLowerCase() ||
@@ -407,10 +422,60 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
         res.status(403).json({ error: "SUPER_ADMIN_ACCOUNT_MISMATCH" });
         return;
       }
+      // getUser(accessToken) authenticated the Supabase response. Decoded
+      // AMR is only consulted AFTER that network authentication succeeds.
+      const googleJwt = jwt.decode(accessToken);
+      const methods = googleJwt && typeof googleJwt === "object" ? googleJwt.amr : undefined;
+      const verifiedGoogleAt = recentGoogleOAuthEvidenceAt(
+        methods, googleUser.identities, providers, Date.now(), googleUser.last_sign_in_at,
+      );
+      try {
+        inspectB00106V2LiveOwnerIdentity({
+          signedAppUser: req.user, liveSupabaseUser: googleUser,
+          activeDbUser: activeAdmin, verifiedGoogleAt,
+        });
+        // Server constructs the future OTP mail recipient from its own unique
+        // active DB Owner record; never from a browser-supplied email field.
+        bindB00106OwnerMailRecipient({
+          signedAppUser: req.user, liveSupabaseUser: googleUser,
+          activeDbUser: activeAdmin, verifiedGoogleAt,
+        });
+      } catch {
+        res.status(403).json({ error: "B00106_V2_OWNER_IDENTITY_NOT_BOUND" });
+        return;
+      }
+      // Only after authenticated getUser + current active Owner DB match.
+      // The challenge remains unavailable unless the dedicated DEV feature
+      // is explicitly enabled; it never sends mail or approves the job.
+      const b00106HttpCsrfChallenge = process.env.B00106_OWNER_OTP_ISSUE_ENABLED === "true"
+        ? issueB00106OwnerHttpCsrf({
+          authorization: req.headers.authorization,
+          appUser: req.user,
+          env: process.env,
+        }) : null;
       res.status(200).json({
         environment: "DEV",
         identityMatched: true,
         independentProvider: "google",
+        liveOwnerIdentityFieldsRechecked: true,
+        commandBoundConsentVerified: false,
+        // Explicit B001-06 single Owner readiness: the preflight above has
+        // checked real Google getUser + the unique active Super Admin profile.
+        // This is NOT a command-bound OTP, OpenClaw review receipt, or approval.
+        b00106SingleOwner: {
+          policy: "CST_DEV_B00106_SINGLE_OWNER_OPENCLAW_REVIEW_V1",
+          providerAndActiveOwnerMatched: true,
+          ownerEmailMatchedToCurrentDbProfile: true,
+          smtpSendingEnabled: false,
+          httpCsrfChallenge: b00106HttpCsrfChallenge,
+          openclawReviewProvenanceAuthenticated: false,
+          purposeSpecificOtpVerified: false,
+          durableOtpAttemptVerified: false,
+          approvalEventRecorded: false,
+          grantsClaim: false,
+          grantsAck: false,
+          releaseDecision: "NO_GO_B00106_SINGLE_OWNER_CONSENT_NOT_BOUND",
+        },
         // A provider identity is NOT command-bound consent.
         operatorApprovalRecorded: false,
         issuerPermitted: false, dispatchPermitted: false,
@@ -425,6 +490,82 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
   });
 
 // ─── POST /auth/logout ─────────────────────────────────────────────────────────
+
+// Reuse the same authenticated Supabase Google and unique-current-Owner
+// checks as /operator-identity-preflight. This is one live provider callback,
+// NOT a browser-supplied Owner identity or permission to issue OTP.
+async function verifyB00106HttpOwner({ req, googleAccessToken }: {
+  req: Request; googleAccessToken: string;
+}): Promise<{ user: AuthUser; sessionToken: string; verifiedGoogleOwner: true;
+  verifiedOwnerEmail: string }> {
+  if (isProduction || process.env.APP_ENV !== "development" ||
+      process.env.B00106_OWNER_OTP_ISSUE_ENABLED !== "true" ||
+      process.env.B00106_OWNER_OTP_HTTP_BINDING_ENABLED !== "true" ||
+      !req.user || req.user.role !== "super_admin" ||
+      !hasRecentVerifiedGpt02DevGoogleOperator(req.user)) {
+    throw new Error("B00106_VERIFIED_OWNER_REQUIRED");
+  }
+  if (typeof googleAccessToken !== "string" ||
+      googleAccessToken.length < 20 || googleAccessToken.length > 8192)
+    throw new Error("B00106_PROVIDER_ACCESS_TOKEN_REQUIRED");
+  const { supabaseUrl, publishableKey } = getSupabaseAuthConfig();
+  if (!supabaseUrl || !publishableKey)
+    throw new Error("B00106_GOOGLE_PROVIDER_UNAVAILABLE");
+  const supabase = createClient(supabaseUrl, publishableKey, {
+    auth: { persistSession: false, autoRefreshToken: false,
+      detectSessionInUrl: false },
+  });
+  const { data, error } = await supabase.auth.getUser(googleAccessToken);
+  const googleUser = data.user;
+  const normalizedEmail = googleUser?.email?.trim().toLowerCase();
+  const providers = googleUser?.app_metadata?.providers;
+  const hasGoogleIdentity = googleUser?.app_metadata?.provider === "google" ||
+    (Array.isArray(providers) && providers.includes("google")) ||
+    googleUser?.identities?.some(x => x.provider === "google") === true;
+  if (error || !googleUser || !normalizedEmail ||
+      !googleUser.email_confirmed_at || !hasGoogleIdentity)
+    throw new Error("B00106_GOOGLE_PROVIDER_REJECTED");
+  // LIMIT 2 intentionally rejects duplicate normalized email rows.
+  const matchingProfiles = await db.select({
+    id: usersTable.id, email: usersTable.email, role: usersTable.role,
+    companyId: usersTable.companyId, isActive: usersTable.isActive,
+    loginStatus: sql<string>`"users"."status"`,
+  }).from(usersTable)
+    .where(sql`lower(btrim(${usersTable.email})) = ${normalizedEmail}`).limit(2);
+  if (matchingProfiles.length !== 1)
+    throw new Error("B00106_UNIQUE_ACTIVE_OWNER_REQUIRED");
+  const googleJwt = jwt.decode(googleAccessToken);
+  const methods = googleJwt && typeof googleJwt === "object"
+    ? googleJwt.amr : undefined;
+  const verifiedGoogleAt = recentGoogleOAuthEvidenceAt(
+    methods, googleUser.identities, providers, Date.now(),
+    googleUser.last_sign_in_at,
+  );
+  // Both reuse existing validators and require fresh signed app JWT,
+  // provider identity, current active Super Admin and canonical email.
+  inspectB00106V2LiveOwnerIdentity({
+    signedAppUser: req.user, liveSupabaseUser: googleUser,
+    activeDbUser: matchingProfiles[0], verifiedGoogleAt,
+  });
+  const mail = bindB00106OwnerMailRecipient({
+    signedAppUser: req.user, liveSupabaseUser: googleUser,
+    activeDbUser: matchingProfiles[0], verifiedGoogleAt,
+  });
+  const authorization = req.headers.authorization;
+  if (typeof authorization !== "string" ||
+      !authorization.startsWith("Bearer ") || authorization.length < 55)
+    throw new Error("B00106_SIGNED_APP_BEARER_REQUIRED");
+  return { user: req.user, sessionToken: authorization.slice(7),
+    verifiedGoogleOwner: true, verifiedOwnerEmail: mail.verifiedOwnerEmail };
+}
+
+// B001-06 staged: real DEV server ports, no process/DB/email side effects at mount.
+// Default OFF returns 404. Missing any protected credential or role returns 503.
+// Unverified Owner, OpenClaw, DB or SMTP fail closed; no approval/claim/ACK.
+router.use("/auth/gpt02/b00106-owner-otp",
+  createB00106OwnerOtpHttpRouter({ requireAuth,
+    verifyOwner: verifyB00106HttpOwner,
+    ...createB00106OwnerRuntimePorts() }));
 
 router.post("/auth/logout", (_req: Request, res: Response): void => {
   res.json({ message: "Logged out. Please clear your token on the client." });
