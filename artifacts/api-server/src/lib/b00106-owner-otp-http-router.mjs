@@ -18,7 +18,7 @@ const extraConfirmKeys=['csrf','googleAccessToken','consent','ticket','otp'];
 const GET_REVIEW_FIELDS=['review','reviewReceipt'];
 export function createB00106OwnerOtpHttpRouter({
  requireAuth,verifyOwner,loadTrustedReview,withIssuer,withApprovalReader,
- withApprovalWriter,deliverOwnerOtp,
+ withApprovalWriter,deliverOwnerOtp,recordConfirmedConsentOnce,
  reserveHttpAttemptOnce,
  serverReviewSecretBase64url,secretBase64url,
  env=process.env,now=Date.now
@@ -33,6 +33,8 @@ export function createB00106OwnerOtpHttpRouter({
   typeof withIssuer==='function'&&typeof withApprovalReader==='function'&&
   typeof withApprovalWriter==='function'&&
   typeof deliverOwnerOtp==='function'&&
+  (env.B00106_CONFIRMED_CONSENT_STAGE_ENABLED!=='true'||
+   typeof recordConfirmedConsentOnce==='function')&&
   typeof serverReviewSecretBase64url==='string'&&
   typeof secretBase64url==='string'&&typeof now==='function';
  const handler=(phase)=>async(req,res)=>{
@@ -75,6 +77,12 @@ export function createB00106OwnerOtpHttpRouter({
     owner.sessionToken!==req.headers.authorization?.slice(7)||
     owner.verifiedGoogleOwner!==true)
     deny('GOOGLE_OWNER_NOT_AUTHENTICATED');
+   // The new consent step requires fresh Google evidence supplied only by the
+   // live getUser + active-Owner server callback, never by request JSON.
+   if(env.B00106_CONFIRMED_CONSENT_STAGE_ENABLED==='true'&&
+     (!owner.googleIdentityProof||
+      owner.googleIdentityProof.verifiedGoogleOwner!==true))
+    deny('FRESH_GOOGLE_CONSENT_PROOF_REQUIRED');
    // REVIEW MUST be fetched by trusted server—not request body or Owner.
    const review=await loadTrustedReview({owner,phase});
    if(!exact(review,GET_REVIEW_FIELDS))deny('TRUSTED_REVIEW_MISSING');
@@ -125,6 +133,9 @@ export function createB00106OwnerOtpHttpRouter({
       typeof independentReader.end!=='function')deny('INDEPENDENT_READ_ONLY_CLIENT_REQUIRED');
      return readB00106OwnerOtpAttemptEvidence({client:independentReader,record});
     },
+    googleIdentityProof:owner.googleIdentityProof,
+    recordConfirmedConsentOnce:env.B00106_CONFIRMED_CONSENT_STAGE_ENABLED==='true'
+     ?recordConfirmedConsentOnce:undefined,
     appendApprovalEvidenceOnce:async evidence=>{
      if(!independentReader)deny('INDEPENDENT_READER_REQUIRED_FOR_APPROVAL');
      approvalWriter=await withApprovalWriter();
@@ -138,8 +149,12 @@ export function createB00106OwnerOtpHttpRouter({
     otpPortReportedConsumed:result.otpPortReportedConsumed,
     otpIndependentlyDbVerified:result.otpIndependentlyDbVerified,
     approvalEvidenceStored:result.approvalEvidenceStored,
-    ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false,
-    releaseDecision:'NO_GO_INDEPENDENT_APPROVAL_EVENT_NOT_RECORDED'});
+    consentEvidenceStored:result.consentEvidenceStored===true,
+    ownerApprovalRecorded:result.ownerApprovalRecorded===true,
+    grantsClaim:false,grantsAck:false,
+    releaseDecision:result.ownerApprovalRecorded===true
+     ?'NO_GO_RELEASE_SEPARATELY_AUTHORIZED':
+      'NO_GO_INDEPENDENT_APPROVAL_EVENT_NOT_RECORDED'});
   }catch{
    return reply(res,403,'B00106_OWNER_OTP_DENIED');
   }finally{

@@ -497,7 +497,9 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
 async function verifyB00106HttpOwner({ req, googleAccessToken }: {
   req: Request; googleAccessToken: string;
 }): Promise<{ user: AuthUser; sessionToken: string; verifiedGoogleOwner: true;
-  verifiedOwnerEmail: string }> {
+  verifiedOwnerEmail: string;
+  googleIdentityProof: { verifiedGoogleOwner: true; googleSubjectId: string;
+    googleVerifiedAtMs: number } }> {
   if (isProduction || process.env.APP_ENV !== "development" ||
       process.env.B00106_OWNER_OTP_ISSUE_ENABLED !== "true" ||
       process.env.B00106_OWNER_OTP_HTTP_BINDING_ENABLED !== "true" ||
@@ -541,6 +543,9 @@ async function verifyB00106HttpOwner({ req, googleAccessToken }: {
     methods, googleUser.identities, providers, Date.now(),
     googleUser.last_sign_in_at,
   );
+  if (typeof verifiedGoogleAt !== "number" ||
+      !Number.isSafeInteger(verifiedGoogleAt))
+    throw new Error("B00106_FRESH_GOOGLE_STEPUP_REQUIRED");
   // Both reuse existing validators and require fresh signed app JWT,
   // provider identity, current active Super Admin and canonical email.
   inspectB00106V2LiveOwnerIdentity({
@@ -556,7 +561,9 @@ async function verifyB00106HttpOwner({ req, googleAccessToken }: {
       !authorization.startsWith("Bearer ") || authorization.length < 55)
     throw new Error("B00106_SIGNED_APP_BEARER_REQUIRED");
   return { user: req.user, sessionToken: authorization.slice(7),
-    verifiedGoogleOwner: true, verifiedOwnerEmail: mail.verifiedOwnerEmail };
+    verifiedGoogleOwner: true, verifiedOwnerEmail: mail.verifiedOwnerEmail,
+    googleIdentityProof: { verifiedGoogleOwner: true,
+      googleSubjectId: googleUser.id, googleVerifiedAtMs: verifiedGoogleAt } };
 }
 
 // B001-06 staged: real DEV server ports, no process/DB/email side effects at mount.

@@ -9,6 +9,9 @@ export function createB00106OwnerOtpHttpRouter(options:{
  withApprovalReader?: ()=>Promise<unknown>;
  withApprovalWriter?: ()=>Promise<unknown>;
  deliverOwnerOtp?: (args:unknown)=>Promise<unknown>;
+ // This port is intentionally absent from the live runtime composer.
+ // B00106_CONFIRMED_CONSENT_STAGE_ENABLED remains default OFF.
+ recordConfirmedConsentOnce?: (consent:unknown)=>Promise<unknown>;
  serverReviewSecretBase64url?:string;
  secretBase64url?:string;
  env?:NodeJS.ProcessEnv;
