@@ -1,0 +1,14 @@
+import type {Router,RequestHandler,Request} from 'express';
+export function createB00106OwnerOtpHttpRouter(options:{
+ requireAuth:RequestHandler;
+ verifyOwner?: (args:{req:Request;googleAccessToken:string})=>Promise<unknown>;
+ reserveHttpAttemptOnce?: (args:{phase:'issue'|'confirm';sessionToken:string;
+   ownerId:string;nowMs:number})=>Promise<boolean>;
+ loadTrustedReview?: (args:unknown)=>Promise<unknown>;
+ withIssuer?: ()=>Promise<unknown>;
+ deliverOwnerOtp?: (args:unknown)=>Promise<unknown>;
+ serverReviewSecretBase64url?:string;
+ secretBase64url?:string;
+ env?:NodeJS.ProcessEnv;
+ now?:()=>number;
+}):Router;
