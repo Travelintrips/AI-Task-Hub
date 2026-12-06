@@ -96,3 +96,24 @@ test('existing preflight route authenticates both credentials and checks duplica
  for(const blocked of ['db.insert(', 'db.update(', 'signToken(', 'postnativeClaimIntent('])
   assert.equal(route.includes(blocked),false);
 });
+
+test('single-Owner readiness remains read-only after independent Google validation',()=>{
+ const src=readFileSync(new URL('../routes/auth.ts',import.meta.url),'utf8');
+ const start=src.indexOf('router.post("/auth/gpt02/operator-identity-preflight"');
+ const end=src.indexOf('router.post("/auth/logout"',start);
+ assert.ok(start>=0&&end>start);
+ const route=src.slice(start,end);
+ const provider=route.indexOf('supabase.auth.getUser(accessToken)');
+ const activeOwner=route.indexOf('matchingAdmins.length === 1');
+ const readiness=route.indexOf('b00106SingleOwner: {');
+ assert.ok(provider>=0&&activeOwner>provider&&readiness>activeOwner);
+ const payload=route.slice(readiness,route.indexOf('},',readiness)+2);
+ assert.match(payload,/providerAndActiveOwnerMatched: true/);
+ for(const field of ['openclawReviewProvenanceAuthenticated','purposeSpecificOtpVerified',
+  'durableOtpAttemptVerified','approvalEventRecorded','grantsClaim','grantsAck'])
+  assert.match(payload,new RegExp(field+': false'));
+ assert.match(payload,/NO_GO_B00106_SINGLE_OWNER_CONSENT_NOT_BOUND/);
+ for(const prohibited of ['reserveIssueOnce(','reserveAttemptOnce(','deliverOtp(',
+  'db.insert(','db.update(','postnativeClaimIntent('])
+  assert.equal(route.includes(prohibited),false);
+});

@@ -440,6 +440,20 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
         independentProvider: "google",
         liveOwnerIdentityFieldsRechecked: true,
         commandBoundConsentVerified: false,
+        // Explicit B001-06 single Owner readiness: the preflight above has
+        // checked real Google getUser + the unique active Super Admin profile.
+        // This is NOT a command-bound OTP, OpenClaw review receipt, or approval.
+        b00106SingleOwner: {
+          policy: "CST_DEV_B00106_SINGLE_OWNER_OPENCLAW_REVIEW_V1",
+          providerAndActiveOwnerMatched: true,
+          openclawReviewProvenanceAuthenticated: false,
+          purposeSpecificOtpVerified: false,
+          durableOtpAttemptVerified: false,
+          approvalEventRecorded: false,
+          grantsClaim: false,
+          grantsAck: false,
+          releaseDecision: "NO_GO_B00106_SINGLE_OWNER_CONSENT_NOT_BOUND",
+        },
         // A provider identity is NOT command-bound consent.
         operatorApprovalRecorded: false,
         issuerPermitted: false, dispatchPermitted: false,
