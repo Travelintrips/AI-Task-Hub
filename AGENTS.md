@@ -157,6 +157,43 @@ Jika konflik terdeteksi:
 - NO fallback database implementations
 - NO mock replacement of DB in production logic
 
+### OWNER-APPROVED EXCEPTION — B001-06 CST-DEV dedicated PostgreSQL roles (7 Dec 2026)
+
+Owner explicitly approved **only** this narrowly scoped exception to the
+`Supabase client only / NO other DB SDKs` rule above. This is **not** a
+general SDK or architecture override. Supabase PostgreSQL remains the **only**
+database. All other application persistence must continue using the normal
+Supabase client/Drizzle conventions.
+
+The `pg` Node driver is permitted solely for the following server-side
+B001-06 dedicated-role TLS connectors, including their existing tests:
+
+- `artifacts/api-server/src/lib/b00106-issuer-tls-client.mjs`
+- `artifacts/api-server/src/lib/b00106-owner-rate-tls-client.mjs`
+- `artifacts/api-server/src/lib/b00106-owner-approval-reader-tls-client.mjs`
+- `artifacts/api-server/src/lib/b00106-owner-approval-writer-tls-client.mjs`
+- `artifacts/api-server/src/lib/b00106-owner-confirmed-consent-db.mjs`
+
+This exception is valid only for direct PostgreSQL connections to **CST-DEV**
+Supabase project `xssrfshdrtdfupgqwfdw`, pinned host
+`db.xssrfshdrtdfupgqwfdw.supabase.co`, port **5432**, database `postgres`.
+Each connector must use an independently authenticated dedicated LOGIN role,
+verified TLS hostname and pinned CA/CA SHA-256, `current_user=session_user`,
+NOINHERIT, NOSUPERUSER, NOBYPASSRLS, FORCE RLS, and exact job-scoped
+permissions. Writer and reader credentials and connections remain separate.
+No admin, service-role, `SET ROLE`, disabled TLS, fallback endpoint,
+unreviewed SECURITY DEFINER bridge, other database/project, or PROD use.
+
+This limited SDK decision **does not approve runtime activation**:
+`B00106_OWNER_OTP_ISSUE_ENABLED`,
+`B00106_OWNER_OTP_HTTP_BINDING_ENABLED`, and
+`B00106_CONFIRMED_CONSENT_STAGE_ENABLED` remain default OFF. It does not
+approve a Google Owner session, email OTP, consent record, claim, lease,
+worker, result, ACK, PROD changes, or bypass of independent GitHub review.
+The consent writer/reader roles remain NOLOGIN until their separate
+authorized activation gate is satisfied. Any new connector, scope expansion,
+or PROD usage requires a fresh explicit Owner architecture decision.
+
 ### MANDATORY PRE-CODE VALIDATION
 
 BEFORE writing ANY code involving data, AI MUST VERIFY:

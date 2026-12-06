@@ -230,3 +230,65 @@ test('duplicate or forged persisted approval event never counts as recorded',asy
    /APPROVAL_EVIDENCE_NOT_INDEPENDENTLY_VERIFIED/);
  }
 });
+
+test('confirmed consent stage demands a trusted port before OTP is consumed',async()=>{
+ const {result,code}=await issued();let burned=0;
+ const stageEnv={...env,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true'};
+ await assert.rejects(confirm({...auth(),env:stageEnv,ticket:result.ticket,otp:code,
+  reserveAttemptOnce:()=>{burned++;return reserve()}}),/CONFIRMED_CONSENT_PORT_REQUIRED/);
+ await assert.rejects(confirm({...auth(),ticket:result.ticket,otp:code,
+  recordConfirmedConsentOnce:()=>({}),reserveAttemptOnce:()=>{burned++;return reserve()}}),
+  /CONFIRMED_CONSENT_STAGE_DEFAULT_OFF/);
+ assert.equal(burned,0);
+});
+
+test('correct OTP and independent audit may record distinct Owner consent; never claim or ACK',async()=>{
+ const {result,code}=await issued();let count=0,consent;
+ const stageEnv={...env,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true'};
+ const out=await confirm({...auth(),env:stageEnv,ticket:result.ticket,otp:code,
+  googleIdentityProof:{verifiedGoogleOwner:true,googleSubjectId:user.authSupabaseId,
+   googleVerifiedAtMs:now-1000},
+  reserveAttemptOnce:reserve,readAttemptOnce:async()=>readProof(),
+  appendApprovalEvidenceOnce:async()=>approvalProof(),
+  recordConfirmedConsentOnce:async event=>{
+   count++;consent=event;
+   const {B00106_CONFIRMED_CONSENT_DIGEST}=await import('./b00106-owner-confirmed-consent.mjs');
+   return {kind:'B00106_CONFIRMED_OWNER_CONSENT_INDEPENDENT_DB_READBACK',
+    consentSha256:B00106_CONFIRMED_CONSENT_DIGEST(event),
+    consentEventId:event.consent_event_id,auditEventId:event.audit_event_id,
+    inserted:true,independentReadback:true,writerAuthenticated:true,
+    readerAuthenticated:true,grantsClaim:false,grantsAck:false,
+    releaseDecision:'NO_GO_RELEASE_SEPARATELY_AUTHORIZED'};
+  }});
+ assert.equal(count,1);assert.equal(out.ownerApprovalRecorded,true);
+ assert.equal(out.consentEvidenceStored,true);
+ assert.equal(out.approvalEvidenceStored,true);
+ assert.equal(out.otpIndependentlyDbVerified,true);
+ assert.equal(out.grantsClaim,false);assert.equal(out.grantsAck,false);
+ assert.equal(out.releaseDecision,'NO_GO_RELEASE_SEPARATELY_AUTHORIZED');
+ assert.equal(consent.job_id,B006_RECLAIM_BRIDGE);
+ assert.equal(consent.owner_session_sha256,createHash('sha256').update('s'.repeat(64)).digest('hex'));
+});
+
+test('wrong OTP, forged Google identity or bad readback can never record Owner consent',async()=>{
+ const {result,code}=await issued();
+ const stageEnv={...env,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true'};
+ const googleIdentityProof={verifiedGoogleOwner:true,googleSubjectId:user.authSupabaseId,
+  googleVerifiedAtMs:now-1000};
+ let stored=0;
+ const base={...auth(),env:stageEnv,ticket:result.ticket,otp:code,
+  googleIdentityProof,reserveAttemptOnce:reserve,
+  readAttemptOnce:async()=>readProof(),
+  appendApprovalEvidenceOnce:async()=>approvalProof(),
+  recordConfirmedConsentOnce:async()=>{stored++;throw Error('DB_UNAVAILABLE')}};
+ await assert.rejects(confirm({...base,otp:'00000000'===code?'99999999':'00000000'}),
+  /OTP_WRONG_ATTEMPT_BURNED/);
+ await assert.rejects(confirm({...base,
+  googleIdentityProof:{...googleIdentityProof,googleSubjectId:'99999999-9999-4999-8999-999999999999'}}),
+  /VERIFIED_FRESH_GOOGLE_OWNER_REQUIRED/);
+ await assert.rejects(confirm({...base,readAttemptOnce:async()=>({...readProof(),exactPersistedAttemptMatched:false})}),
+  /INDEPENDENT_ATTEMPT_READBACK_NOT_VERIFIED/);
+ assert.equal(stored,0);
+ await assert.rejects(confirm(base),/CONFIRMED_CONSENT_DB_WRITE_OR_READBACK_UNAVAILABLE/);
+ assert.equal(stored,1);
+});

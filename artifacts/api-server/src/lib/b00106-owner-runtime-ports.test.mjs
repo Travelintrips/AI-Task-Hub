@@ -58,3 +58,50 @@ test('complete explicit server config exposes ports but never contacts provider,
  assert.equal(typeof ports.deliverOwnerOtp,'function');
  assert.equal(Object.isFrozen(ports),true);
 });
+
+const consentCfg=()=>({
+ B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true',
+ B00106_CONSENT_WRITER_DB_HOST:'db.xssrfshdrtdfupgqwfdw.supabase.co',
+ B00106_CONSENT_WRITER_DB_PORT:'5432',
+ B00106_CONSENT_WRITER_DB_USER:'ai_task_b00106_consent_writer_dev',
+ B00106_CONSENT_WRITER_DB_PASSWORD:'synthetic-consent-only-writer',
+ B00106_CONSENT_READER_DB_HOST:'db.xssrfshdrtdfupgqwfdw.supabase.co',
+ B00106_CONSENT_READER_DB_PORT:'5432',
+ B00106_CONSENT_READER_DB_USER:'ai_task_b00106_consent_reader_dev',
+ B00106_CONSENT_READER_DB_PASSWORD:'synthetic-consent-only-reader'
+});
+test('confirmed Owner consent is default OFF even when generic OTP ports are present',()=>{
+ const env=cfg();
+ const ports=compose({env});
+ assert.equal(Object.hasOwn(ports,'recordConfirmedConsentOnce'),false);
+ assert.deepEqual(Object.keys(ports).sort(),[
+  'serverReviewSecretBase64url','secretBase64url','withIssuer',
+  'withApprovalReader','withApprovalWriter','reserveHttpAttemptOnce',
+  'loadTrustedReview','deliverOwnerOtp'].sort());
+});
+test('consent stage requires two separate exact DEV roles before exposing callable port',()=>{
+ const base={...cfg(),...consentCfg()};
+ const ports=compose({env:base});
+ assert.equal(typeof ports.recordConfirmedConsentOnce,'function');
+ assert.equal(Object.isFrozen(ports),true);
+ for(const diff of [
+  {B00106_CONSENT_WRITER_DB_PASSWORD:''},
+  {B00106_CONSENT_READER_DB_PASSWORD:''},
+  {B00106_CONSENT_WRITER_DB_USER:'postgres'},
+  {B00106_CONSENT_READER_DB_USER:'ai_task_b00106_consent_writer_dev'},
+  {B00106_CONSENT_WRITER_DB_HOST:'db.some-other-project.supabase.co'},
+  {B00106_CONSENT_READER_DB_PORT:'6543'},
+  {B00106_CONSENT_WRITER_DB_PASSWORD:'short'},
+  {B00106_DB_CA_SHA256:'0'.repeat(64)},
+  {APP_ENV:'production'},{NODE_ENV:'production'},
+  {B00106_OWNER_OTP_ISSUE_ENABLED:'false'}
+ ])assert.deepEqual(Object.keys(compose({env:{...base,...diff}})),[],
+  JSON.stringify(Object.keys(diff)));
+});
+test('unrecognized consent stage values do not open a consent port',()=>{
+ for(const value of ['false','1','TRUE','','undefined']){
+  const ports=compose({env:{...cfg(),...consentCfg(),
+   B00106_CONFIRMED_CONSENT_STAGE_ENABLED:value}});
+  assert.equal(Object.hasOwn(ports,'recordConfirmedConsentOnce'),false);
+ }
+});

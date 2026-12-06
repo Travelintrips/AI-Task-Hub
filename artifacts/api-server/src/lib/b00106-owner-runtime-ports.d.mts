@@ -8,6 +8,8 @@ export interface B00106OwnerRuntimePorts {
    sessionToken:string;nowMs:number})=>Promise<boolean>;
  loadTrustedReview?:(args:{owner:unknown;phase:'issue'|'confirm'})=>Promise<unknown>;
  deliverOwnerOtp?:(args:{owner:unknown})=>Promise<unknown>;
+ // Absent unless separate explicit CST-DEV consent stage and credentials.
+ recordConfirmedConsentOnce?:(consent:unknown)=>Promise<unknown>;
 }
 export function createB00106OwnerRuntimePorts(options?:{
  env?:NodeJS.ProcessEnv;
