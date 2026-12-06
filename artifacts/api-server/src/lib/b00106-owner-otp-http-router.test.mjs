@@ -7,6 +7,7 @@ import {canonicalJson} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {issueB00106OwnerHttpCsrf} from './b00106-owner-http-guard.mjs';
 import {createB00106OwnerOtpHttpRouter as make} from './b00106-owner-otp-http-router.mjs';
+import {makeB00106HttpRateReservationPort,B00106_HTTP_RATE_SQL} from './b00106-owner-otp-http-rate-db.mjs';
 process.env.NODE_ENV='test';
 const ts=1800000000000;
 const secretBase64url=randomBytes(32).toString('base64url');
@@ -39,9 +40,9 @@ const row=()=>({actor:'ai_task_b00106_v2_owner_issuer_dev',
  insert_policy_count:1});
 const body=()=>({csrf:issueB00106OwnerHttpCsrf({authorization:bearer,appUser:owner,env:env()}),
  googleAccessToken:'synthetic-google-provider-access-token',consent:'APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1'});
-async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,sessionMismatch=false,rateAllowed=true}={}){
+async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,sessionMismatch=false,rateAllowed=true,realRatePort=false}={}){
  const e=env();if(!enabled)e.B00106_OWNER_OTP_HTTP_BINDING_ENABLED='false';
- const state={issue:0,attempt:0,sent:0,verify:0,review:0,opened:0,closed:0,rate:0,otp:null};
+ const state={issue:0,attempt:0,sent:0,verify:0,review:0,opened:0,closed:0,rate:0,rateOpened:0,rateClosed:0,otp:null};
  const fakeClient=()=>({__b00106TestTlsProof:{mode:'DIRECT',clientTlsAuthenticated:true},
   query:async(sql)=>{
    if(sql.startsWith('SELECT current_user'))return {rowCount:1,rows:[row()]};
@@ -73,6 +74,22 @@ async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,
    assert.match(text,/^Kode B001-06: [0-9]{8}$/);
    state.otp=text.slice(-8);state.sent++;return {ok:true}
   }};
+ if(realRatePort){
+  const counts=new Map();
+  deps.reserveHttpAttemptOnce=makeB00106HttpRateReservationPort({
+   withRateWriter:async()=>{
+    state.rateOpened++;
+    return {query:async(sql,values)=>{
+     assert.equal(sql,B00106_HTTP_RATE_SQL);
+     const key=values.slice(0,3).join('|');
+     const n=counts.get(key)||0;
+     if(n>=values[3])return {command:'INSERT',rowCount:0,rows:[]};
+     counts.set(key,n+1);
+     return {command:'INSERT',rowCount:1,rows:[{attempt_count:n+1}]};
+    },end:async()=>{state.rateClosed++}};
+   },admit:async()=>true
+  });
+ }
  if(!ports)delete deps.loadTrustedReview;
  const app=express();app.use(express.json({limit:'8kb'}));
  app.use('/b00106',make(deps));
@@ -105,6 +122,23 @@ test('atomic rate limit denial happens before Google, reviewer, database and mai
   assert.equal(denied.json.error,'B00106_OWNER_OTP_RATE_LIMITED');
   assert.equal(h.state.rate,1);
   for(const field of ['verify','review','opened','issue','attempt','sent'])assert.equal(h.state[field],0);
+ }finally{await h.close()}
+});
+test('real loopback HTTP enforces atomic rate writer before Owner provider',async()=>{
+ const h=await serve({realRatePort:true,googleValid:false});
+ try{
+  for(let i=0;i<3;i++){
+   const result=await h.request('issue');
+   assert.equal(result.status,403);
+  }
+  const blocked=await h.request('issue');
+  assert.equal(blocked.status,429);
+  assert.equal(h.state.verify,3);
+  assert.equal(h.state.review,0);
+  assert.equal(h.state.opened,0);
+  assert.equal(h.state.sent,0);
+  assert.equal(h.state.rateOpened,4);
+  assert.equal(h.state.rateClosed,4);
  }finally{await h.close()}
 });
 test('real loopback HTTP issue then confirm, database one shot and no approval',async()=>{

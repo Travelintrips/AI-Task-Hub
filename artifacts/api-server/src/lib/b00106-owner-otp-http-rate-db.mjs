@@ -39,3 +39,25 @@ export async function reserveB00106HttpAttemptOnce({phase,ownerId,sessionToken,n
   fail('UNTRUSTED_COUNT');
  return true;
 }
+
+/** Compose a trusted HTTP rate reservation port with a dedicated DB login.
+ * Always close the connection, even after a denied quota or SQL error.
+ * No process-global state, privileged-role fallback, or live mounting.
+ */
+export function makeB00106HttpRateReservationPort({withRateWriter,admit}={}){
+ if(typeof withRateWriter!=='function'||typeof admit!=='function')
+  fail('TRUSTED_RATE_WRITER_PORT_REQUIRED');
+ return async function reserveHttpAttemptOnce({phase,ownerId,sessionToken,nowMs}={}){
+  let client;
+  try{
+   client=await withRateWriter();
+   if(!client||typeof client.query!=='function'||typeof client.end!=='function')
+    fail('DEDICATED_RATE_WRITER_CLIENT_REQUIRED');
+   return await reserveB00106HttpAttemptOnce({
+    phase,ownerId,sessionToken,nowMs,client,admit
+   });
+  }finally{
+   if(client&&typeof client.end==='function')await client.end().catch(()=>{});
+  }
+ };
+}

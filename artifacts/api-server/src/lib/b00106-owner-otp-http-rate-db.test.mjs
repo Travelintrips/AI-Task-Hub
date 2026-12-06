@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {reserveB00106HttpAttemptOnce as reserve,
- B00106_HTTP_RATE_SQL} from './b00106-owner-otp-http-rate-db.mjs';
+ B00106_HTTP_RATE_SQL,makeB00106HttpRateReservationPort as makePort} from './b00106-owner-otp-http-rate-db.mjs';
 const base={ownerId:'owner-7',sessionToken:'s'.repeat(64),
  nowMs:1800000000000,admit:async()=>true};
 function mock(){
@@ -40,4 +40,26 @@ test('missing trusted admission, invalid request, failed DB and unexpected count
  await assert.rejects(reserve({...base,client,phase:'issue',admit:async()=>{throw Error('down')}}));
  await assert.rejects(reserve({...base,client:{query:async()=>{throw Error('down')}},phase:'issue'}));
  await assert.rejects(reserve({...base,client:{query:async()=>({command:'INSERT',rowCount:1,rows:[{attempt_count:999}]})},phase:'issue'}));
+});
+
+test('server port opens and closes dedicated rate writer after allow and budget denial',async()=>{
+ const {client}=mock();let opened=0,closed=0;
+ const port=makePort({withRateWriter:async()=>{opened++;return {
+  query:client.query,end:async()=>{closed++}
+ }},admit:async()=>true});
+ for(let i=0;i<3;i++)assert.equal(await port({...base,phase:'issue'}),true);
+ assert.equal(await port({...base,phase:'issue'}),false);
+ assert.equal(opened,4);assert.equal(closed,4);
+});
+test('server port fails closed on missing writer, rejected admission, DB errors',async()=>{
+ assert.throws(()=>makePort({withRateWriter:async()=>{}}));
+ let closed=0,sqlCalls=0;
+ const port=makePort({withRateWriter:async()=>({query:async()=>{sqlCalls++},
+  end:async()=>{closed++}}),admit:async()=>false});
+ await assert.rejects(port({...base,phase:'issue'}));
+ assert.equal(sqlCalls,0);assert.equal(closed,1);
+ const broken=makePort({withRateWriter:async()=>({query:async()=>{throw Error('down')},
+  end:async()=>{closed++}}),admit:async()=>true});
+ await assert.rejects(broken({...base,phase:'issue'}));
+ assert.equal(closed,2);
 });
