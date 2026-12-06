@@ -197,3 +197,44 @@ export function inspectB00106V2SignedConsent({
   releaseDecision:'NO_GO_V2_OWNER_SESSION_AND_DB_CAS_NOT_BOUND'
  });
 }
+
+/**
+ * Issue-precondition ONLY: verify the real fresh 13th custodian receipt and
+ * its Ed25519 signature against the independently pinned trust root.
+ * This does not authenticate OS custodian token ownership, the DB connection,
+ * Owner Google/OTP session, or give any grant.
+ */
+export function inspectB00106V2SignedCustodianForOwnerOtp({
+ row,events,now,trustRoot=B00106_V2_CONSENT_TRUST_ROOT,trustOwnerUid=0
+}={}){
+ if(!Number.isSafeInteger(now)||now<0||!Array.isArray(events)||
+    events.length!==13)deny('FRESH_THIRTEENTH_CUSTODIAN_RECEIPT_REQUIRED');
+ const structural=inspectPostnativeV2({row,events,now});
+ if(structural.readiness!=='V2_OWNER_RECEIPT_REQUIRED'||
+    structural.grantsClaim!==false)
+  deny('FRESH_CUSTODIAN_STRUCTURE_REQUIRED');
+ const trust=loadB00106V2ConsentTrust({root:trustRoot,ownerUid:trustOwnerUid});
+ const custodian=events[12];
+ const signedPayloadSha256=verified('custodian',custodian,trust,now);
+ const receiptSha256=b00106V2CustodianReceiptSha256(custodian);
+ return Object.freeze({
+  kind:'B00106_V2_SIGNED_CUSTODIAN_ONLY_OTP_PRECONDITION',
+  bridgeJobId:B006_RECLAIM_BRIDGE,
+  sourceCommit:POSTNATIVE_SOURCE,
+  trustManifestSha256:trust.manifestSha256,
+  custodianReceiptId:custodian.id,
+  custodianReceiptSha256:receiptSha256,
+  custodianSigningPayloadSha256:signedPayloadSha256,
+  custodianNonce:custodian.payload.authProof.nonce,
+  custodianReceiptReceivedAt:custodian.received_at,
+  custodianSignatureExpiresAt:custodian.payload.authProof.expiresAt,
+  signedCustodianSourceVerified:true,
+  independentOsCustodianAuthenticated:false,
+  independentDbAuthenticated:false,
+  ownerGoogleOtpAuthenticated:false,
+  ownerConsentRecorded:false,
+  grantsClaim:false,grantLease:false,grantsExecution:false,
+  grantsResult:false,grantsAck:false,writesPerformed:0,
+  releaseDecision:'NO_GO_COMMAND_BOUND_OWNER_OTP_AND_CUSTODY_REQUIRED'
+ });
+}

@@ -751,3 +751,345 @@ test('dormant v2 Owner nonce SQL reuses only existing single-job role and relati
   /ALTER TABLE\s+ai_task_bridge\.v2_owner_nonce_intents\s+DISABLE\s+ROW\s+LEVEL\s+SECURITY/i,
  ]) assert.doesNotMatch(src,denied);
 });
+
+import {randomBytes} from 'node:crypto';
+import {inspectB00106V2SignedCustodianForOwnerOtp}
+ from './b00106-postnative-v2-signed-consent.mjs';
+import {issueB00106V2OwnerCommandOtp,inspectB00106V2OwnerCommandOtp,
+ B00106_V2_OWNER_OTP_ACTION} from './b00106-v2-owner-command-otp.mjs';
+
+const testOtpEnv={NODE_ENV:'development',APP_ENV:'development',
+ SESSION_SECRET:'synthetic-only-dev-session-secret-32-bytes'};
+const testOtpSecret=randomBytes(32).toString('base64url');
+const testSessionToken='test-only-signed-app-JWT-placeholder-not-actual-authentication-12345678';
+function testTrustAsync(f,fn){
+ const oldNode=process.env.NODE_ENV,oldApp=process.env.APP_ENV;
+ process.env.NODE_ENV='test';process.env.APP_ENV='development';
+ const scope={row:f.row,events:f.events.slice(0,13),now:v2Now,
+  trustRoot:f.dir,trustOwnerUid:(typeof process.getuid==='function'?process.getuid():0)};
+ return Promise.resolve().then(()=>fn(scope)).finally(()=>{
+  if(oldNode===undefined)delete process.env.NODE_ENV;
+  else process.env.NODE_ENV=oldNode;
+  if(oldApp===undefined)delete process.env.APP_ENV;
+  else process.env.APP_ENV=oldApp;
+  f.cleanup();
+ });
+}
+function ticketArgs(f,input,extra={}){
+ return {...input,
+  user:{...ownerSessionFixture(f).user},
+  sessionToken:testSessionToken,env:testOtpEnv,
+  secretBase64url:testOtpSecret,nowMs:v2Now,
+  // Synthetic-only stand-in, not a durable shared production limiter.
+  reserveIssuePermit:async()=>({accepted:true}),
+  ...extra};
+}
+function testMailBox(){
+ let code=null,delivered=0;
+ return {
+  deliverOtp:async msg=>{
+   delivered++;
+   assert.equal(msg.to,'owner-fixture@example.invalid');
+   assert.match(msg.subject,/B001-06/);
+   assert.match(msg.text,/CST-DEV/);
+   const m=msg.text.match(/\b\d{8}\b/);
+   assert.ok(m,'eight digit OTP must be delivered to email port only');
+   code=m[0];return {ok:true};
+  },
+  get code(){return code},
+  get delivered(){return delivered}
+ };
+}
+
+test('v2 Owner command OTP requires the real signed 13th custodian receipt and never grants',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,input=>{
+  const s=inspectB00106V2SignedCustodianForOwnerOtp({...input,events:f.events.slice(0,13)});
+  assert.equal(s.signedCustodianSourceVerified,true);
+  assert.equal(s.custodianReceiptSha256,b00106V2CustodianReceiptSha256(f.events[12]));
+  assert.equal(s.custodianSignatureExpiresAt,f.events[12].payload.authProof.expiresAt);
+  assert.equal(s.grantsClaim,false);
+  assert.equal(s.ownerConsentRecorded,false);
+  assert.equal(s.independentDbAuthenticated,false);
+  assert.equal(s.writesPerformed,0);
+ });
+});
+test('v2 signed custodian-only admission rejects 12, 14, forged or expired records',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,input=>{
+  input={...input,events:f.events.slice(0,13)};
+  assert.throws(()=>inspectB00106V2SignedCustodianForOwnerOtp({
+   ...input,events:input.events.slice(0,12)}),/THIRTEENTH_CUSTODIAN/);
+  assert.throws(()=>inspectB00106V2SignedCustodianForOwnerOtp({
+   ...input,now:v2Now+200000}),/FRESH_CUSTODIAN_STRUCTURE_REQUIRED|PROOF_EXPIRED/);
+  const sig=f.events[12].payload.authProof.signature;
+  f.events[12].payload.authProof.signature='A'.repeat(86);
+  assert.throws(()=>inspectB00106V2SignedCustodianForOwnerOtp({
+   ...input,events:f.events.slice(0,13)}),/SIGNATURE_INVALID/);
+  f.events[12].payload.authProof.signature=sig;
+  f.events[12].payload.evidenceSha256='d'.repeat(64);
+  assert.throws(()=>inspectB00106V2SignedCustodianForOwnerOtp({
+   ...input,events:f.events.slice(0,13)}),/V2_CUSTODIAN_LINEAGE_CHANGED|SIGNATURE_INVALID/);
+ });
+});
+test('command-bound Owner OTP sends code only to email port and returns no approval',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),args=ticketArgs(f,input,{deliverOtp:box.deliverOtp});
+  const issued=await issueB00106V2OwnerCommandOtp(args);
+  assert.equal(box.delivered,1);
+  assert.match(box.code,/^\d{8}$/);
+  assert.equal(issued.kind,'B00106_V2_OWNER_COMMAND_OTP_CHALLENGE_ISSUED');
+  assert.equal(issued.action,B00106_V2_OWNER_OTP_ACTION);
+  assert.equal(issued.ownerOtpDelivered,true);
+  assert.equal(issued.ownerSessionAuthenticatedByThisModule,false);
+  assert.equal(issued.ownerIssuerSignatureCreated,false);
+  assert.equal(issued.ownerApprovalRecorded,false);
+  assert.equal(issued.grantsClaim,false);
+  assert.equal(issued.writesPerformed,0);
+  assert.ok(!JSON.stringify(issued).includes(box.code));
+  assert.ok(!JSON.stringify(issued).includes('owner-fixture@example.invalid'));
+  const result=inspectB00106V2OwnerCommandOtp({
+   ...ticketArgs(f,input),ticket:issued.ticket,
+   otp:box.code,explicitAction:B00106_V2_OWNER_OTP_ACTION
+  });
+  assert.equal(result.kind,'B00106_V2_OWNER_OTP_COMMAND_SOURCE_PRECHECK');
+  assert.equal(result.ownerOtpCodeMatched,true);
+  assert.equal(result.custodialSignatureSourceVerified,true);
+  for(const name of ['nonceSha256','otpSubjectSha256',
+    'explicitConsentSha256','ticketJtiSha256'])
+   assert.match(result[name],/^[a-f0-9]{64}$/);
+  assert.equal(result.noncePersistedOrConsumed,false);
+  assert.equal(result.googleProviderAuthenticatedByThisModule,false);
+  assert.equal(result.ownerApprovalRecorded,false);
+  assert.equal(result.grantsClaim,false);
+  assert.equal(result.grantsAck,false);
+  assert.equal(result.writesPerformed,0);
+ });
+});
+test('Owner command ticket is bound to receipt, Google app session, explicit action and OTP',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),args=ticketArgs(f,input);
+  const issued=await issueB00106V2OwnerCommandOtp({...args,deliverOtp:box.deliverOtp});
+  const valid={...args,ticket:issued.ticket,otp:box.code,
+   explicitAction:B00106_V2_OWNER_OTP_ACTION};
+  const inspectBad=change=>assert.throws(
+   ()=>inspectB00106V2OwnerCommandOtp({...valid,...change}),/B00106_V2_(OWNER_COMMAND_OTP|SIGNED_CONSENT)_/);
+  inspectBad({otp:'00000000'===box.code?'00000001':'00000000'});
+  inspectBad({otp:'bad'});
+  inspectBad({explicitAction:'APPROVED_DESIGN_ONLY'});
+  inspectBad({explicitAction:'APPROVE_ALL_DEV_JOBS'});
+  inspectBad({sessionToken:args.sessionToken+'-changed'});
+  inspectBad({user:{...args.user,id:'other-owner'}});
+  inspectBad({user:{...args.user,role:'company_admin'}});
+  inspectBad({user:{...args.user,authSource:'email_otp'}});
+  inspectBad({user:{...args.user,authSupabaseId:'aaaaaaaa-2222-4333-8444-555555555555'}});
+  inspectBad({secretBase64url:randomBytes(32).toString('base64url')});
+  inspectBad({ticket:issued.ticket.slice(0,-1)+(issued.ticket.at(-1)==='A'?'B':'A')});
+  inspectBad({ticket:'APPROVED_DESIGN_ONLY'});
+  inspectBad({events:input.events.slice(0,12)});
+  const mutated=input.events.map(e=>({...e,payload:{...e.payload}}));
+  mutated[12].received_at=new Date(Date.parse(mutated[12].received_at)-1000).toISOString();
+  inspectBad({events:mutated});
+ });
+});
+test('valid OTP ticket expires with the short custodial evidence window',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),base=ticketArgs(f,input);
+  const issued=await issueB00106V2OwnerCommandOtp({...base,deliverOtp:box.deliverOtp});
+  const expiry=Date.parse(issued.expiresAt);
+  assert.ok(expiry>v2Now&&expiry-v2Now<=90000);
+  const next={...base,nowMs:expiry,
+   ticket:issued.ticket,otp:box.code,explicitAction:B00106_V2_OWNER_OTP_ACTION};
+  assert.throws(()=>inspectB00106V2OwnerCommandOtp(next),
+   /OTP_TICKET_EXPIRED_OR_FUTURE|FRESH_CUSTODIAN_STRUCTURE_REQUIRED|PROOF_EXPIRED/);
+ });
+});
+test('no signed custodian, no existing dedicated email port, or failed delivery means no ticket',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),base=ticketArgs(f,input);
+  await assert.rejects(issueB00106V2OwnerCommandOtp({
+   ...base,events:input.events.slice(0,12),deliverOtp:box.deliverOtp}),/THIRTEENTH_CUSTODIAN/);
+  assert.equal(box.delivered,0);
+  await assert.rejects(issueB00106V2OwnerCommandOtp(base),/EXISTING_EMAIL_PORT_REQUIRED/);
+  await assert.rejects(issueB00106V2OwnerCommandOtp({
+   ...base,deliverOtp:async()=>({ok:false})}),/EMAIL_DELIVERY_NOT_CONFIRMED/);
+ });
+});
+test('the new OTP contract does not share a purpose with DESIGN_ONLY or sign a v2 Owner event',()=>{
+ const fsSource=readFileSync(new URL('./b00106-v2-owner-command-otp.mjs',import.meta.url),'utf8');
+ assert.match(fsSource,/APPROVE_EXACT_CST_DEV_B00106_V2_CUSTODIAN_RECEIPT/);
+ assert.match(fsSource,/NO_GO_LEDGER_CAS_AND_OWNER_ISSUER_SIGNATURE_REQUIRED/);
+ for(const forbidden of ['APPROVED_DESIGN_ONLY','sign(null','db.insert(', 'ALTER ROLE',
+  'setTimeout(', 'grantLease:true','grantsClaim:true'])
+  assert.ok(!fsSource.includes(forbidden));
+});
+
+import {inspectB00106V2OwnerCommandOtpOnce} from './b00106-v2-owner-command-otp.mjs';
+
+test('B001-06 one-shot OTP burns first wrong attempt without creating Owner approval',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),base=ticketArgs(f,input);
+  const issued=await issueB00106V2OwnerCommandOtp({...base,deliverOtp:box.deliverOtp});
+  const rows=new Map();let calls=0;
+  const reserveAttemptOnce=async record=>{
+   calls++;
+   assert.deepEqual(Object.keys(record).sort(),[
+    'jobId','nonceSha256','otpSubjectSha256','explicitConsentSha256','ticketJtiSha256'].sort());
+   assert.equal(record.jobId,B006_RECLAIM_BRIDGE);
+   for(const [name,value] of Object.entries(record)){
+    if(name!=='jobId')assert.match(value,/^[0-9a-f]{64}$/);
+   }
+   if(rows.has(record.jobId))return {accepted:false,rowCount:0};
+   rows.set(record.jobId,record);
+   return {accepted:true,rowCount:1};
+  };
+  const args={...base,reserveAttemptOnce,ticket:issued.ticket,
+   explicitAction:B00106_V2_OWNER_OTP_ACTION};
+  const wrong='00000000'===box.code?'00000001':'00000000';
+  await assert.rejects(inspectB00106V2OwnerCommandOtpOnce({...args,otp:wrong}),
+   /OTP_INVALID_ONE_SHOT_BURNED/);
+  await assert.rejects(inspectB00106V2OwnerCommandOtpOnce({...args,otp:box.code}),
+   /ATOMIC_ATTEMPT_NOT_UNIQUELY_RECORDED/);
+  assert.equal(calls,2);
+  assert.equal(rows.size,1);
+  assert.equal(box.delivered,1);
+ });
+});
+test('B001-06 concurrent correct OTP confirmation has at most one one-shot source precheck',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),base=ticketArgs(f,input);
+  const issued=await issueB00106V2OwnerCommandOtp({...base,deliverOtp:box.deliverOtp});
+  let occupied=false;
+  const reserveAttemptOnce=async()=>{
+   await Promise.resolve(); // concurrent tasks take turns at the shared test ledger
+   if(occupied)return {accepted:false,rowCount:0};
+   occupied=true;return {accepted:true,rowCount:1};
+  };
+  const args={...base,reserveAttemptOnce,ticket:issued.ticket,otp:box.code,
+   explicitAction:B00106_V2_OWNER_OTP_ACTION};
+  const r=await Promise.allSettled([
+   inspectB00106V2OwnerCommandOtpOnce(args),
+   inspectB00106V2OwnerCommandOtpOnce(args)
+  ]);
+  const ok=r.filter(x=>x.status==='fulfilled');
+  const denied=r.filter(x=>x.status==='rejected');
+  assert.equal(ok.length,1);
+  assert.equal(denied.length,1);
+  assert.match(String(denied[0].reason),/ATOMIC_ATTEMPT_NOT_UNIQUELY_RECORDED/);
+  assert.equal(ok[0].value.otpAttemptReservationPortReported,true);
+  assert.equal(ok[0].value.otpAttemptConsumptionIndependentlyVerified,false);
+  assert.equal(ok[0].value.ownerApprovalRecorded,false);
+  assert.equal(ok[0].value.ownerIssuerSignatureCreated,false);
+  assert.equal(ok[0].value.grantsClaim,false);
+  assert.equal(ok[0].value.grantsAck,false);
+  assert.match(ok[0].value.releaseDecision,/^NO_GO_/);
+ });
+});
+test('one-shot OTP refuses missing, unverified, ambiguous or throwing attempt port',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),base=ticketArgs(f,input);
+  const issued=await issueB00106V2OwnerCommandOtp({...base,deliverOtp:box.deliverOtp});
+  const args={...base,ticket:issued.ticket,otp:box.code,
+   explicitAction:B00106_V2_OWNER_OTP_ACTION};
+  await assert.rejects(inspectB00106V2OwnerCommandOtpOnce(args),
+   /ATOMIC_DB_ATTEMPT_PORT_REQUIRED/);
+  for(const value of [null,{},false,{accepted:true,rowCount:0},
+    {accepted:true,rowCount:2},{accepted:'true',rowCount:1}]){
+   await assert.rejects(inspectB00106V2OwnerCommandOtpOnce({
+    ...args,reserveAttemptOnce:async()=>value}),
+    /ATOMIC_ATTEMPT_NOT_UNIQUELY_RECORDED/);
+  }
+  await assert.rejects(inspectB00106V2OwnerCommandOtpOnce({
+   ...args,reserveAttemptOnce:async()=>{throw Error('TEST_DB_ERROR')}}),
+   /ATOMIC_ATTEMPT_RESERVATION_UNAVAILABLE/);
+ });
+});
+test('invalid authentication, custodian, purpose or expired ticket never burns a one-shot attempt',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),base=ticketArgs(f,input);
+  const issued=await issueB00106V2OwnerCommandOtp({...base,deliverOtp:box.deliverOtp});
+  let invoked=0;
+  const reserveAttemptOnce=async()=>{invoked++;return {accepted:true,rowCount:1}};
+  const args={...base,ticket:issued.ticket,otp:box.code,reserveAttemptOnce,
+   explicitAction:B00106_V2_OWNER_OTP_ACTION};
+  for(const updates of [
+   {explicitAction:'APPROVED_DESIGN_ONLY'},
+   {user:{...args.user,id:'different-owner'}},
+   {events:input.events.slice(0,12)},
+   {ticket:issued.ticket.slice(1)},
+   {nowMs:Date.parse(issued.expiresAt)}
+  ]){
+   await assert.rejects(inspectB00106V2OwnerCommandOtpOnce({...args,...updates}));
+  }
+  assert.equal(invoked,0);
+ });
+});
+
+test('OTP issuance refuses missing, rejected or failing server-only rate-limit port before email',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),base=ticketArgs(f,input,{deliverOtp:box.deliverOtp});
+  await assert.rejects(issueB00106V2OwnerCommandOtp({
+   ...base,reserveIssuePermit:undefined}),/DURABLE_OTP_ISSUE_RATE_LIMIT_PORT_REQUIRED/);
+  await assert.rejects(issueB00106V2OwnerCommandOtp({
+   ...base,reserveIssuePermit:async()=>({accepted:false})}),/OTP_ISSUE_RATE_LIMIT_NOT_RESERVED/);
+  await assert.rejects(issueB00106V2OwnerCommandOtp({
+   ...base,reserveIssuePermit:async()=>null}),/OTP_ISSUE_RATE_LIMIT_NOT_RESERVED/);
+  await assert.rejects(issueB00106V2OwnerCommandOtp({
+   ...base,reserveIssuePermit:async()=>{throw Error('test-only-storage-down')}}),
+   /OTP_ISSUE_RATE_LIMIT_UNAVAILABLE/);
+  assert.equal(box.delivered,0);
+ });
+});
+test('same signed custodian Owner OTP delivery scope can be issued only once with shared rate permit',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),seen=new Set();
+  const reserveIssuePermit=async fields=>{
+   assert.equal(fields.jobId,B006_RECLAIM_BRIDGE);
+   assert.deepEqual(Object.keys(fields).sort(),
+    ['jobId','ownerEmailHmac','signedAppSessionHmac','custodianReceiptSha256',
+     'custodianReceiptId','expiresAt'].sort());
+   assert.match(fields.ownerEmailHmac,/^[a-f0-9]{64}$/);
+   assert.match(fields.signedAppSessionHmac,/^[a-f0-9]{64}$/);
+   assert.match(fields.custodianReceiptSha256,/^[a-f0-9]{64}$/);
+   const unique=fields.jobId+'/'+fields.custodianReceiptSha256;
+   if(seen.has(unique))return {accepted:false};
+   seen.add(unique);return {accepted:true};
+  };
+  const base=ticketArgs(f,input,{reserveIssuePermit,deliverOtp:box.deliverOtp});
+  const issued=await issueB00106V2OwnerCommandOtp(base);
+  assert.equal(issued.ownerOtpDelivered,true);
+  assert.equal(issued.issueRateLimitPortReportedAccepted,true);
+  assert.equal(issued.issueRateLimitIndependentlyVerified,false);
+  assert.equal(issued.ownerApprovalRecorded,false);
+  assert.equal(issued.grantsClaim,false);
+  await assert.rejects(issueB00106V2OwnerCommandOtp(base),
+   /OTP_ISSUE_RATE_LIMIT_NOT_RESERVED/);
+  assert.equal(box.delivered,1);
+  assert.equal(seen.size,1);
+ });
+});
+test('if email delivery fails, issued rate-limit reservation is not automatically released for retry',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  let issued=0,send=0;
+  const reserveIssuePermit=async()=>({accepted:++issued===1});
+  const deliverOtp=async()=>{send++;return {ok:false}};
+  const base=ticketArgs(f,input,{reserveIssuePermit,deliverOtp});
+  await assert.rejects(issueB00106V2OwnerCommandOtp(base),
+   /EMAIL_DELIVERY_NOT_CONFIRMED/);
+  await assert.rejects(issueB00106V2OwnerCommandOtp(base),
+   /OTP_ISSUE_RATE_LIMIT_NOT_RESERVED/);
+  assert.equal(issued,2);
+  assert.equal(send,1);
+ });
+});
