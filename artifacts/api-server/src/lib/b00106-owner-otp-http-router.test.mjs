@@ -39,9 +39,9 @@ const row=()=>({actor:'ai_task_b00106_v2_owner_issuer_dev',
  insert_policy_count:1});
 const body=()=>({csrf:issueB00106OwnerHttpCsrf({authorization:bearer,appUser:owner,env:env()}),
  googleAccessToken:'synthetic-google-provider-access-token',consent:'APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1'});
-async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,sessionMismatch=false}={}){
+async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,sessionMismatch=false,rateAllowed=true}={}){
  const e=env();if(!enabled)e.B00106_OWNER_OTP_HTTP_BINDING_ENABLED='false';
- const state={issue:0,attempt:0,sent:0,verify:0,review:0,opened:0,closed:0,otp:null};
+ const state={issue:0,attempt:0,sent:0,verify:0,review:0,opened:0,closed:0,rate:0,otp:null};
  const fakeClient=()=>({__b00106TestTlsProof:{mode:'DIRECT',clientTlsAuthenticated:true},
   query:async(sql)=>{
    if(sql.startsWith('SELECT current_user'))return {rowCount:1,rows:[row()]};
@@ -54,6 +54,12 @@ async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,
    throw Error('UNEXPECTED_SQL');
   },end:async()=>{state.closed++}});
  const deps={env:e,now:()=>ts,secretBase64url,serverReviewSecretBase64url,
+  reserveHttpAttemptOnce:async({phase,sessionToken,ownerId,nowMs})=>{
+   assert.ok(phase==='issue'||phase==='confirm');
+   assert.equal(sessionToken,bearer.slice(7));
+   assert.equal(ownerId,String(owner.id));
+   assert.equal(nowMs,ts);state.rate++;return rateAllowed;
+  },
   requireAuth:(req,res,next)=>{if(req.headers.authorization===bearer){
    req.user=owner;return next()}return res.status(401).json({error:'AUTH_REQUIRED'})},
   verifyOwner:async({req,googleAccessToken})=>{state.verify++;
@@ -91,6 +97,16 @@ async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,
  };
  return {request,state,close:()=>new Promise(resolve=>server.close(resolve))};
 }
+test('atomic rate limit denial happens before Google, reviewer, database and mail',async()=>{
+ const h=await serve({rateAllowed:false});
+ try{
+  const denied=await h.request('issue');
+  assert.equal(denied.status,429);
+  assert.equal(denied.json.error,'B00106_OWNER_OTP_RATE_LIMITED');
+  assert.equal(h.state.rate,1);
+  for(const field of ['verify','review','opened','issue','attempt','sent'])assert.equal(h.state[field],0);
+ }finally{await h.close()}
+});
 test('real loopback HTTP issue then confirm, database one shot and no approval',async()=>{
  const h=await serve();
  try{

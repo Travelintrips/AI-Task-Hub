@@ -15,6 +15,7 @@ const extraConfirmKeys=['csrf','googleAccessToken','consent','ticket','otp'];
 const GET_REVIEW_FIELDS=['review','reviewReceipt'];
 export function createB00106OwnerOtpHttpRouter({
  requireAuth,verifyOwner,loadTrustedReview,withIssuer,deliverOwnerOtp,
+ reserveHttpAttemptOnce,
  serverReviewSecretBase64url,secretBase64url,
  env=process.env,now=Date.now
 }={}){
@@ -23,7 +24,8 @@ export function createB00106OwnerOtpHttpRouter({
  const enabled=()=>env.NODE_ENV==='development'&&env.APP_ENV==='development'&&
   env.B00106_OWNER_OTP_ISSUE_ENABLED==='true'&&
   env.B00106_OWNER_OTP_HTTP_BINDING_ENABLED==='true';
- const complete=()=>typeof verifyOwner==='function'&&typeof loadTrustedReview==='function'&&
+ const complete=()=>typeof reserveHttpAttemptOnce==='function'&&
+  typeof verifyOwner==='function'&&typeof loadTrustedReview==='function'&&
   typeof withIssuer==='function'&&typeof deliverOwnerOtp==='function'&&
   typeof serverReviewSecretBase64url==='string'&&
   typeof secretBase64url==='string'&&typeof now==='function';
@@ -48,6 +50,14 @@ export function createB00106OwnerOtpHttpRouter({
   }catch{return reply(res,403,'B00106_OWNER_REQUEST_DENIED')}
   let client;
   try{
+   // An atomic server-owned limiter must charge every syntactically valid
+   // issue/confirm request, including invalid Google/review/OTP attempts.
+   // Never accept limiter evidence from browser input or process-local memory.
+   const limited=await reserveHttpAttemptOnce({
+    phase,sessionToken:req.headers.authorization?.slice(7),
+    ownerId:String(req.user.id),nowMs:now()
+   });
+   if(limited!==true)return reply(res,429,'B00106_OWNER_OTP_RATE_LIMITED');
    // This callback MUST call live Supabase getUser and unique active DB Owner
    // matching signed requireAuth JWT; a callback result is never accepted
    // from HTTP JSON. It returns a verified server-only app context.
