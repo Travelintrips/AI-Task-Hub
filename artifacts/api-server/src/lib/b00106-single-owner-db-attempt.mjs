@@ -2,6 +2,7 @@
 // This source module never creates a DB login, attaches an API route,
 // changes permissions, grants Owner approval or releases a claim.
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
+import {inspectB00106IssuerDirectConnection} from './b00106-issuer-direct-readiness.mjs';
 const fail=x=>{throw Error('B00106_SINGLE_OWNER_DB_ATTEMPT_'+x)};
 const HEX=/^[a-f0-9]{64}$/;
 const COLUMNS=['job_id','nonce_sha256','otp_subject_sha256',
@@ -27,13 +28,12 @@ export async function reserveB00106OwnerAttemptOnce({client,record}={}){
   fail('AUTHENTICATED_CLIENT_REQUIRED');
  // A role obtained via SET ROLE from a privileged client does NOT establish
  // independent custody, and is explicitly forbidden here.
- let identity;
- try{identity=await client.query('SELECT current_user AS actor, session_user AS login')}
- catch{fail('ISSUER_IDENTITY_QUERY_FAILED')}
- if(identity?.rowCount!==1||identity.rows?.length!==1||
-  identity.rows[0].actor!=='ai_task_b00106_v2_owner_issuer_dev'||
-  identity.rows[0].login!=='ai_task_b00106_v2_owner_issuer_dev')
-  fail('DEDICATED_ISSUER_LOGIN_REQUIRED');
+ // Same real authenticated TLS/role/RLS preflight as the issuance port.
+ // The attempt is burned by INSERT before the OTP value is compared.
+ const admission=await inspectB00106IssuerDirectConnection({client,
+  table:'ai_task_bridge.v2_owner_nonce_intents'});
+ if(admission.eligibleForSeparateAuthenticatedWriter!==true)
+  fail('DEDICATED_ISSUER_TLS_RLS_REQUIRED');
  // The issuer is currently NOLOGIN in real CST-DEV; this must fail closed.
  let result;
  try{result=await client.query(B00106_OWNER_ATTEMPT_SQL,values)}

@@ -20,7 +20,10 @@ FROM pg_roles r
 JOIN pg_class c ON c.oid='ai_task_bridge.b00106_owner_otp_issue_reservations'::regclass
 LEFT JOIN pg_stat_ssl s ON s.pid=pg_backend_pid()
 WHERE r.rolname=current_user`.trim();
-export async function inspectB00106IssuerDirectConnection({client,syntheticTransport}={}){
+export async function inspectB00106IssuerDirectConnection({client,syntheticTransport,table='ai_task_bridge.b00106_owner_otp_issue_reservations'}={}){
+ if(!['ai_task_bridge.b00106_owner_otp_issue_reservations',
+  'ai_task_bridge.v2_owner_nonce_intents'].includes(table))
+  deny('SCOPED_TABLE_REQUIRED');
  if(!client||typeof client.query!=='function')
   deny('DEDICATED_CLIENT_REQUIRED');
  let transport;
@@ -28,7 +31,8 @@ export async function inspectB00106IssuerDirectConnection({client,syntheticTrans
   syntheticTransport??(process.env.NODE_ENV==='test'?client.__b00106TestTlsProof:undefined)})}
  catch{deny('VERIFIED_CLIENT_TLS_REQUIRED')}
  let result;
- try{result=await client.query(B00106_ISSUER_READINESS_SQL)}
+ try{result=await client.query(B00106_ISSUER_READINESS_SQL.replace(
+   'ai_task_bridge.b00106_owner_otp_issue_reservations',table))}
  catch{deny('POSTGRES_READINESS_UNAVAILABLE')}
  if(result?.rowCount!==1||result.rows?.length!==1)
   deny('ROLE_OR_TABLE_NOT_FOUND');

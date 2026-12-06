@@ -1,14 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
+import {B00106_ISSUER_READINESS_SQL} from './b00106-issuer-direct-readiness.mjs';
+process.env.NODE_ENV='test';
+const TEST_PROOF={mode:'DIRECT',clientTlsAuthenticated:true};
+const READY_SQL=B00106_ISSUER_READINESS_SQL.replace('ai_task_bridge.b00106_owner_otp_issue_reservations','ai_task_bridge.v2_owner_nonce_intents');
+const ready=()=>({actor:'ai_task_b00106_v2_owner_issuer_dev',login:'ai_task_b00106_v2_owner_issuer_dev',can_login:true,unprivileged:true,tls_active:true,tls_version:'TLSv1.3',rls_enabled:true,force_rls:true,can_insert:true,can_select:false,can_update:false,can_delete:false,insert_policy_count:1});
 import {reserveB00106OwnerAttemptOnce as reserve,
  verifyB00106AttemptRecord,B00106_OWNER_ATTEMPT_SQL} from './b00106-single-owner-db-attempt.mjs';
 const actor='ai_task_b00106_v2_owner_issuer_dev';
 const record=()=>({job_id:B006_RECLAIM_BRIDGE,
  nonce_sha256:'a'.repeat(64),otp_subject_sha256:'b'.repeat(64),
  explicit_consent_sha256:'c'.repeat(64),ticket_jti_sha256:'d'.repeat(64)});
-const client=()=>({query:async(sql,args)=>{
- if(sql.startsWith('SELECT current_user'))return {rowCount:1,rows:[{actor,login:actor}]};
+const client=()=>({__b00106TestTlsProof:TEST_PROOF,query:async(sql,args)=>{
+ if(sql===READY_SQL)return {rowCount:1,rows:[ready()]};
  if(sql===B00106_OWNER_ATTEMPT_SQL){
   assert.deepEqual(args,[B006_RECLAIM_BRIDGE,'a'.repeat(64),
    'b'.repeat(64),'c'.repeat(64),'d'.repeat(64)]);
@@ -42,8 +47,8 @@ test('duplicate reports rejected without granting approval',async()=>{
 test('no privilege elevation or role substitution allowed',async()=>{
  for(const pair of [{actor:'postgres',login:'postgres'},
   {actor,login:'postgres'},{actor:'aicore_dev_runtime',login:'aicore_dev_runtime'}]){
-  const c={query:async()=>({rowCount:1,rows:[pair]})};
-  await assert.rejects(reserve({client:c,record:record()}),/DEDICATED_ISSUER_LOGIN_REQUIRED/);
+  const c={__b00106TestTlsProof:TEST_PROOF,query:async()=>({rowCount:1,rows:[{...ready(),...pair}]})};
+  await assert.rejects(reserve({client:c,record:record()}),/DEDICATED_ISSUER_TLS_RLS_REQUIRED/);
  }
 });
 test('wrong job, extra field and malformed digest rejected before SQL',async()=>{
@@ -58,7 +63,7 @@ test('wrong job, extra field and malformed digest rejected before SQL',async()=>
 test('SQL error, untrusted result and missing client always fail closed',async()=>{
  await assert.rejects(reserve({record:record()}),/AUTHENTICATED_CLIENT_REQUIRED/);
  const c=client();c.query=async()=>{throw Error('NOLOGIN')};
- await assert.rejects(reserve({client:c,record:record()}),/ISSUER_IDENTITY_QUERY_FAILED/);
+ await assert.rejects(reserve({client:c,record:record()}),/POSTGRES_READINESS_UNAVAILABLE/);
  const c2=client();const orig=c2.query;
  c2.query=async(sql,params)=>sql===B00106_OWNER_ATTEMPT_SQL?
  {command:'UPDATE',rowCount:1}:orig(sql,params);

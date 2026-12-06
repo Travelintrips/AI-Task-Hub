@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {randomBytes,createHash,createHmac} from 'node:crypto';
 import {connectB00106DirectIssuer} from '../../artifacts/api-server/src/lib/b00106-issuer-tls-client.mjs';
-import {issueB00106SingleOwnerOtp as issue} from '../../artifacts/api-server/src/lib/b00106-single-owner-otp.mjs';
+import {issueB00106SingleOwnerOtp as issue,
+ inspectB00106SingleOwnerOtpOnce as confirm} from '../../artifacts/api-server/src/lib/b00106-single-owner-otp.mjs';
+import {reserveB00106OwnerAttemptOnce} from '../../artifacts/api-server/src/lib/b00106-single-owner-db-attempt.mjs';
 import {makeB00106OwnerIssueReservationPort} from '../../artifacts/api-server/src/lib/b00106-owner-otp-issue-db.mjs';
 import {canonicalJson} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
@@ -36,12 +38,12 @@ const user={id:'cst-owner',role:'super_admin',email:'owner@example.invalid',
 const env={NODE_ENV:'development',APP_ENV:'development',
  SESSION_SECRET:'synthetic-session-secret-b00106-at-least-32-bytes'};
 const secretBase64url=randomBytes(32).toString('base64url');
-let mailCount=0;
+let mailCount=0,otpCode;
 const deliverOtp=async({to,subject,text})=>{
  assert.equal(to,'owner@example.invalid');
  assert.equal(subject,'Persetujuan B001-06 CST-DEV');
  assert.match(text,/^Kode B001-06: [0-9]{8}$/);
- mailCount++;
+ mailCount++;otpCode=text.slice(-8);
  return {ok:true}; // in-memory mailbox only, no SMTP/socket.
 };
 const request=async()=>{
@@ -75,11 +77,28 @@ assert.equal(successes[0].value.grantsClaim,false);
 assert.equal(successes[0].value.ownerApprovalRecorded,false);
 await assert.rejects(request(),/ISSUE_NOT_ATOMICALLY_RESERVED/);
 assert.equal(mailCount,1);
+// Actual one-shot OTP consumption in the same disposable PostgreSQL17 DB.
+const attempt=async(otp)=>{
+ const client=await connection();
+ try{return await confirm({user,sessionToken:'s'.repeat(64),review,
+  reviewReceipt,serverReviewSecretBase64url,nowMs:now+2000,env,
+  secretBase64url,ticket:successes[0].value.ticket,otp,
+  reserveAttemptOnce:record=>reserveB00106OwnerAttemptOnce({client,record})});
+ }finally{await client.end()}
+};
+assert.match(otpCode,/^[0-9]{8}$/);
+const confirmation=await attempt(otpCode);
+assert.equal(confirmation.otpPortReportedConsumed,true);
+assert.equal(confirmation.ownerApprovalRecorded,false);
+assert.equal(confirmation.grantsClaim,false);
+await assert.rejects(attempt(otpCode),/REPLAY_OR_ATOMIC_ATTEMPT_DENIED/);
+assert.equal(mailCount,1);
 console.log(JSON.stringify({
  kind:'B00106_PG17_TLS_DIRECT_ISSUER_REAL_E2E',
  tlsCaValidatedByNodeDriver:true,actualPgRoleAuthentication:true,
  concurrentRequests:2,successfulIssueReservations:1,
  rejectedConcurrentRequests:1,rejectedRetry:true,
  syntheticDeliveryCount:1,realEmailSent:false,
+ successfulOtpAttemptReservations:1,replayedOtpDenied:true,
  ownerApprovalRecorded:false,grantsClaim:false,releaseDecision:'NO_GO'
 }));

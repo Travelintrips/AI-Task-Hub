@@ -67,23 +67,48 @@ try:
   f"GRANT INSERT ON {table} TO {ROLE}; "
   f"CREATE POLICY issuer_insert_qa ON {table} FOR INSERT TO {ROLE} "
   f"WITH CHECK (job_id='{JOB}'::uuid);"))
+ # Recreate existing five-column B001-06 attempt table for actual one-shot
+ # consumption. The real DEV role already has the same job-scoped policy.
+ attempt="ai_task_bridge.v2_owner_nonce_intents"
+ run(psql(f"""CREATE TABLE {attempt}(
+ job_id uuid PRIMARY KEY CHECK (job_id='{JOB}'::uuid),
+ nonce_sha256 text NOT NULL UNIQUE CHECK (nonce_sha256 ~ '^[a-f0-9]{{64}}$'),
+ otp_subject_sha256 text NOT NULL CHECK (otp_subject_sha256 ~ '^[a-f0-9]{{64}}$'),
+ explicit_consent_sha256 text NOT NULL CHECK (explicit_consent_sha256 ~ '^[a-f0-9]{{64}}$'),
+ ticket_jti_sha256 text NOT NULL UNIQUE CHECK (ticket_jti_sha256 ~ '^[a-f0-9]{{64}}$'),
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+ );
+ ALTER TABLE {attempt} ENABLE ROW LEVEL SECURITY;
+ ALTER TABLE {attempt} FORCE ROW LEVEL SECURITY;
+ GRANT INSERT ON {attempt} TO {ROLE};
+ CREATE POLICY issuer_attempt_insert_qa ON {attempt} FOR INSERT TO {ROLE}
+ WITH CHECK (job_id='{JOB}'::uuid);"""))
  # For a controlled two-connection race in this QA cluster ONLY.
  run(psql(f"ALTER ROLE {ROLE} CONNECTION LIMIT 3"))
  local_env=os.environ.copy()
  local_env.pop("PGPASSWORD",None)
  node=run(["node",ROOT/"scripts"/"dev"/"b00106-owner-otp-tls-e2e.mjs",
-  cert_path,str(PORT)],timeout=70,env=local_env)
+  cert_path,str(PORT)],timeout=70,env=local_env,check=False)
+ if node.returncode!=0:
+  print("NODE_E2E_ERROR_TAIL="+node.stderr[-1600:].replace("QA_ONLY_B00106_ISSUER_2026","[REDACTED]"))
+  raise RuntimeError("NODE_E2E_FAILURE")
  print(node.stdout.strip())
  assert "B00106_PG17_TLS_DIRECT_ISSUER_REAL_E2E" in node.stdout
  count=run(psql(f"SELECT count(*) FROM {table}",tuples=True)).stdout.strip()
  assert count=="1",f"INVALID_ISSUE_ROW_COUNT_{count}"
+ attempt_count=run(psql("SELECT count(*) FROM ai_task_bridge.v2_owner_nonce_intents",tuples=True)).stdout.strip()
+ assert attempt_count=="1",f"INVALID_ATTEMPT_ROW_COUNT_{attempt_count}"
  rights=run(psql(f"SELECT has_table_privilege('{ROLE}','{table}','SELECT')::int,"
   f"has_table_privilege('{ROLE}','{table}','UPDATE')::int,"
   f"has_table_privilege('{ROLE}','{table}','DELETE')::int",
   tuples=True)).stdout.strip()
  assert rights=="0|0|0",rights
- print("POSTGRES17_TLS_SCRAM_FORCE_RLS_ISSUER=PASS")
- print("ROWS=1; NO_SELECT_UPDATE_DELETE=TRUE; NO_REAL_EMAIL=TRUE; DEV_PROD_UNCHANGED=TRUE")
+ attempt_rights=run(psql(f"SELECT has_table_privilege('{ROLE}','ai_task_bridge.v2_owner_nonce_intents','SELECT')::int,"
+  f"has_table_privilege('{ROLE}','ai_task_bridge.v2_owner_nonce_intents','UPDATE')::int,"
+  f"has_table_privilege('{ROLE}','ai_task_bridge.v2_owner_nonce_intents','DELETE')::int",tuples=True)).stdout.strip()
+ assert attempt_rights=="0|0|0",attempt_rights
+ print("POSTGRES17_TLS_SCRAM_FORCE_RLS_ISSUER_AND_ATTEMPT=PASS")
+ print("ISSUE_ROWS=1; ATTEMPT_ROWS=1; REPLAY_DENIED=TRUE; NO_SELECT_UPDATE_DELETE=TRUE; NO_REAL_EMAIL=TRUE; DEV_PROD_UNCHANGED=TRUE")
 finally:
  if started:
   with (root/"stop.log").open("wb") as log:
