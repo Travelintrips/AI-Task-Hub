@@ -1,0 +1,29 @@
+# B001-06 — additive Owner consent evidence, candidate only
+
+This source stages one narrowly scoped, durable evidence row for the single B001-06 bridge job. The existing `ai_task_bridge.job_events` history, legacy v2 custodian/Owner event sequence, existing claim/worker/ACK gates, and PROD remain unchanged.
+
+## SQL and roles
+
+`scripts/dev/b00106-owner-approval-evidence-dormant.sql` creates `ai_task_bridge.b00106_owner_approval_evidence` with `FORCE ROW LEVEL SECURITY`, no policies or grants, and unique `job_id`, `event_id`, and OTP attempt digest. It does **not** create an active DEV approval, role login, or release permission. The event contains digests only: Owner ID/session, reviewer, source, command, and OTP attempt, not email addresses, OTP codes, or Google tokens.
+
+Independent future identities:
+- `ai_task_b00106_owner_approval_writer_dev`: authenticated TLS, narrowly scoped INSERT only.
+- `ai_task_b00106_owner_approval_reader_dev`: authenticated TLS, SELECT only.
+
+The writer cannot read or mutate existing rows; the reader cannot insert or alter. Runtime components must obtain each connection from protected server credentials and verify TLS, actual `session_user=current_user`, RLS, and matching privileges. A privileged `SET ROLE` is not equivalent to an authenticated login. There is no production or broader-service fallback.
+
+## Source behavior
+
+`insertB00106ApprovalEvidenceOnce` accepts only the exact bridge UUID and well-formed digest record, and runs a parameterized `INSERT ... ON CONFLICT DO NOTHING`. Its result *never* asserts live Owner consent. `readB00106ApprovalEvidence` independently checks the database role and compares all returned digest fields. A conflicting row or missing event is rejected; receipt spoofing cannot satisfy source readback.
+
+These are intentionally not connected to HTTP `POST /confirm`, because the current OTP result still contains `otpIndependentlyDbVerified:false`, and the active DEV issuer has no LOGIN privilege. Until the separate authenticated OTP-attempt readback, Google identity, genuine reviewer provenance, and database credentials are fully bound, writing an "approved" event would be unsafe. The event is therefore a source-only candidate rather than an operational approval.
+
+## Validation
+
+- Source tests: exact event shape, one-shot insert, independent reader, rejection of wrong role, RLS drift, forged data and lost evidence.
+- Disposable PostgreSQL 17 loopback: real TLS + SCRAM for two distinct roles, FORCE RLS, 2 concurrent writer attempts -> 1 stored row, independent reader readback, forbidden SELECT/INSERT/DELETE denied; cleanup after test.
+- No remote database, no real Owner email, no claim, no ACK, no PROD updates.
+
+## Remaining gates
+
+A safe activation needs an approved additive DEV migration, verified restricted credentials, immutable record after a **real successful** purpose-specific OTP verification and authenticated readback of the OTP-attempt ledger, trusted OpenClaw advisory evidence, an independent source review, and a separately authorized command/claim decision. Existing historical events must not be relabeled or bypassed. If any evidence is missing, return `NO_GO`.
