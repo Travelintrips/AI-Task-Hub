@@ -1,0 +1,79 @@
+// Real disposable PostgreSQL17 TLS+RLS B001-06 Owner OTP issue E2E.
+// Called only by b00106-owner-otp-tls-e2e-pg17-isolated.py on loopback.
+// No real email, authenticated Google, operational credentials or claims.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {randomBytes,createHash,createHmac} from 'node:crypto';
+import pg from 'pg';
+import {issueB00106SingleOwnerOtp as issue} from '../../artifacts/api-server/src/lib/b00106-single-owner-otp.mjs';
+import {makeB00106OwnerIssueReservationPort} from '../../artifacts/api-server/src/lib/b00106-owner-otp-issue-db.mjs';
+import {canonicalJson} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {B006_RECLAIM_BRIDGE} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
+const [certPath,portText]=process.argv.slice(2);
+assert.ok(certPath&&/^\d{4,5}$/.test(portText??''));
+const port=Number(portText),certificate=readFileSync(certPath);
+const config={host:'127.0.0.1',port,database:'postgres',
+ user:'ai_task_b00106_v2_owner_issuer_dev',password:'QA_ONLY_B00106_ISSUER_2026',
+ ssl:{ca:certificate,rejectUnauthorized:true,servername:'localhost'},
+ connectionTimeoutMillis:6000,statement_timeout:6000};
+const now=Date.now();
+const review={reviewer:'cst-engineering-reviewer',reviewRunId:'pg17TlsRealE2eRun123',
+ scope:'SOURCE_ONLY',sourceCommit:'a'.repeat(64),verdict:'PASS_SCOPED_SOURCE_ONLY'};
+const serverReviewSecretBase64url=randomBytes(32).toString('base64url');
+const claims={kind:'B00106_OPENCLAW_REVIEW_HMAC_RECEIPT_V1',version:1,
+ jobId:B006_RECLAIM_BRIDGE,reviewRunId:review.reviewRunId,
+ sourceCommit:review.sourceCommit,reviewSha256:createHash('sha256')
+  .update(JSON.stringify(review)).digest('hex'),
+ issuedAtMs:now-1000,expiresAtMs:now+120000};
+const reviewReceipt={...claims,macBase64url:createHmac('sha256',
+ Buffer.from(serverReviewSecretBase64url,'base64url'))
+ .update('CST_DEV_B00106_OPENCLAW_ADVISORY_REVIEW_RECEIPT_V1\n'+canonicalJson(claims))
+ .digest('base64url')};
+const user={id:'cst-owner',role:'super_admin',email:'owner@example.invalid',
+ companyId:'default',authSource:'supabase_google_identity',
+ authSupabaseId:'12345678-1234-4234-8234-123456789abc',authVerifiedAt:now-1000};
+const env={NODE_ENV:'development',APP_ENV:'development',
+ SESSION_SECRET:'synthetic-session-secret-b00106-at-least-32-bytes'};
+const secretBase64url=randomBytes(32).toString('base64url');
+let mailCount=0;
+const deliverOtp=async({to,subject,text})=>{
+ assert.equal(to,'owner@example.invalid');
+ assert.equal(subject,'Persetujuan B001-06 CST-DEV');
+ assert.match(text,/^Kode B001-06: [0-9]{8}$/);
+ mailCount++;
+ return {ok:true}; // in-memory mailbox only, no SMTP/socket.
+};
+const request=async()=>{
+ const client=new pg.Client(config);
+ await client.connect();
+ try{
+  return await issue({user,sessionToken:'s'.repeat(64),review,
+   reviewReceipt,serverReviewSecretBase64url,nowMs:now,env,
+   secretBase64url,deliverOtp,
+   reserveIssueOnce:makeB00106OwnerIssueReservationPort({client,nowMs:now})});
+ }finally{await client.end()}
+};
+// Credential/TLS negative: client must reject wrong password; no insecure fallback.
+await assert.rejects(async()=>{
+ const bad=new pg.Client({...config,password:'wrong-QA-password'});
+ try{await bad.connect()}finally{await bad.end().catch(()=>{})}
+});
+const outcomes=await Promise.allSettled([request(),request()]);
+const successes=outcomes.filter(x=>x.status==='fulfilled');
+const failures=outcomes.filter(x=>x.status==='rejected');
+assert.equal(successes.length,1,JSON.stringify(outcomes.map(x=>x.status)));
+assert.equal(failures.length,1);
+assert.match(String(failures[0].reason),/ISSUE_NOT_ATOMICALLY_RESERVED/);
+assert.equal(mailCount,1);
+assert.equal(successes[0].value.grantsClaim,false);
+assert.equal(successes[0].value.ownerApprovalRecorded,false);
+await assert.rejects(request(),/ISSUE_NOT_ATOMICALLY_RESERVED/);
+assert.equal(mailCount,1);
+console.log(JSON.stringify({
+ kind:'B00106_PG17_TLS_DIRECT_ISSUER_REAL_E2E',
+ tlsCaValidatedByNodeDriver:true,actualPgRoleAuthentication:true,
+ concurrentRequests:2,successfulIssueReservations:1,
+ rejectedConcurrentRequests:1,rejectedRetry:true,
+ syntheticDeliveryCount:1,realEmailSent:false,
+ ownerApprovalRecorded:false,grantsClaim:false,releaseDecision:'NO_GO'
+}));
