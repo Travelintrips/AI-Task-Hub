@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {POSTNATIVE_CUSTODIAN,POSTNATIVE_OWNER,
  POSTNATIVE_REFRESH_CUSTODIAN,POSTNATIVE_REFRESH_OWNER,POSTNATIVE_RUN,
  POSTNATIVE_IMMUTABLE} from './b00106-postnative-recovery.mjs';
@@ -717,4 +718,36 @@ test('v2 Owner reader closes its transaction with ROLLBACK after any rejected pr
   assert.equal(queries.at(-1).sql,'ROLLBACK');
   assert.ok(!queries.some(q=>q.sql==='COMMIT'));
  });
+});
+
+test('dormant v2 Owner nonce SQL reuses only existing single-job role and relation',()=>{
+ const src=readFileSync(new URL('../../../../scripts/dev/b00106-v2-owner-issuer-dormant-nonce-rls.sql',import.meta.url),'utf8');
+ assert.match(src,/cst\.b00106_v2_owner_nonce_staging/);
+ assert.match(src,/DEV_SOURCE_REVIEWED_ONCE/);
+ assert.match(src,/ai_task_b00106_v2_owner_issuer_dev/);
+ assert.match(src,/v2_owner_nonce_intents/);
+ assert.match(src,/c\.relforcerowsecurity/);
+ assert.match(src,/NOT rolcanlogin/);
+ assert.match(src,/NOT rolinherit/);
+ assert.match(src,/NOT rolbypassrls/);
+ assert.match(src,/rolconnlimit=0/);
+ assert.match(src,/member='postgres'::regrole/);
+ assert.match(src,/NOT inherit_option AND NOT set_option/);
+ assert.match(src,/B00106_OWNER_NONCE_OTHER_SCHEMA_PRIVILEGES_FORBIDDEN/);
+ assert.match(src,/B00106_OWNER_NONCE_OTHER_ROUTINE_EXECUTE_FORBIDDEN/);
+ assert.equal((src.match(/CREATE POLICY /g)||[]).length,1);
+ assert.match(src,/b00106_v2_owner_nonce_once_insert_dev/);
+ assert.match(src,/FOR INSERT TO ai_task_b00106_v2_owner_issuer_dev/);
+ assert.match(src,/WITH CHECK \(job_id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'::uuid\)/);
+ assert.equal((src.match(/GRANT INSERT \(/g)||[]).length,1);
+ assert.match(src,/GRANT INSERT \(job_id,nonce_sha256,otp_subject_sha256,\s*explicit_consent_sha256,ticket_jti_sha256\)/);
+ for(const denied of [
+  /ALTER ROLE\s+ai_task_b00106_v2_owner_issuer_dev\s+LOGIN/i,
+  /GRANT\s+SELECT\s+ON\s+ai_task_bridge/i,
+  /GRANT\s+UPDATE\s+ON\s+ai_task_bridge/i,
+  /GRANT\s+DELETE\s+ON\s+ai_task_bridge/i,
+  /GRANT\s+INSERT\s+ON\s+ai_task_bridge\.job_events/i,
+  /GRANT\s+.+\s+TO\s+engineering_owner_otp_dev_login\s*;/i,
+  /ALTER TABLE\s+ai_task_bridge\.v2_owner_nonce_intents\s+DISABLE\s+ROW\s+LEVEL\s+SECURITY/i,
+ ]) assert.doesNotMatch(src,denied);
 });
