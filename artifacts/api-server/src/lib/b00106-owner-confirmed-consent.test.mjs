@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {canonicalJson} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {
@@ -92,4 +93,18 @@ test('forged or substituted independent database proofs never mark approved',()=
   {...good,extra:'injected'}
  ])assert.throws(()=>inspectB00106ConfirmedConsentReadback({
   consent:candidate,receipt:bad}),/INDEPENDENT_CONSENT_DB_READBACK_REQUIRED/);
+});
+
+test('dormant consent DDL remains append-only FORCE RLS without runtime grants',()=>{
+ const source=readFileSync(new URL('../../../../scripts/dev/b00106-owner-confirmed-consent-dormant.sql',
+  import.meta.url),'utf8');
+ assert.match(source,/CREATE TABLE ai_task_bridge\.b00106_owner_confirmed_consents/);
+ assert.match(source,/REFERENCES ai_task_bridge\.b00106_owner_approval_evidence\(event_id\)/);
+ assert.match(source,/ENABLE ROW LEVEL SECURITY/);
+ assert.match(source,/FORCE ROW LEVEL SECURITY/);
+ assert.match(source,/REVOKE ALL/);
+ assert.doesNotMatch(source,/^\s*GRANT\b/m);
+ assert.doesNotMatch(source,/^\s*CREATE POLICY\b/m);
+ assert.doesNotMatch(source,/^\s*CREATE ROLE\b/m);
+ assert.doesNotMatch(source,/\bprod\b.*\bGRANT\b/i);
 });
