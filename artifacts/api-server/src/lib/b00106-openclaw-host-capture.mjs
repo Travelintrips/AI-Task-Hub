@@ -1,0 +1,76 @@
+// B001-06 CST-DEV: direct host-executed OpenClaw review capture, SOURCE-ONLY.
+// Do not expose as HTTP route. No owner email, DB writes, approval, release.
+// The host must own the executable path, workspace, and server secret; this
+// module cannot prove OS custodian independence or remote agent provenance.
+import {execFile as runFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {readFileSync,lstatSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {resolve,isAbsolute,dirname} from 'node:path';
+import {issueB00106ReviewReceiptFromCliSource} from './b00106-openclaw-review-origin.mjs';
+const execFile=promisify(runFile);
+const deny=x=>{throw Error('B00106_HOST_OPENCLAW_REVIEW_'+x)};
+const HEX=/^[a-f0-9]{64}$/;
+export async function captureB00106ReviewFromHost({
+ sourcePath,sourceSha256,cliNodeExecutable,openclawEntrypoint,
+ serverReviewSecretBase64url,nowMs=Date.now(),timeoutMs=120000,
+ // Only source-level tests may inject this; production invocation uses execFile.
+ invoke
+}={}){
+ if(process.env.NODE_ENV!=='test'&&invoke!==undefined)
+  deny('TEST_INJECTION_FORBIDDEN');
+ if(typeof sourcePath!=='string'||!isAbsolute(sourcePath)||
+    typeof cliNodeExecutable!=='string'||!isAbsolute(cliNodeExecutable)||
+    typeof openclawEntrypoint!=='string'||!isAbsolute(openclawEntrypoint)||
+    !HEX.test(sourceSha256)||!Number.isSafeInteger(nowMs)||nowMs<=0||
+    !Number.isSafeInteger(timeoutMs)||timeoutMs<1000||timeoutMs>120000)
+  deny('SERVER_PINNED_PATHS_AND_CLOCK_REQUIRED');
+ const paths=[sourcePath,cliNodeExecutable,openclawEntrypoint].map(p=>resolve(p));
+ for(const p of paths){
+  let stat;try{stat=lstatSync(p)}catch{deny('PINNED_FILE_MISSING')}
+  if(!stat.isFile()||stat.isSymbolicLink())deny('SYMLINK_OR_NONFILE_DENIED');
+ }
+ const hash=()=>createHash('sha256').update(readFileSync(paths[0])).digest('hex');
+ if(hash()!==sourceSha256)deny('SOURCE_PIN_MISMATCH');
+ const msg=[
+  'READ ONLY review ONLY the existing file '+paths[0],
+  'Its source SHA256 must be '+sourceSha256+'.',
+  'If and only if source-only review passes, output exactly these six lines without prose:',
+  'B00106_REVIEW_SOURCE_SHA256='+sourceSha256,
+  'B00106_REVIEW_AGENT=cst-engineering-reviewer',
+  'B00106_REVIEW_SCOPE=SOURCE_ONLY',
+  'OPENCLAW_TECHNICAL_VERDICT=PASS_SCOPED_SOURCE_ONLY',
+  'FORMAL_GITHUB_APPROVAL=false',
+  'IMPLEMENTATION_MERGE_DEPLOY_PROD_AUTH=false',
+  'Otherwise output NO_GO. No file modifications, approvals or claims.'
+ ].join('\n');
+ const args=[paths[2],'agent','--agent','cst-engineering-reviewer',
+  '--message',msg,'--json','--timeout','120'];
+ let result;
+ try{
+  result=invoke?
+   await invoke({executable:paths[1],args:Object.freeze(args),timeoutMs}):
+   await execFile(paths[1],args,{cwd:dirname(paths[0]),
+    windowsHide:true,shell:false,timeout:timeoutMs,maxBuffer:1048576});
+ }catch{deny('CLI_PROCESS_FAILED')}
+ if(hash()!==sourceSha256)deny('SOURCE_CHANGED_DURING_REVIEW');
+ if(!result||typeof result.stdout!=='string'||result.stderr?.includes('Error:')===true)
+  deny('CLI_OUTPUT_NOT_TRUSTED');
+ let cli;try{cli=JSON.parse(result.stdout.replace(/^\uFEFF/,''))}catch{
+  deny('CLI_JSON_INVALID');
+ }
+ const receipt=issueB00106ReviewReceiptFromCliSource({
+  cli,expectedSourceCommit:sourceSha256,nowMs,exitCode:0,
+  serverReviewSecretBase64url
+ });
+ return Object.freeze({
+  kind:'B00106_HOST_EXECUTED_REVIEW_SOURCE_PRECHECK',
+  review:receipt.review,receipt:receipt.receipt,
+  localProcessInvocationCompleted:true,
+  sourcePinnedBeforeAndAfter:true,
+  hostExecutableProvenTrustedByOs:false,
+  independentReviewerProven:false,
+  ownerApproved:false,grantsClaim:false,grantsAck:false,
+  releaseDecision:'NO_GO_HOST_OS_AND_OWNER_NOT_ATTESTED'
+ });
+}
