@@ -10,6 +10,8 @@ import {
  B00106_ATTEMPT_READINESS_SQL as OTP_READY,
  insertB00106ApprovalEvidenceOnce as insert,
  readB00106ApprovalEvidence as read,
+ inspectB00106ApprovalEvidenceWriterReady as writerReady,
+ appendB00106ApprovalEvidenceWithReadbackOnce as appendAndRead,
  readB00106OwnerOtpAttemptEvidence as readOtpAttempt
 } from './b00106-owner-approval-evidence.mjs';
 process.env.NODE_ENV='test';
@@ -161,4 +163,27 @@ test('OTP attempt reader SQL is parameterized SELECT and no mutable grant',()=>{
  assert.match(OTP_READ,/WHERE job_id=\$1::uuid AND nonce_sha256=\$2/);
  assert.doesNotMatch(OTP_READ,/INSERT|UPDATE|DELETE|SET ROLE|TRUNCATE/i);
  assert.doesNotMatch(OTP_READY,/INSERT INTO|UPDATE |DELETE FROM|SET ROLE|CREATE ROLE/i);
+});
+
+test('approval evidence composite stores once, verifies through distinct read-only login, never GO',async()=>{
+ const e=evidence(),p=ports(e);
+ const ready=await writerReady({client:p.client(writer)});
+ assert.equal(ready.ready,true);assert.equal(ready.releaseDecision,'NO_GO');
+ const out=await appendAndRead({writerClient:p.client(writer),
+  readerClient:p.client(reader),evidence:e});
+ assert.equal(out.inserted,true);assert.equal(out.exactEventStored,true);
+ assert.equal(out.ownerApprovalRecorded,false);assert.equal(out.grantsClaim,false);
+ assert.deepEqual(p.counts(),{writerCalls:1,readerCalls:1});
+ await assert.rejects(appendAndRead({writerClient:p.client(writer),
+  readerClient:p.client(reader),evidence:e}),
+  /APPROVAL_EVIDENCE_NOT_ATOMICALLY_INSERTED/);
+});
+test('writer preflight and independent readback reject swapped issuer/readers',async()=>{
+ const e=evidence(),p=ports(e);
+ await assert.rejects(writerReady({client:p.client(reader)}),
+  /WRITER_READER_IDENTITY_OR_GRANTS_NOT_PROVEN/);
+ await assert.rejects(appendAndRead({
+  writerClient:p.client(reader),readerClient:p.client(writer),evidence:e
+ }));
+ assert.deepEqual(p.counts(),{writerCalls:0,readerCalls:0});
 });

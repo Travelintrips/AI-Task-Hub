@@ -179,3 +179,54 @@ test('readback failure or forged proof rejects after burning, not an approval',a
  }
  assert.equal(burned,4);
 });
+
+const approvalProof=()=>({kind:'B00106_APPROVAL_AUDIT_INDEPENDENTLY_READBACK',
+ inserted:true,exactEventStored:true,ownerApprovalRecorded:false,
+ grantsClaim:false,grantsAck:false,releaseDecision:'NO_GO'});
+test('correct OTP plus independent attempt readback writes ONE source-only digest evidence',async()=>{
+ const {result,code}=await issued();let writes=0,evidence;
+ const out=await confirm({...auth(),ticket:result.ticket,otp:code,
+  reserveAttemptOnce:reserve,readAttemptOnce:async()=>readProof(),
+  appendApprovalEvidenceOnce:async e=>{writes++;evidence=e;return approvalProof()}});
+ assert.equal(writes,1);assert.equal(out.approvalEvidenceStored,true);
+ assert.equal(out.otpIndependentlyDbVerified,true);
+ assert.equal(out.ownerApprovalRecorded,false);assert.equal(out.grantsClaim,false);
+ assert.equal(evidence.job_id,B006_RECLAIM_BRIDGE);
+ assert.match(evidence.event_id,/^[a-f0-9-]{36}$/);
+ for(const key of ['owner_id_sha256','owner_session_sha256','review_sha256',
+  'source_sha256','command_sha256','otp_attempt_sha256'])
+  assert.match(evidence[key],/^[a-f0-9]{64}$/);
+ assert.equal(JSON.stringify(evidence).includes('owner@example.invalid'),false);
+ assert.equal(Object.keys(evidence).length,8);
+});
+test('wrong OTP, missing authenticated attempt readback and forged receipt cannot append',async()=>{
+ const {result,code}=await issued();let called=0;
+ const write=async()=>{called++;return approvalProof()};
+ const wrong=code==='00000000'?'99999999':'00000000';
+ await assert.rejects(confirm({...auth(),ticket:result.ticket,otp:wrong,
+  reserveAttemptOnce:reserve,readAttemptOnce:async()=>readProof(),
+  appendApprovalEvidenceOnce:write}),/OTP_WRONG_ATTEMPT_BURNED/);
+ await assert.rejects(confirm({...auth(),ticket:result.ticket,otp:code,
+  reserveAttemptOnce:reserve,appendApprovalEvidenceOnce:write}),
+  /APPROVAL_EVIDENCE_REQUIRES_INDEPENDENT_ATTEMPT_READBACK/);
+ await assert.rejects(confirm({...auth(),ticket:result.ticket,otp:code,
+  reserveAttemptOnce:reserve,readAttemptOnce:async()=>({...readProof(),grantsClaim:true}),
+  appendApprovalEvidenceOnce:write}),/INDEPENDENT_ATTEMPT_READBACK_NOT_VERIFIED/);
+ assert.equal(called,0);
+});
+test('duplicate or forged persisted approval event never counts as recorded',async()=>{
+ const {result,code}=await issued();
+ for(const bad of [
+  {...approvalProof(),inserted:false},
+  {...approvalProof(),exactEventStored:false},
+  {...approvalProof(),ownerApprovalRecorded:true},
+  {...approvalProof(),grantsClaim:true},
+  {...approvalProof(),releaseDecision:'GO'},
+  null
+ ]){
+  await assert.rejects(confirm({...auth(),ticket:result.ticket,otp:code,
+   reserveAttemptOnce:reserve,readAttemptOnce:async()=>readProof(),
+   appendApprovalEvidenceOnce:async()=>bad}),
+   /APPROVAL_EVIDENCE_NOT_INDEPENDENTLY_VERIFIED/);
+ }
+});

@@ -22,6 +22,10 @@ const cfg=()=>({
  B00106_APPROVAL_READER_DB_PORT:'5432',
  B00106_APPROVAL_READER_DB_USER:'ai_task_b00106_owner_approval_reader_dev',
  B00106_APPROVAL_READER_DB_PASSWORD:'synthetic-only-approval-reader',
+ B00106_APPROVAL_WRITER_DB_HOST:'db.xssrfshdrtdfupgqwfdw.supabase.co',
+ B00106_APPROVAL_WRITER_DB_PORT:'5432',
+ B00106_APPROVAL_WRITER_DB_USER:'ai_task_b00106_owner_approval_writer_dev',
+ B00106_APPROVAL_WRITER_DB_PASSWORD:'synthetic-only-approval-writer',
  B00106_DB_CA_PEM:caPem,B00106_DB_CA_SHA256:createHash('sha256').update(caPem).digest('hex'),
  SMTP_HOST:'smtp.hostinger.com',SMTP_PORT:'465',
  SMTP_USER:'owner-sender@example.invalid',
@@ -34,6 +38,7 @@ test('no feature flag or missing protected credential binds zero trusted ports',
   {B00106_OWNER_OTP_ISSUE_ENABLED:'false'},
   {B00106_OWNER_OTP_HTTP_BINDING_ENABLED:'false'},
   {SMTP_PASS:''},{B00106_APPROVAL_READER_DB_PASSWORD:''},
+  {B00106_APPROVAL_WRITER_DB_PASSWORD:''},
   {B00106_REVIEW_SECRET_BASE64URL:'not-a-key'},
   {B00106_DB_CA_SHA256:'f'.repeat(64)},{SMTP_PORT:'587'}
  ]){
@@ -44,9 +49,10 @@ test('complete explicit server config exposes ports but never contacts provider,
  const ports=compose({env:cfg()});
  assert.deepEqual(Object.keys(ports).sort(),
   ['serverReviewSecretBase64url','secretBase64url','withIssuer',
-   'withApprovalReader','reserveHttpAttemptOnce','loadTrustedReview','deliverOwnerOtp'].sort());
+   'withApprovalReader','withApprovalWriter','reserveHttpAttemptOnce','loadTrustedReview','deliverOwnerOtp'].sort());
  assert.equal(typeof ports.withIssuer,'function');
  assert.equal(typeof ports.withApprovalReader,'function');
+ assert.equal(typeof ports.withApprovalWriter,'function');
  assert.equal(typeof ports.reserveHttpAttemptOnce,'function');
  assert.equal(typeof ports.loadTrustedReview,'function');
  assert.equal(typeof ports.deliverOwnerOtp,'function');

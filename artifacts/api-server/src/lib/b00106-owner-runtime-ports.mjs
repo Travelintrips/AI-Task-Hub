@@ -4,6 +4,7 @@
 import {connectB00106DirectIssuer} from './b00106-issuer-tls-client.mjs';
 import {connectB00106RateWriter} from './b00106-owner-rate-tls-client.mjs';
 import {connectB00106ApprovalReader} from './b00106-owner-approval-reader-tls-client.mjs';
+import {connectB00106ApprovalWriter} from './b00106-owner-approval-writer-tls-client.mjs';
 import {makeB00106HttpRateReservationPort} from './b00106-owner-otp-http-rate-db.mjs';
 import {loadB00106TrustedReviewFile} from './b00106-owner-review-file.mjs';
 import {createB00106OwnerMailPort} from './b00106-owner-smtp-mail.mjs';
@@ -19,6 +20,8 @@ const fields=[
  'B00106_RATE_DB_USER','B00106_RATE_DB_PASSWORD',
  'B00106_APPROVAL_READER_DB_HOST','B00106_APPROVAL_READER_DB_PORT',
  'B00106_APPROVAL_READER_DB_USER','B00106_APPROVAL_READER_DB_PASSWORD',
+ 'B00106_APPROVAL_WRITER_DB_HOST','B00106_APPROVAL_WRITER_DB_PORT',
+ 'B00106_APPROVAL_WRITER_DB_USER','B00106_APPROVAL_WRITER_DB_PASSWORD',
  'B00106_DB_CA_PEM','B00106_DB_CA_SHA256',
  'SMTP_HOST','SMTP_PORT','SMTP_USER','SMTP_FROM','SMTP_PASS'
 ];
@@ -45,11 +48,13 @@ export function createB00106OwnerRuntimePorts({env=process.env}={}){
   caSha256:env.B00106_DB_CA_SHA256
  });
  const issuer=dbSettings('ISSUER'),rate=dbSettings('RATE'),
-  approvalReader=dbSettings('APPROVAL_READER');
+  approvalReader=dbSettings('APPROVAL_READER'),
+  approvalWriter=dbSettings('APPROVAL_WRITER');
  // Source-only config validation deliberately never opens a DB connection.
  // Each real connection later revalidates TLS CA, role and database RLS.
  if(!Number.isInteger(issuer.port)||!Number.isInteger(rate.port)||
   !Number.isInteger(approvalReader.port)||
+  !Number.isInteger(approvalWriter.port)||
   env.SMTP_PORT!=='465'||env.SMTP_HOST!=='smtp.hostinger.com')
   return Object.freeze({});
  return Object.freeze({
@@ -57,6 +62,7 @@ export function createB00106OwnerRuntimePorts({env=process.env}={}){
   secretBase64url:env.B00106_OTP_SECRET_BASE64URL,
   withIssuer:()=>connectB00106DirectIssuer({settings:issuer}),
   withApprovalReader:()=>connectB00106ApprovalReader({settings:approvalReader}),
+  withApprovalWriter:()=>connectB00106ApprovalWriter({settings:approvalWriter}),
   reserveHttpAttemptOnce:makeB00106HttpRateReservationPort({
    withRateWriter:()=>connectB00106RateWriter({settings:rate})
   }),

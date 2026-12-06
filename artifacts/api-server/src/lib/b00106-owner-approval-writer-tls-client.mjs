@@ -1,0 +1,49 @@
+// CST-DEV only: authenticated, dedicated append-only audit evidence writer.
+// No issuer/rate/admin/service credentials or PROD endpoint fallback.
+import pg from 'pg';
+import {TLSSocket} from 'node:tls';
+import {createHash} from 'node:crypto';
+const fail=x=>{throw Error('B00106_APPROVAL_WRITER_TLS_'+x)};
+const HOST='db.xssrfshdrtdfupgqwfdw.supabase.co';
+const ROLE='ai_task_b00106_owner_approval_writer_dev';
+const KEYS=['host','port','database','user','password','caPem','tlsServerName','caSha256'];
+export async function connectB00106ApprovalWriter({settings,createClient}={}){
+ if(!settings||typeof settings!=='object'||Array.isArray(settings)||
+  Object.keys(settings).sort().join('|')!==KEYS.slice().sort().join('|'))
+  fail('EXACT_SETTINGS_REQUIRED');
+ const {host,port,database,user,password,caPem,tlsServerName,caSha256}=settings;
+ if(host!==HOST||port!==5432||database!=='postgres'||user!==ROLE||
+    tlsServerName!==host||typeof password!=='string'||password.length<16||
+    password.length>4096||typeof caPem!=='string'||
+    !caPem.includes('-----BEGIN CERTIFICATE-----')||
+    !caPem.includes('-----END CERTIFICATE-----')||
+    typeof caSha256!=='string'||!/^[a-f0-9]{64}$/.test(caSha256)||
+    createHash('sha256').update(caPem).digest('hex')!==caSha256)
+  fail('PINNED_DEV_APPEND_ONLY_ROLE_REQUIRED');
+ if(createClient!==undefined&&process.env.NODE_ENV!=='test')
+  fail('TEST_CLIENT_INJECTION_DENIED');
+ const factory=createClient??(options=>new pg.Client(options));
+ const client=factory({host,port,database,user,password,
+  ssl:{ca:caPem,rejectUnauthorized:true,servername:host,minVersion:'TLSv1.2'},
+  connectionTimeoutMillis:6000,statement_timeout:8000,
+  application_name:'b00106-owner-approval-writer-dev'});
+ if(!client||typeof client.connect!=='function'||
+  typeof client.query!=='function'||typeof client.end!=='function')
+  fail('APPEND_ONLY_CLIENT_REQUIRED');
+ try{
+  await client.connect();
+  if(process.env.NODE_ENV!=='test'){
+   const stream=client.connection?.stream;
+   if(!(stream instanceof TLSSocket)||stream.encrypted!==true||
+    stream.authorized!==true||stream.destroyed===true||
+    !['TLSv1.2','TLSv1.3'].includes(stream.getProtocol())||
+    !stream.getPeerCertificate()?.raw)
+    fail('VERIFIED_TLS_SOCKET_REQUIRED');
+  }
+  // Writer identity, privileges and FORCE RLS are checked by source adapter.
+  return client;
+ }catch{
+  await client.end().catch(()=>{});
+  fail('AUTHENTICATED_WRITER_CONNECT_REJECTED');
+ }
+}

@@ -9,7 +9,8 @@ import {issueB00106OwnerHttpCsrf} from './b00106-owner-http-guard.mjs';
 import {createB00106OwnerOtpHttpRouter as make} from './b00106-owner-otp-http-router.mjs';
 import {makeB00106HttpRateReservationPort,B00106_HTTP_RATE_SQL} from './b00106-owner-otp-http-rate-db.mjs';
 import {B00106_APPROVAL_ROLE_SQL,B00106_ATTEMPT_READINESS_SQL,
- B00106_ATTEMPT_READ_SQL} from './b00106-owner-approval-evidence.mjs';
+ B00106_ATTEMPT_READ_SQL,B00106_APPROVAL_INSERT_SQL,
+ B00106_APPROVAL_READ_SQL} from './b00106-owner-approval-evidence.mjs';
 process.env.NODE_ENV='test';
 const ts=1800000000000;
 const secretBase64url=randomBytes(32).toString('base64url');
@@ -42,9 +43,9 @@ const row=()=>({actor:'ai_task_b00106_v2_owner_issuer_dev',
  insert_policy_count:1});
 const body=()=>({csrf:issueB00106OwnerHttpCsrf({authorization:bearer,appUser:owner,env:env()}),
  googleAccessToken:'synthetic-google-provider-access-token',consent:'APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1'});
-async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,sessionMismatch=false,rateAllowed=true,realRatePort=false,readerHealthy=true}={}){
+async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,sessionMismatch=false,rateAllowed=true,realRatePort=false,readerHealthy=true,writerHealthy=true}={}){
  const e=env();if(!enabled)e.B00106_OWNER_OTP_HTTP_BINDING_ENABLED='false';
- const state={issue:0,attempt:0,sent:0,verify:0,review:0,opened:0,closed:0,rate:0,rateOpened:0,rateClosed:0,readerOpened:0,readerClosed:0,readback:0,readerHealthy,attemptRecord:null,otp:null};
+ const state={issue:0,attempt:0,sent:0,verify:0,review:0,opened:0,closed:0,rate:0,rateOpened:0,rateClosed:0,readerOpened:0,readerClosed:0,readback:0,readerHealthy,writerOpened:0,writerClosed:0,writerHealthy,approvalInsert:0,approvalRead:0,approvalEvidence:null,attemptRecord:null,otp:null};
  const fakeClient=()=>({__b00106TestTlsProof:{mode:'DIRECT',clientTlsAuthenticated:true},
   query:async(sql,values)=>{
    if(sql.startsWith('SELECT current_user'))return {rowCount:1,rows:[row()]};
@@ -81,6 +82,11 @@ async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,
      reader_policy_count:1,issuer_policy_count:1,other_policy_count:0,
      reader_scope:"(job_id = '"+B006_RECLAIM_BRIDGE+"'::uuid)"
     }]};
+   if(sql===B00106_APPROVAL_READ_SQL){
+    state.approvalRead++;
+    assert.deepEqual(values,[state.approvalEvidence?.job_id,state.approvalEvidence?.event_id]);
+    return {rowCount:1,rows:[state.approvalEvidence]};
+   }
    if(sql===B00106_ATTEMPT_READ_SQL){
     state.readback++;
     assert.deepEqual(values,[state.attemptRecord.job_id,
@@ -90,6 +96,29 @@ async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,
    throw Error('UNEXPECTED_APPROVAL_READER_QUERY');
   },
   end:async()=>{state.readerClosed++}
+ });
+ const fakeApprovalWriter=()=>({__b00106ApprovalSyntheticTls:true,
+  query:async(sql,values)=>{
+   if(!state.writerHealthy)throw Error('APPROVAL_WRITER_UNAVAILABLE');
+   if(sql===B00106_APPROVAL_ROLE_SQL)return {rowCount:1,rows:[{
+    actor:'ai_task_b00106_owner_approval_writer_dev',
+    login:'ai_task_b00106_owner_approval_writer_dev',
+    can_login:true,unprivileged:true,tls_active:true,tls_version:'TLSv1.3',
+    rls_enabled:true,force_rls:true,can_insert:true,can_select:false,
+    can_update:false,can_delete:false,can_truncate:false,can_create:false,
+    insert_policy_count:1,select_policy_count:1,other_policy_count:0
+   }]};
+   if(sql===B00106_APPROVAL_INSERT_SQL){
+    state.approvalInsert++;
+    if(state.approvalEvidence)return {command:'INSERT',rowCount:0,rows:[]};
+    state.approvalEvidence={job_id:values[0],event_id:values[1],
+     owner_id_sha256:values[2],owner_session_sha256:values[3],
+     review_sha256:values[4],source_sha256:values[5],
+     command_sha256:values[6],otp_attempt_sha256:values[7]};
+    return {command:'INSERT',rowCount:1,rows:[]};
+   }
+   throw Error('UNEXPECTED_APPROVAL_WRITER_SQL');
+  },end:async()=>{state.writerClosed++}
  });
  const deps={env:e,now:()=>ts,secretBase64url,serverReviewSecretBase64url,
   reserveHttpAttemptOnce:async({phase,sessionToken,ownerId,nowMs})=>{
@@ -107,6 +136,7 @@ async function serve({enabled=true,ports=true,reviewValid=true,googleValid=true,
    return {review,reviewReceipt:reviewValid?receipt:{...receipt,macBase64url:'A'.repeat(43)}}},
   withIssuer:async()=>{state.opened++;return fakeClient()},
   withApprovalReader:async()=>{state.readerOpened++;return fakeReader()},
+  withApprovalWriter:async()=>{state.writerOpened++;return fakeApprovalWriter()},
   deliverOwnerOtp:async()=>async({to,subject,text})=>{
    assert.equal(to,owner.email);assert.equal(subject,'Persetujuan B001-06 CST-DEV');
    assert.match(text,/^Kode B001-06: [0-9]{8}$/);
@@ -191,6 +221,11 @@ test('real loopback HTTP issue then confirm, database one shot and no approval',
   assert.equal(confirmed.json.otpPortReportedConsumed,true);
   assert.equal(confirmed.json.otpIndependentlyDbVerified,true);
   assert.equal(confirmed.json.ownerApprovalRecorded,false);
+  assert.equal(confirmed.json.approvalEvidenceStored,true);
+  assert.equal(h.state.approvalInsert,1);
+  assert.equal(h.state.approvalRead,1);
+  assert.equal(h.state.writerOpened,2);
+  assert.equal(h.state.writerClosed,2);
   assert.equal(h.state.readback,1);
   assert.equal(h.state.readerOpened,2);
   assert.equal(h.state.readerClosed,2);
@@ -213,6 +248,7 @@ test('wrong OTP burns attempt but never calls independent reader',async()=>{
   assert.equal(denied.status,403);
   assert.equal(h.state.attempt,1);
   assert.equal(h.state.readerOpened,1);
+  assert.equal(h.state.approvalInsert,0);
   assert.equal(h.state.readback,0);
   const replay=await h.request('confirm',{...body(),ticket:issued.json.ticket,otp:h.state.otp});
   assert.equal(replay.status,403);
@@ -232,6 +268,7 @@ test('independent reader failure refuses confirmation and preserves NO_GO',async
   assert.equal(denied.json.ownerApprovalRecorded,false);
   assert.equal(h.state.readerOpened,2);
   assert.equal(h.state.readerClosed,2);
+  assert.equal(h.state.approvalInsert,0);
   assert.equal(h.state.opened,h.state.closed);
  }finally{await h.close()}
 });
@@ -243,6 +280,7 @@ test('reader preflight unavailable blocks issue before reservation or email',asy
   assert.equal(denied.json.ownerApprovalRecorded,false);
   assert.equal(h.state.issue,0);
   assert.equal(h.state.sent,0);
+  assert.equal(h.state.approvalInsert,0);
   assert.equal(h.state.readerOpened,1);
   assert.equal(h.state.readerClosed,1);
   assert.equal(h.state.opened,0);
@@ -301,4 +339,34 @@ test('existing application auth router stages B001-06 behind requireAuth with no
  assert.match(provider,/hasRecentVerifiedGpt02DevGoogleOperator\(req\.user\)/);
  assert.match(provider,/bindB00106OwnerMailRecipient\(/);
  assert.match(provider,/verifiedGoogleOwner: true/);
+});
+
+test('writer preflight failure blocks issue before SMTP and issue reservation',async()=>{
+ const h=await serve({writerHealthy:false});
+ try{
+  const denied=await h.request('issue');
+  assert.equal(denied.status,403);
+  assert.equal(h.state.issue,0);
+  assert.equal(h.state.sent,0);
+  assert.equal(h.state.approvalInsert,0);
+  assert.equal(h.state.writerOpened,1);
+  assert.equal(h.state.writerClosed,1);
+  assert.equal(h.state.opened,0);
+ }finally{await h.close()}
+});
+test('writer outage after correct OTP fails closed and never reports Owner approval',async()=>{
+ const h=await serve();
+ try{
+  const issued=await h.request('issue');
+  assert.equal(issued.status,200);
+  h.state.writerHealthy=false;
+  const denied=await h.request('confirm',{...body(),ticket:issued.json.ticket,otp:h.state.otp});
+  assert.equal(denied.status,403);
+  assert.equal(denied.json.ownerApprovalRecorded,false);
+  assert.equal(denied.json.grantsClaim,false);
+  assert.equal(h.state.approvalInsert,0);
+  assert.equal(h.state.readback,1);
+  assert.equal(h.state.writerOpened,h.state.writerClosed);
+  assert.equal(h.state.readerOpened,h.state.readerClosed);
+ }finally{await h.close()}
 });

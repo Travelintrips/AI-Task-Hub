@@ -125,7 +125,7 @@ jobs:
         run: node --test artifacts/api-server/src/lib/b00106-owner-approval-evidence.test.mjs
       - name: Verify B001-06 correct OTP requires independent durable reader and never grants approval
         run: |
-          node --test artifacts/api-server/src/lib/b00106-single-owner-otp.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-http-router.test.mjs artifacts/api-server/src/lib/b00106-owner-runtime-ports.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-reader-tls-client.test.mjs
+          node --test artifacts/api-server/src/lib/b00106-single-owner-otp.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-http-router.test.mjs artifacts/api-server/src/lib/b00106-owner-runtime-ports.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-reader-tls-client.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-writer-tls-client.test.mjs
       - name: Verify B001-06 post-native new independent custodian Owner and one-shot CAS guards
         run: node --test artifacts/api-server/tests/b00106-postnative-recovery.test.mjs scripts/dev/b00106-postnative-entrypoint.test.mjs
       - name: Verify B001-06 post-native new root and DELL generation, one-shot worker and isolated QA

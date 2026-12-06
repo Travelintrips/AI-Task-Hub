@@ -2,7 +2,7 @@
 // Ports are NOT authenticated here. Actual JWT, review provenance, RLS role,
 // durable atomic receipts and release gates must be independently bound.
 // This module never records Owner approval or grants a claim.
-import {createHash,createHmac,randomBytes,randomInt,timingSafeEqual} from 'node:crypto';
+import {createHash,createHmac,randomBytes,randomInt,randomUUID,timingSafeEqual} from 'node:crypto';
 import {canonicalJson} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {inspectB00106SimplifiedOwnerPolicy,B00106_SIMPLE_OWNER_POLICY} from './b00106-simple-owner-review-policy.mjs';
@@ -107,9 +107,12 @@ export async function issueB00106SingleOwnerOtp({
 }
 export async function inspectB00106SingleOwnerOtpOnce({
  user,sessionToken,review,reviewReceipt,serverReviewSecretBase64url,
- nowMs,env,secretBase64url,ticket,otp,reserveAttemptOnce,readAttemptOnce
+ nowMs,env,secretBase64url,ticket,otp,reserveAttemptOnce,readAttemptOnce,
+ appendApprovalEvidenceOnce
 }={}){
  if(typeof reserveAttemptOnce!=='function')fail('ATOMIC_ATTEMPT_PORT_REQUIRED');
+ if(appendApprovalEvidenceOnce!==undefined&&typeof appendApprovalEvidenceOnce!=='function')
+  fail('TRUSTED_APPROVAL_EVIDENCE_PORT_REQUIRED');
  if(readAttemptOnce!==undefined&&typeof readAttemptOnce!=='function')
   fail('INDEPENDENT_READBACK_PORT_REQUIRED');
  const {k,...who}=base({user,sessionToken,review,reviewReceipt,
@@ -155,7 +158,31 @@ export async function inspectB00106SingleOwnerOtpOnce({
    fail('INDEPENDENT_ATTEMPT_READBACK_NOT_VERIFIED');
   readbackMatched=true;
  }
+ // This is a source-only audit candidate, not an execution grant. It runs
+ // exclusively after a valid OTP and independently authenticated attempt.
+ let approvalEvidenceStored=false;
+ if(appendApprovalEvidenceOnce!==undefined){
+  if(!readbackMatched)fail('APPROVAL_EVIDENCE_REQUIRES_INDEPENDENT_ATTEMPT_READBACK');
+  const evidence=Object.freeze({
+   job_id:B006_RECLAIM_BRIDGE,event_id:randomUUID(),
+   owner_id_sha256:sha(who.ownerId),
+   owner_session_sha256:who.ownerSessionSha256,
+   review_sha256:who.reviewDigestSha256,source_sha256:who.sourceCommit,
+   command_sha256:record.explicit_consent_sha256,
+   otp_attempt_sha256:sha(canonicalJson(record))
+  });
+  let written;
+  try{written=await appendApprovalEvidenceOnce(evidence)}
+  catch{fail('APPROVAL_EVIDENCE_WRITE_OR_READBACK_UNAVAILABLE')}
+  if(!written||written.kind!=='B00106_APPROVAL_AUDIT_INDEPENDENTLY_READBACK'||
+   written.inserted!==true||written.exactEventStored!==true||
+   written.ownerApprovalRecorded!==false||written.grantsClaim!==false||
+   written.grantsAck!==false||written.releaseDecision!=='NO_GO')
+   fail('APPROVAL_EVIDENCE_NOT_INDEPENDENTLY_VERIFIED');
+  approvalEvidenceStored=true;
+ }
  return Object.freeze({kind:'B00106_SINGLE_OWNER_OTP_SOURCE_PRECHECK',
   commandSha256:sha(canonicalJson(record)),otpPortReportedConsumed:true,
-  otpIndependentlyDbVerified:readbackMatched,...rejected});
+  otpIndependentlyDbVerified:readbackMatched,
+  approvalEvidenceStored,...rejected});
 }

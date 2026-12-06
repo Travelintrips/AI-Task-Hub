@@ -207,3 +207,29 @@ export async function readB00106OwnerOtpAttemptEvidence({client,record}={}){
   releaseDecision:'NO_GO_OTP_VALUE_AND_OWNER_APPROVAL_NOT_BOUND'
  });
 }
+
+export async function inspectB00106ApprovalEvidenceWriterReady({client}={}){
+ await verify(client,'writer');
+ return Object.freeze({ready:true,ownerApprovalRecorded:false,
+  grantsClaim:false,grantsAck:false,releaseDecision:'NO_GO'});
+}
+export async function appendB00106ApprovalEvidenceWithReadbackOnce({
+ writerClient,readerClient,evidence
+}={}){
+ const written=await insertB00106ApprovalEvidenceOnce({client:writerClient,evidence});
+ if(written.inserted!==true||written.duplicate!==false||
+  written.ownerApprovalRecorded!==false||written.grantsClaim!==false)
+  fail('APPROVAL_EVIDENCE_NOT_ATOMICALLY_INSERTED');
+ const checked=await readB00106ApprovalEvidence({client:readerClient,evidence});
+ if(checked.exactEventStored!==true||
+  checked.authenticatedIndependentDbReadback!==true||
+  checked.ownerApprovalRecorded!==false||checked.grantsClaim!==false||
+  checked.grantsAck!==false)
+  fail('APPROVAL_EVIDENCE_READBACK_NOT_INDEPENDENTLY_VERIFIED');
+ return Object.freeze({
+  kind:'B00106_APPROVAL_AUDIT_INDEPENDENTLY_READBACK',
+  inserted:true,exactEventStored:true,
+  ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false,
+  releaseDecision:'NO_GO'
+ });
+}
