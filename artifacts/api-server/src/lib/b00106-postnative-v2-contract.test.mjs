@@ -333,7 +333,7 @@ function testTrust(f,fn){
  const oldNode=process.env.NODE_ENV,oldApp=process.env.APP_ENV;
  process.env.NODE_ENV='test';process.env.APP_ENV='development';
  try{return fn({row:f.row,events:f.events,now:v2Now,
-  trustRoot:f.dir,trustOwnerUid:process.getuid()})}
+  trustRoot:f.dir,trustOwnerUid:(typeof process.getuid==='function'?process.getuid():0)})}
  finally{
   if(oldNode===undefined)delete process.env.NODE_ENV;
   else process.env.NODE_ENV=oldNode;
@@ -625,7 +625,7 @@ async function withOwnerDbFixture(f,cb){
   f.events[i].received_at=stamped(at-1800000+i*1000);
  const s=ownerSessionFixture(f);
  try{return await cb({row:f.row,events:f.events,user:s.user,
-  env:s.env,trustRoot:f.dir,trustOwnerUid:process.getuid()})}
+  env:s.env,trustRoot:f.dir,trustOwnerUid:(typeof process.getuid==='function'?process.getuid():0)})}
  finally{
   if(oldNode===undefined)delete process.env.NODE_ENV;
   else process.env.NODE_ENV=oldNode;

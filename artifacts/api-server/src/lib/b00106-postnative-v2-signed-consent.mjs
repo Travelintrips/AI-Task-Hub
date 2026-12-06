@@ -2,7 +2,7 @@
 // Does NOT issue a receipt, authenticate a Google/OTP session, read DB, or claim.
 // Production public keys must be independently provisioned into root-owned files.
 import {constants,openSync,readFileSync,fstatSync,closeSync,lstatSync,realpathSync} from 'node:fs';
-import {join} from 'node:path';
+import {join,isAbsolute} from 'node:path';
 import {createHash,createPublicKey,timingSafeEqual,verify} from 'node:crypto';
 import {canonicalJson} from './b00106-openai-solution.mjs';
 import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
@@ -26,15 +26,25 @@ const roles=Object.freeze({
    sender:'OWNER',file:'owner-issuer-public.pem',
    domain:'CST_DEV_B00106_V2_OWNER_ISSUER_CONSENT_V1\n'}
 });
-function readSecure(root,file,uid,max=4096){
- let fd;try{fd=openSync(join(root,file),
+function readSecure(root,file,uid,max=4096,syntheticWindows=false){
+ const path=join(root,file);
+ let fd;try{fd=openSync(path,
   constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_CLOEXEC)}
  catch{deny('PUBLIC_FILE_MISSING')}
  try{
   const s=fstatSync(fd);
-  if(!s.isFile()||s.nlink!==1||s.uid!==uid||
-     (s.mode&0o022)!==0||s.size<2||s.size>max)
+  // Windows Node stat uid/mode do not express POSIX file custody.
+  // Only an isolated test fixture may use the Windows substitute checks.
+  // Linux root-owned production trust remains strict and unchanged.
+  if(!s.isFile()||s.nlink!==1||
+     (!syntheticWindows&&(s.uid!==uid||(s.mode&0o022)!==0))||
+     s.size<2||s.size>max)
    deny('PUBLIC_FILE_UNSAFE');
+  if(syntheticWindows){
+   const link=lstatSync(path);
+   if(link.isSymbolicLink()||realpathSync(path)!==path)
+    deny('PUBLIC_FILE_UNSAFE');
+  }
   return readFileSync(fd,'utf8');
  }finally{closeSync(fd)}
 }
@@ -44,16 +54,18 @@ export function loadB00106V2ConsentTrust({
  // Only Node's isolated test runner can use disposable alternative paths.
  const synthetic=process.env.NODE_TEST_CONTEXT==='child-v8'&&
    process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development';
- if(typeof root!=='string'||!root.startsWith('/')||
+ const syntheticWindows=synthetic&&process.platform==='win32';
+ if(typeof root!=='string'||!isAbsolute(root)||
     !Number.isInteger(ownerUid)||ownerUid<0||
     (!synthetic&&(root!==B00106_V2_CONSENT_TRUST_ROOT||ownerUid!==0)))
   deny('FIXED_ROOT_AND_OWNER_REQUIRED');
  let s;try{s=lstatSync(root)}catch{deny('TRUST_ROOT_MISSING')}
- if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==ownerUid||
-    (s.mode&0o022)!==0||(s.mode&0o500)!==0o500||
+ if(!s.isDirectory()||s.isSymbolicLink()||
+    (!syntheticWindows&&(s.uid!==ownerUid||
+     (s.mode&0o022)!==0||(s.mode&0o500)!==0o500))||
     realpathSync(root)!==root)
   deny('TRUST_ROOT_UNSAFE');
- let manifest;try{manifest=JSON.parse(readSecure(root,'manifest.json',ownerUid))}
+ let manifest;try{manifest=JSON.parse(readSecure(root,'manifest.json',ownerUid,4096,syntheticWindows))}
  catch(e){if(String(e.message).startsWith('B00106_'))throw e;deny('MANIFEST_INVALID')}
  if(!same(manifest,['kind','version','environment','bridgeJobId',
     'sourceCommit','spkiSha256'])||
@@ -68,7 +80,7 @@ export function loadB00106V2ConsentTrust({
   deny('MANIFEST_OR_INDEPENDENCE_INVALID');
  const publicKeys={};
  for(const [role,rule] of Object.entries(roles)){
-  let key;try{key=createPublicKey(readSecure(root,rule.file,ownerUid,2048))}
+  let key;try{key=createPublicKey(readSecure(root,rule.file,ownerUid,2048,syntheticWindows))}
   catch(e){if(String(e.message).startsWith('B00106_'))throw e;deny('PUBLIC_KEY_INVALID')}
   if(key.type!=='public'||key.asymmetricKeyType!=='ed25519')
    deny('ED25519_KEY_REQUIRED');
