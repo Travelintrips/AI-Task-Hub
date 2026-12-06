@@ -12,7 +12,8 @@ const execFile=promisify(runFile);
 const deny=x=>{throw Error('B00106_HOST_OPENCLAW_REVIEW_'+x)};
 const HEX=/^[a-f0-9]{64}$/;
 export async function captureB00106ReviewFromHost({
- sourcePath,sourceSha256,cliNodeExecutable,openclawEntrypoint,
+ sourcePath,sourceSha256,cliNodeExecutable,cliNodeSha256,
+ openclawEntrypoint,openclawEntrypointSha256,
  serverReviewSecretBase64url,nowMs=Date.now(),timeoutMs=120000,
  // Only source-level tests may inject this; production invocation uses execFile.
  invoke
@@ -22,7 +23,9 @@ export async function captureB00106ReviewFromHost({
  if(typeof sourcePath!=='string'||!isAbsolute(sourcePath)||
     typeof cliNodeExecutable!=='string'||!isAbsolute(cliNodeExecutable)||
     typeof openclawEntrypoint!=='string'||!isAbsolute(openclawEntrypoint)||
-    !HEX.test(sourceSha256)||!Number.isSafeInteger(nowMs)||nowMs<=0||
+    !HEX.test(sourceSha256)||!HEX.test(cliNodeSha256)||
+    !HEX.test(openclawEntrypointSha256)||
+    !Number.isSafeInteger(nowMs)||nowMs<=0||
     !Number.isSafeInteger(timeoutMs)||timeoutMs<1000||timeoutMs>120000)
   deny('SERVER_PINNED_PATHS_AND_CLOCK_REQUIRED');
  const paths=[sourcePath,cliNodeExecutable,openclawEntrypoint].map(p=>resolve(p));
@@ -30,8 +33,13 @@ export async function captureB00106ReviewFromHost({
   let stat;try{stat=lstatSync(p)}catch{deny('PINNED_FILE_MISSING')}
   if(!stat.isFile()||stat.isSymbolicLink())deny('SYMLINK_OR_NONFILE_DENIED');
  }
- const hash=()=>createHash('sha256').update(readFileSync(paths[0])).digest('hex');
- if(hash()!==sourceSha256)deny('SOURCE_PIN_MISMATCH');
+ const hash=(path)=>createHash('sha256').update(readFileSync(path)).digest('hex');
+ const verifyPins=()=>{
+  if(hash(paths[0])!==sourceSha256)deny('SOURCE_PIN_MISMATCH');
+  if(hash(paths[1])!==cliNodeSha256||hash(paths[2])!==openclawEntrypointSha256)
+   deny('EXECUTABLE_PIN_MISMATCH');
+ };
+ verifyPins();
  const msg=[
   'READ ONLY review ONLY the existing file '+paths[0],
   'Its source SHA256 must be '+sourceSha256+'.',
@@ -53,7 +61,10 @@ export async function captureB00106ReviewFromHost({
    await execFile(paths[1],args,{cwd:dirname(paths[0]),
     windowsHide:true,shell:false,timeout:timeoutMs,maxBuffer:1048576});
  }catch{deny('CLI_PROCESS_FAILED')}
- if(hash()!==sourceSha256)deny('SOURCE_CHANGED_DURING_REVIEW');
+ // Reject source or executable mutation while the child was running.
+ if(hash(paths[0])!==sourceSha256)deny('SOURCE_CHANGED_DURING_REVIEW');
+ if(hash(paths[1])!==cliNodeSha256||hash(paths[2])!==openclawEntrypointSha256)
+  deny('EXECUTABLE_CHANGED_DURING_REVIEW');
  if(!result||typeof result.stdout!=='string'||result.stderr?.includes('Error:')===true)
   deny('CLI_OUTPUT_NOT_TRUSTED');
  let cli;try{cli=JSON.parse(result.stdout.replace(/^\uFEFF/,''))}catch{
@@ -67,7 +78,7 @@ export async function captureB00106ReviewFromHost({
   kind:'B00106_HOST_EXECUTED_REVIEW_SOURCE_PRECHECK',
   review:receipt.review,receipt:receipt.receipt,
   localProcessInvocationCompleted:true,
-  sourcePinnedBeforeAndAfter:true,
+  sourcePinnedBeforeAndAfter:true,executablesPinnedBeforeAndAfter:true,
   hostExecutableProvenTrustedByOs:false,
   independentReviewerProven:false,
   ownerApproved:false,grantsClaim:false,grantsAck:false,

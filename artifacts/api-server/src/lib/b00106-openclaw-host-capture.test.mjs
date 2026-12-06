@@ -15,7 +15,10 @@ const openclawEntrypoint=join(dir,'openclaw.mjs');
 writeFileSync(sourcePath,'export const purpose="CST-DEV B001-06";\n');
 writeFileSync(cliNodeExecutable,'fake-exe-for-injected-tests');
 writeFileSync(openclawEntrypoint,'fake-cli-for-injected-tests');
-const hash=()=>createHash('sha256').update('export const purpose="CST-DEV B001-06";\n').digest('hex');
+const sha=(s)=>createHash('sha256').update(s).digest('hex');
+const hash=()=>sha('export const purpose="CST-DEV B001-06";\n');
+const binaryHash=()=>sha('fake-exe-for-injected-tests');
+const entryHash=()=>sha('fake-cli-for-injected-tests');
 const id='12345678-1234-4234-8234-123456789abc';
 const reviewText=()=>[
  'B00106_REVIEW_SOURCE_SHA256='+hash(),
@@ -29,7 +32,8 @@ const cli=()=>({runId:id,status:'ok',summary:'completed',result:{
  payloads:[{text:reviewText()}],meta:{aborted:false,agentMeta:{terminalReceipt:{
   runId:id,terminalDisposition:'visible',successfulToolNames:['read']}}}}});
 const args=()=>({sourcePath,cliNodeExecutable,openclawEntrypoint,
- sourceSha256:hash(),serverReviewSecretBase64url:secret,nowMs:now,
+ sourceSha256:hash(),cliNodeSha256:binaryHash(),
+ openclawEntrypointSha256:entryHash(),serverReviewSecretBase64url:secret,nowMs:now,
  invoke:async()=>({stdout:JSON.stringify(cli()),stderr:''})});
 test('host capture binds fixed CLI invocation to pinned local source and NO_GO',async()=>{
  const a=args();a.invoke=async({executable,args})=>{
@@ -40,6 +44,7 @@ test('host capture binds fixed CLI invocation to pinned local source and NO_GO',
  };
  const result=await capture(a);
  assert.equal(result.sourcePinnedBeforeAndAfter,true);
+ assert.equal(result.executablesPinnedBeforeAndAfter,true);
  assert.equal(result.localProcessInvocationCompleted,true);
  assert.equal(result.hostExecutableProvenTrustedByOs,false);
  assert.equal(result.ownerApproved,false);
@@ -84,3 +89,25 @@ test('fake model PASS not backed by exact CLI receipt cannot mint a MAC',async()
   /TRUSTED_CLI_RESULT_NOT_PROVEN/);
 });
 test.after(()=>rmSync(dir,{recursive:true,force:true}));
+
+test('different pinned Node executable or OpenClaw script fails before invoking',async()=>{
+ for(const change of [{cliNodeSha256:'0'.repeat(64)},
+  {openclawEntrypointSha256:'f'.repeat(64)}]){
+  let invoked=false;
+  const a={...args(),...change,invoke:async()=>{invoked=true}};
+  await assert.rejects(capture(a),/EXECUTABLE_PIN_MISMATCH/);
+  assert.equal(invoked,false);
+ }
+});
+test('binary/script mutation during review is detected even with valid model response',async()=>{
+ for(const [file,replaced,expected] of [
+  [cliNodeExecutable,'modified-node','fake-exe-for-injected-tests'],
+  [openclawEntrypoint,'modified-entry','fake-cli-for-injected-tests']]){
+  const a=args();a.invoke=async()=>{
+   writeFileSync(file,replaced);
+   return {stdout:JSON.stringify(cli()),stderr:''};
+  };
+  try{await assert.rejects(capture(a),/EXECUTABLE_CHANGED_DURING_REVIEW/)}
+  finally{writeFileSync(file,expected)}
+ }
+});

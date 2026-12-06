@@ -17,3 +17,9 @@ Direct host invocation yielded OpenClaw run ID `bc3ae7e8-2912-4ebf-9f3d-cd058982
 A real production-capable integration must bind source checkout provenance, **actual trusted host/process identity**, server-owned HMAC secret lifecycle and durable authenticated review provenance, verified Google Super Admin identity and purpose-specific OTP, restricted PostgreSQL atomic nonce/approval event, and independent readback. The helper is not a safe authorization gate by itself. It returns `hostExecutableProvenTrustedByOs:false`, `independentReviewerProven:false`, `ownerApproved:false` and `releaseDecision:NO_GO_HOST_OS_AND_OWNER_NOT_ATTESTED` even when a real review subprocess succeeds.
 
 The active `ai-task-development` service, owner issuer role, claim flag, worker, ACK and PROD are unchanged.
+
+## Hardening host executable pin — 6 December 2026
+
+The host-capture contract now also demands exact SHA-256 pins for the **Node executable** and **OpenClaw entrypoint JavaScript**. It checks all three pinned files (review source, Node binary, OpenClaw entrypoint) both before and after invoking OpenClaw, and denies missing or changed pins. The local QA launcher computes those pins from the actual installed files. Unit regression tests exercise wrong executable pins and in-flight executable/entrypoint substitution.
+
+Actual DELL invocation after this change: run `90544ca3-cdb7-40c2-bd6b-2de215dfa7f8`, source SHA-256 `7953927e70f5652ffe4c5e83339bd69d3906a66002218ef31d68ea7db442aa6c`, `HOST_QA_EXIT=0`, `releaseDecision:NO_GO`. This strengthens integrity checking but **is not an atomic Windows execution-handle verification**; file checks can still be separated from process image loading, and a host-controlled pinned binary alone does not prove a separate reviewer's identity. Production-grade host custody and real Owner OTP/DB approval remain blocked.
