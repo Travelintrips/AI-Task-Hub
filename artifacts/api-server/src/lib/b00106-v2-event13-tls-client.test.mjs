@@ -1,16 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
-import {connectB00106V2Event13Writer as connect} from './b00106-v2-event13-tls-client.mjs';
+import {createHash,X509Certificate} from 'node:crypto';
+import {rootCertificates} from 'node:tls';
+import {readFileSync} from 'node:fs';
+import {connectB00106V2Event13Writer as connect,
+ hasB00106PinnedDevPeerChain as checkPeerChain} from './b00106-v2-event13-tls-client.mjs';
 import {B00106_EVENT13_WRITER_PRINCIPAL_SQL as PRINCIPAL_SQL,
  B00106_EVENT13_RLS_POLICY_SHA256 as POLICY_SHA}
  from './b00106-v2-event13-writer-principal.mjs';
 process.env.NODE_ENV='test';
 process.env.APP_ENV='development';
-const ca='-----BEGIN CERTIFICATE-----\\nPUBLIC_SYNTHETIC_CA_ONLY\\n-----END CERTIFICATE-----';
+const ca=readFileSync(new URL('./b00106-v2-event13-ca.fixture.pem',import.meta.url),'utf8');
 const sha=s=>createHash('sha256').update(s).digest('hex');
 const canonical="((job_id = '978fd789-c82f-487a-8a6c-ba5039f0bf5c'::uuid) AND (event_id = 'b00106-postnative-v2-custodian:978fd789-c82f-487a-8a6c-ba5039f0bf5c'::text) AND (kind = 'B00106_POSTNATIVE_V2_CUSTODIAN_VERIFIED'::text) AND (sender = 'cst-dev-independent-source-verifier'::text) AND (jsonb_typeof(payload) = 'object'::text) AND ((payload ->> 'scope'::text) = 'CST-DEV-B00106-POSTNATIVE-V2'::text) AND (jsonb_typeof((payload -> 'authProof'::text)) = 'object'::text) AND ((payload #>> '{authProof,version}'::text[]) = '1'::text) AND (COALESCE((payload #>> '{authProof,signature}'::text[]), ''::text) ~ '^[A-Za-z0-9_-]{86}$'::text))";
 if(sha(canonical)!==POLICY_SHA)throw Error('TEST_CANONICAL_PG17_POLICY_DRIFT');
+const rogueCa=rootCertificates.find(pem=>{
+ try{return new X509Certificate(pem).ca &&
+  createHash('sha256').update(new X509Certificate(pem).raw).digest('hex')!==
+  '807025ad50d4ed219d2c9c7d299c004f824eb00cf7f65afef607d07b72e6cafa'}
+ catch{return false}
+});
+if(!rogueCa)throw Error('ROGUE_VALID_CA_FIXTURE_MISSING');
 const settings=()=>({
  host:'db.xssrfshdrtdfupgqwfdw.supabase.co',port:5432,database:'postgres',
  user:'ai_task_b00106_v2_custodian_event_writer_dev',
@@ -86,6 +96,28 @@ test('wrong project, role, TLS server name, CA and settings rejected before conn
   await assert.rejects(connect({settings:v,createClient:mock().factory}),
    /EXACT_CREDENTIAL_SETTINGS_REQUIRED/);
  }
+});
+test('valid arbitrary alternate root CA with matching caller hash is refused before connect',async()=>{
+ const x=mock();
+ await assert.rejects(connect({settings:{...settings(),caPem:rogueCa,caSha256:sha(rogueCa)},createClient:x.factory}),
+  /INDEPENDENT_SUPABASE_ROOT_CA_PIN_REQUIRED/);
+ assert.equal(x.state.connected,0);
+});
+test('root-pinned peer chain helper rejects truncated, cyclic, unrelated and leaf-only chains',()=>{
+ // This helper pins the peer root. Real cryptographic chain/hostname validation
+ // is separately mandatory via TLS rejectUnauthorized and socket.authorized.
+ const root={raw:new X509Certificate(ca).raw};root.issuerCertificate=root;
+ const mid={raw:Buffer.from('synthetic-intermediate'),issuerCertificate:root};
+ const leaf={raw:Buffer.from('synthetic-leaf'),issuerCertificate:mid};
+ assert.equal(checkPeerChain(leaf),true);
+ assert.equal(checkPeerChain(root),false);
+ assert.equal(checkPeerChain({raw:Buffer.from('synthetic-leaf')}),false);
+ assert.equal(checkPeerChain({raw:Buffer.from('synthetic-leaf'),issuerCertificate:{raw:Buffer.from('rogue-root')}}),false);
+ const cycle={raw:Buffer.from('synthetic-cycle')};cycle.issuerCertificate=cycle;
+ assert.equal(checkPeerChain(cycle),false);
+ const source=readFileSync(new URL('./b00106-v2-event13-tls-client.mjs',import.meta.url),'utf8');
+ assert.match(source,/socket\.authorized!==true/);
+ assert.match(source,/hasB00106PinnedDevPeerChain\(socket\.getPeerCertificate\(true\)\)/);
 });
 test('client connect and principal SQL errors safely close connection',async()=>{
  for(const opts of [{failConnect:true},{failQuery:true}]){
