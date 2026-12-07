@@ -5,6 +5,138 @@
  * AI Task Center API specification
  * OpenAPI spec version: 0.1.0
  */
+export type B00106IdentityOtpStatusKind = typeof B00106IdentityOtpStatusKind[keyof typeof B00106IdentityOtpStatusKind];
+
+
+export const B00106IdentityOtpStatusKind = {
+  B00106_DEV_IDENTITY_OTP_STATUS_V1: 'B00106_DEV_IDENTITY_OTP_STATUS_V1',
+} as const;
+
+export type B00106IdentityOtpStatusReleaseDecision = typeof B00106IdentityOtpStatusReleaseDecision[keyof typeof B00106IdentityOtpStatusReleaseDecision];
+
+
+export const B00106IdentityOtpStatusReleaseDecision = {
+  NO_GO: 'NO_GO',
+} as const;
+
+export interface B00106IdentityOtpStatus {
+  kind: B00106IdentityOtpStatusKind;
+  configured: boolean;
+  requiresFreshGoogleLogin: true;
+  identityOnly: true;
+  /** @nullable */
+  csrf: string | null;
+  ownerApprovalRecorded: false;
+  consentEvidenceStored: false;
+  grantsClaim: false;
+  grantsWorker: false;
+  grantsAck: false;
+  releaseDecision: B00106IdentityOtpStatusReleaseDecision;
+}
+
+export type B00106IdentityOtpIssueRequestPurpose = typeof B00106IdentityOtpIssueRequestPurpose[keyof typeof B00106IdentityOtpIssueRequestPurpose];
+
+
+export const B00106IdentityOtpIssueRequestPurpose = {
+  VERIFY_OWNER_IDENTITY_B00106_DEV_V1: 'VERIFY_OWNER_IDENTITY_B00106_DEV_V1',
+} as const;
+
+export interface B00106IdentityOtpIssueRequest {
+  /**
+     * @minLength 43
+     * @maxLength 43
+     */
+  csrf: string;
+  /**
+     * @minLength 20
+     * @maxLength 8192
+     */
+  googleAccessToken: string;
+  purpose: B00106IdentityOtpIssueRequestPurpose;
+}
+
+export type B00106IdentityOtpConfirmRequestPurpose = typeof B00106IdentityOtpConfirmRequestPurpose[keyof typeof B00106IdentityOtpConfirmRequestPurpose];
+
+
+export const B00106IdentityOtpConfirmRequestPurpose = {
+  VERIFY_OWNER_IDENTITY_B00106_DEV_V1: 'VERIFY_OWNER_IDENTITY_B00106_DEV_V1',
+} as const;
+
+export interface B00106IdentityOtpConfirmRequest {
+  /**
+     * @minLength 43
+     * @maxLength 43
+     */
+  csrf: string;
+  /**
+     * @minLength 20
+     * @maxLength 8192
+     */
+  googleAccessToken: string;
+  purpose: B00106IdentityOtpConfirmRequestPurpose;
+  /**
+     * @minLength 43
+     * @maxLength 43
+     */
+  ticket: string;
+  /** @pattern ^[0-9]{8}$ */
+  otp: string;
+}
+
+export type B00106IdentityOtpIssuedKind = typeof B00106IdentityOtpIssuedKind[keyof typeof B00106IdentityOtpIssuedKind];
+
+
+export const B00106IdentityOtpIssuedKind = {
+  B00106_DEV_IDENTITY_OTP_ISSUED: 'B00106_DEV_IDENTITY_OTP_ISSUED',
+} as const;
+
+export type B00106IdentityOtpIssuedReleaseDecision = typeof B00106IdentityOtpIssuedReleaseDecision[keyof typeof B00106IdentityOtpIssuedReleaseDecision];
+
+
+export const B00106IdentityOtpIssuedReleaseDecision = {
+  NO_GO: 'NO_GO',
+} as const;
+
+export interface B00106IdentityOtpIssued {
+  kind: B00106IdentityOtpIssuedKind;
+  ticket: string;
+  expiresAt: number;
+  identityOnly: true;
+  ownerApprovalRecorded: false;
+  consentEvidenceStored: false;
+  grantsClaim: false;
+  grantsWorker: false;
+  grantsAck: false;
+  releaseDecision: B00106IdentityOtpIssuedReleaseDecision;
+}
+
+export type B00106IdentityOtpConfirmedKind = typeof B00106IdentityOtpConfirmedKind[keyof typeof B00106IdentityOtpConfirmedKind];
+
+
+export const B00106IdentityOtpConfirmedKind = {
+  B00106_DEV_OWNER_IDENTITY_VERIFIED: 'B00106_DEV_OWNER_IDENTITY_VERIFIED',
+} as const;
+
+export type B00106IdentityOtpConfirmedReleaseDecision = typeof B00106IdentityOtpConfirmedReleaseDecision[keyof typeof B00106IdentityOtpConfirmedReleaseDecision];
+
+
+export const B00106IdentityOtpConfirmedReleaseDecision = {
+  NO_GO: 'NO_GO',
+} as const;
+
+export interface B00106IdentityOtpConfirmed {
+  kind: B00106IdentityOtpConfirmedKind;
+  identityVerified: true;
+  identityOnly: true;
+  approvalEvidenceStored: false;
+  ownerApprovalRecorded: false;
+  consentEvidenceStored: false;
+  grantsClaim: false;
+  grantsWorker: false;
+  grantsAck: false;
+  releaseDecision: B00106IdentityOtpConfirmedReleaseDecision;
+}
+
 export type B00106OwnerOtpStatusKind = typeof B00106OwnerOtpStatusKind[keyof typeof B00106OwnerOtpStatusKind];
 
 

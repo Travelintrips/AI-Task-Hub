@@ -44,6 +44,11 @@ import type {
   B00106FailureResponse,
   B00106FunctionalAcceptanceRequest,
   B00106FunctionalAcceptanceResponse,
+  B00106IdentityOtpConfirmRequest,
+  B00106IdentityOtpConfirmed,
+  B00106IdentityOtpIssueRequest,
+  B00106IdentityOtpIssued,
+  B00106IdentityOtpStatus,
   B00106OwnerIdentityPreflightRequest,
   B00106OwnerIdentityPreflightResponse,
   B00106OwnerOtpConfirmRequest,
@@ -107,6 +112,226 @@ type AwaitedInput<T> = PromiseLike<T> | T;
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
 
+
+export const getGetB00106OwnerIdentityOtpStatusUrl = () => {
+
+
+
+
+  return `/api/auth/gpt02/b00106-owner-identity-otp/status`
+}
+
+/**
+ * @summary DEV-only identity OTP transport readiness, unrelated to OpenClaw review
+ */
+export const getB00106OwnerIdentityOtpStatus = async ( options?: RequestInit): Promise<B00106IdentityOtpStatus> => {
+
+  return customFetch<B00106IdentityOtpStatus>(getGetB00106OwnerIdentityOtpStatusUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetB00106OwnerIdentityOtpStatusQueryKey = () => {
+    return [
+    `/api/auth/gpt02/b00106-owner-identity-otp/status`
+    ] as const;
+    }
+
+
+export const getGetB00106OwnerIdentityOtpStatusQueryOptions = <TData = Awaited<ReturnType<typeof getB00106OwnerIdentityOtpStatus>>, TError = ErrorType<void>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getB00106OwnerIdentityOtpStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetB00106OwnerIdentityOtpStatusQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getB00106OwnerIdentityOtpStatus>>> = ({ signal }) => getB00106OwnerIdentityOtpStatus({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getB00106OwnerIdentityOtpStatus>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetB00106OwnerIdentityOtpStatusQueryResult = NonNullable<Awaited<ReturnType<typeof getB00106OwnerIdentityOtpStatus>>>
+export type GetB00106OwnerIdentityOtpStatusQueryError = ErrorType<void>
+
+
+/**
+ * @summary DEV-only identity OTP transport readiness, unrelated to OpenClaw review
+ */
+
+export function useGetB00106OwnerIdentityOtpStatus<TData = Awaited<ReturnType<typeof getB00106OwnerIdentityOtpStatus>>, TError = ErrorType<void>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getB00106OwnerIdentityOtpStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetB00106OwnerIdentityOtpStatusQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getIssueB00106OwnerIdentityOtpUrl = () => {
+
+
+
+
+  return `/api/auth/gpt02/b00106-owner-identity-otp/issue`
+}
+
+/**
+ * Uses existing scoped rate writer and SMTP; never writes command approval.
+ * @summary Send identity-only email OTP to verified Google Super Admin
+ */
+export const issueB00106OwnerIdentityOtp = async (b00106IdentityOtpIssueRequest: B00106IdentityOtpIssueRequest, options?: RequestInit): Promise<B00106IdentityOtpIssued> => {
+
+  return customFetch<B00106IdentityOtpIssued>(getIssueB00106OwnerIdentityOtpUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      b00106IdentityOtpIssueRequest,)
+  }
+);}
+
+
+
+
+export const getIssueB00106OwnerIdentityOtpMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof issueB00106OwnerIdentityOtp>>, TError,{data: BodyType<B00106IdentityOtpIssueRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof issueB00106OwnerIdentityOtp>>, TError,{data: BodyType<B00106IdentityOtpIssueRequest>}, TContext> => {
+
+const mutationKey = ['issueB00106OwnerIdentityOtp'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof issueB00106OwnerIdentityOtp>>, {data: BodyType<B00106IdentityOtpIssueRequest>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  issueB00106OwnerIdentityOtp(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type IssueB00106OwnerIdentityOtpMutationResult = NonNullable<Awaited<ReturnType<typeof issueB00106OwnerIdentityOtp>>>
+    export type IssueB00106OwnerIdentityOtpMutationBody = BodyType<B00106IdentityOtpIssueRequest>
+    export type IssueB00106OwnerIdentityOtpMutationError = ErrorType<void>
+
+    /**
+ * @summary Send identity-only email OTP to verified Google Super Admin
+ */
+export const useIssueB00106OwnerIdentityOtp = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof issueB00106OwnerIdentityOtp>>, TError,{data: BodyType<B00106IdentityOtpIssueRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof issueB00106OwnerIdentityOtp>>,
+        TError,
+        {data: BodyType<B00106IdentityOtpIssueRequest>},
+        TContext
+      > => {
+      return useMutation(getIssueB00106OwnerIdentityOtpMutationOptions(options));
+    }
+
+export const getConfirmB00106OwnerIdentityOtpUrl = () => {
+
+
+
+
+  return `/api/auth/gpt02/b00106-owner-identity-otp/confirm`
+}
+
+/**
+ * @summary Verify a one-shot identity OTP without approval evidence
+ */
+export const confirmB00106OwnerIdentityOtp = async (b00106IdentityOtpConfirmRequest: B00106IdentityOtpConfirmRequest, options?: RequestInit): Promise<B00106IdentityOtpConfirmed> => {
+
+  return customFetch<B00106IdentityOtpConfirmed>(getConfirmB00106OwnerIdentityOtpUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      b00106IdentityOtpConfirmRequest,)
+  }
+);}
+
+
+
+
+export const getConfirmB00106OwnerIdentityOtpMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmB00106OwnerIdentityOtp>>, TError,{data: BodyType<B00106IdentityOtpConfirmRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof confirmB00106OwnerIdentityOtp>>, TError,{data: BodyType<B00106IdentityOtpConfirmRequest>}, TContext> => {
+
+const mutationKey = ['confirmB00106OwnerIdentityOtp'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof confirmB00106OwnerIdentityOtp>>, {data: BodyType<B00106IdentityOtpConfirmRequest>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  confirmB00106OwnerIdentityOtp(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ConfirmB00106OwnerIdentityOtpMutationResult = NonNullable<Awaited<ReturnType<typeof confirmB00106OwnerIdentityOtp>>>
+    export type ConfirmB00106OwnerIdentityOtpMutationBody = BodyType<B00106IdentityOtpConfirmRequest>
+    export type ConfirmB00106OwnerIdentityOtpMutationError = ErrorType<void>
+
+    /**
+ * @summary Verify a one-shot identity OTP without approval evidence
+ */
+export const useConfirmB00106OwnerIdentityOtp = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmB00106OwnerIdentityOtp>>, TError,{data: BodyType<B00106IdentityOtpConfirmRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof confirmB00106OwnerIdentityOtp>>,
+        TError,
+        {data: BodyType<B00106IdentityOtpConfirmRequest>},
+        TContext
+      > => {
+      return useMutation(getConfirmB00106OwnerIdentityOtpMutationOptions(options));
+    }
 
 export const getGetB00106OwnerOtpStatusUrl = () => {
 
