@@ -1,19 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {
  B00106_EVENT13_WRITER_ROLE as ROLE,
  B00106_EVENT13_WRITER_COLUMNS as COLUMNS,
+ B00106_EVENT13_RLS_POLICY_SHA256 as POLICY_SHA,
  B00106_EVENT13_WRITER_PRINCIPAL_SQL as SQL,
  requireB00106Event13DedicatedWriterPrincipal as verify
 } from './b00106-v2-event13-writer-principal.mjs';
 
+// Immutable PostgreSQL 17.12 pg_get_expr result from disposable SQL fixture.
+const POLICY=String.raw`((job_id = '978fd789-c82f-487a-8a6c-ba5039f0bf5c'::uuid) AND (event_id = 'b00106-postnative-v2-custodian:978fd789-c82f-487a-8a6c-ba5039f0bf5c'::text) AND (kind = 'B00106_POSTNATIVE_V2_CUSTODIAN_VERIFIED'::text) AND (sender = 'cst-dev-independent-source-verifier'::text) AND (jsonb_typeof(payload) = 'object'::text) AND ((payload ->> 'scope'::text) = 'CST-DEV-B00106-POSTNATIVE-V2'::text) AND (jsonb_typeof((payload -> 'authProof'::text)) = 'object'::text) AND ((payload #>> '{authProof,version}'::text[]) = '1'::text) AND (COALESCE((payload #>> '{authProof,signature}'::text[]), ''::text) ~ '^[A-Za-z0-9_-]{86}$'::text))`;
 const valid=()=>({
  current_role:ROLE,login_role:ROLE,transaction_read_only:'off',
  ssl_active:true,rolcanlogin:true,events_rls_enabled:true,
- schema_bridge_usage:true,event13_scoped_rls_policy:true,
+ schema_bridge_usage:true,event13_actual_with_check:POLICY,
+ applicable_insert_policy_count:1,
  password_not_expired:true,rolconnlimit:1,
  rolsuper:false,rolbypassrls:false,rolcreatedb:false,rolcreaterole:false,
- rolreplication:false,has_role_membership:false,schema_bridge_create:false,
+ rolreplication:false,rolinherit:false,role_owns_event_table:false,
+ has_role_membership:false,schema_bridge_create:false,
  schema_public_create:false,events_table_select:false,events_table_insert:false,
  events_table_update:false,events_table_delete:false,events_table_truncate:false,
  events_table_references:false,events_table_trigger:false,
@@ -41,7 +47,7 @@ test('role may never be fabricated by SET ROLE or service root',async()=>{
  }
 });
 test('TLS, login, RLS and policy must all be valid',async()=>{
- for(const f of ['ssl_active','rolcanlogin','events_rls_enabled','schema_bridge_usage','event13_scoped_rls_policy']){
+ for(const f of ['ssl_active','rolcanlogin','events_rls_enabled','schema_bridge_usage']){
   const x=valid();x[f]=false;
   await assert.rejects(verify(client(x)),/TLS_OR_MINIMUM_DB_RLS_NOT_AUTHENTICATED/);
  }
@@ -55,7 +61,8 @@ test('expiring direct-login is mandatory; dormant NOLOGIN state must fail',async
 test('all extra table, schema, membership, superuser and column mutation grants fail',async()=>{
  const negative=[
  'rolsuper','rolbypassrls','rolcreatedb','rolcreaterole','rolreplication',
- 'has_role_membership','schema_bridge_create','schema_public_create',
+ 'rolinherit','has_role_membership','schema_bridge_create','schema_public_create',
+ 'role_owns_event_table',
  'events_table_select','events_table_insert','events_table_update','events_table_delete',
  'events_table_truncate','events_table_references','events_table_trigger',
  'events_any_column_select','events_any_column_update','events_any_column_references'];
@@ -90,4 +97,45 @@ test('no live DML, DEFAULT privileges or impersonation in source principal audit
   /\bSET ROLE\b/i,/\bGRANT\b/i,/\bSECURITY DEFINER\b/i,/\bRETURNING\b/i]){
   assert.doesNotMatch(SQL,bad);
  }
+});
+
+test('canonical PG17 RLS predicate fingerprint is independently pinned',()=>{
+ const actual=createHash('sha256').update(POLICY,'utf8').digest('hex');
+ assert.equal(actual,POLICY_SHA);
+ assert.match(POLICY,/978fd789-c82f-487a-8a6c-ba5039f0bf5c/);
+ assert.match(POLICY,/B00106_POSTNATIVE_V2_CUSTODIAN_VERIFIED/);
+ assert.match(POLICY,/cst-dev-independent-source-verifier/);
+ assert.match(POLICY,/authProof,signature/);
+});
+test('P2 regression: a named event13 policy changed to WITH CHECK true is rejected',async()=>{
+ for(const changed of ['true','(true)','(1 = 1)',null,undefined,'',
+  POLICY.replace('B00106_POSTNATIVE_V2_CUSTODIAN_VERIFIED','JOB_CLAIMED'),
+  POLICY.replace('978fd789-c82f-487a-8a6c-ba5039f0bf5c',
+    '11111111-2222-4333-8444-555555555555'),
+  POLICY+' ']){
+  const row=valid();row.event13_actual_with_check=changed;
+  await assert.rejects(verify(client(row)),/EXACT_EVENT13_RLS_PREDICATE_REQUIRED/);
+ }
+});
+test('P2 regression: extra permissive INSERT or ALL policy for role or PUBLIC is forbidden',async()=>{
+ for(const count of [0,2,3,4,'1',null,undefined,-1]){
+  const row=valid();row.applicable_insert_policy_count=count;
+  await assert.rejects(verify(client(row)),/EXTRA_PUBLIC_OR_ROLE_INSERT_POLICY_FORBIDDEN/);
+ }
+});
+test('table owner bypass and role inheritance are never accepted as writer identity',async()=>{
+ for(const patch of [{role_owns_event_table:true},{rolinherit:true}]){
+  await assert.rejects(verify(client({...valid(),...patch})),
+   /EXCESS_PRIVILEGE_OR_ROLE_MEMBERSHIP/);
+ }
+});
+test('catalog query explicitly counts ALL and PUBLIC INSERT policies',()=>{
+ assert.match(SQL,/pg_get_expr\(p\.polwithcheck,p\.polrelid\)/);
+ assert.match(SQL,/p\.polcmd IN \('a','\*'\)/);
+ assert.match(SQL,/0::oid=ANY\(p\.polroles\)/);
+ assert.match(SQL,/r\.oid=ANY\(p\.polroles\)/);
+ assert.match(SQL,/count\(\*\)::int/);
+ assert.match(SQL,/relowner=r\.oid/);
+ assert.match(SQL,/AS applicable_insert_policy_count/);
+ assert.match(SQL,/AS event13_actual_with_check/);
 });
