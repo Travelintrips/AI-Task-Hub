@@ -3,6 +3,7 @@ import { CheckCircle2, Clock3, KeyRound, LockKeyhole, Mail, ShieldAlert } from "
 import { useAuth } from "@/contexts/auth-context";
 import { getStoredToken } from "@/lib/auth-api";
 import { getB00106OwnerIdentityOtpStatus } from "@workspace/api-client-react";
+import { B00106_BATCH_ID } from "@/lib/b00106-owner-solution";
 import {
   B00106_OTP_DEV_HOST, stageB00106OtpStepup, assertB00106IdentityOtpStatus,
 } from "@/lib/b00106-owner-otp-flow";
@@ -207,6 +208,9 @@ export default function B00106OwnerOtpPage() {
           <AlertTitle>OTP terverifikasi</AlertTitle>
           <AlertDescription>Kode email Owner telah diverifikasi satu kali. Ini bukan bukti persetujuan atau izin eksekusi; claim, worker, dan ACK tetap tidak diizinkan.</AlertDescription>
         </Alert>}
+        {verified && <a href={`/autonomous-batches/${B00106_BATCH_ID}`} className="inline-block text-sm text-primary underline underline-offset-2">
+          Lihat status pekerjaan B001-06
+        </a>}
         {error && <Alert variant="destructive" role="alert">
           <ShieldAlert className="h-4 w-4" />
           <AlertTitle>Permintaan tidak berhasil</AlertTitle>
