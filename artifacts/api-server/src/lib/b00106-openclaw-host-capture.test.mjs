@@ -122,7 +122,7 @@ test('binary/script mutation during review is detected even with valid model res
 // a trusted MAC, even if the model writes all six desirable review lines.
 test('raw CLI refuses forged tool summary and extra tool calls',async()=>{
  for(const change of [
-  raw=>{raw.meta.toolSummary.calls=2;},
+  raw=>{raw.meta.toolSummary.calls=7;},
   raw=>{raw.meta.toolSummary.tools=['read','exec'];},
   raw=>{raw.meta.toolSummary.failures=1;},
   raw=>{raw.meta.agentMeta.agentHarnessId='model-self-claim';},
@@ -167,4 +167,65 @@ test('real raw CLI success remains source-only with no host OS or owner authorit
  assert.equal(result.grantsClaim,false);
  assert.equal(result.grantsAck,false);
  assert.equal(result.releaseDecision,'NO_GO_HOST_OS_AND_OWNER_NOT_ATTESTED');
+});
+
+test('real-review prompt explicitly bans prose and code fences without weakening raw receipt validator',async()=>{
+ const a=args();
+ let invoked=false;
+ a.invoke=async({args:argv})=>{
+   invoked=true;
+   const prompt=argv[6];
+   assert.match(prompt,/up to SIX read calls on the SAME pinned file/);
+   assert.match(prompt,/Never ask for another user confirmation/);
+   assert.match(prompt,/Use ONLY the native read tool/);
+   assert.match(prompt,/no Markdown, no backticks, no code fence/);
+   assert.match(prompt,/entire reply MUST contain only those six newline-delimited lines/);
+   assert.match(prompt,/If source inspection is incomplete or reveals risk, respond NO_GO_SOURCE_REVIEW/);
+   assert.match(prompt,/cannot approve Owner consent/);
+   return {stdout:JSON.stringify(cli()),stderr:''};
+ };
+ const got=await capture(a);
+ assert.equal(invoked,true);
+ assert.equal(got.grantsClaim,false);
+ assert.equal(got.ownerApproved,false);
+});
+test('actual 11-line model response with prose and fences is not silently trimmed into approval',async()=>{
+ const altered=cli();
+ altered.payloads[0].text='The code looks acceptable.\n\nHere is the required output:\n\n```\n'+reviewText()+'\n```';
+ await assert.rejects(capture({...args(),invoke:async()=>({
+    stdout:JSON.stringify(altered),stderr:''
+ })}),/EXACT_SOURCE_REVIEW_STATEMENT_REQUIRED/);
+});
+
+test('bounded pagination permits only native read calls on one pinned source',async()=>{
+ for(const count of [2,4,6]){
+  for(const names of [['read'],Array(count).fill('read')]){
+   const raw=cli();raw.meta.toolSummary.calls=count;
+   raw.meta.agentMeta.terminalReceipt.successfulToolNames=names;
+   const got=await capture({...args(),invoke:async()=>({
+    stdout:JSON.stringify(raw),stderr:''
+   })});
+   assert.equal(got.sourcePinnedBeforeAndAfter,true);
+   assert.equal(got.ownerApproved,false);
+   assert.equal(got.grantsClaim,false);
+   assert.equal(got.releaseDecision,'NO_GO_HOST_OS_AND_OWNER_NOT_ATTESTED');
+  }
+ }
+});
+test('pagination never permits a seventh read or an exec/write tool',async()=>{
+ for(const patch of [
+  raw=>{raw.meta.toolSummary.calls=7;},
+  raw=>{raw.meta.toolSummary.calls=-1;},
+  raw=>{raw.meta.toolSummary.calls='6';},
+  raw=>{raw.meta.toolSummary.tools=['read','exec'];},
+  raw=>{raw.meta.toolSummary.tools=['write'];},
+  raw=>{raw.meta.toolSummary.calls=3;raw.meta.agentMeta.terminalReceipt.successfulToolNames=['read','exec','read'];},
+  raw=>{raw.meta.agentMeta.terminalReceipt.successfulToolNames=Array(7).fill('read');},
+  raw=>{raw.meta.toolSummary.calls=3;raw.meta.toolSummary.failures=1;}
+ ]){
+  const raw=cli();patch(raw);
+  await assert.rejects(capture({...args(),invoke:async()=>({
+   stdout:JSON.stringify(raw),stderr:''
+  })}),/RAW_LOCAL_CLI_READ_RECEIPT_REQUIRED/);
+ }
 });

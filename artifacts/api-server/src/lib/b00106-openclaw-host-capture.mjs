@@ -41,16 +41,25 @@ export async function captureB00106ReviewFromHost({
  };
  verifyPins();
  const msg=[
-  'READ ONLY review ONLY the existing file '+paths[0],
-  'Its source SHA256 must be '+sourceSha256+'.',
-  'If and only if source-only review passes, output exactly these six lines without prose:',
+  'CST-DEV B001-06: independent READ-ONLY security code review; do not edit, run, sign or approve anything.',
+  'Use ONLY the native read tool (no exec, shell, write, fetch, or other tool) on this exact pinned source file: '+paths[0],
+  'The read tool may paginate large files. Continue reading from the reported next offset, using up to SIX read calls on the SAME pinned file.',
+  'Never ask for another user confirmation just to read the rest of this file. If the source cannot be fully read within six read calls, return NO_GO_SOURCE_REVIEW.',
+  'Inspect actual source content and security properties, not just this instruction or its stated hash.',
+  'Expected source SHA256: '+sourceSha256+'. The host verifies the bytes independently.',
+  'Assess OTP binding, replay rejection, Owner Google/session checks, fail-closed behavior and side effects.',
+  'The final answer is a machine-consumed protocol record, NOT a chat response.',
+  'If and only if genuine source inspection finds no material source-level vulnerability, emit EXACTLY six plain-text lines:',
   'B00106_REVIEW_SOURCE_SHA256='+sourceSha256,
   'B00106_REVIEW_AGENT=cst-engineering-reviewer',
   'B00106_REVIEW_SCOPE=SOURCE_ONLY',
   'OPENCLAW_TECHNICAL_VERDICT=PASS_SCOPED_SOURCE_ONLY',
   'FORMAL_GITHUB_APPROVAL=false',
   'IMPLEMENTATION_MERGE_DEPLOY_PROD_AUTH=false',
-  'Otherwise output NO_GO. No file modifications, approvals or claims.'
+  'OUTPUT RULE: no Markdown, no backticks, no code fence, no opening or closing prose, no bullets, no blank lines.',
+  'The entire reply MUST contain only those six newline-delimited lines, starting with B00106_REVIEW_SOURCE_SHA256=.',
+  'If source inspection is incomplete or reveals risk, respond NO_GO_SOURCE_REVIEW and findings; never emit PASS.',
+  'This review cannot approve Owner consent, independently authenticate custody, deploy, claim, or ACK.'
  ].join('\n');
  // --local is required for the tool-using embedded agent. Do not use the
  // Gateway/model-completion route: it may not create a filesystem read receipt.
@@ -82,12 +91,14 @@ export async function captureB00106ReviewFromHost({
  if(topKeys!=='meta|payloads'||
     raw.meta?.agentMeta?.agentHarnessId!=='openclaw'||
     raw.meta?.aborted!==false||raw.meta?.replayInvalid===true||
-    summary?.calls!==1||summary?.failures!==0||
+    !Number.isInteger(summary?.calls)||summary.calls<1||summary.calls>6||
+    summary?.failures!==0||
     !Array.isArray(summary?.tools)||summary.tools.length!==1||
     summary.tools[0]!=='read'||
     !Array.isArray(terminal?.successfulToolNames)||
-    terminal.successfulToolNames.length!==1||
-    terminal.successfulToolNames[0]!=='read')
+    terminal.successfulToolNames.length<1||
+    terminal.successfulToolNames.length>6||
+    !terminal.successfulToolNames.every(name=>name==='read'))
   deny('RAW_LOCAL_CLI_READ_RECEIPT_REQUIRED');
  // The host knows that its own execFile completed with exit code 0; the
  // raw model output never supplies host process status or runId authority.
