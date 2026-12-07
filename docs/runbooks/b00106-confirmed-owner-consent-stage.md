@@ -102,3 +102,38 @@ The AI Task `ai_task_bridge` consent table is bound to the existing audit FK.
 The global SDK P1 requires re-review of this explicit narrow exception.
 The consent roles currently remain **NOLOGIN** on CST-DEV after safety relock;
 the table exists with FORCE RLS and zero consent rows. Keep operational NO_GO.
+
+
+## 7 Dec 2026 — P2: preflight confirmed-consent roles before OTP consumption
+
+Merged PR #355 later received a P2 reviewer finding at
+`b00106-owner-runtime-ports.mjs`: the configured consent writer/reader
+were previously opened only during confirmation. When either role was
+`NOLOGIN` or a password/TLS check failed, the issue route could still
+reserve the one-shot issuance and send an email. A valid OTP could then be
+burned during confirm without a durable confirmed-consent record, leaving
+the single-job issuance reservation unable to be reused.
+
+**Remedy:** the exact dedicated consent writer and reader must each open
+a real authenticated PostgreSQL TLS session and prove the existing
+`current_user=session_user`, nonprivileged role, scoped INSERT/SELECT,
+FORCE RLS and validated audit foreign-key catalog contract. This
+read-only preflight is called from both HTTP `/issue` and `/confirm`
+*before* the issuer's one-shot reservation or consumed attempt. Any
+missing preflight port, `NOLOGIN`, privilege/policy drift, TLS failure,
+unexpected result or closed DB session fails closed. A valid preflight
+grants neither Owner approval nor claim/ACK.
+
+The preflight is exposed **only** when
+`B00106_CONFIRMED_CONSENT_STAGE_ENABLED=true` plus the other two HTTP
+issue/binding gates and exact dedicated role credentials. Runtime default
+remains OFF, and the running CST-DEV consent roles remain `NOLOGIN`.
+No production credentials, Google Owner login, SMTP email, event insert,
+claim, worker or ACK is needed to verify this source change.
+
+**LOCAL FIRST:** synthetic HTTP tests assert that failures happen with
+zero issue reservations and zero SMTP sends. A later transient consent
+outage at confirm leaves the OTP attempt unconsumed so it can be retried
+after recovery. Real disposable PostgreSQL 17 TLS/SCRAM QA validates the
+read-only pre-issue role check, distinct writer/reader sessions, and the
+same precise RLS role contract as confirmed-consent persistence.

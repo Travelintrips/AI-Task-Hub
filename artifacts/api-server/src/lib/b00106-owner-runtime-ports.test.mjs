@@ -74,6 +74,7 @@ test('confirmed Owner consent is default OFF even when generic OTP ports are pre
  const env=cfg();
  const ports=compose({env});
  assert.equal(Object.hasOwn(ports,'recordConfirmedConsentOnce'),false);
+ assert.equal(Object.hasOwn(ports,'preflightConfirmedConsent'),false);
  assert.deepEqual(Object.keys(ports).sort(),[
   'serverReviewSecretBase64url','secretBase64url','withIssuer',
   'withApprovalReader','withApprovalWriter','reserveHttpAttemptOnce',
@@ -83,6 +84,7 @@ test('consent stage requires two separate exact DEV roles before exposing callab
  const base={...cfg(),...consentCfg()};
  const ports=compose({env:base});
  assert.equal(typeof ports.recordConfirmedConsentOnce,'function');
+ assert.equal(typeof ports.preflightConfirmedConsent,'function');
  assert.equal(Object.isFrozen(ports),true);
  for(const diff of [
   {B00106_CONSENT_WRITER_DB_PASSWORD:''},
@@ -103,5 +105,6 @@ test('unrecognized consent stage values do not open a consent port',()=>{
   const ports=compose({env:{...cfg(),...consentCfg(),
    B00106_CONFIRMED_CONSENT_STAGE_ENABLED:value}});
   assert.equal(Object.hasOwn(ports,'recordConfirmedConsentOnce'),false);
+  assert.equal(Object.hasOwn(ports,'preflightConfirmedConsent'),false);
  }
 });

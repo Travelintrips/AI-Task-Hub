@@ -19,7 +19,7 @@ const GET_REVIEW_FIELDS=['review','reviewReceipt'];
 export function createB00106OwnerOtpHttpRouter({
  requireAuth,verifyOwner,loadTrustedReview,withIssuer,withApprovalReader,
  withApprovalWriter,deliverOwnerOtp,recordConfirmedConsentOnce,
- reserveHttpAttemptOnce,
+ preflightConfirmedConsent,reserveHttpAttemptOnce,
  serverReviewSecretBase64url,secretBase64url,
  env=process.env,now=Date.now
 }={}){
@@ -34,7 +34,8 @@ export function createB00106OwnerOtpHttpRouter({
   typeof withApprovalWriter==='function'&&
   typeof deliverOwnerOtp==='function'&&
   (env.B00106_CONFIRMED_CONSENT_STAGE_ENABLED!=='true'||
-   typeof recordConfirmedConsentOnce==='function')&&
+   (typeof recordConfirmedConsentOnce==='function'&&
+    typeof preflightConfirmedConsent==='function'))&&
   typeof serverReviewSecretBase64url==='string'&&
   typeof secretBase64url==='string'&&typeof now==='function';
  const handler=(phase)=>async(req,res)=>{
@@ -91,6 +92,23 @@ export function createB00106OwnerOtpHttpRouter({
    const context={user:owner.user,sessionToken:owner.sessionToken,
     review:review.review,reviewReceipt:review.reviewReceipt,
     serverReviewSecretBase64url,secretBase64url,env,nowMs:now()};
+   // Fail closed BEFORE any one-shot issuance OR confirmation attempt.
+   // Both dedicated consent roles must actually LOGIN and prove TLS/RLS;
+   // a configured but NOLOGIN role must not consume an OTP or send mail.
+   if(env.B00106_CONFIRMED_CONSENT_STAGE_ENABLED==='true'){
+    const consentReady=await preflightConfirmedConsent();
+    if(!exact(consentReady,['kind','ready','writerAuthenticated',
+      'readerAuthenticated','ownerApprovalRecorded','grantsClaim',
+      'grantsAck','releaseDecision'])||
+     consentReady.kind!=='B00106_CONSENT_TWO_ROLES_PREFLIGHT'||
+     consentReady.ready!==true||
+     consentReady.writerAuthenticated!==true||
+     consentReady.readerAuthenticated!==true||
+     consentReady.ownerApprovalRecorded!==false||
+     consentReady.grantsClaim!==false||consentReady.grantsAck!==false||
+     consentReady.releaseDecision!=='NO_GO')
+     deny('CONFIRMED_CONSENT_ROLES_NOT_READY');
+   }
    if(phase==='issue'){
     // Do not burn the sole issuance or send mail when the independent
     // reader is unavailable: validate its role/RLS before the INSERT.

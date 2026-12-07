@@ -9,7 +9,8 @@ import {B006_RECLAIM_BRIDGE} from '../../artifacts/api-server/src/lib/b00106-noe
 import {prepareB00106ConfirmedOwnerConsent,inspectB00106ConfirmedConsentReadback}
  from '../../artifacts/api-server/src/lib/b00106-owner-confirmed-consent.mjs';
 import {recordB00106ConfirmedConsentOnce,B00106_CONSENT_READ_SQL,
- B00106_CONSENT_INSERT_SQL,inspectB00106ConsentRole}
+ B00106_CONSENT_INSERT_SQL,inspectB00106ConsentRole,
+ makeB00106ConsentPreflightPort}
  from '../../artifacts/api-server/src/lib/b00106-owner-confirmed-consent-db.mjs';
 assert.equal(process.env.NODE_ENV,'test');
 const port=Number(process.argv[2]),cert=readFileSync(process.argv[3],'utf8');
@@ -35,6 +36,15 @@ const connect=async kind=>{
 };
 const sha=x=>createHash('sha256').update(x).digest('hex');
 try{
+ const preflight=await makeB00106ConsentPreflightPort({
+  withWriter:()=>connect('writer'),withReader:()=>connect('reader')
+ })();
+ assert.equal(preflight.kind,'B00106_CONSENT_TWO_ROLES_PREFLIGHT');
+ assert.equal(preflight.ready,true);
+ assert.equal(preflight.ownerApprovalRecorded,false);
+ assert.equal(preflight.grantsClaim,false);
+ assert.equal(preflight.grantsAck,false);
+ console.log('B00106_CONSENT_PREISSUE_REAL_PG17_TLS_RLS=PASS_NO_DML');
  const writer=await connect('writer');
  const reader=await connect('reader');
  const nowMs=Date.now();
