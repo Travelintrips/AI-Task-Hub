@@ -11,11 +11,15 @@ const policy=s=>{
  return m[0];
 };
 test('actual hosted PG17.6 or exact isolated PG17 only, never PROD or unpinned versions',()=>{
- assert.match(sql,/current_user <> 'postgres'/);
+ assert.match(sql,/current_user='postgres'/);
  assert.match(sql,/current_database\(\)='postgres'[\s\S]*server_version_num'\)='170006'/);
  assert.match(sql,/current_database\(\)='b00106_event13_isolated_20261207'/);
- assert.match(sql,/current_setting\('cst\.b00106_isolated_admission',true\)='LOCAL_PG17_ONLY'/);
- assert.match(sql,/B00106_CST_DEV_POSTGRES_17_6_OR_EXACT_ISOLATED_QA_REQUIRED/);
+ assert.match(sql,/current_setting\('cst\.b00106_isolated_admission',true\)\s*='LOCAL_PG17_ONLY'/);
+ assert.match(sql,/B00106_EXACT_DEV_PROJECT_OR_ISOLATED_QA_PIN_REQUIRED/);
+ assert.match(sql,/current_setting\('cst\.b00106_verified_project_ref',true\)/);
+ assert.match(sql,/xssrfshdrtdfupgqwfdw/);
+ assert.match(sql,/\) IS NOT TRUE/);
+ assert.doesNotMatch(sql,/SET LOCAL cst\.b00106_verified_project_ref|set_config\(/i);
  assert.doesNotMatch(sql,/DROP DATABASE|CREATE DATABASE|ALTER ROLE.*LOGIN|GRANT ALL PRIVILEGES/i);
 });
 test('dormant NOLOGIN role with zero connections, no password or inherited privileges',()=>{
@@ -57,4 +61,24 @@ test('postflight fails closed if technical role is active or policy is widened',
  assert.match(sql,/B00106_WRITER_UNEXPECTED_TABLE_PRIVILEGE/);
  assert.match(sql,/B00106_EVENT13_SCOPE_POLICY_INVALID/);
  assert.doesNotMatch(sql,/INSERT INTO ai_task_bridge\.job_events|UPDATE ai_task_bridge\.job_events|DELETE FROM ai_task_bridge\.job_events/);
+});
+
+test('P1: all preflight + DDL + postflight run in one atomic DO statement',()=>{
+ const executable=normalized(sql).split('\n').filter(s=>!s.trim().startsWith('--')).join('\n');
+ assert.equal((executable.match(/DO \$B00106_ATOMIC\$/g)||[]).length,1);
+ assert.equal((executable.match(/END \$B00106_ATOMIC\$;/g)||[]).length,1);
+ assert.equal((executable.match(/EXECUTE \$ddl\$/g)||[]).length,4);
+ assert.equal((executable.match(/^CREATE ROLE /gm)||[]).length,1);
+ assert.equal((executable.match(/^GRANT /gm)||[]).length,2);
+ assert.equal((executable.match(/^CREATE POLICY /gm)||[]).length,1);
+ assert.match(executable,/B00106_WRITER_NOT_DORMANT/);
+ assert.match(executable,/B00106_WRITER_NOT_EXACTLY_ONE_INSERT_POLICY/);
+ assert.doesNotMatch(executable,/\bCOMMIT\b|\bROLLBACK\b|\bBEGIN\s*;/i);
+});
+test('P2: absent trusted project pin and absent local opt-in are explicitly fail-closed',()=>{
+ assert.match(sql,/current_setting\('cst\.b00106_verified_project_ref',true\)/);
+ assert.match(sql,/current_setting\('cst\.b00106_isolated_admission',true\)/);
+ assert.match(sql,/\) IS NOT TRUE\s+THEN RAISE EXCEPTION 'B00106_EXACT_DEV_PROJECT_OR_ISOLATED_QA_PIN_REQUIRED'/);
+ assert.doesNotMatch(sql,/SET LOCAL cst\.b00106_verified_project_ref/);
+ assert.doesNotMatch(sql,/SET LOCAL cst\.b00106_isolated_admission/);
 });

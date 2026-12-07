@@ -1,19 +1,29 @@
--- CST-DEV B001-06 event13: inert NOLOGIN permission stage ONLY.
--- Adapted from the already tested isolated b00106-v2-custodian-event13-dormant-rls.isolated.sql.
--- No signer invocation, credential/password, OTP issuance, event insert, claim or Worker.
--- DO NOT apply to production. Requires EXACT CST-DEV 12-event history.
-DO $B00106$
-DECLARE scoped_table oid := 'ai_task_bridge.job_events'::regclass;
+-- CST-DEV B001-06: atomic NOLOGIN event13 admission stage.
+-- All preconditions, CREATE ROLE, column GRANT, CREATE POLICY and post-check
+-- run as ONE DO statement; any error causes rollback even under autocommit.
+-- NEVER execute standalone on hosted projects: the trusted migrator must
+-- verify project ref xssrfshdrtdfupgqwfdw via Supabase project API and set
+-- transaction/session-local cst.b00106_verified_project_ref before this DO.
+-- No account password, login, event13, Owner OTP, Worker or PROD change.
+DO $B00106_ATOMIC$
+DECLARE
+ scoped_table oid := 'ai_task_bridge.job_events'::regclass;
+ targetrole oid;
 BEGIN
- IF current_user <> 'postgres'
-  OR NOT (
-   (current_database()='postgres'
-     AND current_setting('server_version_num')='170006')
-   OR (current_database()='b00106_event13_isolated_20261207'
-     AND current_setting('cst.b00106_isolated_admission',true)='LOCAL_PG17_ONLY'
+ IF (
+   current_user='postgres'
+   AND (
+    (current_database()='postgres'
+     AND current_setting('server_version_num')='170006'
+     AND current_setting('cst.b00106_verified_project_ref',true)
+         ='xssrfshdrtdfupgqwfdw')
+    OR (current_database()='b00106_event13_isolated_20261207'
+     AND current_setting('cst.b00106_isolated_admission',true)
+         ='LOCAL_PG17_ONLY'
      AND current_setting('server_version_num')::int BETWEEN 170000 AND 179999)
-  )
- THEN RAISE EXCEPTION 'B00106_CST_DEV_POSTGRES_17_6_OR_EXACT_ISOLATED_QA_REQUIRED'; END IF;
+   )
+ ) IS NOT TRUE
+ THEN RAISE EXCEPTION 'B00106_EXACT_DEV_PROJECT_OR_ISOLATED_QA_PIN_REQUIRED'; END IF;
  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class
    WHERE oid=scoped_table AND relrowsecurity AND relowner='postgres'::regrole::oid)
  THEN RAISE EXCEPTION 'B00106_EXISTING_EVENT_RLS_OR_TABLE_OWNER_CHANGED'; END IF;
@@ -50,19 +60,21 @@ BEGIN
     OR EXISTS (SELECT 1 FROM pg_policy WHERE polrelid=scoped_table
         AND polcmd IN ('a','*') AND 0::oid=ANY(polroles))
  THEN RAISE EXCEPTION 'B00106_OLD_INSERT_POLICIES_CHANGED_OR_PUBLIC'; END IF;
-END $B00106$;
-
+ EXECUTE $ddl$
 CREATE ROLE ai_task_b00106_v2_custodian_event_writer_dev
  NOLOGIN NOINHERIT NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE
  NOREPLICATION CONNECTION LIMIT 0;
-
+$ddl$;
+ EXECUTE $ddl$
 GRANT USAGE ON SCHEMA ai_task_bridge
  TO ai_task_b00106_v2_custodian_event_writer_dev;
-
+$ddl$;
+ EXECUTE $ddl$
 GRANT INSERT (job_id,event_id,kind,sender,payload)
  ON ai_task_bridge.job_events
  TO ai_task_b00106_v2_custodian_event_writer_dev;
-
+$ddl$;
+ EXECUTE $ddl$
 CREATE POLICY b00106_v2_custodian_event13_insert_dev
  ON ai_task_bridge.job_events
  AS PERMISSIVE FOR INSERT
@@ -78,11 +90,7 @@ CREATE POLICY b00106_v2_custodian_event13_insert_dev
   AND payload#>>'{authProof,version}'='1'
   AND coalesce(payload#>>'{authProof,signature}','') ~ '^[A-Za-z0-9_-]{86}$'
  );
-
--- Fail closed post-check. The role MUST remain unusable for direct login.
-DO $B00106_POST$
-DECLARE targetrole oid;
-BEGIN
+$ddl$;
  SELECT oid INTO targetrole FROM pg_catalog.pg_roles
  WHERE rolname='ai_task_b00106_v2_custodian_event_writer_dev'
    AND NOT rolcanlogin AND NOT rolinherit AND NOT rolsuper
@@ -109,10 +117,12 @@ BEGIN
        AND polcmd='a' AND polpermissive AND polroles=ARRAY[targetrole]::oid[]
        AND polwithcheck IS NOT NULL)<>1
  THEN RAISE EXCEPTION 'B00106_EVENT13_SCOPE_POLICY_INVALID'; END IF;
-END $B00106_POST$;
+END $B00106_ATOMIC$;
 
--- Absolute runtime boundaries:
--- Role has no LOGIN, no password, 0 connections. This is *not* event13 issuance.
--- Never use SET ROLE, superuser writes, DESIGN_ONLY receipts or fake Owner OTP.
--- Actual event13 requires independently authenticated Windows signing, a new
--- separately authenticated writer login with strict TTL, and separate RLS readback.
+-- Role remains NOLOGIN, NOINHERIT, CONNECTION LIMIT 0. No live issuer bound.
+-- A missing trusted project pin (NULL) fails closed; it is intentionally NOT
+-- set inside this SQL source. The trusted typed Supabase project-bound runner
+-- must supply it in the same session/transaction before executing this DO.
+-- Local QA is admitted only by exact disposable DB name PLUS local-only pin.
+-- Later active writer login requires separate signed event13 authorization,
+-- strict password TTL, independent direct-TLS RLS reader/readback and Owner OTP.
