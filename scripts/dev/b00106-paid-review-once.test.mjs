@@ -1,0 +1,108 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from 'node:fs';
+import {join,dirname} from 'node:path';
+import {tmpdir} from 'node:os';
+import {admission,boundRequest,POLICY,runOneShot,isolatedConfig,proxyAuthorized} from './b00106-paid-review-once.mjs';
+const sha=x=>createHash('sha256').update(x).digest('hex');
+const src=Buffer.from('non-secret source review fixture');
+const expectedSha256=sha(src);
+const key='sk-example-local-not-real-12345678901';
+const admitted=()=>({enabled:true,key,sourceBytes:src,expectedSha256});
+const makeRequest=(x={})=>Buffer.from(JSON.stringify({model:POLICY.model,
+ messages:[{role:'user',content:'review'}],tools:[{type:'function',function:{name:'read',
+ description:'Read file',parameters:{type:'object',properties:{path:{type:'string'}}}}}],...x}));
+test('default OFF, missing key and source tampering stop before paid request',()=>{
+ assert.equal(admission({key,sourceBytes:src,expectedSha256}).reason,'DEFAULT_OFF');
+ assert.equal(admission({...admitted(),key:undefined}).reason,'DEDICATED_API_KEY_UNAVAILABLE');
+ assert.equal(admission({...admitted(),key:'oauth'}).allowed,false);
+ assert.equal(admission({...admitted(),sourceBytes:Buffer.from('changed')}).reason,'PINNED_SOURCE_MISMATCH');
+ assert.equal(admission(admitted()).allowed,true);
+});
+test('fixed source scope, no fallback/retries, bounded model and output',()=>{
+ assert.equal(POLICY.model,'gpt-6.1-sol');
+ assert.equal(POLICY.maxRequests,2);
+ assert.equal(POLICY.fallback,false);
+ assert.equal(POLICY.retry,false);
+ const parsed=JSON.parse(boundRequest({method:'POST',path:'/v1/chat/completions',raw:makeRequest({max_completion_tokens:9000})}));
+ assert.equal(parsed.max_completion_tokens,900);
+});
+test('only read tool forwarded to model, broker tools stripped',()=>{
+ const tools=[
+ {type:'function',function:{name:'read'}},
+ {type:'function',function:{name:'tool_search'}},
+ {type:'function',function:{name:'dispatch_action'}}];
+ const parsed=JSON.parse(boundRequest({method:'POST',path:'/v1/responses',raw:makeRequest({tools})}));
+ assert.deepEqual(parsed.tools.map(t=>t.function.name),['read']);
+ assert.equal(parsed.max_output_tokens,900);
+});
+test('unsafe endpoints, request count, huge inputs, model swaps denied',()=>{
+ for(const entry of [
+ {method:'GET',path:'/v1/responses',raw:makeRequest()},
+ {method:'POST',path:'/v1/files',raw:makeRequest()},
+ {method:'POST',path:'/v1/responses',raw:makeRequest(),used:2},
+ {method:'POST',path:'/v1/responses',raw:Buffer.alloc(24001,65)},
+ {method:'POST',path:'/v1/responses',raw:makeRequest({model:'gpt-6-astra'})},
+ {method:'POST',path:'/v1/responses',raw:makeRequest({tools:[{type:'function',function:{name:'write'}}]})}
+ ])assert.throws(()=>boundRequest(entry),/B00106_PAID_REVIEW_/);
+});
+test('cannot select another tool',()=>{
+ assert.throws(()=>boundRequest({method:'POST',path:'/v1/responses',
+ raw:makeRequest({tool_choice:{type:'function',function:{name:'exec'}}})}),/TOOL_CHOICE_DENIED/);
+});
+test('OFF run makes zero outputs and never invokes child',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'b00106-paid-review-off-'));
+ try{
+  const repo=join(root,'repo'),source=join(repo,'scripts','dev');
+  mkdirSync(source,{recursive:true});
+  writeFileSync(join(source,'b00106-oc-bound-review-envelope.mjs'),src);
+  const dest=join(root,'output');
+  const out=await runOneShot({repo,expectedSha256,apiKey:key,enabled:false,outputDirectory:dest});
+  assert.equal(out.allowed,false);assert.equal(out.apiCalls,0);
+  assert.equal(out.releaseDecision,'NO_GO');
+  assert.equal((await import('node:fs')).existsSync(dest),false);
+ }finally{rmSync(root,{recursive:true,force:true})}
+});
+
+test('isolated OpenClaw config has no OAuth account or global reviewer mutation',()=>{
+ const cfg=isolatedConfig({port:19381,workspace:'C:/temporary/review',localToken:'random-local-token'});
+ assert.equal(cfg.plugins.enabled,false);
+ assert.equal(cfg.models.providers['b00106-review'].apiKey,'random-local-token');
+ assert.equal(cfg.models.providers['b00106-review'].baseUrl,'http://127.0.0.1:19381/v1');
+ assert.equal(cfg.agents.entries.reviewqa.model,'b00106-review/gpt-6.1-sol');
+ assert.deepEqual(cfg.agents.entries.reviewqa.tools.allow,['read']);
+ assert.equal(cfg.agents.entries.reviewqa.tools.deny.includes('write'),true);
+ assert.equal(cfg.agents.entries.reviewqa.tools.deny.includes('exec'),true);
+ assert.equal(JSON.stringify(cfg).includes('oauth'),false);
+ assert.equal(JSON.stringify(cfg).includes(key),false);
+});
+test('loopback proxy requires per-run authorization token',()=>{
+ assert.equal(proxyAuthorized(undefined,'localtest'),false);
+ assert.equal(proxyAuthorized('Bearer wrong','localtest'),false);
+ assert.equal(proxyAuthorized('Bearer localtest','localtest'),true);
+});
+test('fake CLI without a real paid request cannot be misclassified as completed review',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'b00106-paid-review-fake-'));
+ try{
+  const repo=join(root,'repo'),source=join(repo,'scripts','dev');
+  mkdirSync(source,{recursive:true});
+  writeFileSync(join(source,'b00106-oc-bound-review-envelope.mjs'),src);
+  const fake=join(root,'mock-openclaw.mjs');
+  writeFileSync(fake,`import fs from 'node:fs';
+const args=process.argv;
+const cfg=JSON.parse(fs.readFileSync(args[args.indexOf('--config')+1]));
+const endpoint=cfg.models.providers['b00106-review'].baseUrl+'/responses';
+const response=await fetch(endpoint,{method:'POST',
+headers:{'content-type':'application/json'},body:JSON.stringify({model:'gpt-6.1-sol'})});
+if(response.status!==403)process.exit(3);
+process.stdout.write(JSON.stringify({ok:true,final:'Fake PASS',toolSummary:{tools:['read'],failures:0}}));`);
+  const out=await runOneShot({repo,expectedSha256,apiKey:key,enabled:true,
+   openclawEntrypoint:fake,executable:process.execPath,outputDirectory:join(root,'output')});
+  assert.equal(out.completedAdvisoryReview,false);
+  assert.equal(out.requests,0);
+  assert.equal(out.trustedHostAuthenticated,false);
+  assert.equal(out.trustedReceiptMinted,false);
+  assert.equal(out.releaseDecision,'NO_GO');
+ }finally{rmSync(root,{recursive:true,force:true})}
+});

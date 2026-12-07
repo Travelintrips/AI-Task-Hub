@@ -42,7 +42,8 @@ jobs:
             scripts/dev/b00106-oc-local-read-attestation.test.mjs \
             scripts/dev/b00106-reviewer-host-readiness.test.mjs \
             artifacts/api-server/src/lib/b00106-openclaw-review-origin.test.mjs \
-            artifacts/api-server/src/lib/b00106-openclaw-review-receipt.test.mjs
+            artifacts/api-server/src/lib/b00106-openclaw-review-receipt.test.mjs \
+            scripts/dev/b00106-paid-review-once.test.mjs
       - name: Verify Hostinger DEV exact-SHA release gate (isolated, no deploy)
         run: |
           node --test scripts/dev/verify-hostinger-dev-ci-run.test.mjs
