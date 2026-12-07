@@ -229,8 +229,10 @@ export function B00106OwnerSolution(props: Props) {
       {registry.isError && <p role="alert" className="text-sm text-red-600">{registry.error.message}</p>}
       {registry.data && !registry.isFetching && !registry.isError && <>
         <p className="text-sm">Bridge B001-06 terdaftar: <code className="break-all">{registry.data.bridgeJobId}</code>.</p>
-        <Button size="sm" disabled={busy || admission.isFetching} onClick={() => {
-          if (registry.data) link.mutate({ review: current(), request: registry.data });
+        <Button size="sm" disabled={busy || admission.isFetching || ownerActionFailed ||
+          ownerActionSucceeded || simple.state === 'blocked'} onClick={() => {
+          if (registry.data && !ownerActionFailed && !ownerActionSucceeded &&
+              simple.state !== 'blocked') link.mutate({ review: current(), request: registry.data });
         }}>{link.isPending ? 'Menghubungkan…' : 'Hubungkan bridge B001-06 (Owner)'}</Button>
       </>}
     </div>}
@@ -251,9 +253,9 @@ export function B00106OwnerSolution(props: Props) {
       {reclaim.data.readiness === 'READY_OWNER_APPROVAL' &&
         <div className="space-y-2">
           <p className="text-sm">Custodian telah mencatat bukti. Persetujuan ini hanya mengizinkan proses reclaim DEV untuk bridge yang sama, bukan menyatakan job PASS.</p>
-          {simple.action !== 'reclaim' && <Button size="sm" disabled={busy || reclaim.isFetching} onClick={() => approveReclaim.mutate()}>
-            {approveReclaim.isPending ? 'Memverifikasi persetujuan…' : 'Setujui pemulihan lease B001-06 (Owner)'}
-          </Button>}
+          <p className="text-sm text-muted-foreground">
+            Gunakan tombol persetujuan utama di atas hanya jika status dan bukti baru siap.
+          </p>
         </div>}
       {(reclaim.data.readiness === 'OWNER_APPROVED' || approveReclaim.isSuccess) &&
         <p role="status" className="text-sm text-green-700">Persetujuan Owner telah tercatat. Lease baru dan hasil worker harus diverifikasi secara terpisah.</p>}
@@ -275,10 +277,9 @@ export function B00106OwnerSolution(props: Props) {
       {retry1.data.readiness === 'READY_RETRY_OWNER_APPROVAL' &&
         <div className="space-y-2">
           <p className="text-sm">Custodian telah mencatat bukti baru. Tindakan ini mengizinkan satu reclaim baru khusus CST-DEV, bukan eksekusi otomatis atau hasil PASS.</p>
-          {simple.action !== 'retry' && <Button size="sm" disabled={busy || retry1.isFetching}
-            onClick={() => approveRetry1.mutate()}>
-            {approveRetry1.isPending ? 'Memverifikasi persetujuan ulang…' : 'Setujui pemulihan ulang B001-06 (Owner)'}
-          </Button>}
+          <p className="text-sm text-muted-foreground">
+            Persetujuan ulang hanya tersedia melalui satu tombol utama setelah bukti baru dinyatakan valid.
+          </p>
         </div>}
       {(['RETRY_OWNER_APPROVED', 'RETRY_LEASE_RECLAIMED'].includes(retry1.data.readiness) || approveRetry1.isSuccess) &&
         <p role="status" className="text-sm text-green-700">Persetujuan ulang telah tercatat. Claim baru dan hasil worker tetap perlu dibuktikan sendiri.</p>}
@@ -288,15 +289,17 @@ export function B00106OwnerSolution(props: Props) {
     {approveRetry1.isError && <p role="alert" className="text-sm text-red-600">{approveRetry1.error.message}</p>}
 
     <B00106PostnativeOwner batchId={props.batchId} jobKey={props.jobKey} status={props.status}
-      bridgeJobId={props.bridgeJobId} callbackId={props.callbackId} />
+      bridgeJobId={props.bridgeJobId} callbackId={props.callbackId}
+      locked={ownerActionFailed || ownerActionSucceeded ||
+        simple.state === 'blocked' || simple.state === 'ready_owner'} />
     {admitted && props.status === 'FAILED' && !acceptAllowed && <p className="text-sm">
       Kegagalan awal sudah tercatat. Hasil solusi dan eksekusi akan muncul di job ini setelah diverifikasi.
     </p>}
     {acceptAllowed && <div className="space-y-2">
       <p className="text-sm">Hasil eksekusi sudah tercatat. Penerimaan akan memeriksa rangkaian bukti dan ACK penerima independen langsung dari server.</p>
-      {simple.action !== 'accept' && <Button size="sm" disabled={busy || admission.isFetching} onClick={() => accept.mutate(current())}>
-        {accept.isPending ? 'Memverifikasi hasil…' : 'Verifikasi & terima solusi B001-06 (Owner)'}
-      </Button>}
+      <p className="text-sm text-muted-foreground">
+        Penerimaan hasil hanya ditawarkan melalui tombol utama setelah hasil, bukti, dan ACK terverifikasi.
+      </p>
     </div>}
     {accept.isError && <p role="alert" className="text-sm text-red-600">{accept.error.message} Muat ulang untuk membaca status terbaru.</p>}
     {(complete || accept.isSuccess) && <p role="status" className="text-sm text-green-700">Server mengonfirmasi PASS fungsional B001-06 berdasarkan bukti solusi, eksekusi, dan ACK independen.</p>}

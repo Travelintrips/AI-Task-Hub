@@ -106,3 +106,20 @@ test('failed Owner action is visible before collapsed detail and blocks blind re
  assert.match(main,/accept\.reset\(\)/);
  assert.match(main,/availableActions: ownerActionSucceeded \? \[\] : candidates/);
 });
+
+test('no hidden fallback approval can bypass the primary Owner action lock',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const root=new URL('../components/b00106-owner-solution.tsx',import.meta.url);
+ const parent=readFileSync(root,'utf8');
+ const postnative=readFileSync(new URL('../components/b00106-postnative-owner.tsx',import.meta.url),'utf8');
+ const detail=parent.split('<details className="border-t pt-3 text-sm">')[1]||'';
+ assert.doesNotMatch(detail,/approveReclaim\.mutate\(/);
+ assert.doesNotMatch(detail,/approveRetry1\.mutate\(/);
+ assert.doesNotMatch(detail,/accept\.mutate\(/);
+ assert.doesNotMatch(detail,/simple\.action !== '(?:reclaim|retry|accept)'/);
+ assert.match(parent,/locked=\{ownerActionFailed \|\| ownerActionSucceeded/);
+ assert.match(postnative,/const postnativeLocked=/);
+ assert.match(postnative,/approval\.isError\|\|renewedApproval\.isError/);
+ assert.match(postnative,/disabled=\{postnativeLocked\|\|q\.isFetching\}/);
+ assert.match(parent,/ownerActionFailed \|\|\s*ownerActionSucceeded \|\| simple\.state === 'blocked'/);
+});
