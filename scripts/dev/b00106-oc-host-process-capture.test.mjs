@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {dirname} from 'node:path';
 import {captureHostChild} from './b00106-oc-host-process-capture.mjs';
@@ -41,4 +41,15 @@ test('reject invalid executable and shell-like unstructured input',async()=>{
  await assert.rejects(captureHostChild(opts(['-e','1'],{executable:'cmd /c anything'})));
  await assert.rejects(captureHostChild(opts(['-e','1'],{maxOutputBytes:32})),/INVALID_CONFIGURATION/);
  await assert.rejects(captureHostChild({...opts(['-e','1']),args:['ok',7]}),/INVALID_CONFIGURATION/);
+});
+
+test('optional externally supplied nonce is exact and malformed values fail closed',async()=>{
+ const challengeNonce=randomUUID();
+ const result=await captureHostChild(opts(['-e',"process.stdout.write('ok')"],{challengeNonce}));
+ assert.equal(result.report.nonce,challengeNonce);
+ assert.equal(result.report.releaseDecision,'NO_GO');
+ for(const invalid of ['', 'invalid', '00000000-0000-0000-0000-000000000000', 42, null]){
+  await assert.rejects(captureHostChild(opts(['-e',"process.stdout.write('ok')"],{challengeNonce:invalid})),
+   /CHALLENGE_NONCE_INVALID/);
+ }
 });

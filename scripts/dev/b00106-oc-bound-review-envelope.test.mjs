@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,generateKeyPairSync,sign} from 'node:crypto';
+import {createHash,generateKeyPairSync,randomUUID,sign} from 'node:crypto';
 import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {captureHostChild} from './b00106-oc-host-process-capture.mjs';
 import {hostCaptureSigningBytes} from './b00106-oc-host-capture-signature.mjs';
-import {makeBoundEnvelopeClaims,boundEnvelopeSigningBytes,inspectSignedBoundEnvelope} from './b00106-oc-bound-review-envelope.mjs';
+import {makeBoundEnvelopeClaims,boundEnvelopeSigningBytes,inspectSignedBoundEnvelope,inspectChallengeBoundEnvelope} from './b00106-oc-bound-review-envelope.mjs';
 const cwd=dirname(fileURLToPath(import.meta.url));
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const {publicKey,privateKey}=generateKeyPairSync('ed25519');
@@ -22,11 +22,11 @@ const events=()=>[
  {id:2,stage:'received_openclaw',tools:['read'],afterRead:true,toolSha256:expectedSha256},
  {id:2,stage:'ollama_response',calls:[],done:true}
 ];
-async function fixture(){
+async function fixture(challengeNonce){
  const bytes=Buffer.from(JSON.stringify(cli()));
  const {report,stdout}=await captureHostChild({executable:process.execPath,cwd,
   args:['-e','process.stdout.write(Buffer.from(process.argv[1],"base64").toString("utf8"))',bytes.toString('base64')],
-  timeoutMs:3000});
+  timeoutMs:3000,challengeNonce});
  const bridgeLogBytes=Buffer.from(events().map(e=>JSON.stringify(e)).join('\n')+'\n');
  const claims=makeBoundEnvelopeClaims({sourceBytes,bridgeLogBytes,cliStdoutBytes:stdout,
   hostCapture:report,reviewSessionId:sessionId});
@@ -73,4 +73,41 @@ test('cannot replay bundle against distinct host process',async()=>{
  const a=await fixture(),b=await fixture();
  assert.notEqual(a.hostCapture.nonce,b.hostCapture.nonce);
  assert.throws(()=>inspectSignedBoundEnvelope({...a,hostCapture:b.hostCapture}),/ARTIFACT_SUBSTITUTION/);
+});
+
+test('strict external challenge succeeds only for the expected source-run nonce and session',async()=>{
+ const expectedCaptureNonce=randomUUID();
+ const a=await fixture(expectedCaptureNonce);
+ assert.equal(a.hostCapture.nonce,expectedCaptureNonce);
+ const result=inspectChallengeBoundEnvelope({
+  ...a,expectedCaptureNonce,expectedReviewSessionId:sessionId});
+ assert.equal(result.suppliedChallengeMatched,true);
+ assert.equal(result.challengeIssuanceAuthenticated,false);
+ assert.equal(result.replayConsumptionVerified,false);
+ assert.equal(result.hostIdentityVerified,false);
+ assert.equal(result.releaseDecision,'NO_GO');
+ assert.equal(result.grantsClaim,false);
+});
+
+test('strict external challenge is required and cannot be substituted',async()=>{
+ const challenge=randomUUID(),a=await fixture(challenge);
+ for(const changes of [
+  {},
+  {expectedCaptureNonce:randomUUID(),expectedReviewSessionId:sessionId},
+  {expectedCaptureNonce:challenge,expectedReviewSessionId:randomUUID()},
+  {expectedCaptureNonce:'bad',expectedReviewSessionId:sessionId},
+  {expectedCaptureNonce:challenge,expectedReviewSessionId:'bad'},
+ ])assert.throws(()=>inspectChallengeBoundEnvelope({...a,...changes}),
+  /EXTERNAL_CHALLENGE_REQUIRED|EXTERNAL_CHALLENGE_MISMATCH/);
+});
+
+test('a signed prior capture cannot satisfy the next distinct external challenge',async()=>{
+ const prior=randomUUID(),next=randomUUID();
+ const a=await fixture(prior);
+ const b=await fixture(next);
+ assert.throws(()=>inspectChallengeBoundEnvelope({
+  ...a,expectedCaptureNonce:next,expectedReviewSessionId:sessionId}),
+  /EXTERNAL_CHALLENGE_MISMATCH/);
+ assert.equal(inspectChallengeBoundEnvelope({
+  ...b,expectedCaptureNonce:next,expectedReviewSessionId:sessionId}).releaseDecision,'NO_GO');
 });

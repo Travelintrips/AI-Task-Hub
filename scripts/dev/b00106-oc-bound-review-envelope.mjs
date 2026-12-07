@@ -79,3 +79,27 @@ export function inspectSignedBoundEnvelope({claims,signatureBase64url,
   grantsClaim:false,grantsLease:false,grantsWorker:false,grantsAck:false,
   releaseDecision:'NO_GO'});
 }
+
+// Strict opt-in gate for a caller-issued challenge, not for archival verification.
+// The caller must generate/persist the challenge independently, before invocation.
+// This check does not prove challenge issuance, nonce consumption, host identity,
+// reviewer independence, or a trusted authorization receipt.
+export function inspectChallengeBoundEnvelope({
+ expectedCaptureNonce,expectedReviewSessionId,...bundle
+}={}){
+ const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+ if(typeof expectedCaptureNonce!=='string'||!UUID.test(expectedCaptureNonce)||
+    typeof expectedReviewSessionId!=='string'||!UUID.test(expectedReviewSessionId))
+   fail('EXTERNAL_CHALLENGE_REQUIRED');
+ if(bundle.claims?.captureNonce!==expectedCaptureNonce||
+    bundle.claims?.reviewSessionId!==expectedReviewSessionId)
+   fail('EXTERNAL_CHALLENGE_MISMATCH');
+ const result=inspectSignedBoundEnvelope(bundle);
+ return Object.freeze({...result,
+  suppliedChallengeMatched:true,
+  challengeIssuanceAuthenticated:false,
+  replayConsumptionVerified:false,
+  hostIdentityVerified:false,
+  grantsClaim:false,grantsLease:false,grantsWorker:false,grantsAck:false,
+  releaseDecision:'NO_GO'});
+}

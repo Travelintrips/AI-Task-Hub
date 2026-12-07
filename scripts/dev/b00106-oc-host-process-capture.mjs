@@ -4,7 +4,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {readFileSync,lstatSync,realpathSync} from 'node:fs';
 const sha=v=>createHash('sha256').update(v).digest('hex');
 const deny=x=>{throw Error('B00106_HOST_CAPTURE_'+x)};
-export async function captureHostChild({executable,args=[],cwd,timeoutMs=5000,maxOutputBytes=262144}={}){
+export async function captureHostChild({executable,args=[],cwd,timeoutMs=5000,maxOutputBytes=262144,challengeNonce}={}){
  if(process.platform!=='win32'&&process.platform!=='linux')deny('UNSUPPORTED_PLATFORM');
  if(typeof executable!=='string'||!executable||!Array.isArray(args)||
    args.some(a=>typeof a!=='string')||typeof cwd!=='string'||!cwd||
@@ -15,7 +15,13 @@ export async function captureHostChild({executable,args=[],cwd,timeoutMs=5000,ma
  if(!stat.isFile()||stat.isSymbolicLink())deny('EXECUTABLE_NOT_REGULAR');
  const resolved=realpathSync(executable);
  const executableSha256=sha(readFileSync(resolved));
- const nonce=randomUUID();
+ // Optional independently issued v4 challenge for strict local QA verification.
+ // The ordinary no-challenge path retains its historical random nonce.
+ if(challengeNonce!==undefined&&
+    (typeof challengeNonce!=='string'||
+     !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(challengeNonce)))
+   deny('CHALLENGE_NONCE_INVALID');
+ const nonce=challengeNonce??randomUUID();
  let child;
  try{child=spawn(resolved,args,{cwd,windowsHide:true,shell:false,stdio:['ignore','pipe','pipe'],
    env:{PATH:process.env.PATH||'',SystemRoot:process.env.SystemRoot||'',TEMP:process.env.TEMP||'',TMP:process.env.TMP||''}})}
