@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+// The standard OTP browser regression suite also runs the simplified Owner
+// controls. CI does not need to change its protected workflow definition.
+import './b00106-owner-simple-flow.test.mjs';
 import {
  B00106_OTP_DEV_HOST, B00106_OTP_ACTION, B00106_OTP_STEPUP_INTENT_KEY,
  stageB00106OtpStepup,consumeB00106OtpStepup,
