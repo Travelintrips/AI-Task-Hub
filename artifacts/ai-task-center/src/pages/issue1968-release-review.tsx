@@ -1,55 +1,40 @@
-import { useEffect, useState } from "react";
+import { getGetIssue1968ReleaseReadinessQueryKey, useGetIssue1968ReleaseReadiness } from "@workspace/api-client-react";
 import { useAuth } from "@/contexts/auth-context";
-import { getStoredToken } from "@/lib/auth-api";
+import { isVpsStorageDevHost } from "@/lib/vps-storage-dev-host";
 import NotFound from "@/pages/not-found";
 
-type ReleaseReview = {
-  kind: string;
-  issue: number;
-  environment: string;
-  baselineSha: string;
-  candidateSha: string;
-  archiveSha256: string;
-  releaseDecision: "NO_GO";
-  releaseAuthorized: false;
-  ownerDecisionRecorded: false;
-  readOnly: true;
-};
-
+/** Contract-first, read-only. No caller may approve or release via this page. */
 export default function Issue1968ReleaseReviewPage() {
   const { user } = useAuth();
-  const allowed = user?.role === "super_admin" &&
-    window.location.hostname === "dev-ai-task.cstlogistic.co.id";
-  const [packet, setPacket] = useState<ReleaseReview | null>(null);
-  const [state, setState] = useState("Memeriksa kesiapan akses baca-saja...");
+  const allowed = user?.role === "super_admin" && isVpsStorageDevHost();
+  // Generated client uses the existing AuthProvider's trusted token getter.
+  const { data, error, isFetching } = useGetIssue1968ReleaseReadiness({
+    query: { queryKey: getGetIssue1968ReleaseReadinessQueryKey(), enabled: allowed, retry: false, staleTime: 0, refetchOnWindowFocus: false },
+    request: { cache: "no-store" },
+  });
 
-  useEffect(() => {
-    if (!allowed) return;
-    const controller = new AbortController();
-    const token = getStoredToken();
-    fetch("/api/system/issue1968-release-readiness", {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      signal: controller.signal,
-      cache: "no-store",
-    }).then(async res => {
-      if (!res.ok) throw new Error("UNAVAILABLE");
-      const data: ReleaseReview = await res.json();
-      if (data.kind !== "CST_DEV_ISSUE1968_OWNER_READINESS_READONLY_V1" ||
-          data.issue !== 1968 || data.environment !== "CST-DEV" ||
-          data.releaseDecision !== "NO_GO" ||
-          data.releaseAuthorized !== false ||
-          data.ownerDecisionRecorded !== false ||
-          data.readOnly !== true) throw new Error("INVALID_READINESS_CONTRACT");
-      setPacket(data);
-      setState("Bukti sesi Google Super Admin memenuhi syarat untuk membaca paket.");
-    }).catch(() => {
-      if (!controller.signal.aborted) {
-        setPacket(null);
-        setState("Belum tersedia. Login Google Super Admin yang baru diverifikasi dan aktivasi fitur baca-saja diperlukan. Tidak ada persetujuan tercatat.");
-      }
-    });
-    return () => controller.abort();
-  }, [allowed]);
+  // Even when server returns 200, a change in the no-release contract must
+  // fail closed in the UI rather than making the readiness page look approved.
+  const valid = data?.kind === "CST_DEV_ISSUE1968_OWNER_READINESS_READONLY_V1" &&
+    data.issue === 1968 &&
+    data.environment === "CST-DEV" &&
+    data.releaseDecision === "NO_GO" &&
+    data.releaseAuthorized === false &&
+    data.ownerDecisionRecorded === false &&
+    data.ownerOtpIssued === false &&
+    data.signatureVerified === false &&
+    data.independentReleaseReviewVerified === false &&
+    data.workerDispatchAuthorized === false &&
+    data.canApprove === false &&
+    data.readOnly === true;
+  const packet = valid ? data : null;
+  const statusText = isFetching
+    ? "Memeriksa kesiapan akses baca-saja..."
+    : packet
+      ? "Bukti sesi Google Super Admin memenuhi syarat untuk membaca paket."
+      : error
+        ? "Belum tersedia. Login Google Super Admin yang baru diverifikasi dan aktivasi fitur baca-saja diperlukan. Tidak ada persetujuan tercatat."
+        : "Paket belum tersedia atau respons tidak memenuhi kontrak NO_GO. Tidak ada persetujuan tercatat.";
 
   if (!allowed) return <NotFound />;
   return <div className="space-y-5 p-6 text-foreground">
@@ -61,7 +46,7 @@ export default function Issue1968ReleaseReviewPage() {
     </header>
     <section className="rounded-lg border border-border p-4 space-y-2">
       <strong>Status rilis: NO_GO</strong>
-      <p role="status" className="text-sm">{state}</p>
+      <p role="status" className="text-sm">{statusText}</p>
       {packet && <div className="space-y-2 text-sm break-all">
         <p>Lingkungan: <strong>{packet.environment}</strong></p>
         <p>Baseline: <code>{packet.baselineSha}</code></p>

@@ -765,6 +765,89 @@ export interface VpsStorageInventory {
   categories: VpsStorageCategory[];
 }
 
+export type Issue1968ReleaseReadinessKind = typeof Issue1968ReleaseReadinessKind[keyof typeof Issue1968ReleaseReadinessKind];
+
+
+export const Issue1968ReleaseReadinessKind = {
+  CST_DEV_ISSUE1968_OWNER_READINESS_READONLY_V1: 'CST_DEV_ISSUE1968_OWNER_READINESS_READONLY_V1',
+} as const;
+
+export type Issue1968ReleaseReadinessIssue = typeof Issue1968ReleaseReadinessIssue[keyof typeof Issue1968ReleaseReadinessIssue];
+
+
+export const Issue1968ReleaseReadinessIssue = {
+  NUMBER_1968: 1968,
+} as const;
+
+export type Issue1968ReleaseReadinessEnvironment = typeof Issue1968ReleaseReadinessEnvironment[keyof typeof Issue1968ReleaseReadinessEnvironment];
+
+
+export const Issue1968ReleaseReadinessEnvironment = {
+  'CST-DEV': 'CST-DEV',
+} as const;
+
+export type Issue1968ReleaseReadinessBaselineSha = typeof Issue1968ReleaseReadinessBaselineSha[keyof typeof Issue1968ReleaseReadinessBaselineSha];
+
+
+export const Issue1968ReleaseReadinessBaselineSha = {
+  '387c802f8b2d6e92d6653b88ccb72496fec16510': '387c802f8b2d6e92d6653b88ccb72496fec16510',
+} as const;
+
+export type Issue1968ReleaseReadinessCandidateSha = typeof Issue1968ReleaseReadinessCandidateSha[keyof typeof Issue1968ReleaseReadinessCandidateSha];
+
+
+export const Issue1968ReleaseReadinessCandidateSha = {
+  bd179706aa2ee578f01d630145249db7e4c28549: 'bd179706aa2ee578f01d630145249db7e4c28549',
+} as const;
+
+export type Issue1968ReleaseReadinessArchiveSha256 = typeof Issue1968ReleaseReadinessArchiveSha256[keyof typeof Issue1968ReleaseReadinessArchiveSha256];
+
+
+export const Issue1968ReleaseReadinessArchiveSha256 = {
+  '640ea0e7e1af6ca1ff10cd63c77ec3b1235c16521c439e14ba311ae60860673c': '640ea0e7e1af6ca1ff10cd63c77ec3b1235c16521c439e14ba311ae60860673c',
+} as const;
+
+export type Issue1968ReleaseReadinessScope = typeof Issue1968ReleaseReadinessScope[keyof typeof Issue1968ReleaseReadinessScope];
+
+
+export const Issue1968ReleaseReadinessScope = {
+  OPENAI_DEFAULT_OFF_7_FILE_BASELINE_ONLY: 'OPENAI_DEFAULT_OFF_7_FILE_BASELINE_ONLY',
+} as const;
+
+export type Issue1968ReleaseReadinessReleaseDecision = typeof Issue1968ReleaseReadinessReleaseDecision[keyof typeof Issue1968ReleaseReadinessReleaseDecision];
+
+
+export const Issue1968ReleaseReadinessReleaseDecision = {
+  NO_GO: 'NO_GO',
+} as const;
+
+export type Issue1968ReleaseReadinessReason = typeof Issue1968ReleaseReadinessReason[keyof typeof Issue1968ReleaseReadinessReason];
+
+
+export const Issue1968ReleaseReadinessReason = {
+  OWNER_RELEASE_APPROVAL_CHANNEL_NOT_ACTIVATED: 'OWNER_RELEASE_APPROVAL_CHANNEL_NOT_ACTIVATED',
+} as const;
+
+export interface Issue1968ReleaseReadiness {
+  kind: Issue1968ReleaseReadinessKind;
+  issue: Issue1968ReleaseReadinessIssue;
+  environment: Issue1968ReleaseReadinessEnvironment;
+  baselineSha: Issue1968ReleaseReadinessBaselineSha;
+  candidateSha: Issue1968ReleaseReadinessCandidateSha;
+  archiveSha256: Issue1968ReleaseReadinessArchiveSha256;
+  scope: Issue1968ReleaseReadinessScope;
+  readOnly: true;
+  ownerDecisionRecorded: false;
+  ownerOtpIssued: false;
+  signatureVerified: false;
+  independentReleaseReviewVerified: false;
+  releaseAuthorized: false;
+  workerDispatchAuthorized: false;
+  canApprove: false;
+  releaseDecision: Issue1968ReleaseReadinessReleaseDecision;
+  reason: Issue1968ReleaseReadinessReason;
+}
+
 export interface HealthStatus {
   status: string;
 }

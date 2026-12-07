@@ -53,6 +53,29 @@ paths:
         "503":
           description: Feature disabled or no valid inventory file
 
+  /system/issue1968-release-readiness:
+    get:
+      operationId: getIssue1968ReleaseReadiness
+      tags: [system]
+      summary: CST-DEV Issue1968 release readiness (GET-only, never approval)
+      description: >
+        Returns pinned source/manifest metadata for an existing recently verified
+        Google Super Admin. Feature OFF unless server enabled. The response never
+        records an Owner decision, OTP, signature, dispatch or release authorization.
+      responses:
+        "200":
+          description: Immutable NO_GO read-only candidate summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Issue1968ReleaseReadiness"
+        "401":
+          description: Valid authenticated app JWT required
+        "403":
+          description: Recent Google Super Admin identity and exact UID allowlist required
+        "404":
+          description: Not available outside CST-DEV or when feature disabled
+
   /healthz:
     get:
       operationId: healthCheck
@@ -1782,6 +1805,63 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/VpsStorageCategory"
+
+    Issue1968ReleaseReadiness:
+      type: object
+      additionalProperties: false
+      required: [kind, issue, environment, baselineSha, candidateSha, archiveSha256, scope, readOnly, ownerDecisionRecorded, ownerOtpIssued, signatureVerified, independentReleaseReviewVerified, releaseAuthorized, workerDispatchAuthorized, canApprove, releaseDecision, reason]
+      properties:
+        kind:
+          type: string
+          enum: [CST_DEV_ISSUE1968_OWNER_READINESS_READONLY_V1]
+        issue:
+          type: integer
+          enum: [1968]
+        environment:
+          type: string
+          enum: [CST-DEV]
+        baselineSha:
+          type: string
+          enum: [387c802f8b2d6e92d6653b88ccb72496fec16510]
+        candidateSha:
+          type: string
+          enum: [bd179706aa2ee578f01d630145249db7e4c28549]
+        archiveSha256:
+          type: string
+          enum: [640ea0e7e1af6ca1ff10cd63c77ec3b1235c16521c439e14ba311ae60860673c]
+        scope:
+          type: string
+          enum: [OPENAI_DEFAULT_OFF_7_FILE_BASELINE_ONLY]
+        readOnly:
+          type: boolean
+          enum: [true]
+        ownerDecisionRecorded:
+          type: boolean
+          enum: [false]
+        ownerOtpIssued:
+          type: boolean
+          enum: [false]
+        signatureVerified:
+          type: boolean
+          enum: [false]
+        independentReleaseReviewVerified:
+          type: boolean
+          enum: [false]
+        releaseAuthorized:
+          type: boolean
+          enum: [false]
+        workerDispatchAuthorized:
+          type: boolean
+          enum: [false]
+        canApprove:
+          type: boolean
+          enum: [false]
+        releaseDecision:
+          type: string
+          enum: [NO_GO]
+        reason:
+          type: string
+          enum: [OWNER_RELEASE_APPROVAL_CHANNEL_NOT_ACTIVATED]
 
     HealthStatus:
       type: object

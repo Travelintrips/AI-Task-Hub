@@ -86,7 +86,23 @@ test("API exposes GET only; no approval/write endpoint", () => {
 });
 test("client is display-only and never submits approval", () => {
   const code = readFileSync(resolve(ROOT,"artifacts/ai-task-center/src/pages/issue1968-release-review.tsx"),"utf8");
-  assert.match(code, /releaseAuthorized\s*!==\s*false/);
+  assert.match(code, /releaseAuthorized\s*===\s*false/);
   assert.doesNotMatch(code, /method:\s*["'](POST|PATCH|PUT|DELETE)["']/i);
   assert.doesNotMatch(code, /\/approve["']/i);
+});
+
+test("contract-first OpenAPI and generated client are used, not ad hoc types", () => {
+  const spec = readFileSync(resolve(ROOT,"lib/api-spec/openapi.yaml"),"utf8");
+  const ui = readFileSync(resolve(ROOT,"artifacts/ai-task-center/src/pages/issue1968-release-review.tsx"),"utf8");
+  const server = readFileSync(resolve(ROOT,"artifacts/api-server/src/routes/issue1968-release-readiness.ts"),"utf8");
+  const client = readFileSync(resolve(ROOT,"lib/api-client-react/src/generated/api.ts"),"utf8");
+  const zod = readFileSync(resolve(ROOT,"lib/api-zod/src/generated/api.ts"),"utf8");
+  assert.match(spec, /operationId: getIssue1968ReleaseReadiness/);
+  assert.match(spec, /Issue1968ReleaseReadiness:/);
+  assert.match(ui, /useGetIssue1968ReleaseReadiness/);
+  assert.doesNotMatch(ui, /type ReleaseReview\s*=/);
+  assert.doesNotMatch(ui, /fetch\s*\(/);
+  assert.match(client, /export function useGetIssue1968ReleaseReadiness/);
+  assert.match(server, /GetIssue1968ReleaseReadinessResponse\.parse/);
+  assert.match(zod, /GetIssue1968ReleaseReadinessResponse/);
 });

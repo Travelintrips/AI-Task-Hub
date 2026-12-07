@@ -59,6 +59,7 @@ import type {
   GetB00106OpenaiSolutionAdmissionParams,
   GetOwnerBridgeRegistryParams,
   HealthStatus,
+  Issue1968ReleaseReadiness,
   LinkAutonomousBatchJobBridgeParams,
   ListMessagesParams,
   ListNotificationsParams,
@@ -166,6 +167,85 @@ export function useGetVpsStorageInventory<TData = Awaited<ReturnType<typeof getV
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
   const queryOptions = getGetVpsStorageInventoryQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getGetIssue1968ReleaseReadinessUrl = () => {
+
+
+
+
+  return `/api/system/issue1968-release-readiness`
+}
+
+/**
+ * Returns pinned source/manifest metadata for an existing recently verified Google Super Admin. Feature OFF unless server enabled. The response never records an Owner decision, OTP, signature, dispatch or release authorization.
+
+ * @summary CST-DEV Issue1968 release readiness (GET-only, never approval)
+ */
+export const getIssue1968ReleaseReadiness = async ( options?: RequestInit): Promise<Issue1968ReleaseReadiness> => {
+
+  return customFetch<Issue1968ReleaseReadiness>(getGetIssue1968ReleaseReadinessUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetIssue1968ReleaseReadinessQueryKey = () => {
+    return [
+    `/api/system/issue1968-release-readiness`
+    ] as const;
+    }
+
+
+export const getGetIssue1968ReleaseReadinessQueryOptions = <TData = Awaited<ReturnType<typeof getIssue1968ReleaseReadiness>>, TError = ErrorType<void>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getIssue1968ReleaseReadiness>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetIssue1968ReleaseReadinessQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getIssue1968ReleaseReadiness>>> = ({ signal }) => getIssue1968ReleaseReadiness({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getIssue1968ReleaseReadiness>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetIssue1968ReleaseReadinessQueryResult = NonNullable<Awaited<ReturnType<typeof getIssue1968ReleaseReadiness>>>
+export type GetIssue1968ReleaseReadinessQueryError = ErrorType<void>
+
+
+/**
+ * @summary CST-DEV Issue1968 release readiness (GET-only, never approval)
+ */
+
+export function useGetIssue1968ReleaseReadiness<TData = Awaited<ReturnType<typeof getIssue1968ReleaseReadiness>>, TError = ErrorType<void>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getIssue1968ReleaseReadiness>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetIssue1968ReleaseReadinessQueryOptions(options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 

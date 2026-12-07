@@ -20,15 +20,19 @@ process.env.CST_DEV_ISSUE1968_OWNER_GOOGLE_UIDS = UID;
 
 await build({
   stdin: {
-    contents: 'export { default as router } from "./routes/issue1968-release-readiness"; export { extractUser, signToken } from "./middleware/auth";',
+    contents: 'export { default as router } from "./routes/issue1968-release-readiness"; export { extractUser, signToken } from "./middleware/auth"; export { GetIssue1968ReleaseReadinessResponse } from "@workspace/api-zod"; export { issue1968ReadOnlyPacket } from "./lib/issue1968-release-readiness";',
     resolveDir: join(root,"artifacts/api-server/src"),
     sourcefile: "qa-entry.ts",
     loader: "ts",
   },
   outfile: entry, bundle:true, platform:"node", format:"esm",
   packages:"external", logLevel:"silent",
+  plugins:[{ name:"qa-bundle-generated-workspace-zod", setup(build){
+    build.onResolve({filter:new RegExp("^@workspace/api-zod$")}, () => ({path:join(root,"lib/api-zod/src/index.ts")}));
+    build.onResolve({filter:new RegExp("^zod$")}, () => ({path:join(root,"lib/api-zod/node_modules/zod/index.js")}));
+  }}],
 });
-const { router, extractUser, signToken } = await import(pathToFileURL(entry).href);
+const { router, extractUser, signToken, GetIssue1968ReleaseReadinessResponse, issue1968ReadOnlyPacket } = await import(pathToFileURL(entry).href);
 const app = express();
 app.use(express.json());
 app.use(extractUser);
@@ -95,4 +99,17 @@ test("PATCH release unavailable",async()=>{
 test("malformed trusted UID allowlist rejected",async()=>{
  process.env.CST_DEV_ISSUE1968_OWNER_GOOGLE_UIDS=UID+",fake";
  try{assert.equal((await probe()).status,403)}finally{process.env.CST_DEV_ISSUE1968_OWNER_GOOGLE_UIDS=UID}
+});
+
+test("generated Zod forbids forged approval, digest drift and missing required fields",()=>{
+  const packet=issue1968ReadOnlyPacket();
+  assert.equal(GetIssue1968ReleaseReadinessResponse.safeParse(packet).success,true);
+  for(const field of ["ownerDecisionRecorded","ownerOtpIssued","signatureVerified","independentReleaseReviewVerified","releaseAuthorized","workerDispatchAuthorized","canApprove"]){
+    assert.equal(GetIssue1968ReleaseReadinessResponse.safeParse({...packet,[field]:true}).success,false,field);
+  }
+  for(const field of ["releaseDecision","archiveSha256","baselineSha","candidateSha"]){
+    assert.equal(GetIssue1968ReleaseReadinessResponse.safeParse({...packet,[field]:"FORGED_APPROVED"}).success,false,field);
+  }
+  assert.equal(GetIssue1968ReleaseReadinessResponse.safeParse({...packet,readOnly:false}).success,false);
+  assert.equal(GetIssue1968ReleaseReadinessResponse.safeParse({...packet,archiveSha256:undefined}).success,false);
 });

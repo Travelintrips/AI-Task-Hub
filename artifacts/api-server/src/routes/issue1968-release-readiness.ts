@@ -1,5 +1,6 @@
 import { Router, type IRouter } from "express";
 import { requireAuth, requireRole } from "../middleware/auth";
+import { GetIssue1968ReleaseReadinessResponse } from "@workspace/api-zod";
 import {
   canReadIssue1968Release,
   issue1968ReadOnlyPacket,
@@ -25,7 +26,7 @@ router.get(
       res.status(403).json({ error: "RECENT_VERIFIED_GOOGLE_SUPER_ADMIN_REQUIRED" });
       return;
     }
-    res.status(200).json(issue1968ReadOnlyPacket());
+    res.status(200).json(GetIssue1968ReleaseReadinessResponse.parse(issue1968ReadOnlyPacket()));
   },
 );
 
