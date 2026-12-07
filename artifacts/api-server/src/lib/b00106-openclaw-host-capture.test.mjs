@@ -28,9 +28,15 @@ const reviewText=()=>[
  'FORMAL_GITHUB_APPROVAL=false',
  'IMPLEMENTATION_MERGE_DEPLOY_PROD_AUTH=false'
 ].join('\n');
-const cli=()=>({runId:id,status:'ok',summary:'completed',result:{
- payloads:[{text:reviewText()}],meta:{aborted:false,agentMeta:{terminalReceipt:{
-  runId:id,terminalDisposition:'visible',successfulToolNames:['read']}}}}});
+// Fixtures mirror the actual observed output from 'openclaw agent --local --json':
+// {payloads,meta}, not a fabricated host-status wrapper.
+const cli=()=>({
+ payloads:[{text:reviewText()}],
+ meta:{aborted:false,replayInvalid:false,
+  toolSummary:{calls:1,failures:0,tools:['read']},
+  agentMeta:{agentHarnessId:'openclaw',terminalReceipt:{
+   runId:id,terminalDisposition:'visible',successfulToolNames:['read']}}}
+});
 const args=()=>({sourcePath,cliNodeExecutable,openclawEntrypoint,
  sourceSha256:hash(),cliNodeSha256:binaryHash(),
  openclawEntrypointSha256:entryHash(),serverReviewSecretBase64url:secret,nowMs:now,
@@ -38,8 +44,8 @@ const args=()=>({sourcePath,cliNodeExecutable,openclawEntrypoint,
 test('host capture binds fixed CLI invocation to pinned local source and NO_GO',async()=>{
  const a=args();a.invoke=async({executable,args})=>{
   assert.equal(executable,cliNodeExecutable);
-  assert.deepEqual(args.slice(0,5),[openclawEntrypoint,'agent','--agent','cst-engineering-reviewer','--message']);
-  assert.equal(args[5].includes('B00106_REVIEW_SOURCE_SHA256='+hash()),true);
+  assert.deepEqual(args.slice(0,6),[openclawEntrypoint,'agent','--local','--agent','cst-engineering-reviewer','--message']);
+  assert.equal(args[6].includes('B00106_REVIEW_SOURCE_SHA256='+hash()),true);
   return {stdout:JSON.stringify(cli()),stderr:''};
  };
  const result=await capture(a);
@@ -68,7 +74,7 @@ test('untrusted path and command substitution fail closed',async()=>{
 test('CLI exceptions and malformed JSON are blocked',async()=>{
  await assert.rejects(capture({...args(),invoke:async()=>{throw Error('EXIT 42')}}),/CLI_PROCESS_FAILED/);
  await assert.rejects(capture({...args(),invoke:async()=>({stdout:'oops'})}),/CLI_JSON_INVALID/);
- await assert.rejects(capture({...args(),invoke:async()=>({stdout:JSON.stringify({...cli(),status:'error'})})}),/TRUSTED_CLI_RESULT_NOT_PROVEN/);
+ await assert.rejects(capture({...args(),invoke:async()=>({stdout:JSON.stringify({status:'ok',summary:'completed',runId:id,result:cli()})})}),/RAW_LOCAL_CLI_READ_RECEIPT_REQUIRED/);
 });
 test('source substitution during review is detected after CLI returns',async()=>{
  const a=args();a.invoke=async()=>{
@@ -84,9 +90,9 @@ test('callback injection is prohibited outside explicit test environment',async(
  finally{process.env.NODE_ENV=previous}
 });
 test('fake model PASS not backed by exact CLI receipt cannot mint a MAC',async()=>{
- const altered=cli();altered.result.meta.agentMeta.terminalReceipt.successfulToolNames=[];
+ const altered=cli();altered.meta.agentMeta.terminalReceipt.successfulToolNames=[];
  await assert.rejects(capture({...args(),invoke:async()=>({stdout:JSON.stringify(altered),stderr:''})}),
-  /TRUSTED_CLI_RESULT_NOT_PROVEN/);
+  /RAW_LOCAL_CLI_READ_RECEIPT_REQUIRED/);
 });
 test.after(()=>rmSync(dir,{recursive:true,force:true}));
 
@@ -110,4 +116,55 @@ test('binary/script mutation during review is detected even with valid model res
   try{await assert.rejects(capture(a),/EXECUTABLE_CHANGED_DURING_REVIEW/)}
   finally{writeFileSync(file,expected)}
  }
+});
+
+// The real host-capture path must not turn a forged tool/terminal story into
+// a trusted MAC, even if the model writes all six desirable review lines.
+test('raw CLI refuses forged tool summary and extra tool calls',async()=>{
+ for(const change of [
+  raw=>{raw.meta.toolSummary.calls=2;},
+  raw=>{raw.meta.toolSummary.tools=['read','exec'];},
+  raw=>{raw.meta.toolSummary.failures=1;},
+  raw=>{raw.meta.agentMeta.agentHarnessId='model-self-claim';},
+  raw=>{raw.meta.replayInvalid=true;}
+ ]){
+  const raw=cli();change(raw);
+  await assert.rejects(capture({...args(),invoke:async()=>({
+   stdout:JSON.stringify(raw),stderr:''
+  })}),/RAW_LOCAL_CLI_READ_RECEIPT_REQUIRED/);
+ }
+});
+test('raw CLI rejects inconsistent runId and unverified terminal disposition',async()=>{
+ for(const change of [
+  raw=>{raw.meta.agentMeta.terminalReceipt.runId='forged';},
+  raw=>{raw.meta.agentMeta.terminalReceipt.terminalDisposition='hidden';},
+  raw=>{raw.meta.agentMeta.terminalReceipt.successfulToolNames=['read','write'];},
+  raw=>{raw.meta.aborted=true;}
+ ]){
+  const raw=cli();change(raw);
+  await assert.rejects(capture({...args(),invoke:async()=>({
+   stdout:JSON.stringify(raw),stderr:''
+  })}),/RAW_LOCAL_CLI_READ_RECEIPT_REQUIRED|TRUSTED_CLI_RESULT_NOT_PROVEN/);
+ }
+});
+test('a model-only source PASS without a filesystem tool is rejected',async()=>{
+ const raw=cli();raw.meta.toolSummary.calls=0;
+ raw.meta.toolSummary.tools=[];
+ raw.meta.agentMeta.terminalReceipt.successfulToolNames=[];
+ await assert.rejects(capture({...args(),invoke:async()=>({
+  stdout:JSON.stringify(raw),stderr:''
+ })}),/RAW_LOCAL_CLI_READ_RECEIPT_REQUIRED/);
+});
+test('real raw CLI success remains source-only with no host OS or owner authority',async()=>{
+ const result=await capture(args());
+ assert.equal(result.localProcessInvocationCompleted,true);
+ assert.equal(result.review.sourceCommit,hash());
+ assert.equal(result.receipt.sourceCommit,hash());
+ assert.equal(result.receipt.expiresAtMs-result.receipt.issuedAtMs,90000);
+ assert.equal(result.hostExecutableProvenTrustedByOs,false);
+ assert.equal(result.independentReviewerProven,false);
+ assert.equal(result.ownerApproved,false);
+ assert.equal(result.grantsClaim,false);
+ assert.equal(result.grantsAck,false);
+ assert.equal(result.releaseDecision,'NO_GO_HOST_OS_AND_OWNER_NOT_ATTESTED');
 });
