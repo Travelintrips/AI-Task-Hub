@@ -30,15 +30,16 @@ export function createB00106OwnerOtpStatusHandler({
   // A status request MUST NEVER enable any gate or invoke a live
   // provider/DB/SMTP action. Only inspect the server-owned port factory.
   if(env.B00106_OWNER_OTP_ISSUE_ENABLED==='true'&&
-     env.B00106_OWNER_OTP_HTTP_BINDING_ENABLED==='true'){
+     env.B00106_OWNER_OTP_HTTP_BINDING_ENABLED==='true'&&
+     // This screen is OTP SOURCE_ONLY, never the durable Owner consent stage.
+     // A separate consent stage can create permanent approval evidence,
+     // which this client intentionally does not accept.
+     env.B00106_CONFIRMED_CONSENT_STAGE_ENABLED==='false'){
    try{
     const p=getPorts();
     configured=!!p&&requiredFunctions.every(k=>typeof p[k]==='function')&&
      typeof p.serverReviewSecretBase64url==='string'&&
-     typeof p.secretBase64url==='string'&&
-     (env.B00106_CONFIRMED_CONSENT_STAGE_ENABLED!=='true'||
-      (typeof p.preflightConfirmedConsent==='function'&&
-       typeof p.recordConfirmedConsentOnce==='function'));
+     typeof p.secretBase64url==='string';
    }catch{configured=false}
   }
   return res.status(200).json({

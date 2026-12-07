@@ -6,7 +6,8 @@ import express from 'express';
 import { createServer, request } from 'node:http';
 import {createB00106OwnerOtpStatusHandler} from './b00106-owner-otp-status.mjs';
 const base={NODE_ENV:'development',APP_ENV:'development',
- B00106_OWNER_OTP_ISSUE_ENABLED:'false',B00106_OWNER_OTP_HTTP_BINDING_ENABLED:'false'};
+ B00106_OWNER_OTP_ISSUE_ENABLED:'false',B00106_OWNER_OTP_HTTP_BINDING_ENABLED:'false',
+ B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'false'};
 const owner={id:'123',role:'super_admin',companyId:'default',
  email:'owner@example.invalid',authSource:'supabase_google_identity'};
 
@@ -73,9 +74,17 @@ test('configured true only when both gates ON and dedicated protected ports comp
  assert.equal(full.ok.body.grantsClaim,false);
  assert.equal(full.ok.body.grantsAck,false);
  assert.equal(full.state.portCalls,1);
- const incomplete=await status({...env,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true'},
-  owner,ports);
- assert.equal(incomplete.ok.body.configured,false);
+ // Consent mode must NEVER show this SOURCE_ONLY UI as ready,
+ // even if its privileged consent writer and reader ports exist.
+ const allPorts={...ports,
+  preflightConfirmedConsent:()=>{},recordConfirmedConsentOnce:()=>{}};
+ const consentOn=await status({...env,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true'},
+  owner,allPorts);
+ assert.equal(consentOn.ok.body.configured,false);
+ assert.equal(consentOn.ok.body.ownerApprovalRecorded,false);
+ const consentUnknown=await status({
+  ...env,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'unknown'},owner,allPorts);
+ assert.equal(consentUnknown.ok.body.configured,false);
 });
 
 test('non-Owner cannot inspect config; PROD status remains 404',async()=>{
@@ -100,4 +109,27 @@ test('status is mounted separately; pinned B00106 OTP issue/confirm source bytes
  assert.match(route,/router\.get\("\/auth\/gpt02\/b00106-owner-otp\/status", requireAuth,/);
  assert.match(route,/createB00106OwnerOtpStatusHandler\(\{/);
  assert.match(route,/router\.use\("\/auth\/gpt02\/b00106-owner-otp",/);
+});
+
+test('OpenAPI/Orval generated Owner OTP client remains contract-first and source-only',()=>{
+ const spec=readFileSync(new URL('../../../../lib/api-spec/openapi.yaml',import.meta.url),'utf8');
+ const generated=readFileSync(new URL('../../../../lib/api-client-react/src/generated/api.ts',import.meta.url),'utf8');
+ const client=readFileSync(new URL('../../../ai-task-center/src/lib/b00106-owner-otp-client.ts',import.meta.url),'utf8');
+ const page=readFileSync(new URL('../../../ai-task-center/src/pages/b00106-owner-otp.tsx',import.meta.url),'utf8');
+ for(const [route,operation] of [
+  ['/auth/gpt02/b00106-owner-otp/status:','getB00106OwnerOtpStatus'],
+  ['/auth/gpt02/operator-identity-preflight:','postB00106OwnerIdentityPreflight'],
+  ['/auth/gpt02/b00106-owner-otp/issue:','issueB00106OwnerOtp'],
+  ['/auth/gpt02/b00106-owner-otp/confirm:','confirmB00106OwnerOtp'],
+ ]){
+  assert.equal(spec.includes('  '+route),true,'OPENAPI_ROUTE_MISSING_'+route);
+  assert.equal(spec.includes('operationId: '+operation),true,'OPENAPI_OPERATION_MISSING_'+operation);
+  assert.equal(generated.includes('export const '+operation+' ='),true,'ORVAL_CLIENT_MISSING_'+operation);
+  assert.equal(client.includes(operation)||page.includes(operation),true,'UI_NOT_USING_GENERATED_'+operation);
+ }
+ assert.match(client,/import\("@workspace\/api-client-react"\)/);
+ assert.match(page,/import \{ getB00106OwnerOtpStatus \} from "@workspace\/api-client-react"/);
+ assert.doesNotMatch(client,/localStorage\.setItem|sessionStorage\.setItem|window\.location\.hash/);
+ const guard=readFileSync(new URL('./b00106-owner-otp-status.mjs',import.meta.url),'utf8');
+ assert.match(guard,/env\.B00106_CONFIRMED_CONSENT_STAGE_ENABLED==='false'/);
 });

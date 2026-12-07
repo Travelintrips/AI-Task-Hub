@@ -9,6 +9,122 @@ import * as zod from 'zod';
 
 
 /**
+ * @summary Signed DEV Google-backed Super Admin read-only OTP configuration
+ */
+export const GetB00106OwnerOtpStatusResponse = zod.object({
+  "kind": zod.enum(['B00106_DEV_OWNER_OTP_HTTP_STATUS_V1']),
+  "configured": zod.boolean(),
+  "requiresFreshGoogleLogin": zod.boolean(),
+  "ownerApprovalRecorded": zod.boolean(),
+  "grantsClaim": zod.boolean(),
+  "grantsAck": zod.boolean(),
+  "releaseDecision": zod.enum(['NO_GO'])
+})
+
+
+/**
+ * Read-only Google getUser and unique active Owner DB proof; never signs consent or dispatch.
+ * @summary Verify fresh Supabase Google Owner identity and issue session-bound CSRF
+ */
+export const postB00106OwnerIdentityPreflightBodyAccessTokenMin = 20;
+export const postB00106OwnerIdentityPreflightBodyAccessTokenMax = 8192;
+
+
+
+export const PostB00106OwnerIdentityPreflightBody = zod.object({
+  "accessToken": zod.string().min(postB00106OwnerIdentityPreflightBodyAccessTokenMin).max(postB00106OwnerIdentityPreflightBodyAccessTokenMax)
+})
+
+export const postB00106OwnerIdentityPreflightResponseB00106SingleOwnerHttpCsrfChallengeMax = 43;
+
+
+
+export const PostB00106OwnerIdentityPreflightResponse = zod.object({
+  "environment": zod.enum(['DEV']),
+  "identityMatched": zod.boolean(),
+  "b00106SingleOwner": zod.object({
+  "providerAndActiveOwnerMatched": zod.boolean(),
+  "httpCsrfChallenge": zod.string().max(postB00106OwnerIdentityPreflightResponseB00106SingleOwnerHttpCsrfChallengeMax).nullable()
+})
+})
+
+
+/**
+ * Dedicated TLS/RLS DB issuer and Hostinger SMTP; no Owner approval or worker/release grant.
+ * @summary One-shot DEV Owner OTP email issue from authenticated Google and trusted source review
+ */
+export const issueB00106OwnerOtpBodyCsrfMin = 43;
+export const issueB00106OwnerOtpBodyCsrfMax = 43;
+
+export const issueB00106OwnerOtpBodyGoogleAccessTokenMin = 20;
+export const issueB00106OwnerOtpBodyGoogleAccessTokenMax = 8192;
+
+
+
+export const IssueB00106OwnerOtpBody = zod.object({
+  "csrf": zod.string().min(issueB00106OwnerOtpBodyCsrfMin).max(issueB00106OwnerOtpBodyCsrfMax),
+  "googleAccessToken": zod.string().min(issueB00106OwnerOtpBodyGoogleAccessTokenMin).max(issueB00106OwnerOtpBodyGoogleAccessTokenMax),
+  "consent": zod.enum(['APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1'])
+})
+
+export const issueB00106OwnerOtpResponseTicketMin = 60;
+export const issueB00106OwnerOtpResponseTicketMax = 4096;
+
+
+
+export const IssueB00106OwnerOtpResponse = zod.object({
+  "kind": zod.enum(['B00106_SINGLE_OWNER_OTP_ISSUED']),
+  "ticket": zod.string().min(issueB00106OwnerOtpResponseTicketMin).max(issueB00106OwnerOtpResponseTicketMax),
+  "expiresAt": zod.number().describe('Milliseconds after Unix epoch'),
+  "ownerApprovalRecorded": zod.boolean(),
+  "grantsClaim": zod.boolean(),
+  "grantsAck": zod.boolean(),
+  "releaseDecision": zod.enum(['NO_GO_OWNER_OTP_SOURCE_ONLY'])
+})
+
+
+/**
+ * Independent PostgreSQL consumption/readback and append-only evidence, default consent OFF.
+ * @summary One-shot eight-digit DEV Owner OTP verification without release authority
+ */
+export const confirmB00106OwnerOtpBodyCsrfMin = 43;
+export const confirmB00106OwnerOtpBodyCsrfMax = 43;
+
+export const confirmB00106OwnerOtpBodyGoogleAccessTokenMin = 20;
+export const confirmB00106OwnerOtpBodyGoogleAccessTokenMax = 8192;
+
+export const confirmB00106OwnerOtpBodyTicketMin = 60;
+export const confirmB00106OwnerOtpBodyTicketMax = 4096;
+
+export const confirmB00106OwnerOtpBodyOtpMin = 8;
+export const confirmB00106OwnerOtpBodyOtpMax = 8;
+
+
+export const confirmB00106OwnerOtpBodyOtpRegExp = new RegExp('^[0-9]{8}$');
+
+
+export const ConfirmB00106OwnerOtpBody = zod.object({
+  "csrf": zod.string().min(confirmB00106OwnerOtpBodyCsrfMin).max(confirmB00106OwnerOtpBodyCsrfMax),
+  "googleAccessToken": zod.string().min(confirmB00106OwnerOtpBodyGoogleAccessTokenMin).max(confirmB00106OwnerOtpBodyGoogleAccessTokenMax),
+  "consent": zod.enum(['APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1']),
+  "ticket": zod.string().min(confirmB00106OwnerOtpBodyTicketMin).max(confirmB00106OwnerOtpBodyTicketMax),
+  "otp": zod.string().min(confirmB00106OwnerOtpBodyOtpMin).max(confirmB00106OwnerOtpBodyOtpMax).regex(confirmB00106OwnerOtpBodyOtpRegExp)
+})
+
+export const ConfirmB00106OwnerOtpResponse = zod.object({
+  "kind": zod.enum(['B00106_SINGLE_OWNER_OTP_SOURCE_PRECHECK']),
+  "otpPortReportedConsumed": zod.boolean(),
+  "otpIndependentlyDbVerified": zod.boolean(),
+  "approvalEvidenceStored": zod.boolean(),
+  "consentEvidenceStored": zod.boolean(),
+  "ownerApprovalRecorded": zod.boolean(),
+  "grantsClaim": zod.boolean(),
+  "grantsAck": zod.boolean(),
+  "releaseDecision": zod.enum(['NO_GO_INDEPENDENT_APPROVAL_EVENT_NOT_RECORDED', 'NO_GO_RELEASE_SEPARATELY_AUTHORIZED'])
+})
+
+
+/**
  * @summary DEV-only Super Admin read-only VPS image inventory
  */
 export const GetVpsStorageInventoryResponse = zod.object({

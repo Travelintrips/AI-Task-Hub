@@ -32,6 +32,92 @@ tags:
     description: Authenticated read-only system diagnostics
 
 paths:
+  # B001-06 DEV-only existing Google Owner identity + OTP flow.
+  # This is never a release/claim/worker/ACK authorization API.
+  /auth/gpt02/b00106-owner-otp/status:
+    get:
+      operationId: getB00106OwnerOtpStatus
+      tags: [system]
+      summary: Signed DEV Google-backed Super Admin read-only OTP configuration
+      responses:
+        "200":
+          description: Whether the existing OTP HTTP runtime ports are configured
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00106OwnerOtpStatus"}
+        "401": {description: Existing app JWT required}
+        "403": {description: Google-backed Super Admin required}
+        "404": {description: DEV-only endpoint}
+
+  /auth/gpt02/operator-identity-preflight:
+    post:
+      operationId: postB00106OwnerIdentityPreflight
+      tags: [system]
+      summary: Verify fresh Supabase Google Owner identity and issue session-bound CSRF
+      description: Read-only Google getUser and unique active Owner DB proof; never signs consent or dispatch.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/B00106OwnerIdentityPreflightRequest"}
+      responses:
+        "200":
+          description: Verified fresh identity and bounded CSRF challenge, not approval
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00106OwnerIdentityPreflightResponse"}
+        "400": {description: Invalid Google access-token shape}
+        "401": {description: Signed app JWT required}
+        "403": {description: Owner or provider identity not verified}
+        "404": {description: DEV only}
+        "503": {description: Identity provider unavailable}
+
+  /auth/gpt02/b00106-owner-otp/issue:
+    post:
+      operationId: issueB00106OwnerOtp
+      tags: [system]
+      summary: One-shot DEV Owner OTP email issue from authenticated Google and trusted source review
+      description: Dedicated TLS/RLS DB issuer and Hostinger SMTP; no Owner approval or worker/release grant.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/B00106OwnerOtpIssueRequest"}
+      responses:
+        "200":
+          description: Single-use ticket issued; source-only and NO_GO
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00106OwnerOtpIssuedResponse"}
+        "401": {description: Signed app JWT required}
+        "403": {description: "Fresh Owner, CSRF, source review or OTP gate rejected"}
+        "404": {description: DEV OTP feature is OFF}
+        "429": {description: Authenticated persistent limiter refused}
+        "503": {description: Missing trusted OTP service ports}
+
+  /auth/gpt02/b00106-owner-otp/confirm:
+    post:
+      operationId: confirmB00106OwnerOtp
+      tags: [system]
+      summary: One-shot eight-digit DEV Owner OTP verification without release authority
+      description: Independent PostgreSQL consumption/readback and append-only evidence, default consent OFF.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/B00106OwnerOtpConfirmRequest"}
+      responses:
+        "200":
+          description: Source-only OTP consumed; not a release or claim
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00106OwnerOtpConfirmedResponse"}
+        "401": {description: Signed app JWT required}
+        "403": {description: "Fresh Owner, CSRF, source review or OTP gate rejected"}
+        "404": {description: DEV OTP feature is OFF}
+        "429": {description: Authenticated persistent limiter refused}
+        "503": {description: Missing trusted OTP service ports}
+
   /system/vps-storage:
     get:
       operationId: getVpsStorageInventory
@@ -1233,6 +1319,89 @@ paths:
 
 components:
   schemas:
+    B00106OwnerOtpStatus:
+      type: object
+      additionalProperties: false
+      required: [kind, configured, requiresFreshGoogleLogin, ownerApprovalRecorded, grantsClaim, grantsAck, releaseDecision]
+      properties:
+        kind: {type: string, enum: [B00106_DEV_OWNER_OTP_HTTP_STATUS_V1]}
+        configured: {type: boolean}
+        requiresFreshGoogleLogin: {type: boolean}
+        ownerApprovalRecorded: {type: boolean}
+        grantsClaim: {type: boolean}
+        grantsAck: {type: boolean}
+        releaseDecision: {type: string, enum: [NO_GO]}
+
+    B00106OwnerIdentityPreflightRequest:
+      type: object
+      additionalProperties: false
+      required: [accessToken]
+      properties:
+        accessToken: {type: string, minLength: 20, maxLength: 8192}
+
+    B00106OwnerIdentityPreflightResponse:
+      type: object
+      additionalProperties: true
+      required: [environment, identityMatched, b00106SingleOwner]
+      properties:
+        environment: {type: string, enum: [DEV]}
+        identityMatched: {type: boolean}
+        b00106SingleOwner:
+          type: object
+          additionalProperties: true
+          required: [providerAndActiveOwnerMatched, httpCsrfChallenge]
+          properties:
+            providerAndActiveOwnerMatched: {type: boolean}
+            httpCsrfChallenge: {type: [string, "null"], maxLength: 43}
+
+    B00106OwnerOtpIssueRequest:
+      type: object
+      additionalProperties: false
+      required: [csrf, googleAccessToken, consent]
+      properties:
+        csrf: {type: string, minLength: 43, maxLength: 43}
+        googleAccessToken: {type: string, minLength: 20, maxLength: 8192}
+        consent: {type: string, enum: [APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1]}
+
+    B00106OwnerOtpConfirmRequest:
+      type: object
+      additionalProperties: false
+      required: [csrf, googleAccessToken, consent, ticket, otp]
+      properties:
+        csrf: {type: string, minLength: 43, maxLength: 43}
+        googleAccessToken: {type: string, minLength: 20, maxLength: 8192}
+        consent: {type: string, enum: [APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1]}
+        ticket: {type: string, minLength: 60, maxLength: 4096}
+        otp: {type: string, minLength: 8, maxLength: 8, pattern: "^[0-9]{8}$"}
+
+    B00106OwnerOtpIssuedResponse:
+      type: object
+      additionalProperties: false
+      required: [kind, ticket, expiresAt, ownerApprovalRecorded, grantsClaim, grantsAck, releaseDecision]
+      properties:
+        kind: {type: string, enum: [B00106_SINGLE_OWNER_OTP_ISSUED]}
+        ticket: {type: string, minLength: 60, maxLength: 4096}
+        expiresAt: {type: number, description: Milliseconds after Unix epoch}
+        ownerApprovalRecorded: {type: boolean}
+        grantsClaim: {type: boolean}
+        grantsAck: {type: boolean}
+        releaseDecision: {type: string, enum: [NO_GO_OWNER_OTP_SOURCE_ONLY]}
+
+    B00106OwnerOtpConfirmedResponse:
+      type: object
+      additionalProperties: false
+      required: [kind, otpPortReportedConsumed, otpIndependentlyDbVerified, approvalEvidenceStored, consentEvidenceStored, ownerApprovalRecorded, grantsClaim, grantsAck, releaseDecision]
+      properties:
+        kind: {type: string, enum: [B00106_SINGLE_OWNER_OTP_SOURCE_PRECHECK]}
+        otpPortReportedConsumed: {type: boolean}
+        otpIndependentlyDbVerified: {type: boolean}
+        approvalEvidenceStored: {type: boolean}
+        consentEvidenceStored: {type: boolean}
+        ownerApprovalRecorded: {type: boolean}
+        grantsClaim: {type: boolean}
+        grantsAck: {type: boolean}
+        releaseDecision: {type: string, enum: [NO_GO_INDEPENDENT_APPROVAL_EVENT_NOT_RECORDED, NO_GO_RELEASE_SEPARATELY_AUTHORIZED]}
+
     AutonomousBatchDetailResponse:
       type: object
       required: [batch, jobs]

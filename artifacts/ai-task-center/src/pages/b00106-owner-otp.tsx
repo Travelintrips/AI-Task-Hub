@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Clock3, KeyRound, LockKeyhole, Mail, ShieldAlert } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { getStoredToken } from "@/lib/auth-api";
+import { getB00106OwnerOtpStatus } from "@workspace/api-client-react";
 import {
   B00106_OTP_DEV_HOST, stageB00106OtpStepup, assertB00106OtpStatus,
 } from "@/lib/b00106-owner-otp-flow";
@@ -53,14 +54,11 @@ export default function B00106OwnerOtpPage() {
       return;
     }
     setStatus("checking");
-    void fetch("/api/auth/gpt02/b00106-owner-otp/status", {
-      method: "GET", cache: "no-store", credentials: "same-origin",
+    void getB00106OwnerOtpStatus({
+      cache: "no-store", credentials: "same-origin",
       headers: { Authorization: "Bearer " + session, Accept: "application/json" },
       signal: controller.signal,
-    }).then(async (response) => {
-      if (!response.ok) throw new Error("OTP readiness HTTP " + response.status);
-      return assertB00106OtpStatus(await response.json());
-    }).then((result) => {
+    }).then(assertB00106OtpStatus).then((result) => {
       if (!cancelled) {
         if (!result.configured) clearB00106OwnerOtpMemory();
         setStatus(result.configured ? "configured" : "disabled");

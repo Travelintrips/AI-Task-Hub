@@ -103,3 +103,23 @@ confirm; an expired/missing manifest fails closed. A UI code-confirmation
 receipt is not permission for event13, a worker, a lease or PROD release.
 No additional user, Google account, PostgreSQL role, SMTP mailbox or HMAC
 secret is created.
+
+### Review fixes: explicit consent separation and contract-first transport
+
+The SOURCE_ONLY OTP screen's read-only status now reports `configured=false`
+whenever `B00106_CONFIRMED_CONSENT_STAGE_ENABLED` is anything other than
+exactly `false`, even if the separate consent writer and reader ports are
+available. A verified OTP on this page cannot silently become a durable Owner
+approval. Review tests cover `true` and unknown consent flag values.
+
+All four existing B001-06 HTTP requests (Google Owner preflight, status, issue,
+confirm) are defined in `lib/api-spec/openapi.yaml`. The application calls
+the checked-in Orval-generated client functions and the existing auth-token
+mutator. The request/response validation at the UI boundary remains stricter
+than the generated types: it rejects any unexpected release, approval,
+claim/ACK or consent evidence. Tokens and OTP tickets remain transient and
+operations are not automatically retried.
+
+The source-SHA-pinned existing `b00106-owner-otp-http-router.mjs` remains
+byte-for-byte unchanged, including SHA-256
+`52704cec6d658f827c00793805bd12d60e06060cc14804d3ae607c04c7a5b76c`.

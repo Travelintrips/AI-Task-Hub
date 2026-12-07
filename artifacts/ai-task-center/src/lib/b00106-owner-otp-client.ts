@@ -1,13 +1,17 @@
-// B001-06: reuse the EXISTING DEV Google login and Owner OTP backend.
-// The provider access token and issued ticket live only in this JS module's
-// memory (never URL, storage, analytics, logs, or React props). Closing/reloading
-// the page discards them. No release, claim, worker or ACK function exists here.
+// B001-06: reuse the EXISTING DEV Google login and Orval-generated OTP client.
+// Provider access token and ticket live only in JS module memory, never URL,
+// storage, analytics, logs or React props. Release/claim/worker/ACK unsupported.
 import {
   B00106_OTP_ACTION, b00106MemoryGoogleProofUntil,
   assertB00106OwnerCsrf, assertB00106OtpIssued, assertB00106OtpConfirmed,
 } from "./b00106-owner-otp-flow.ts";
 
-const ROOT = "/api/auth/gpt02";
+// The OpenAPI codegen clients are loaded only when a real request is made.
+// Synthetic tests inject a fake transport and never invoke the real provider.
+type GeneratedTransport = Pick<typeof import("@workspace/api-client-react"),
+  "postB00106OwnerIdentityPreflight" | "issueB00106OwnerOtp" |
+  "confirmB00106OwnerOtp">;
+
 type LiveProof = {
   googleToken: string;
   appToken: string;
@@ -45,7 +49,6 @@ export function bindB00106FreshGoogleMemory({
   const proofUntilMs = b00106MemoryGoogleProofUntil(nowMs);
   live = { googleToken: providerToken, appToken: signedAppToken,
     ownerEmail, proofUntilMs };
-  // Clear the sole in-memory provider token even if the user never presses a button.
   clearTimer = setTimeout(clearB00106OwnerOtpMemory,
     Math.max(0, proofUntilMs - Date.now()));
   return true;
@@ -65,32 +68,6 @@ export function getB00106OwnerOtpMemoryState(nowMs = Date.now()): {
   return { phase: "google_ready", expiresAtMs: live.proofUntilMs };
 }
 
-async function postJson(path: string, body: unknown, proof: LiveProof,
-  fetcher: typeof fetch): Promise<unknown> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    "Authorization": "Bearer " + proof.appToken,
-    "Accept": "application/json",
-  };
-  if (proof.csrf) headers["x-b00106-owner-csrf"] = proof.csrf;
-  const response = await fetcher(ROOT + path, {
-    method: "POST", credentials: "same-origin", cache: "no-store",
-    headers, body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
-  });
-  const data = await response.json().catch(() => ({})) as Record<string, unknown>;
-  if (!response.ok) {
-    // No OTP, token or raw HTTP body is ever included in the error message.
-    throw new Error(response.status === 404 || response.status === 503
-      ? "OTP B001-06 belum aktif atau bukti review DEV belum tersedia."
-      : response.status === 401 || response.status === 403
-        ? "Sesi Google/Owner, review, atau kode OTP ditolak. Ulangi verifikasi Google untuk percobaan baru."
-        : response.status === 429
-          ? "Batas percobaan OTP tercapai. Jangan mengulang permintaan."
-          : "Layanan OTP B001-06 belum berhasil (HTTP " + response.status + ").");
-  }
-  return data;
-}
-
 function activeProof(appToken: string, nowMs: number, minRemainingMs = 0): LiveProof {
   if (!live || live.appToken !== appToken ||
       nowMs >= live.proofUntilMs - minRemainingMs) {
@@ -100,38 +77,79 @@ function activeProof(appToken: string, nowMs: number, minRemainingMs = 0): LiveP
   return live;
 }
 
+function requestOptions(proof: LiveProof): RequestInit {
+  const headers: Record<string, string> = {
+    "Authorization": "Bearer " + proof.appToken,
+    "Accept": "application/json",
+  };
+  if (proof.csrf) headers["x-b00106-owner-csrf"] = proof.csrf;
+  return {
+    cache: "no-store", credentials: "same-origin",
+    headers, signal: AbortSignal.timeout(15000),
+  };
+}
+
+function sanitizedOtpError(cause: unknown): Error {
+  const value = cause as { status?: unknown } | null;
+  const status = value && typeof value.status === "number" ? value.status : 0;
+  // Never include provider tokens, OTP, raw server body or ticket in a toast.
+  return new Error(status === 404 || status === 503
+    ? "OTP B001-06 belum aktif atau bukti review DEV belum tersedia."
+    : status === 401 || status === 403
+      ? "Sesi Google/Owner, review, atau kode OTP ditolak. Ulangi verifikasi Google untuk percobaan baru."
+      : status === 429
+        ? "Batas percobaan OTP tercapai. Jangan mengulang permintaan."
+        : "Layanan OTP B001-06 belum berhasil" +
+            (status ? " (HTTP " + status + ")" : "") + ".");
+}
+
+async function resolveTransport(injected?: GeneratedTransport):
+  Promise<GeneratedTransport> {
+  if (injected) return injected;
+  const generated = await import("@workspace/api-client-react");
+  return {
+    postB00106OwnerIdentityPreflight: generated.postB00106OwnerIdentityPreflight,
+    issueB00106OwnerOtp: generated.issueB00106OwnerOtp,
+    confirmB00106OwnerOtp: generated.confirmB00106OwnerOtp,
+  };
+}
+
 export async function issueB00106OwnerOtpFromFreshGoogle({
-  appToken, fetcher = fetch, nowMs = Date.now(),
-}: { appToken: string; fetcher?: typeof fetch; nowMs?: number }): Promise<number> {
+  appToken, transport, nowMs = Date.now(),
+}: {
+  appToken: string; transport?: GeneratedTransport; nowMs?: number;
+}): Promise<number> {
   if (inFlight) throw new Error("Permintaan OTP sebelumnya belum selesai.");
   const proof = activeProof(appToken, nowMs, 100000);
   if (proof.ticket) throw new Error("OTP sudah diminta. Masukkan kode yang diterima.");
   inFlight = true;
   try {
-    const preflight = await postJson("/operator-identity-preflight", {
+    const ops = await resolveTransport(transport);
+    const preflight = await ops.postB00106OwnerIdentityPreflight({
       accessToken: proof.googleToken,
-    }, proof, fetcher);
-    const csrf = assertB00106OwnerCsrf(preflight);
-    proof.csrf = csrf;
-    const issued = await postJson("/b00106-owner-otp/issue", {
-      csrf, googleAccessToken: proof.googleToken, consent: B00106_OTP_ACTION,
-    }, proof, fetcher);
+    }, requestOptions(proof));
+    proof.csrf = assertB00106OwnerCsrf(preflight);
+    const issued = await ops.issueB00106OwnerOtp({
+      csrf: proof.csrf, googleAccessToken: proof.googleToken,
+      consent: B00106_OTP_ACTION,
+    }, requestOptions(proof));
     const checked = assertB00106OtpIssued(issued);
     proof.ticket = checked.ticket;
     proof.ticketExpiresAtMs = checked.expiresAt;
     return checked.expiresAt;
-  } catch (error) {
-    // After a network error, an OTP might already have been issued. Do not
-    // auto-retry the same request or expose a stale ticket.
+  } catch (cause) {
+    // The server might have issued the ticket before a network timeout.
+    // Discard the entire proof; never retry the same issue automatically.
     clearB00106OwnerOtpMemory();
-    throw error;
+    throw sanitizedOtpError(cause);
   } finally { inFlight = false; }
 }
 
 export async function confirmB00106OwnerOtpFromFreshGoogle({
-  appToken, otp, fetcher = fetch, nowMs = Date.now(),
+  appToken, otp, transport, nowMs = Date.now(),
 }: {
-  appToken: string; otp: string; fetcher?: typeof fetch; nowMs?: number;
+  appToken: string; otp: string; transport?: GeneratedTransport;
+  nowMs?: number;
 }): Promise<void> {
   if (inFlight) throw new Error("Konfirmasi sebelumnya belum selesai.");
   const proof = activeProof(appToken, nowMs);
@@ -141,14 +159,16 @@ export async function confirmB00106OwnerOtpFromFreshGoogle({
     throw new Error("Masukkan delapan digit OTP yang masih berlaku.");
   inFlight = true;
   try {
-    const response = await postJson("/b00106-owner-otp/confirm", {
+    const ops = await resolveTransport(transport);
+    const confirmed = await ops.confirmB00106OwnerOtp({
       csrf: proof.csrf, googleAccessToken: proof.googleToken,
       consent: B00106_OTP_ACTION, ticket: proof.ticket, otp,
-    }, proof, fetcher);
-    assertB00106OtpConfirmed(response);
+    }, requestOptions(proof));
+    assertB00106OtpConfirmed(confirmed);
+  } catch (cause) {
+    throw sanitizedOtpError(cause);
   } finally {
-    // Correct, wrong, timed out, or unknown outcome: no second consumption
-    // attempt with the same ticket. OTP is a one-shot proof, not release.
+    // Correct, wrong, timed-out, or unknown outcome: no second consumption.
     clearB00106OwnerOtpMemory();
   }
 }
