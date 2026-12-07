@@ -10,6 +10,7 @@ import { inspectB00106V2LiveOwnerIdentity } from "../lib/b00106-postnative-v2-li
 import { bindB00106OwnerMailRecipient } from "../lib/b00106-owner-mail-identity.mjs";
 import { issueB00106OwnerHttpCsrf } from "../lib/b00106-owner-http-guard.mjs";
 import { createB00106OwnerOtpHttpRouter } from "../lib/b00106-owner-otp-http-router.mjs";
+import { createB00106OwnerOtpStatusHandler } from "../lib/b00106-owner-otp-status.mjs";
 import { createB00106OwnerRuntimePorts } from "../lib/b00106-owner-runtime-ports.mjs";
 import {
   selectUniqueActiveGoogleDevProfile,
@@ -565,6 +566,13 @@ async function verifyB00106HttpOwner({ req, googleAccessToken }: {
     googleIdentityProof: { verifiedGoogleOwner: true,
       googleSubjectId: googleUser.id, googleVerifiedAtMs: verifiedGoogleAt } };
 }
+
+// B001-06 read-only status uses the EXISTING JWT and server-owned port factory,
+// without changing the SHA-pinned source-only issue/confirm router or issuing OTP.
+router.get("/auth/gpt02/b00106-owner-otp/status", requireAuth,
+  createB00106OwnerOtpStatusHandler({
+    getPorts: () => createB00106OwnerRuntimePorts(),
+  }));
 
 // B001-06 staged: real DEV server ports, no process/DB/email side effects at mount.
 // Default OFF returns 404. Missing any protected credential or role returns 503.

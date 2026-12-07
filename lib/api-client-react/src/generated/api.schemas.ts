@@ -5,6 +5,171 @@
  * AI Task Center API specification
  * OpenAPI spec version: 0.1.0
  */
+export type B00106OwnerOtpStatusKind = typeof B00106OwnerOtpStatusKind[keyof typeof B00106OwnerOtpStatusKind];
+
+
+export const B00106OwnerOtpStatusKind = {
+  B00106_DEV_OWNER_OTP_HTTP_STATUS_V1: 'B00106_DEV_OWNER_OTP_HTTP_STATUS_V1',
+} as const;
+
+export type B00106OwnerOtpStatusReleaseDecision = typeof B00106OwnerOtpStatusReleaseDecision[keyof typeof B00106OwnerOtpStatusReleaseDecision];
+
+
+export const B00106OwnerOtpStatusReleaseDecision = {
+  NO_GO: 'NO_GO',
+} as const;
+
+export interface B00106OwnerOtpStatus {
+  kind: B00106OwnerOtpStatusKind;
+  configured: boolean;
+  requiresFreshGoogleLogin: boolean;
+  ownerApprovalRecorded: boolean;
+  grantsClaim: boolean;
+  grantsAck: boolean;
+  releaseDecision: B00106OwnerOtpStatusReleaseDecision;
+}
+
+export interface B00106OwnerIdentityPreflightRequest {
+  /**
+     * @minLength 20
+     * @maxLength 8192
+     */
+  accessToken: string;
+}
+
+export type B00106OwnerIdentityPreflightResponseEnvironment = typeof B00106OwnerIdentityPreflightResponseEnvironment[keyof typeof B00106OwnerIdentityPreflightResponseEnvironment];
+
+
+export const B00106OwnerIdentityPreflightResponseEnvironment = {
+  DEV: 'DEV',
+} as const;
+
+export type B00106OwnerIdentityPreflightResponseB00106SingleOwner = {
+  providerAndActiveOwnerMatched: boolean;
+  /**
+     * @maxLength 43
+     * @nullable
+     */
+  httpCsrfChallenge: string | null;
+  [key: string]: unknown;
+ };
+
+export interface B00106OwnerIdentityPreflightResponse {
+  environment: B00106OwnerIdentityPreflightResponseEnvironment;
+  identityMatched: boolean;
+  b00106SingleOwner: B00106OwnerIdentityPreflightResponseB00106SingleOwner;
+  [key: string]: unknown;
+ }
+
+export type B00106OwnerOtpIssueRequestConsent = typeof B00106OwnerOtpIssueRequestConsent[keyof typeof B00106OwnerOtpIssueRequestConsent];
+
+
+export const B00106OwnerOtpIssueRequestConsent = {
+  APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1: 'APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1',
+} as const;
+
+export interface B00106OwnerOtpIssueRequest {
+  /**
+     * @minLength 43
+     * @maxLength 43
+     */
+  csrf: string;
+  /**
+     * @minLength 20
+     * @maxLength 8192
+     */
+  googleAccessToken: string;
+  consent: B00106OwnerOtpIssueRequestConsent;
+}
+
+export type B00106OwnerOtpConfirmRequestConsent = typeof B00106OwnerOtpConfirmRequestConsent[keyof typeof B00106OwnerOtpConfirmRequestConsent];
+
+
+export const B00106OwnerOtpConfirmRequestConsent = {
+  APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1: 'APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1',
+} as const;
+
+export interface B00106OwnerOtpConfirmRequest {
+  /**
+     * @minLength 43
+     * @maxLength 43
+     */
+  csrf: string;
+  /**
+     * @minLength 20
+     * @maxLength 8192
+     */
+  googleAccessToken: string;
+  consent: B00106OwnerOtpConfirmRequestConsent;
+  /**
+     * @minLength 60
+     * @maxLength 4096
+     */
+  ticket: string;
+  /**
+     * @minLength 8
+     * @maxLength 8
+     * @pattern ^[0-9]{8}$
+     */
+  otp: string;
+}
+
+export type B00106OwnerOtpIssuedResponseKind = typeof B00106OwnerOtpIssuedResponseKind[keyof typeof B00106OwnerOtpIssuedResponseKind];
+
+
+export const B00106OwnerOtpIssuedResponseKind = {
+  B00106_SINGLE_OWNER_OTP_ISSUED: 'B00106_SINGLE_OWNER_OTP_ISSUED',
+} as const;
+
+export type B00106OwnerOtpIssuedResponseReleaseDecision = typeof B00106OwnerOtpIssuedResponseReleaseDecision[keyof typeof B00106OwnerOtpIssuedResponseReleaseDecision];
+
+
+export const B00106OwnerOtpIssuedResponseReleaseDecision = {
+  NO_GO_OWNER_OTP_SOURCE_ONLY: 'NO_GO_OWNER_OTP_SOURCE_ONLY',
+} as const;
+
+export interface B00106OwnerOtpIssuedResponse {
+  kind: B00106OwnerOtpIssuedResponseKind;
+  /**
+     * @minLength 60
+     * @maxLength 4096
+     */
+  ticket: string;
+  /** Milliseconds after Unix epoch */
+  expiresAt: number;
+  ownerApprovalRecorded: boolean;
+  grantsClaim: boolean;
+  grantsAck: boolean;
+  releaseDecision: B00106OwnerOtpIssuedResponseReleaseDecision;
+}
+
+export type B00106OwnerOtpConfirmedResponseKind = typeof B00106OwnerOtpConfirmedResponseKind[keyof typeof B00106OwnerOtpConfirmedResponseKind];
+
+
+export const B00106OwnerOtpConfirmedResponseKind = {
+  B00106_SINGLE_OWNER_OTP_SOURCE_PRECHECK: 'B00106_SINGLE_OWNER_OTP_SOURCE_PRECHECK',
+} as const;
+
+export type B00106OwnerOtpConfirmedResponseReleaseDecision = typeof B00106OwnerOtpConfirmedResponseReleaseDecision[keyof typeof B00106OwnerOtpConfirmedResponseReleaseDecision];
+
+
+export const B00106OwnerOtpConfirmedResponseReleaseDecision = {
+  NO_GO_INDEPENDENT_APPROVAL_EVENT_NOT_RECORDED: 'NO_GO_INDEPENDENT_APPROVAL_EVENT_NOT_RECORDED',
+  NO_GO_RELEASE_SEPARATELY_AUTHORIZED: 'NO_GO_RELEASE_SEPARATELY_AUTHORIZED',
+} as const;
+
+export interface B00106OwnerOtpConfirmedResponse {
+  kind: B00106OwnerOtpConfirmedResponseKind;
+  otpPortReportedConsumed: boolean;
+  otpIndependentlyDbVerified: boolean;
+  approvalEvidenceStored: boolean;
+  consentEvidenceStored: boolean;
+  ownerApprovalRecorded: boolean;
+  grantsClaim: boolean;
+  grantsAck: boolean;
+  releaseDecision: B00106OwnerOtpConfirmedResponseReleaseDecision;
+}
+
 export type AutonomousBatchDetailResponseBatch = {
   id: string;
   label: string;
