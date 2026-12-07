@@ -66,3 +66,40 @@ negative tests run in DEV CI. This staging is **not** Owner approval, an
 authenticated OpenClaw host review receipt, claim/worker/ACK permission or PROD
 authorization. Do not enable OTP unless an authentic short-lived host HMAC,
 Google Owner proof and scoped PostgreSQL/SMTP are separately validated.
+
+## DEV single-Owner OTP browser flow (Google step-up; still NO-GO)
+
+The existing API now exposes `GET /api/auth/gpt02/b00106-owner-otp/status`,
+requiring the **existing signed application JWT** for the unique Google-backed
+Super Admin, and returning only whether the existing HTTP issue/confirm ports
+are configured. This read-only request never calls Google/SMTP/PG or emits an
+OTP. With either default-off B00106 gate, it returns `configured:false`.
+
+The canonical AI Task SPA route `/gpt02/b00106-owner-otp` reuses the current
+`/api/auth/google/start` callback. Only an explicit Owner click creates a
+short-lived **non-secret timestamp intent** in `sessionStorage`. After fresh
+Supabase Google authentication, the callback consumes that intent once and
+binds the **access token only in transient JS module memory** for at most
+5 minutes; it never places the provider token, OTP ticket, or code in local
+storage, history state, URLs, logs, or React props. Refresh/close/logout clears
+it. The Owner clicks separately to send an email and to confirm an eight-digit
+code. A confirmed OTP is one-shot; a failed or uncertain result is never
+automatically retried.
+
+The client uses exactly the existing `POST /operator-identity-preflight`
+for fresh Google `getUser` plus signed app JWT and unique active DB Owner,
+then the existing `POST /b00106-owner-otp/issue` and `/confirm` with
+session-bound CSRF and explicit fixed B00106 intent. The API uses the existing
+Hostinger SMTP credentials, dedicated role/TLS/RLS clients, source-only
+review HMAC and independent DB readback. All replies reject unexpected
+Owner approval or claim/ACK grants.
+
+**Operational limitations:** The new UI and status endpoint do not enable the
+OTP: `B00106_OWNER_OTP_ISSUE_ENABLED` and
+`B00106_OWNER_OTP_HTTP_BINDING_ENABLED` remain OFF by default; consent/claim
+remain OFF. Real issuance additionally requires the existing trusted
+90-second source-only review manifest to be available for *both* issue and
+confirm; an expired/missing manifest fails closed. A UI code-confirmation
+receipt is not permission for event13, a worker, a lease or PROD release.
+No additional user, Google account, PostgreSQL role, SMTP mailbox or HMAC
+secret is created.

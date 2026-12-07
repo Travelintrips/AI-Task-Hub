@@ -218,6 +218,13 @@ export function B00106OwnerSolution(props: Props) {
     </div>}
     {approveRetry1.isError && <p role="alert" className="text-sm text-red-600">{approveRetry1.error.message}</p>}
 
+    <div className="border-t pt-3 space-y-1">
+      <p className="text-sm font-medium">OTP email Owner B001-06 (DEV)</p>
+      <p className="text-xs text-muted-foreground">Verifikasi identitas dan OTP tanpa memberikan izin release, worker atau ACK.</p>
+      <a href="/gpt02/b00106-owner-otp" className="text-sm text-primary underline underline-offset-2">
+        Buka verifikasi OTP Owner
+      </a>
+    </div>
     <B00106PostnativeOwner batchId={props.batchId} jobKey={props.jobKey} status={props.status}
       bridgeJobId={props.bridgeJobId} callbackId={props.callbackId} />
     {admitted && props.status === 'FAILED' && !acceptAllowed && <p className="text-sm">
