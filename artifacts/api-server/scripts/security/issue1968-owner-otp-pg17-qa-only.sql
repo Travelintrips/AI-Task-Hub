@@ -1,0 +1,71 @@
+-- LOCAL-ONLY PostgreSQL 17 synthetic QA fixture for Issue #1968.
+-- NOT a CST-DEV / PROD migration. Run on localhost DB "issue1968_qa" only.
+BEGIN;
+DO $$
+BEGIN
+ IF current_database() <> 'issue1968_qa'
+ OR inet_server_addr() IS DISTINCT FROM '127.0.0.1'::inet
+ OR current_setting('server_version_num')::integer < 170000 THEN
+    RAISE EXCEPTION 'ISSUE1968_LOCAL_PG17_ONLY';
+ END IF;
+END
+$$;
+CREATE ROLE issue1968_qa_owner NOLOGIN NOINHERIT NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+CREATE ROLE issue1968_qa_issuer LOGIN NOINHERIT NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION CONNECTION LIMIT 2;
+CREATE ROLE issue1968_qa_reader LOGIN NOINHERIT NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION CONNECTION LIMIT 2;
+REVOKE ALL ON DATABASE issue1968_qa FROM PUBLIC;
+GRANT CONNECT ON DATABASE issue1968_qa TO issue1968_qa_issuer,issue1968_qa_reader;
+CREATE SCHEMA issue1968_qa AUTHORIZATION issue1968_qa_owner;
+REVOKE ALL ON SCHEMA issue1968_qa FROM PUBLIC;
+GRANT USAGE ON SCHEMA issue1968_qa TO issue1968_qa_issuer,issue1968_qa_reader;
+CREATE TABLE issue1968_qa.otp_reservations (
+ ticket_id text PRIMARY KEY CHECK(ticket_id ~ '^[a-f0-9]{32}$'),
+ nonce_sha256 text NOT NULL UNIQUE CHECK(nonce_sha256 ~ '^[a-f0-9]{64}$'),
+ owner_google_uid uuid NOT NULL,
+ owner_session_sha256 text NOT NULL CHECK(owner_session_sha256 ~ '^[a-f0-9]{64}$'),
+ review_receipt_sha256 text NOT NULL CHECK(review_receipt_sha256 ~ '^[a-f0-9]{64}$'),
+ rollback_plan_sha256 text NOT NULL CHECK(rollback_plan_sha256 ~ '^[a-f0-9]{64}$'),
+ candidate_sha text NOT NULL CHECK(candidate_sha = 'bd179706aa2ee578f01d630145249db7e4c28549'),
+ archive_sha256 text NOT NULL CHECK(archive_sha256 = '640ea0e7e1af6ca1ff10cd63c77ec3b1235c16521c439e14ba311ae60860673c'),
+ scope text NOT NULL DEFAULT 'ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV'
+   CHECK(scope = 'ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV'),
+ issued_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ expires_at timestamptz NOT NULL
+   CHECK(expires_at > issued_at AND expires_at <= issued_at + interval '90 seconds'),
+ attempt_used_at timestamptz DEFAULT NULL
+   CHECK(attempt_used_at IS NULL OR
+     (attempt_used_at >= issued_at AND attempt_used_at <= expires_at))
+);
+ALTER TABLE issue1968_qa.otp_reservations OWNER TO issue1968_qa_owner;
+ALTER TABLE issue1968_qa.otp_reservations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE issue1968_qa.otp_reservations FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE issue1968_qa.otp_reservations FROM PUBLIC;
+GRANT INSERT(ticket_id,nonce_sha256,owner_google_uid,owner_session_sha256,
+ review_receipt_sha256,rollback_plan_sha256,candidate_sha,archive_sha256,expires_at)
+ ON issue1968_qa.otp_reservations TO issue1968_qa_issuer;
+GRANT UPDATE(attempt_used_at)
+ ON issue1968_qa.otp_reservations TO issue1968_qa_issuer;
+GRANT SELECT(ticket_id,nonce_sha256,owner_google_uid,owner_session_sha256,review_receipt_sha256,rollback_plan_sha256,candidate_sha,archive_sha256,attempt_used_at,expires_at,scope)
+ ON issue1968_qa.otp_reservations TO issue1968_qa_issuer;
+GRANT SELECT(ticket_id,nonce_sha256,attempt_used_at,expires_at,scope)
+ ON issue1968_qa.otp_reservations TO issue1968_qa_reader;
+CREATE POLICY issue1968_issuer_insert ON issue1968_qa.otp_reservations
+ AS PERMISSIVE FOR INSERT TO issue1968_qa_issuer WITH CHECK(
+ scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV'
+ AND attempt_used_at IS NULL
+ AND expires_at>clock_timestamp()
+ AND expires_at<=clock_timestamp()+interval '90 seconds');
+CREATE POLICY issue1968_issuer_select ON issue1968_qa.otp_reservations
+ AS PERMISSIVE FOR SELECT TO issue1968_qa_issuer
+ USING(scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV');
+CREATE POLICY issue1968_issuer_consume ON issue1968_qa.otp_reservations
+ AS PERMISSIVE FOR UPDATE TO issue1968_qa_issuer
+ USING(scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV'
+ AND attempt_used_at IS NULL AND expires_at>clock_timestamp())
+ WITH CHECK(scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV'
+ AND attempt_used_at IS NOT NULL
+ AND attempt_used_at<=clock_timestamp()+interval '1 second');
+CREATE POLICY issue1968_reader_select ON issue1968_qa.otp_reservations
+ AS PERMISSIVE FOR SELECT TO issue1968_qa_reader
+ USING(scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV');
+COMMIT;

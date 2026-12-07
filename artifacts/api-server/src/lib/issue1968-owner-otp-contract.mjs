@@ -170,6 +170,7 @@ export async function inspectIssue1968OwnerOtpOnce({
     ticketId:body.ticketId,nonceSha256:hash(body.nonce),
     ownerGoogleUid:identity.uid,ownerSessionSha256:identity.sessionSha256,
     reviewReceiptSha256:identity.reviewReceiptSha256,
+    rollbackPlanSha256:identity.rollbackPlanSha256,
     candidateSha:ISSUE1968_OWNER_OTP_SCOPE.candidateSha,
     archiveSha256:ISSUE1968_OWNER_OTP_SCOPE.archiveSha256
   });
