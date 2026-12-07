@@ -16,6 +16,7 @@ import VpsStoragePage from "@/pages/vps-storage";
 import { isVpsStorageDevHost } from "@/lib/vps-storage-dev-host";
 import AiTaskDetail from "@/pages/ai-task-detail";
 import Gpt02OwnerApprovalPage from "@/pages/gpt02-owner-approval";
+import Issue1968ReleaseReviewPage from "@/pages/issue1968-release-review";
 import Messages from "@/pages/messages";
 import AiCoreChatPage from "@/pages/ai-core-chat";
 import Documents from "@/pages/documents";
@@ -131,6 +132,7 @@ function AppRouter() {
         <Route path="/vps-storage">{() => isVpsStorageDevHost() ? <VpsStoragePage /> : <NotFound />}</Route>
         <Route path="/ai-tasks/:id" component={AiTaskDetail} />
         <Route path="/gpt02-owner-approval" component={Gpt02OwnerApprovalPage} />
+        <Route path="/issue1968-release-review">{() => isVpsStorageDevHost() ? <Issue1968ReleaseReviewPage /> : <NotFound />}</Route>
         <Route path="/ai-core-chat" component={AiCoreChatPage} />
         <Route path="/messages" component={Messages} />
         <Route path="/documents" component={Documents} />
