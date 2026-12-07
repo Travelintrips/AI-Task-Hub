@@ -56,7 +56,9 @@ test('renewed Owner control explicitly re-reads and cannot auto-approve on rende
  assert.match(source,/current.readiness!=='READY_POSTNATIVE_OWNER_REAPPROVAL'/);
  assert.match(source,/await reapproveB00106PostnativeOwner\(/);
  assert.match(source,/Setujui ulang pemulihan post-native B001-06 \(Owner\)/);
- assert.match(source,/onClick=\{\(\)=>renewedApproval\.mutate\(\)\}/);
+ assert.match(source,/onClick=\{\(\)=>\{if\(!postnativeLocked\)renewedApproval\.mutate\(\)\}\}/);
+ assert.match(source,/const postnativeLocked=!!props\.locked/);
+ assert.match(source,/disabled=\{postnativeLocked\|\|q\.isFetching\}/);
  assert.match(source,/POSTNATIVE_APPROVAL_EXPIRED/);
  assert.match(api,/B006_OWNER_PATH \+ '\/postnative-owner-reapprove'/);
  assert.doesNotMatch(source,/useEffect.*renewedApproval\.mutate/);
@@ -70,7 +72,9 @@ test('new Owner control never approves on render or from cached state',()=>{
  assert.match(c,/await readB00106PostnativeReadiness\(\)/);
  assert.match(c,/await approveB00106PostnativeOwner/);
  assert.match(c,/Setujui pemulihan post-native B001-06 \(Owner\)/);
- assert.match(c,/onClick=\{\(\)=>approval\.mutate\(\)\}/);
+ assert.match(c,/onClick=\{\(\)=>\{if\(!postnativeLocked\)approval\.mutate\(\)\}\}/);
+ assert.match(c,/disabled=\{postnativeLocked\|\|q\.isFetching\}/);
+ assert.match(main,/locked=\{ownerActionFailed \|\| ownerActionSucceeded/);
  assert.match(main,/<B00106PostnativeOwner /);
  assert.match(api,/B006_OWNER_PATH \+ '\/postnative-owner-approve'/);
  assert.doesNotMatch(c,/useEffect.*approval\.mutate/);
