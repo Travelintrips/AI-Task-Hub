@@ -26,6 +26,36 @@ export function admission({enabled=false,key,sourceBytes,expectedSha256}={}){
   return {allowed:false,reason:'PINNED_SOURCE_MISMATCH',releaseDecision:'NO_GO'};
  return {allowed:true,reason:'ADMITTED_ONE_SHOT_ONLY',releaseDecision:'NO_GO'};
 }
+export function validateReadOnlyTranscript(payload,path){
+ if(payload.stream===true||payload.background===true||payload.previous_response_id||
+    payload.file_ids||payload.attachments||payload.conversation||payload.vector_store_ids)
+   fail('UNTRUSTED_REQUEST_FEATURE');
+ const items=path==='/v1/responses'?payload.input:payload.messages;
+ if(!Array.isArray(items))fail('TRANSCRIPT_REQUIRED');
+ const calls=new Map(),outputs=new Set();
+ for(const item of items){
+  if(!item||typeof item!=='object'||Array.isArray(item))fail('TRANSCRIPT_INVALID');
+  if(item.type==='function_call'){
+   if(item.name!=='read'||typeof item.call_id!=='string'||calls.has(item.call_id))
+    fail('TOOL_CALL_DENIED');
+   let args;try{args=JSON.parse(item.arguments)}catch{fail('TOOL_ARGUMENTS_INVALID')}
+   if(!args||Object.keys(args).length!==1||args.path!=='review-source.mjs')
+    fail('TOOL_SOURCE_NOT_PINNED');
+   calls.set(item.call_id,true);
+  }else if(item.type==='function_call_output'){
+   if(typeof item.call_id!=='string'||!calls.has(item.call_id)||outputs.has(item.call_id)||
+      typeof item.output!=='string')fail('TOOL_OUTPUT_UNBOUND');
+   outputs.add(item.call_id);
+  }else if(item.type==='message'||item.role==='user'||item.role==='assistant'||
+    item.role==='tool'||item.role==='system'||item.role==='developer'){
+   if(item.role==='tool')fail('UNBOUND_TOOL_MESSAGE');
+   if(item.role==='assistant'&&Array.isArray(item.tool_calls)&&item.tool_calls.length)
+    fail('UNBOUND_ASSISTANT_TOOLS');
+  }else fail('TRANSCRIPT_ITEM_DENIED');
+ }
+ for(const id of outputs)if(!calls.has(id))fail('TOOL_OUTPUT_UNBOUND');
+ return true;
+}
 export function boundRequest({method,path,raw,used=0}={}){
  if(method!=='POST'||!['/v1/responses','/v1/chat/completions'].includes(path))
   fail('ENDPOINT_DENIED');
@@ -34,6 +64,8 @@ export function boundRequest({method,path,raw,used=0}={}){
   fail('PROMPT_BYTE_LIMIT');
  let payload;try{payload=JSON.parse(raw.toString('utf8'))}catch{fail('INVALID_JSON')}
  if(payload.model!==MODEL)fail('MODEL_DENIED');
+ if(path==='/v1/responses')delete payload.messages;
+ else delete payload.input;
  // Replace bulky OpenClaw bootstrap instructions with a fixed review policy.
  // This is intentionally narrow and retains tool-call history + source output.
  if(path==='/v1/responses')payload.instructions=REVIEW_POLICY;
@@ -65,6 +97,7 @@ export function boundRequest({method,path,raw,used=0}={}){
   fail('TOOL_CHOICE_DENIED');
  if(path==='/v1/responses')payload.max_output_tokens=MAX_OUTPUT_TOKENS;
  else {delete payload.max_tokens;payload.max_completion_tokens=MAX_OUTPUT_TOKENS}
+ validateReadOnlyTranscript(payload,path);
  const bytes=Buffer.from(JSON.stringify(payload));
  if(bytes.length>MAX_INPUT_BYTES)fail('PROMPT_BYTE_LIMIT');
  return bytes;

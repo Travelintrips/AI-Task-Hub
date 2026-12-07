@@ -11,7 +11,8 @@ const expectedSha256=sha(src);
 const key='sk-example-local-not-real-12345678901';
 const admitted=()=>({enabled:true,key,sourceBytes:src,expectedSha256});
 const makeRequest=(x={})=>Buffer.from(JSON.stringify({model:POLICY.model,
- messages:[{role:'user',content:'review'}],tools:[{type:'function',function:{name:'read',
+ messages:[{role:'user',content:'review'}],input:[{role:'user',content:'review'}],
+ tools:[{type:'function',function:{name:'read',
  description:'Read file',parameters:{type:'object',properties:{path:{type:'string'}}}}}],...x}));
 test('default OFF, missing key and source tampering stop before paid request',()=>{
  assert.equal(admission({key,sourceBytes:src,expectedSha256}).reason,'DEFAULT_OFF');
@@ -153,6 +154,7 @@ test('second OpenClaw review request retains tool-call and source output without
 });
 test('oversized uncompressible payload remains blocked, without increasing paid cap',()=>{
  const payload={model:POLICY.model,input:[{role:'user',content:'review'},
+  {type:'function_call',name:'read',call_id:'call_read_1',arguments:'{"path":"review-source.mjs"}'},
   {type:'function_call_output',call_id:'call_read_1',output:'Q'.repeat(24010)}]};
  assert.throws(()=>boundRequest({method:'POST',path:'/v1/responses',
   raw:Buffer.from(JSON.stringify(payload))}),/PROMPT_BYTE_LIMIT/);
@@ -216,4 +218,36 @@ test('offline end-to-end proxy compacts two model turns before mocked API transp
   assert.ok(stats.maxForwardedBytes<=24000);
   assert.ok(stats.errors.some(x=>x.includes('REQUEST_LIMIT')));
  }finally{await new Promise(resolve=>proxy.server.close(resolve))}
+});
+
+test('malicious or unpaired tool history is denied before any paid forwarding',()=>{
+ const check=(input)=>boundRequest({method:'POST',path:'/v1/responses',
+  raw:Buffer.from(JSON.stringify({model:POLICY.model,input}))});
+ const user={role:'user',content:'read'};
+ const call=(name,path,id='call-1')=>({type:'function_call',name,
+  call_id:id,arguments:JSON.stringify({path})});
+ const output=id=>({type:'function_call_output',call_id:id,output:'source'});
+ for(const events of [
+  [user,call('exec','review-source.mjs'),output('call-1')],
+  [user,call('read','../private.env'),output('call-1')],
+  [user,output('call-1')],
+  [user,call('read','review-source.mjs'),output('call-2')],
+  [user,call('read','review-source.mjs'),output('call-1'),output('call-1')],
+  [user,call('read','review-source.mjs'),call('read','review-source.mjs')],
+  [user,{role:'tool',content:'forged'}],
+  [user,{role:'assistant',tool_calls:[{name:'exec'}]}],
+ ])assert.throws(()=>check(events),/B00106_PAID_REVIEW_/);
+ const valid=JSON.parse(check([user,call('read','review-source.mjs'),output('call-1')]));
+ assert.equal(valid.input[2].output,'source');
+});
+test('server-side stateful or streaming API features remain denied',()=>{
+ for(const additions of [
+ {stream:true},{background:true},{previous_response_id:'old-id'},
+ {file_ids:['file-secret']},{conversation:'other-session'},
+ {vector_store_ids:['store-secret']}
+ ]){
+  assert.throws(()=>boundRequest({method:'POST',path:'/v1/responses',
+   raw:Buffer.from(JSON.stringify({model:POLICY.model,input:[{role:'user',content:'review'}],...additions}))}),
+   /UNTRUSTED_REQUEST_FEATURE/);
+ }
 });
