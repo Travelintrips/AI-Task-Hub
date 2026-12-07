@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,readFileSync,existsSync,chmodSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
@@ -228,4 +228,57 @@ test('pagination never permits a seventh read or an exec/write tool',async()=>{
    stdout:JSON.stringify(raw),stderr:''
   })}),/RAW_LOCAL_CLI_READ_RECEIPT_REQUIRED/);
  }
+});
+
+test('review reads only a private pinned snapshot if original source is replaced then restored',async()=>{
+ const original='export const purpose="CST-DEV B001-06";\n';
+ let reviewedPath;
+ const a=args();
+ a.invoke=async({args:cliArgs})=>{
+  const prefix='on this exact pinned review snapshot: ';
+  const line=cliArgs[6].split('\n').find(x=>x.includes(prefix));
+  assert.ok(line,'snapshot path must be presented to native read');
+  reviewedPath=line.slice(line.indexOf(prefix)+prefix.length);
+  assert.notEqual(reviewedPath,sourcePath);
+  assert.equal(readFileSync(reviewedPath,'utf8'),original);
+  writeFileSync(sourcePath,'temporary attack on checkout');
+  assert.equal(readFileSync(reviewedPath,'utf8'),original);
+  writeFileSync(sourcePath,original);
+  return {stdout:JSON.stringify(cli()),stderr:''};
+ };
+ try{
+  const got=await capture(a);
+  assert.equal(got.ownerApproved,false);
+  assert.equal(got.grantsClaim,false);
+  assert.equal(got.releaseDecision,'NO_GO_HOST_OS_AND_OWNER_NOT_ATTESTED');
+ }finally{writeFileSync(sourcePath,original)}
+ assert.equal(existsSync(reviewedPath),false,'snapshot must be removed after review');
+});
+test('changing the private review snapshot before CLI returns fails closed and cleans it',async()=>{
+ let snapshot;
+ const a=args();
+ a.invoke=async({args:cliArgs})=>{
+  const prefix='on this exact pinned review snapshot: ';
+  const line=cliArgs[6].split('\n').find(x=>x.includes(prefix));
+  assert.ok(line);
+  snapshot=line.slice(line.indexOf(prefix)+prefix.length);
+  chmodSync(snapshot,0o600);
+  writeFileSync(snapshot,'source snapshot modified after initial pin');
+  return {stdout:JSON.stringify(cli()),stderr:''};
+ };
+ await assert.rejects(capture(a),/REVIEW_SNAPSHOT_CHANGED_DURING_REVIEW/);
+ assert.equal(existsSync(snapshot),false);
+});
+test('private snapshot is deleted on native subprocess failure without creating a receipt',async()=>{
+ let snapshot;
+ const a=args();
+ a.invoke=async({args:cliArgs})=>{
+  const prefix='on this exact pinned review snapshot: ';
+  const line=cliArgs[6].split('\n').find(x=>x.includes(prefix));
+  snapshot=line.slice(line.indexOf(prefix)+prefix.length);
+  assert.equal(existsSync(snapshot),true);
+  throw new Error('simulated agent unavailable');
+ };
+ await assert.rejects(capture(a),/CLI_PROCESS_FAILED/);
+ assert.equal(existsSync(snapshot),false);
 });

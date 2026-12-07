@@ -4,9 +4,10 @@
 // module cannot prove OS custodian independence or remote agent provenance.
 import {execFile as runFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {readFileSync,lstatSync} from 'node:fs';
+import {readFileSync,lstatSync,mkdtempSync,writeFileSync,rmSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {resolve,isAbsolute,dirname} from 'node:path';
+import {tmpdir} from 'node:os';
+import {resolve,isAbsolute,join} from 'node:path';
 import {issueB00106ReviewReceiptFromCliSource} from './b00106-openclaw-review-origin.mjs';
 const execFile=promisify(runFile);
 const deny=x=>{throw Error('B00106_HOST_OPENCLAW_REVIEW_'+x)};
@@ -40,9 +41,20 @@ export async function captureB00106ReviewFromHost({
    deny('EXECUTABLE_PIN_MISMATCH');
  };
  verifyPins();
+ // Keep the actual reviewed bytes in a fresh, restricted per-invocation
+ // snapshot. This prevents a swap-and-restore of the original checkout from
+ // changing WHAT the reviewer reads. It is NOT an OS identity attestation.
+ const reviewDir=mkdtempSync(join(tmpdir(),'b00106-review-source-'));
+ const reviewSource=join(reviewDir,'review-source.mjs');
+ try{
+  const bytes=readFileSync(paths[0]);
+  if(createHash('sha256').update(bytes).digest('hex')!==sourceSha256)
+   deny('SOURCE_PIN_MISMATCH');
+  writeFileSync(reviewSource,bytes,{flag:'wx',mode:0o400});
+  if(hash(reviewSource)!==sourceSha256)deny('REVIEW_SNAPSHOT_PIN_MISMATCH');
  const msg=[
   'CST-DEV B001-06: independent READ-ONLY security code review; do not edit, run, sign or approve anything.',
-  'Use ONLY the native read tool (no exec, shell, write, fetch, or other tool) on this exact pinned source file: '+paths[0],
+  'Use ONLY the native read tool (no exec, shell, write, fetch, or other tool) on this exact pinned review snapshot: '+reviewSource,
   'The read tool may paginate large files. Continue reading from the reported next offset, using up to SIX read calls on the SAME pinned file.',
   'Never ask for another user confirmation just to read the rest of this file. If the source cannot be fully read within six read calls, return NO_GO_SOURCE_REVIEW.',
   'Inspect actual source content and security properties, not just this instruction or its stated hash.',
@@ -69,10 +81,12 @@ export async function captureB00106ReviewFromHost({
  try{
   result=invoke?
    await invoke({executable:paths[1],args:Object.freeze(args),timeoutMs}):
-   await execFile(paths[1],args,{cwd:dirname(paths[0]),
+   await execFile(paths[1],args,{cwd:reviewDir,
     windowsHide:true,shell:false,timeout:timeoutMs,maxBuffer:1048576});
  }catch{deny('CLI_PROCESS_FAILED')}
  // Reject source or executable mutation while the child was running.
+ // The private snapshot is independent of the mutable checkout path.
+ if(hash(reviewSource)!==sourceSha256)deny('REVIEW_SNAPSHOT_CHANGED_DURING_REVIEW');
  if(hash(paths[0])!==sourceSha256)deny('SOURCE_CHANGED_DURING_REVIEW');
  if(hash(paths[1])!==cliNodeSha256||hash(paths[2])!==openclawEntrypointSha256)
   deny('EXECUTABLE_CHANGED_DURING_REVIEW');
@@ -117,4 +131,7 @@ export async function captureB00106ReviewFromHost({
   ownerApproved:false,grantsClaim:false,grantsAck:false,
   releaseDecision:'NO_GO_HOST_OS_AND_OWNER_NOT_ATTESTED'
  });
+ }finally{
+  rmSync(reviewDir,{recursive:true,force:true});
+ }
 }
