@@ -9,7 +9,8 @@ import * as zod from 'zod';
 
 
 /**
- * @summary Signed DEV Google-backed Super Admin read-only OTP configuration
+ * Read only. Ready only if DEV-only OTP HTTP ports, consent OFF, and a valid root-owned OpenClaw source-only HMAC review have sufficient remaining TTL. Does not issue OTP or authorize approval/release.
+ * @summary Signed DEV Google-backed Super Admin OTP readiness with live source-review proof
  */
 export const GetB00106OwnerOtpStatusResponse = zod.object({
   "kind": zod.enum(['B00106_DEV_OWNER_OTP_HTTP_STATUS_V1']),

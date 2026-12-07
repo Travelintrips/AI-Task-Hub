@@ -61,3 +61,59 @@ export function profileMatchesTrustedGoogleDevPin(
   return String(profile.id) === pin.id &&
     profile.role === pin.role && actualCompany === pin.company;
 }
+
+
+/**
+ * B001-06: resolve the exact currently active GLOBAL Owner from Supabase
+ * verified Google app_metadata and a signed JWT. This is a pure field
+ * matcher, not network authentication or an Owner/OTP consent grant.
+ *
+ * When normalized emails are duplicated, an Auth Admin-controlled complete
+ * canonical pin is REQUIRED and the calling route must query the current DB
+ * row again by BOTH exact TEXT id and normalized email. Unpinned duplicates
+ * remain forbidden. Do not collapse NULL global company into numeric tenants.
+ */
+export function selectB00106CanonicalGlobalOwner<
+  T extends {
+    id: string | number; email: string | null; role: string;
+    companyId: unknown; isActive: boolean | null; loginStatus: string | null;
+  },
+>({
+  matchingProfiles, pinnedProfiles, providerAppMetadata,
+  signedAppUser, verifiedGoogleEmail, allowedRoles,
+}: {
+  matchingProfiles: readonly T[]; pinnedProfiles?: readonly T[];
+  providerAppMetadata: unknown;
+  signedAppUser: {
+    id: string | number; email: string; role: string; companyId: unknown;
+  } | null | undefined;
+  verifiedGoogleEmail: string; allowedRoles: readonly string[];
+}): T | null {
+  if (!signedAppUser || signedAppUser.role !== "super_admin" ||
+      (signedAppUser.companyId !== null &&
+       signedAppUser.companyId !== "default") ||
+      typeof verifiedGoogleEmail !== "string" ||
+      verifiedGoogleEmail !== verifiedGoogleEmail.trim().toLowerCase() ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(verifiedGoogleEmail) ||
+      !Array.isArray(matchingProfiles) || matchingProfiles.length < 1 ||
+      matchingProfiles.length > 2) return null;
+  const pin = trustedGoogleDevProfilePin(providerAppMetadata, allowedRoles);
+  if (pin === "invalid") return null;
+  const multipleEmails = matchingProfiles.length > 1;
+  if (multipleEmails && pin === "absent") return null;
+  if (multipleEmails && (!Array.isArray(pinnedProfiles) ||
+      pinnedProfiles.length !== 1)) return null;
+
+  const candidate = selectUniqueActiveGoogleDevProfile(
+    multipleEmails ? pinnedProfiles! : matchingProfiles, allowedRoles);
+  if (!candidate || candidate.role !== "super_admin" ||
+      (candidate.companyId !== null && candidate.companyId !== "default") ||
+      candidate.companyId !== signedAppUser.companyId ||
+      String(candidate.id) !== String(signedAppUser.id) ||
+      candidate.email !== verifiedGoogleEmail ||
+      signedAppUser.email.trim().toLowerCase() !== verifiedGoogleEmail)
+    return null;
+  if (pin !== "absent" && !profileMatchesTrustedGoogleDevPin(candidate, pin))
+    return null;
+  return candidate;
+}

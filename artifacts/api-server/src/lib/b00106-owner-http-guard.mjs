@@ -13,7 +13,7 @@ const sessionCsrf=(bearer,secret)=>createHmac('sha256',Buffer.from(secret,'base6
 export function issueB00106OwnerHttpCsrf({authorization,appUser,env=process.env}={}){
  if(env?.NODE_ENV!=='development'||env?.APP_ENV!=='development'||
   env?.B00106_OWNER_OTP_ISSUE_ENABLED!=='true')deny('ISSUANCE_FEATURE_DISABLED');
- if(!appUser||appUser.role!=='super_admin'||appUser.companyId!=='default'||
+ if(!appUser||appUser.role!=='super_admin'||(appUser.companyId!==null&&appUser.companyId!=='default')||
   appUser.authSource!=='supabase_google_identity')deny('VERIFIED_OWNER_APP_SESSION_REQUIRED');
  if(typeof authorization!=='string'||!authorization.startsWith('Bearer ')||
   authorization.length<55||authorization.length>8500)deny('SIGNED_APP_BEARER_REQUIRED');
@@ -35,7 +35,7 @@ export function inspectB00106OwnerIssueHttpRequest({
   get('sec-fetch-site')==='cross-site'||get('x-forwarded-host')&&
   get('x-forwarded-host')!==host)
   deny('HOST_ORIGIN_INVALID');
- if(!appUser||appUser.role!=='super_admin'||appUser.companyId!=='default'||
+ if(!appUser||appUser.role!=='super_admin'||(appUser.companyId!==null&&appUser.companyId!=='default')||
   appUser.authSource!=='supabase_google_identity')
   deny('VERIFIED_OWNER_APP_SESSION_REQUIRED');
  if(!body||typeof body!=='object'||Array.isArray(body)||

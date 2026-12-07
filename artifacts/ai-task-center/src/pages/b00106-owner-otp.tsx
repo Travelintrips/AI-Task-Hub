@@ -27,8 +27,10 @@ export default function B00106OwnerOtpPage() {
 
   const devHost = typeof window !== "undefined" &&
     window.location.hostname === B00106_OTP_DEV_HOST;
+  // CST-DEV global Super Admin is stored with company_id NULL.
+  // Do not treat a numeric company/tenant administrator as global Owner.
   const owner = isAuthenticated && user?.role === "super_admin" &&
-    user.companyId === "default";
+    (user.companyId === "default" || user.companyId === null);
   const flow = useMemo(() => getB00106OwnerOtpMemoryState(clock), [clock]);
   const secondsRemaining = flow.expiresAtMs
     ? Math.max(0, Math.ceil((flow.expiresAtMs - clock) / 1000)) : 0;
@@ -89,12 +91,29 @@ export default function B00106OwnerOtpPage() {
     }
   };
 
+  const assertReviewReadyNow = async (session: string): Promise<void> => {
+    // The 90-second review can expire after this page loads. Recheck the
+    // server's root-owned HMAC proof BEFORE an OTP issue/confirm can consume
+    // the limited database attempt budget. No Google or mail call here.
+    const reply = await getB00106OwnerOtpStatus({
+      cache: "no-store", credentials: "same-origin",
+      headers: { Authorization: "Bearer " + session, Accept: "application/json" },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!assertB00106OtpStatus(reply).configured) {
+      clearB00106OwnerOtpMemory();
+      setStatus("disabled");
+      throw new Error("Bukti review OpenClaw telah habis atau OTP DEV belum aktif. Tidak ada permintaan OTP yang dikirim.");
+    }
+  };
+
   const issueEmail = async () => {
     if (busy || flow.phase !== "google_ready" || status !== "configured") return;
     const token = getStoredToken();
     if (!token) { setError("Sesi Owner berakhir. Silakan login Google ulang."); return; }
     setBusy(true); setError(null); setVerified(false);
     try {
+      await assertReviewReadyNow(token);
       await issueB00106OwnerOtpFromFreshGoogle({ appToken: token });
       setClock(Date.now());
     } catch (cause) {
@@ -111,6 +130,7 @@ export default function B00106OwnerOtpPage() {
     }
     setBusy(true); setError(null);
     try {
+      await assertReviewReadyNow(token);
       await confirmB00106OwnerOtpFromFreshGoogle({ appToken: token, otp });
       setVerified(true);
     } catch (cause) {
@@ -156,7 +176,7 @@ export default function B00106OwnerOtpPage() {
       </CardHeader>
       <CardContent className="space-y-4">
         {status === "checking" && <p className="text-sm">Memeriksa konfigurasi DEV…</p>}
-        {status === "disabled" && <Alert><ShieldAlert className="h-4 w-4" /><AlertTitle>Belum diaktifkan</AlertTitle><AlertDescription>Pengaman OTP di runtime DEV masih OFF. Tidak perlu login Google lagi sebelum aktivasi selesai.</AlertDescription></Alert>}
+        {status === "disabled" && <Alert><ShieldAlert className="h-4 w-4" /><AlertTitle>OTP belum siap</AlertTitle><AlertDescription>Fitur DEV masih OFF atau bukti review OpenClaw server belum tersedia atau masa berlakunya terlalu singkat. Tidak ada OTP dikirim. Lakukan verifikasi Google setelah status siap.</AlertDescription></Alert>}
         {status === "denied" && <Alert variant="destructive"><ShieldAlert className="h-4 w-4" /><AlertTitle>Kesiapan belum dapat diverifikasi</AlertTitle><AlertDescription>Periksa sesi Super Admin dan backend DEV. Tidak ada OTP dikirim.</AlertDescription></Alert>}
         {status === "configured" && !verified && <>
           <Button type="button" onClick={beginGoogleStepup} disabled={busy || flow.phase !== "idle"} variant="outline">

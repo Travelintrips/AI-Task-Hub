@@ -85,8 +85,8 @@ test('existing preflight route authenticates both credentials and checks duplica
  const route=src.slice(start,end);
  assert.match(route,/hasRecentVerifiedGpt02DevGoogleOperator\(req.user\)/);
  assert.match(route,/supabase.auth.getUser\(accessToken\)/);
- assert.match(route,/matchingAdmins.length === 1/);
- assert.match(route,/lower\(btrim/);
+ assert.match(route,/readB00106CanonicalCurrentOwner\(/);
+ assert.match(src,/lower\(btrim/);
  assert.match(route,/recentGoogleOAuthEvidenceAt\(/);
  assert.match(route,/inspectB00106V2LiveOwnerIdentity\(/);
  assert.ok(route.indexOf('supabase.auth.getUser(accessToken)') <
@@ -104,7 +104,7 @@ test('single-Owner readiness remains read-only after independent Google validati
  assert.ok(start>=0&&end>start);
  const route=src.slice(start,end);
  const provider=route.indexOf('supabase.auth.getUser(accessToken)');
- const activeOwner=route.indexOf('matchingAdmins.length === 1');
+ const activeOwner=route.indexOf('readB00106CanonicalCurrentOwner(');
  const readiness=route.indexOf('b00106SingleOwner: {');
  assert.ok(provider>=0&&activeOwner>provider&&readiness>activeOwner);
  const payload=route.slice(readiness,route.indexOf('},',readiness)+2);

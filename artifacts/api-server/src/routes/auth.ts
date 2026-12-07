@@ -16,6 +16,7 @@ import {
   selectUniqueActiveGoogleDevProfile,
   trustedGoogleDevProfilePin,
   profileMatchesTrustedGoogleDevPin,
+  selectB00106CanonicalGlobalOwner,
 } from "../lib/google-dev-profile-match";
 import { createClient } from "@supabase/supabase-js";
 import { db, usersTable, type UserRole, USER_ROLES } from "@workspace/db";
@@ -362,6 +363,43 @@ router.post("/auth/google", async (req: Request, res: Response): Promise<void> =
   }
 });
 
+// B001-06: reuse the canonical Auth Admin app_metadata pin already required
+// by DEV Google login. No first-match fallback, email-only identity, token
+// mint, Owner consent, OTP issue, DB write or PROD permission here.
+async function readB00106CanonicalCurrentOwner({
+  verifiedGoogleEmail, providerAppMetadata, signedAppUser,
+}: {
+  verifiedGoogleEmail: string; providerAppMetadata: unknown;
+  signedAppUser: AuthUser;
+}) {
+  // Provider authentication MUST already have succeeded through getUser().
+  // The signed JWT must name the exact same current database Owner profile.
+  const pin = trustedGoogleDevProfilePin(providerAppMetadata, USER_ROLES);
+  if (pin === "invalid") return null;
+  const columns = {
+    id: usersTable.id, email: usersTable.email, role: usersTable.role,
+    companyId: usersTable.companyId, isActive: usersTable.isActive,
+    loginStatus: sql<string>`"users"."status"`,
+  };
+  const matchingProfiles = await db.select(columns).from(usersTable)
+    .where(sql`lower(btrim(${usersTable.email})) = ${verifiedGoogleEmail}`)
+    .limit(2);
+  let pinnedProfiles: typeof matchingProfiles | undefined;
+  if (matchingProfiles.length > 1 && pin !== "absent") {
+    // Pin is only a selector. Re-query the database using BOTH the
+    // verified provider email AND exact current TEXT ID, then revalidate
+    // active status, global company, role, JWT identity and Google pin.
+    pinnedProfiles = await db.select(columns).from(usersTable)
+      .where(sql`lower(btrim(${usersTable.email})) = ${verifiedGoogleEmail}
+        AND ${usersTable.id}::text = ${pin.id}`)
+      .limit(2);
+  }
+  return selectB00106CanonicalGlobalOwner({
+    matchingProfiles, pinnedProfiles, providerAppMetadata,
+    signedAppUser, verifiedGoogleEmail, allowedRoles: USER_ROLES,
+  });
+}
+
 // GPT02 operator identity READINESS only. Dashboard DEV login remains passwordless.
 // This endpoint does not sign an approval, issue a nonce/grant, create a task or dispatch.
 // It checks a separately verified Google identity against the active Hub Super Admin.
@@ -407,19 +445,15 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
         res.status(403).json({ error: "INDEPENDENT_GOOGLE_IDENTITY_NOT_VERIFIED" });
         return;
       }
-      // Do not select the first of two duplicate normalized email records.
-      // The user must still be active in the CURRENT database.
-      const matchingAdmins = await db.select({
-        id: usersTable.id, email: usersTable.email, role: usersTable.role,
-        companyId: usersTable.companyId, isActive: usersTable.isActive,
-        loginStatus: sql<string>`"users"."status"`,
-      }).from(usersTable)
-        .where(sql`lower(btrim(${usersTable.email})) = ${email}`).limit(2);
-      const activeAdmin = matchingAdmins.length === 1 ? matchingAdmins[0] : null;
-      if (!activeAdmin || !activeAdmin.isActive || activeAdmin.role !== "super_admin" ||
-          String(activeAdmin.id) !== String(req.user.id) ||
-          activeAdmin.email.trim().toLowerCase() !== req.user.email.trim().toLowerCase() ||
-          String(activeAdmin.companyId) !== String(req.user.companyId)) {
+      // Exact currently active Owner (not a first-email-match). The same
+      // Auth Admin pin used by DEV Google login disambiguates a duplicate
+      // normalized email without granting any extra role or consent.
+      const activeAdmin = await readB00106CanonicalCurrentOwner({
+        verifiedGoogleEmail: email,
+        providerAppMetadata: googleUser.app_metadata,
+        signedAppUser: req.user,
+      });
+      if (!activeAdmin) {
         res.status(403).json({ error: "SUPER_ADMIN_ACCOUNT_MISMATCH" });
         return;
       }
@@ -528,15 +562,16 @@ async function verifyB00106HttpOwner({ req, googleAccessToken }: {
   if (error || !googleUser || !normalizedEmail ||
       !googleUser.email_confirmed_at || !hasGoogleIdentity)
     throw new Error("B00106_GOOGLE_PROVIDER_REJECTED");
-  // LIMIT 2 intentionally rejects duplicate normalized email rows.
-  const matchingProfiles = await db.select({
-    id: usersTable.id, email: usersTable.email, role: usersTable.role,
-    companyId: usersTable.companyId, isActive: usersTable.isActive,
-    loginStatus: sql<string>`"users"."status"`,
-  }).from(usersTable)
-    .where(sql`lower(btrim(${usersTable.email})) = ${normalizedEmail}`).limit(2);
-  if (matchingProfiles.length !== 1)
-    throw new Error("B00106_UNIQUE_ACTIVE_OWNER_REQUIRED");
+  // Use the same canonical app_metadata account pin and current DB
+  // match as the DEV Google login. Unpinned duplicate emails are rejected;
+  // never pick the first row or infer authorization from email alone.
+  const activeOwner = await readB00106CanonicalCurrentOwner({
+    verifiedGoogleEmail: normalizedEmail,
+    providerAppMetadata: googleUser.app_metadata,
+    signedAppUser: req.user,
+  });
+  if (!activeOwner)
+    throw new Error("B00106_CANONICAL_ACTIVE_OWNER_REQUIRED");
   const googleJwt = jwt.decode(googleAccessToken);
   const methods = googleJwt && typeof googleJwt === "object"
     ? googleJwt.amr : undefined;
@@ -551,11 +586,11 @@ async function verifyB00106HttpOwner({ req, googleAccessToken }: {
   // provider identity, current active Super Admin and canonical email.
   inspectB00106V2LiveOwnerIdentity({
     signedAppUser: req.user, liveSupabaseUser: googleUser,
-    activeDbUser: matchingProfiles[0], verifiedGoogleAt,
+    activeDbUser: activeOwner, verifiedGoogleAt,
   });
   const mail = bindB00106OwnerMailRecipient({
     signedAppUser: req.user, liveSupabaseUser: googleUser,
-    activeDbUser: matchingProfiles[0], verifiedGoogleAt,
+    activeDbUser: activeOwner, verifiedGoogleAt,
   });
   const authorization = req.headers.authorization;
   if (typeof authorization !== "string" ||
