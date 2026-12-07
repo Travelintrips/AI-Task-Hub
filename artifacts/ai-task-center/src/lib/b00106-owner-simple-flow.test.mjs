@@ -93,3 +93,16 @@ test('verified OTP page links to job but never authorizes claim or worker',async
  assert.match(page,/claim, worker, dan ACK tetap tidak diizinkan/);
  assert.doesNotMatch(page,/approveB00106NoEffectReclaim\(/);
 });
+
+test('failed Owner action is visible before collapsed detail and blocks blind retry',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const src=readFileSync(new URL('../components/b00106-owner-solution.tsx',import.meta.url),'utf8');
+ const main=src.split('<details className="border-t pt-3 text-sm">')[0];
+ assert.match(main,/ownerActionFailed && <p role="alert"/);
+ assert.match(main,/Jangan klik ulang sebelum memeriksa status terbaru/);
+ assert.match(main,/readinessError: \(reclaim\.isError \|\| retry1\.isError \|\| ownerActionFailed\)/);
+ assert.match(main,/approveReclaim\.reset\(\)/);
+ assert.match(main,/approveRetry1\.reset\(\)/);
+ assert.match(main,/accept\.reset\(\)/);
+ assert.match(main,/availableActions: ownerActionSucceeded \? \[\] : candidates/);
+});

@@ -141,6 +141,8 @@ export function B00106OwnerSolution(props: Props) {
     onSettled: invalidate,
   });
   const busy = link.isPending || accept.isPending || approveReclaim.isPending || approveRetry1.isPending;
+  const ownerActionFailed = approveReclaim.isError || approveRetry1.isError || accept.isError;
+  const ownerActionSucceeded = approveReclaim.isSuccess || approveRetry1.isSuccess || accept.isSuccess;
   const admitted = admission.data?.enabled === true && !admission.isError;
   const complete = props.status === 'PASS' && props.checkpoint?.startsWith('FUNCTIONAL_COMPLETE_B00106 ');
   // Select AT MOST ONE visible Owner action. All existing mutation handlers
@@ -160,8 +162,8 @@ export function B00106OwnerSolution(props: Props) {
       retry1.data.custodianReceiptId && retry1.data.evidenceSha256) candidates.push('retry');
   const simple = summarizeB00106OwnerSteps({
     jobStatus: props.status, checkpoint: props.checkpoint,
-    availableActions: candidates,
-    readinessError: (reclaim.isError || retry1.isError) && !complete,
+    availableActions: ownerActionSucceeded ? [] : candidates,
+    readinessError: (reclaim.isError || retry1.isError || ownerActionFailed) && !complete,
   });
   const runOneOwnerAction = () => {
     if (busy || simple.state !== 'ready_owner') return;
@@ -186,8 +188,21 @@ export function B00106OwnerSolution(props: Props) {
       <li><strong>3. Owner dan AI Core — keputusan dan hasil</strong><p className="text-muted-foreground">{complete ? 'PASS telah dikonfirmasi dari checkpoint fungsional.' : 'Claim, worker, ACK, dan PROD tetap terkunci sampai izin dan bukti terpisah lulus.'}</p></li>
     </ol>
     <p role="status" className="text-sm font-medium">Langkah berikut: {simple.nextInstruction}</p>
+    {ownerActionFailed && <p role="alert" className="text-sm text-red-600">
+      Tindakan Owner terakhir gagal atau belum dapat dikonfirmasi. Tidak ada izin eksekusi baru yang diberikan dari layar ini.
+      Jangan klik ulang sebelum memeriksa status terbaru dan penyebab kegagalannya.
+    </p>}
+    {ownerActionSucceeded && !complete && <p role="status" className="text-sm text-green-700">
+      Tindakan terakhir telah diverifikasi pada respons server. Periksa status terbaru sebelum tindakan lain.
+    </p>}
     <div className="flex flex-wrap items-center gap-3">
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => { void invalidate(); }}>
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => {
+        approveReclaim.reset();
+        approveRetry1.reset();
+        accept.reset();
+        link.reset();
+        void invalidate();
+      }}>
         Periksa status terbaru
       </Button>
       <a href="/gpt02/b00106-owner-otp" className="text-sm text-primary underline underline-offset-2">
