@@ -94,3 +94,50 @@ export function assertB00106OtpConfirmed(input: unknown): void {
       v.releaseDecision !== "NO_GO_INDEPENDENT_APPROVAL_EVENT_NOT_RECORDED")
     throw new Error("B00106_OWNER_OTP_CONFIRM_RESPONSE_INVALID");
 }
+
+
+// Separate identity-only OTP contract; never accepts command approval artifacts.
+export const B00106_IDENTITY_OTP_PURPOSE = "VERIFY_OWNER_IDENTITY_B00106_DEV_V1";
+
+function identityOnlyNoGrant(v: Record<string, unknown>): boolean {
+  return v.ownerApprovalRecorded === false &&
+    v.consentEvidenceStored === false && v.grantsClaim === false &&
+    v.grantsWorker === false && v.grantsAck === false &&
+    v.releaseDecision === "NO_GO";
+}
+export function assertB00106IdentityOtpStatus(input: unknown): {
+  configured: boolean; csrf: string | null;
+} {
+  const v = input as Record<string, unknown> | null;
+  if (!v || Array.isArray(v) ||
+    v.kind !== "B00106_DEV_IDENTITY_OTP_STATUS_V1" ||
+    typeof v.configured !== "boolean" || v.identityOnly !== true ||
+    v.requiresFreshGoogleLogin !== true || !identityOnlyNoGrant(v) ||
+    (v.configured
+      ? (typeof v.csrf !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(v.csrf))
+      : v.csrf !== null))
+    throw new Error("B00106_IDENTITY_OTP_STATUS_INVALID");
+  return { configured: v.configured, csrf: v.csrf as string | null };
+}
+export function assertB00106IdentityOtpIssued(input: unknown, nowMs = Date.now()): {
+  ticket: string; expiresAt: number;
+} {
+  const v = input as Record<string, unknown> | null;
+  if (!v || Array.isArray(v) ||
+    v.kind !== "B00106_DEV_IDENTITY_OTP_ISSUED" ||
+    v.identityOnly !== true || !identityOnlyNoGrant(v) ||
+    typeof v.ticket !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(v.ticket) ||
+    !Number.isSafeInteger(v.expiresAt) ||
+    (v.expiresAt as number) <= nowMs ||
+    (v.expiresAt as number) - nowMs > 240000)
+    throw new Error("B00106_IDENTITY_OTP_ISSUE_RESPONSE_INVALID");
+  return { ticket: v.ticket, expiresAt: v.expiresAt as number };
+}
+export function assertB00106IdentityOtpConfirmed(input: unknown): void {
+  const v = input as Record<string, unknown> | null;
+  if (!v || Array.isArray(v) ||
+    v.kind !== "B00106_DEV_OWNER_IDENTITY_VERIFIED" ||
+    v.identityOnly !== true || v.identityVerified !== true ||
+    v.approvalEvidenceStored !== false || !identityOnlyNoGrant(v))
+    throw new Error("B00106_IDENTITY_OTP_CONFIRM_RESPONSE_INVALID");
+}
