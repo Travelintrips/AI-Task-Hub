@@ -19,7 +19,13 @@ test('retry1 Owner UI requires a distinct live explicit click and readback',()=>
  const s=at('../../artifacts/ai-task-center/src/components/b00106-owner-solution.tsx');
  assert.match(s,/READY_RETRY_OWNER_APPROVAL/);
  assert.match(s,/getStoredUser\(\)\?\.role !== 'super_admin'/);
- assert.match(s,/Setujui pemulihan ulang B001-06 \(Owner\)/);
+ // The revised Owner UI exposes exactly one guarded primary action instead
+ // of the legacy second approval button inside a hidden technical panel.
+ assert.match(s,/simple\.action === 'retry' \? 'Setujui pemulihan ulang DEV'/);
+ assert.match(s,/if \(busy \|\| simple\.state !== 'ready_owner'\) return/);
+ assert.match(s,/case 'retry': approveRetry1\.mutate\(\); break/);
+ assert.match(s,/onClick=\{runOneOwnerAction\}/);
+ assert.doesNotMatch(s,/simple\.action !== 'retry'/);
  assert.match(s,/await readB00106Retry1Readiness\(\)/);
  assert.match(s,/await approveB00106Retry1\(/);
  assert.match(s,/RETRY_OWNER_APPROVED/);
