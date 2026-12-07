@@ -6,12 +6,15 @@ import {resolve,join,relative} from 'node:path';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
-const MODEL='gpt-6.1-sol', MAX_REQUESTS=2, MAX_INPUT_BYTES=24000, MAX_OUTPUT_TOKENS=900;
+const MODEL='gpt-6.1-sol', MAX_REQUESTS=2, MAX_INPUT_BYTES=24000, MAX_INBOUND_BYTES=196608, MAX_OUTPUT_TOKENS=900;
 const MAX_SECONDS=150, SRC='scripts/dev/b00106-oc-bound-review-envelope.mjs';
 const fail=reason=>{throw Error('B00106_PAID_REVIEW_'+reason)};
 const sha=b=>createHash('sha256').update(b).digest('hex');
+const REVIEW_POLICY='You are conducting a source-only B001-06 security review. Use only read on review-source.mjs. Identify concrete vulnerabilities with line references, or state no verified findings. This is advisory only; never approve releases, execute commands, or request credentials.';
+const REVIEW_PROMPT='Read review-source.mjs and provide a concise security analysis. Do not use any tool other than read. This is not a production approval.';
 export const POLICY=Object.freeze({model:MODEL,maxRequests:MAX_REQUESTS,
- maxInputBytesPerRequest:MAX_INPUT_BYTES,maxOutputTokensPerRequest:MAX_OUTPUT_TOKENS,
+ maxInputBytesPerRequest:MAX_INPUT_BYTES,maxLocalRequestBytes:MAX_INBOUND_BYTES,
+ maxOutputTokensPerRequest:MAX_OUTPUT_TOKENS,
  maxSeconds:MAX_SECONDS,interactive:false,retry:false,fallback:false,
  releaseDecision:'NO_GO'});
 export function admission({enabled=false,key,sourceBytes,expectedSha256}={}){
@@ -27,16 +30,35 @@ export function boundRequest({method,path,raw,used=0}={}){
  if(method!=='POST'||!['/v1/responses','/v1/chat/completions'].includes(path))
   fail('ENDPOINT_DENIED');
  if(used>=MAX_REQUESTS)fail('REQUEST_LIMIT');
- if(!Buffer.isBuffer(raw)||raw.length>MAX_INPUT_BYTES||raw.length===0)
+ if(!Buffer.isBuffer(raw)||raw.length>MAX_INBOUND_BYTES||raw.length===0)
   fail('PROMPT_BYTE_LIMIT');
  let payload;try{payload=JSON.parse(raw.toString('utf8'))}catch{fail('INVALID_JSON')}
  if(payload.model!==MODEL)fail('MODEL_DENIED');
+ // Replace bulky OpenClaw bootstrap instructions with a fixed review policy.
+ // This is intentionally narrow and retains tool-call history + source output.
+ if(path==='/v1/responses')payload.instructions=REVIEW_POLICY;
+ else delete payload.instructions;
+ if(Array.isArray(payload.input))payload.input=payload.input.filter(item=>
+   item?.role!=='system'&&item?.role!=='developer').map(item=>
+   item?.role==='user'?{...item,content:REVIEW_PROMPT}:item);
+ if(Array.isArray(payload.messages))payload.messages=payload.messages.filter(item=>
+   item?.role!=='system'&&item?.role!=='developer').map(item=>
+   item?.role==='user'?{...item,content:REVIEW_PROMPT}:item);
+ if(path==='/v1/chat/completions')
+  payload.messages=[{role:'system',content:REVIEW_POLICY},...(payload.messages||[])];
+ delete payload.metadata;
+ delete payload.prompt_cache_key;
  if(payload.tools!==undefined){
   if(!Array.isArray(payload.tools))fail('TOOLS_NOT_ARRAY');
   const dangerous=payload.tools.some(x=>x?.type!=='function'||
    !['read','tool_search','tool_describe','dispatch_action'].includes(x?.function?.name??x?.name));
   if(dangerous)fail('UNSAFE_TOOL_EXPOSED');
-  payload.tools=payload.tools.filter(t=>(t?.function?.name??t?.name)==='read');
+  const readTools=payload.tools.filter(t=>(t?.function?.name??t?.name)==='read');
+  const schema={type:'object',properties:{path:{type:'string',enum:['review-source.mjs']}},
+   required:['path'],additionalProperties:false};
+  payload.tools=readTools.map(t=>t.function?
+   {type:'function',function:{name:'read',description:'Read the pinned source file only',parameters:schema}}:
+   {type:'function',name:'read',description:'Read the pinned source file only',parameters:schema});
  }
  if(payload.tool_choice&&typeof payload.tool_choice==='object'&&
     !['read'].includes(payload.tool_choice.function?.name??payload.tool_choice.name))
@@ -70,7 +92,7 @@ export function proxyAuthorized(authorization,localToken){
 }
 async function listenOnce(key){
  const localToken=randomBytes(32).toString('base64url');
- let used=0,errors=[];
+ let used=0,errors=[],maxInboundBytes=0,maxForwardedBytes=0,compactedRequests=0;
  const server=createServer(async(req,res)=>{
   const reject=(code,msg)=>{res.writeHead(code,{'Content-Type':'application/json'});
    res.end(JSON.stringify({error:{message:msg}}))};
@@ -79,9 +101,12 @@ async function listenOnce(key){
   let chunks=[],size=0;
   try{
    for await(const chunk of req){size+=chunk.length;
-    if(size>MAX_INPUT_BYTES)fail('PROMPT_BYTE_LIMIT');chunks.push(chunk)}
+    maxInboundBytes=Math.max(maxInboundBytes,size);
+    if(size>MAX_INBOUND_BYTES)fail('LOCAL_REQUEST_BYTE_LIMIT');chunks.push(chunk)}
    const raw=boundRequest({method:req.method,path:req.url?.split('?')[0],
     raw:Buffer.concat(chunks),used});
+   maxForwardedBytes=Math.max(maxForwardedBytes,raw.length);
+   if(raw.length<size)compactedRequests++;
    used++;
    const url='https://api.openai.com'+req.url.split('?')[0];
    const up=await fetch(url,{method:'POST',
@@ -98,7 +123,8 @@ async function listenOnce(key){
  });
  await new Promise((ok,no)=>{server.once('error',no);
   server.listen(0,'127.0.0.1',ok)});
- return {server,port:server.address().port,localToken,stats:()=>({requests:used,errors})};
+ return {server,port:server.address().port,localToken,
+  stats:()=>({requests:used,errors,maxInboundBytes,maxForwardedBytes,compactedRequests})};
 }
 function runChild(executable,args,cwd,env,ms){
  return new Promise((ok)=>{
@@ -154,6 +180,8 @@ export async function runOneShot({repo,expectedSha256,apiKey,enabled,
     payload.final.trim().length>0&&stats.requests===MAX_REQUESTS&&stats.errors.length===0;
   const summary={kind:'B00106_PAID_REVIEW_ONE_SHOT',runId,
    sourceSha256:expectedSha256,model:MODEL,requests:stats.requests,
+   maxInboundBytes:stats.maxInboundBytes,maxForwardedBytes:stats.maxForwardedBytes,
+   compactedRequests:stats.compactedRequests,
    completedAdvisoryReview:success,finalText:success?payload.final.slice(0,7000):null,
    errorCodes:stats.errors,exitCode:result.exitCode,
    trustedHostAuthenticated:false,formalGithubApproval:false,

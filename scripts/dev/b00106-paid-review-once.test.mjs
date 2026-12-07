@@ -106,3 +106,67 @@ process.stdout.write(JSON.stringify({ok:true,final:'Fake PASS',toolSummary:{tool
   assert.equal(out.releaseDecision,'NO_GO');
  }finally{rmSync(root,{recursive:true,force:true})}
 });
+
+test('oversized local bootstrap is compacted under the same paid 24 KB budget',()=>{
+ const raw=Buffer.from(JSON.stringify({model:POLICY.model,
+  instructions:'OPENCLAW_BOOTSTRAP '.repeat(4600),
+  input:[{role:'system',content:'bootstrap '.repeat(3000)},
+   {role:'developer',content:'hidden bootstrap '.repeat(1000)},
+   {role:'user',content:'Read pinned source'}],
+  metadata:{note:'not forwarded'},tools:[{type:'function',name:'read',description:'verbose '.repeat(1400),
+   parameters:{type:'object',properties:{path:{type:'string'}}}}],
+  max_output_tokens:12000}));
+ assert.ok(raw.length>24000&&raw.length<POLICY.maxLocalRequestBytes);
+ const sent=boundRequest({method:'POST',path:'/v1/responses',raw});
+ assert.ok(sent.length<=24000);
+ const parsed=JSON.parse(sent);
+ assert.equal(parsed.model,POLICY.model);
+ assert.equal(parsed.input.length,1);
+ assert.equal(parsed.input[0].role,'user');
+ assert.equal(parsed.max_output_tokens,900);
+ assert.equal(parsed.tools.length,1);
+ assert.equal(parsed.tools[0].name,'read');
+ assert.equal(parsed.tools[0].parameters.properties.path.enum[0],'review-source.mjs');
+ assert.equal(parsed.metadata,undefined);
+ assert.ok(parsed.instructions.includes('advisory only'));
+});
+test('second OpenClaw review request retains tool-call and source output without bootstrap',()=>{
+ const source='// pinned source fixture\n'.repeat(250);
+ const raw=Buffer.from(JSON.stringify({model:POLICY.model,
+  instructions:'model state bootstrap '.repeat(2600),
+  input:[{role:'system',content:'system bootstrap '.repeat(1500)},
+   {role:'user',content:'other unrelated instruction'},
+   {type:'function_call',name:'read',call_id:'call_read_1',
+    arguments:JSON.stringify({path:'review-source.mjs'})},
+   {type:'function_call_output',call_id:'call_read_1',output:source}],
+  tools:[{type:'function',name:'read',description:'large '.repeat(2500),
+   parameters:{type:'object',properties:{path:{type:'string'}}}}]}));
+ assert.ok(raw.length>24000);
+ const sent=boundRequest({method:'POST',path:'/v1/responses',raw,used:1});
+ assert.ok(sent.length<24000);
+ const parsed=JSON.parse(sent);
+ assert.equal(parsed.input.length,3);
+ assert.equal(parsed.input[1].call_id,'call_read_1');
+ assert.equal(parsed.input[2].output,source);
+ assert.equal(parsed.input[2].call_id,parsed.input[1].call_id);
+ assert.equal(parsed.tools[0].name,'read');
+});
+test('oversized uncompressible payload remains blocked, without increasing paid cap',()=>{
+ const payload={model:POLICY.model,input:[{role:'user',content:'review'},
+  {type:'function_call_output',call_id:'call_read_1',output:'Q'.repeat(24010)}]};
+ assert.throws(()=>boundRequest({method:'POST',path:'/v1/responses',
+  raw:Buffer.from(JSON.stringify(payload))}),/PROMPT_BYTE_LIMIT/);
+ assert.equal(POLICY.maxInputBytesPerRequest,24000);
+ assert.equal(POLICY.maxRequests,2);
+});
+test('chat completions use compact system instructions, not unsupported instructions field',()=>{
+ const raw=Buffer.from(JSON.stringify({model:POLICY.model,
+  instructions:'X'.repeat(40000),messages:[{role:'system',content:'Y'.repeat(16000)},
+    {role:'user',content:'Read review-source.mjs'}]}));
+ const sent=boundRequest({method:'POST',path:'/v1/chat/completions',raw});
+ const parsed=JSON.parse(sent);
+ assert.equal(parsed.instructions,undefined);
+ assert.equal(parsed.messages[0].role,'system');
+ assert.equal(parsed.messages[1].role,'user');
+ assert.ok(sent.length<=24000);
+});
