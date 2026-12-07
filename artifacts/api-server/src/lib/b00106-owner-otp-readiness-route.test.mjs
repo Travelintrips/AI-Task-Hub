@@ -3,16 +3,60 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import express from 'express';
-import { createServer, request } from 'node:http';
+import {createServer,request} from 'node:http';
 import {createB00106OwnerOtpStatusHandler} from './b00106-owner-otp-status.mjs';
-const base={NODE_ENV:'development',APP_ENV:'development',
- B00106_OWNER_OTP_ISSUE_ENABLED:'false',B00106_OWNER_OTP_HTTP_BINDING_ENABLED:'false',
- B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'false'};
+import {issueB00106ReviewReceiptFromCliSource}
+ from './b00106-openclaw-review-origin.mjs';
+
+const SRC='52704cec6d658f827c00793805bd12d60e06060cc14804d3ae607c04c7a5b76c';
+const KEY=Buffer.alloc(32,9).toString('base64url');
+const envDefault={NODE_ENV:'development',APP_ENV:'development',
+ B00106_OWNER_OTP_ISSUE_ENABLED:'false',
+ B00106_OWNER_OTP_HTTP_BINDING_ENABLED:'false',
+ B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'false',
+ B00106_REVIEW_SOURCE_SHA256:SRC,
+};
+const envOn={...envDefault,B00106_OWNER_OTP_ISSUE_ENABLED:'true',
+ B00106_OWNER_OTP_HTTP_BINDING_ENABLED:'true'};
 const owner={id:'123',role:'super_admin',companyId:'default',
  email:'owner@example.invalid',authSource:'supabase_google_identity'};
-
-const status=async(env=base,user=owner,ports={})=>{
- const state={portCalls:0,portSideEffects:0};
+const nowMs=Date.now();
+const runId='12345678-1234-4123-8123-123456789012';
+const cli={
+ status:'ok',summary:'completed',runId,result:{
+  payloads:[{text:[
+   'B00106_REVIEW_SOURCE_SHA256='+SRC,
+   'B00106_REVIEW_AGENT=cst-engineering-reviewer',
+   'B00106_REVIEW_SCOPE=SOURCE_ONLY',
+   'OPENCLAW_TECHNICAL_VERDICT=PASS_SCOPED_SOURCE_ONLY',
+   'FORMAL_GITHUB_APPROVAL=false',
+   'IMPLEMENTATION_MERGE_DEPLOY_PROD_AUTH=false',
+  ].join('\n')}],
+  meta:{aborted:false,agentMeta:{terminalReceipt:{
+   runId,terminalDisposition:'visible',successfulToolNames:['read']
+  }}}
+ }
+};
+const hmacProof=(at=nowMs)=>{
+ const r=issueB00106ReviewReceiptFromCliSource({cli,
+  expectedSourceCommit:SRC,nowMs:at,exitCode:0,
+  serverReviewSecretBase64url:KEY});
+ return {review:r.review,reviewReceipt:r.receipt};
+};
+const ports=(proof=hmacProof())=>({
+ reserveHttpAttemptOnce:()=>{throw Error('RATE_MUST_NOT_RUN')},
+ loadTrustedReview:async()=>proof,
+ withIssuer:()=>{throw Error('DB_MUST_NOT_RUN')},
+ withApprovalReader:()=>{throw Error('DB_MUST_NOT_RUN')},
+ withApprovalWriter:()=>{throw Error('DB_MUST_NOT_RUN')},
+ deliverOwnerOtp:()=>{throw Error('SMTP_MUST_NOT_RUN')},
+ serverReviewSecretBase64url:KEY,
+ secretBase64url:Buffer.alloc(32,12).toString('base64url'),
+});
+const status=async({
+ env=envDefault,user=owner,p=ports(),timestamp=nowMs,
+}={})=>{
+ const state={portCalls:0,rate:0,db:0,mail:0};
  const auth=(req,res,next)=>{
   if(req.headers.authorization==='Bearer owner-signed-token'){
    req.user=user;return next();
@@ -21,7 +65,8 @@ const status=async(env=base,user=owner,ports={})=>{
  };
  const app=express();
  app.get('/otp/status',auth,createB00106OwnerOtpStatusHandler({
-  env,getPorts:()=>{state.portCalls++;return ports},
+  env,now:()=>timestamp,
+  getPorts:()=>{state.portCalls++;return p;},
  }));
  const server=createServer(app);
  await new Promise(done=>server.listen(0,'127.0.0.1',done));
@@ -41,7 +86,7 @@ const status=async(env=base,user=owner,ports={})=>{
  }finally{await new Promise(done=>server.close(done))}
 };
 
-test('read-only Owner status with default OTP OFF returns configured false without ports',async()=>{
+test('default OFF returns false, no secret read or outbound side effects',async()=>{
  const r=await status();
  assert.equal(r.ok.status,200);
  assert.equal(r.ok.body.kind,'B00106_DEV_OWNER_OTP_HTTP_STATUS_V1');
@@ -54,64 +99,92 @@ test('read-only Owner status with default OTP OFF returns configured false witho
  assert.equal(r.unauth.status,401);
  assert.equal(r.state.portCalls,0);
 });
-
-test('configured true only when both gates ON and dedicated protected ports complete',async()=>{
- const env={...base,B00106_OWNER_OTP_ISSUE_ENABLED:'true',
-  B00106_OWNER_OTP_HTTP_BINDING_ENABLED:'true'};
- const partial=await status(env);
- assert.equal(partial.ok.status,200);
- assert.equal(partial.ok.body.configured,false);
- const ports={
-  reserveHttpAttemptOnce:()=>{},loadTrustedReview:()=>{},withIssuer:()=>{},
-  withApprovalReader:()=>{},withApprovalWriter:()=>{},deliverOwnerOtp:()=>{},
-  serverReviewSecretBase64url:'A'.repeat(43),
-  secretBase64url:'B'.repeat(43),
- };
- const full=await status(env,owner,ports);
- assert.equal(full.ok.status,200);
- assert.equal(full.ok.body.configured,true);
- assert.equal(full.ok.body.ownerApprovalRecorded,false);
- assert.equal(full.ok.body.grantsClaim,false);
- assert.equal(full.ok.body.grantsAck,false);
- assert.equal(full.state.portCalls,1);
- // Consent mode must NEVER show this SOURCE_ONLY UI as ready,
- // even if its privileged consent writer and reader ports exist.
- const allPorts={...ports,
-  preflightConfirmedConsent:()=>{},recordConfirmedConsentOnce:()=>{}};
- const consentOn=await status({...env,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true'},
-  owner,allPorts);
- assert.equal(consentOn.ok.body.configured,false);
- assert.equal(consentOn.ok.body.ownerApprovalRecorded,false);
- const consentUnknown=await status({
-  ...env,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'unknown'},owner,allPorts);
- assert.equal(consentUnknown.ok.body.configured,false);
+test('both gates ON without HMAC root review remain not ready',async()=>{
+ const r=await status({env:envOn,p:ports(undefined)});
+ // Explicit missing trusted receipt must deny even with all ports bound.
+ const absent=await status({env:envOn,p:{
+  ...ports(),loadTrustedReview:async()=>{throw Error('ROOT_FILE_NOT_FOUND')}
+ }});
+ assert.equal(absent.ok.body.configured,false);
+ assert.equal(absent.ok.status,200);
+ const missing=await status({env:envOn,p:{
+  ...ports(),loadTrustedReview:async()=>({review:null,reviewReceipt:null})
+ }});
+ assert.equal(missing.ok.body.configured,false);
+ assert.equal(r.state.portCalls,1);
 });
-
-test('non-Owner cannot inspect config; PROD status remains 404',async()=>{
- for(const u of [{...owner,role:'employee'},
+test('valid source-only HMAC, live root-port factory, and fresh 90s review permit status',async()=>{
+ const r=await status({env:envOn});
+ assert.equal(r.ok.status,200);
+ assert.equal(r.ok.body.configured,true);
+ assert.equal(r.ok.body.ownerApprovalRecorded,false);
+ assert.equal(r.ok.body.grantsClaim,false);
+ assert.equal(r.ok.body.grantsAck,false);
+ assert.equal(r.ok.body.releaseDecision,'NO_GO');
+ assert.equal(r.state.portCalls,1);
+});
+test('expired, almost expired, tampered MAC and wrong source are all denied',async()=>{
+ const full=ports();
+ const expired=await status({env:envOn,p:full,timestamp:nowMs+90_001});
+ assert.equal(expired.ok.body.configured,false);
+ const nearly=await status({env:envOn,p:full,timestamp:nowMs+65_000});
+ assert.equal(nearly.ok.body.configured,false);
+ const altered=ports({...hmacProof(),reviewReceipt:{
+  ...hmacProof().reviewReceipt,macBase64url:'A'.repeat(43)
+ }});
+ assert.equal((await status({env:envOn,p:altered})).ok.body.configured,false);
+ const wrong=ports({...hmacProof(),review:{...hmacProof().review,
+  sourceCommit:'f'.repeat(64)}});
+ assert.equal((await status({env:envOn,p:wrong})).ok.body.configured,false);
+ const wrongKey={...full,serverReviewSecretBase64url:Buffer.alloc(32,21).toString('base64url')};
+ assert.equal((await status({env:envOn,p:wrongKey})).ok.body.configured,false);
+});
+test('consent active or unknown blocks source-only UI before HMAC or DB',async()=>{
+ for(const value of ['true','unknown','',undefined]){
+  const env={...envOn,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:value};
+  const r=await status({env});
+  assert.equal(r.ok.status,200);
+  assert.equal(r.ok.body.configured,false);
+  assert.equal(r.state.portCalls,0);
+ }
+});
+test('missing ports or incorrect HMAC lifetime fail closed',async()=>{
+ const partial=await status({env:envOn,p:{
+  ...ports(),withApprovalReader:undefined
+ }});
+ assert.equal(partial.ok.body.configured,false);
+ const proof=hmacProof();
+ const longReceipt={...proof.reviewReceipt,
+  issuedAtMs:nowMs-300000,
+  expiresAtMs:nowMs+300000
+ };
+ const long=await status({env:envOn,p:ports({
+  review:proof.review,reviewReceipt:longReceipt
+ })});
+ assert.equal(long.ok.body.configured,false);
+});
+test('non-Owner cannot inspect config and PROD returns 404',async()=>{
+ for(const user of [{...owner,role:'employee'},
   {...owner,companyId:'other'},{...owner,authSource:'password'}]){
-  const r=await status(base,u);
+  const r=await status({user,env:envOn});
   assert.equal(r.ok.status,403);
   assert.equal(r.ok.body.ownerApprovalRecorded,false);
   assert.equal(r.ok.body.grantsClaim,false);
   assert.equal(r.state.portCalls,0);
  }
- const prod=await status({...base,NODE_ENV:'production',APP_ENV:'production'});
+ const prod=await status({env:{...envOn,NODE_ENV:'production',APP_ENV:'production'}});
  assert.equal(prod.ok.status,404);
  assert.equal(prod.state.portCalls,0);
 });
-
-test('status is mounted separately; pinned B00106 OTP issue/confirm source bytes never change',()=>{
+test('status endpoint separate; pinned OTP issue/confirm source unchanged',()=>{
  const pinned=readFileSync(new URL('./b00106-owner-otp-http-router.mjs',import.meta.url));
- assert.equal(createHash('sha256').update(pinned).digest('hex'),
-  '52704cec6d658f827c00793805bd12d60e06060cc14804d3ae607c04c7a5b76c');
+ assert.equal(createHash('sha256').update(pinned).digest('hex'),SRC);
  const route=readFileSync(new URL('../routes/auth.ts',import.meta.url),'utf8');
  assert.match(route,/router\.get\("\/auth\/gpt02\/b00106-owner-otp\/status", requireAuth,/);
  assert.match(route,/createB00106OwnerOtpStatusHandler\(\{/);
  assert.match(route,/router\.use\("\/auth\/gpt02\/b00106-owner-otp",/);
 });
-
-test('OpenAPI/Orval generated Owner OTP client remains contract-first and source-only',()=>{
+test('OpenAPI-generated client remains contract-first and source-only',()=>{
  const spec=readFileSync(new URL('../../../../lib/api-spec/openapi.yaml',import.meta.url),'utf8');
  const generated=readFileSync(new URL('../../../../lib/api-client-react/src/generated/api.ts',import.meta.url),'utf8');
  const client=readFileSync(new URL('../../../ai-task-center/src/lib/b00106-owner-otp-client.ts',import.meta.url),'utf8');
@@ -132,4 +205,13 @@ test('OpenAPI/Orval generated Owner OTP client remains contract-first and source
  assert.doesNotMatch(client,/localStorage\.setItem|sessionStorage\.setItem|window\.location\.hash/);
  const guard=readFileSync(new URL('./b00106-owner-otp-status.mjs',import.meta.url),'utf8');
  assert.match(guard,/env\.B00106_CONFIRMED_CONSENT_STAGE_ENABLED==='false'/);
+});
+
+test('browser rechecks expiring source HMAC before issuing or consuming OTP',()=>{
+ const page=readFileSync(new URL('../../../ai-task-center/src/pages/b00106-owner-otp.tsx',import.meta.url),'utf8');
+ assert.match(page,/const assertReviewReadyNow = async/);
+ assert.match(page,/await assertReviewReadyNow\(token\);\s*await issueB00106OwnerOtpFromFreshGoogle/);
+ assert.match(page,/await assertReviewReadyNow\(token\);\s*await confirmB00106OwnerOtpFromFreshGoogle/);
+ assert.match(page,/if \(!assertB00106OtpStatus\(reply\)\.configured\)/);
+ assert.match(page,/clearB00106OwnerOtpMemory\(\);\s*setStatus\("disabled"\)/);
 });

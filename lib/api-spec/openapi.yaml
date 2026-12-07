@@ -38,10 +38,11 @@ paths:
     get:
       operationId: getB00106OwnerOtpStatus
       tags: [system]
-      summary: Signed DEV Google-backed Super Admin read-only OTP configuration
+      summary: Signed DEV Google-backed Super Admin OTP readiness with live source-review proof
+      description: Read only. Ready only if DEV-only OTP HTTP ports, consent OFF, and a valid root-owned OpenClaw source-only HMAC review have sufficient remaining TTL. Does not issue OTP or authorize approval/release.
       responses:
         "200":
-          description: Whether the existing OTP HTTP runtime ports are configured
+          description: Whether the current OTP ports and unexpired trusted source-review receipt are ready
           content:
             application/json:
               schema: {$ref: "#/components/schemas/B00106OwnerOtpStatus"}

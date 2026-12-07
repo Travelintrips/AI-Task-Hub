@@ -117,7 +117,8 @@ export const getGetB00106OwnerOtpStatusUrl = () => {
 }
 
 /**
- * @summary Signed DEV Google-backed Super Admin read-only OTP configuration
+ * Read only. Ready only if DEV-only OTP HTTP ports, consent OFF, and a valid root-owned OpenClaw source-only HMAC review have sufficient remaining TTL. Does not issue OTP or authorize approval/release.
+ * @summary Signed DEV Google-backed Super Admin OTP readiness with live source-review proof
  */
 export const getB00106OwnerOtpStatus = async ( options?: RequestInit): Promise<B00106OwnerOtpStatus> => {
 
@@ -164,7 +165,7 @@ export type GetB00106OwnerOtpStatusQueryError = ErrorType<void>
 
 
 /**
- * @summary Signed DEV Google-backed Super Admin read-only OTP configuration
+ * @summary Signed DEV Google-backed Super Admin OTP readiness with live source-review proof
  */
 
 export function useGetB00106OwnerOtpStatus<TData = Awaited<ReturnType<typeof getB00106OwnerOtpStatus>>, TError = ErrorType<void>>(

@@ -123,3 +123,30 @@ operations are not automatically retried.
 The source-SHA-pinned existing `b00106-owner-otp-http-router.mjs` remains
 byte-for-byte unchanged, including SHA-256
 `52704cec6d658f827c00793805bd12d60e06060cc14804d3ae607c04c7a5b76c`.
+
+### Live review is required before OTP appears ready
+
+A complete server port configuration alone cannot make the new OTP page ready.
+The read-only Super Admin status handler now loads the fixed root-owned review
+manifest with the existing nonroot-safe loader and independently verifies the
+server HMAC, exact pinned OTP source SHA-256, `SOURCE_ONLY` verdict and
+**90-second issued receipt** with at least **30 seconds** still remaining.
+Missing, expired, shortened, tampered, incorrectly scoped or mismatched proof
+returns `configured:false`, without sending mail, contacting Google,
+changing rate-limit counters or writing database rows. The UI distinguishes
+this state from a confirmed release. Consent `true` or any unrecognized value
+still blocks the source-only page.
+
+This additional gate **does not** activate OTP or extend a review lease.
+A real email test still needs independently authenticated Owner Google
+step-up, a time-bound new source-review manifest covering *both* issue and
+confirm, and a separately admitted CST-DEV-only OTP activation. The existing
+HMAC issuer emits a 90-second receipt and `review.json` is currently absent;
+never weaken receipt expiry or promote advisory proof to claim/worker/release.
+
+The browser now repeats the read-only HMAC readiness check immediately
+before either `issue` or `confirm`; if review expires after initial
+page load, it clears the transient Google proof and blocks the OTP operation
+**before consuming** an HTTP rate-limit reservation or OTP attempt. This is
+a fail-closed safety enhancement, not a mechanism to extend the 90-second
+receipt, perform an automatic retry or grant release.
