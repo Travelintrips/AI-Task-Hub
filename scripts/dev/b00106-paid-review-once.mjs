@@ -98,7 +98,15 @@ export function boundRequest({method,path,raw,used=0}={}){
  if(path==='/v1/responses')payload.max_output_tokens=MAX_OUTPUT_TOKENS;
  else {delete payload.max_tokens;payload.max_completion_tokens=MAX_OUTPUT_TOKENS}
  validateReadOnlyTranscript(payload,path);
- const bytes=Buffer.from(JSON.stringify(payload));
+ // Only forward reviewed fields; prevent client-defined provider features,
+ // metadata or remote attachments from crossing the paid API boundary.
+ const allowed=path==='/v1/responses'?
+  ['model','instructions','input','tools','tool_choice','max_output_tokens']:
+  ['model','messages','tools','tool_choice','max_completion_tokens'];
+ const safe=Object.fromEntries(allowed.filter(k=>payload[k]!==undefined)
+  .map(k=>[k,payload[k]]));
+ safe.store=false;
+ const bytes=Buffer.from(JSON.stringify(safe));
  if(bytes.length>MAX_INPUT_BYTES)fail('PROMPT_BYTE_LIMIT');
  return bytes;
 }

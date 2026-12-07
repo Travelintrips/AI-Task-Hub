@@ -251,3 +251,23 @@ test('server-side stateful or streaming API features remain denied',()=>{
    /UNTRUSTED_REQUEST_FEATURE/);
  }
 });
+
+test('outbound request is an explicit allowlist with storage disabled',()=>{
+ const review={model:POLICY.model,input:[{role:'user',content:'review'}],
+  store:true,include:['web_search_call.results'],web_search_options:{search_context_size:'high'},
+  response_format:{type:'json_schema'},metadata:{password:'never forward'},
+  user:'untrusted-external-id',prompt_cache_key:'other-client'};
+ const result=JSON.parse(boundRequest({method:'POST',path:'/v1/responses',
+  raw:Buffer.from(JSON.stringify(review))}));
+ assert.equal(result.store,false);
+ assert.deepEqual(Object.keys(result).sort(),[
+  'model','instructions','input','max_output_tokens','store'].sort());
+ for(const forbidden of ['include','web_search_options','response_format','metadata','user',
+  'prompt_cache_key'])assert.equal(result[forbidden],undefined);
+ const chat=JSON.parse(boundRequest({method:'POST',path:'/v1/chat/completions',
+  raw:Buffer.from(JSON.stringify({...review,messages:[{role:'user',content:'review'}]}))}));
+ assert.equal(chat.store,false);
+ assert.equal(chat.input,undefined);
+ assert.equal(chat.include,undefined);
+ assert.equal(chat.messages[0].role,'system');
+});
