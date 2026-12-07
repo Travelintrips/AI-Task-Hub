@@ -189,7 +189,13 @@ export async function inspectIssue1968OwnerOtpOnce({
   // This source-only verifier does NOT append an Owner decision, issue an
   // independently signed receipt, or grant a release. A separate audited
   // decision writer and readback are required before Owner approval exists.
+  // Only after successful one-shot burn, OTP comparison AND readback may
+  // a distinct decision writer receive these non-secret immutable digests.
+  // Neither digest is a bearer credential or an Owner approval on its own.
   return noRelease({kind:'ISSUE1968_OTP_VALUE_VERIFIED_SOURCE_ONLY',
     otpCodeVerified:true,independentAttemptReadback:true,
+    otpAttemptSha256:hash(canonical(attempt)),
+    otpTicketIdSha256:hash(body.ticketId),
+    verifiedOwnerSubjectSha256:hash(identity.uid),
     nextGate:'APPEND_SIGNED_OWNER_DECISION_ONCE_AND_INDEPENDENT_READBACK'});
 }

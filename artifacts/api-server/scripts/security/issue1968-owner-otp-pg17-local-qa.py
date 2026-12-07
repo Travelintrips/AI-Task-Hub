@@ -209,6 +209,45 @@ def main():
             check(require_success(f"SELECT count(*) FROM {TBL};",user=READER)=="3",
                   "independent reader sees exactly three immutable tickets")
 
+            decisions = "issue1968_qa.signed_owner_decisions"
+            writer = "issue1968_qa_decision_writer"
+            decision_reader = "issue1968_qa_decision_reader"
+            check(require_success(f"SELECT relrowsecurity::text||'|'||relforcerowsecurity::text FROM pg_class WHERE oid='{decisions}'::regclass") == "true|true",
+                  "decision table requires FORCE RLS")
+            decision_roles = require_success("""
+                SELECT string_agg(rolname||':'||rolbypassrls||':'||rolsuper||':'||
+                    rolcreaterole||':'||rolconnlimit,'|' ORDER BY rolname)
+                FROM pg_roles WHERE rolname IN
+                  ('issue1968_qa_decision_writer','issue1968_qa_decision_reader');""")
+            check("decision_writer:false:false:false:2" in decision_roles and
+                  "decision_reader:false:false:false:2" in decision_roles,
+                  "decision writer/reader are distinct limited nonbypass principals")
+            permissions = require_success(f"""SELECT
+                has_any_column_privilege('{writer}','{decisions}','INSERT')::text||'|'||
+                has_any_column_privilege('{writer}','{decisions}','SELECT')::text||'|'||
+                has_table_privilege('{writer}','{decisions}','UPDATE')::text||'|'||
+                has_any_column_privilege('{decision_reader}','{decisions}','SELECT')::text||'|'||
+                has_any_column_privilege('{decision_reader}','{decisions}','INSERT')::text;""")
+            check(permissions == "true|false|false|true|false",
+                  "decision writer INSERT only and independent reader SELECT only")
+            check(sql(f"DELETE FROM {decisions};", user=writer).returncode != 0,
+                  "decision writer cannot delete consent evidence")
+            check(sql(f"TRUNCATE {decisions};", user=writer).returncode != 0,
+                  "decision writer cannot truncate consent evidence")
+            check(sql(f"UPDATE {decisions} SET receipt_sha256='{'0'*64}';",
+                      user=writer).returncode != 0,
+                  "decision writer cannot overwrite signed evidence")
+            check(sql(f"ALTER TABLE {decisions} DISABLE ROW LEVEL SECURITY;",
+                      user=writer).returncode != 0,
+                  "decision writer cannot disable FORCE RLS")
+            check(sql(f"SELECT * FROM {TBL};", user=decision_reader).returncode != 0,
+                  "decision reader cannot inspect OTP issuer records")
+            check(sql(f"SELECT * FROM {decisions};", user=writer).returncode != 0,
+                  "decision writer cannot read signed evidence")
+            check(sql(f"INSERT INTO {decisions} DEFAULT VALUES;",
+                      user=decision_reader).returncode != 0,
+                  "independent decision reader cannot append consent")
+
             node_path = Path.home() / 'AppData' / 'Local' / 'OpenClaw' / 'deps' / 'portable-node' / 'node.exe'
             app_test = Path(__file__).with_name('issue1968-owner-otp-pg17-app-qa.mjs')
             assert node_path.is_file() and app_test.is_file(), 'local Node PG17 integration prerequisites absent'
@@ -223,6 +262,18 @@ def main():
                   'LOCAL_ISSUE1968_REAL_PG_APP_E2E=8/8_PASS' in app_run.stdout,
                   'real PostgreSQL17-backed OTP source module E2E')
             print('NODE_REAL_PG_E2E=8/8_PASS',flush=True)
+            decision_app = Path(__file__).with_name('issue1968-owner-decision-pg17-app-qa.mjs')
+            assert decision_app.is_file(), 'local decision Node integration missing'
+            decision_run = subprocess.run([str(node_path),str(decision_app)],
+                capture_output=True,text=True,errors='replace',
+                timeout=35,env=synthetic_env,creationflags=0x08000000)
+            if decision_run.returncode != 0:
+                print('PG17_SIGNED_DECISION_QA_ERROR='+
+                      (decision_run.stderr or decision_run.stdout)[-2200:],flush=True)
+            check(decision_run.returncode == 0 and
+                  'ISSUE1968_REAL_PG_DECISION_E2E=11/11_PASS' in decision_run.stdout,
+                  'real PostgreSQL17 append-only signed decision independent readback')
+            print('NODE_REAL_PG_SIGNED_DECISION_E2E=11/11_PASS',flush=True)
             print(f"LOCAL_PG17_RESULTS={case_count}/{case_count}_PASS",flush=True)
             print("ENVIRONMENT=DISPOSABLE_LOOPBACK_DATABASE_ONLY",flush=True)
             print("CST_DEV_OR_PROD_CONNECTIONS=0",flush=True)

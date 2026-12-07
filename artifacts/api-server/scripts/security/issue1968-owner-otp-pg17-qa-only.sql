@@ -69,3 +69,67 @@ CREATE POLICY issue1968_reader_select ON issue1968_qa.otp_reservations
  AS PERMISSIVE FOR SELECT TO issue1968_qa_reader
  USING(scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV');
 COMMIT;
+
+-- Issue1968 signed Owner decision evidence: separate source-only QA principals.
+-- This second transaction is also LOCAL QA ONLY, never Supabase migration.
+BEGIN;
+DO $$
+BEGIN
+ IF current_database() <> 'issue1968_qa'
+ OR inet_server_addr() IS DISTINCT FROM '127.0.0.1'::inet
+ OR current_setting('server_version_num')::integer < 170000 THEN
+   RAISE EXCEPTION 'ISSUE1968_DECISION_LOCAL_PG17_ONLY';
+ END IF;
+END
+$$;
+CREATE ROLE issue1968_qa_decision_writer LOGIN NOINHERIT NOBYPASSRLS
+ NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION CONNECTION LIMIT 2;
+CREATE ROLE issue1968_qa_decision_reader LOGIN NOINHERIT NOBYPASSRLS
+ NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION CONNECTION LIMIT 2;
+GRANT CONNECT ON DATABASE issue1968_qa
+ TO issue1968_qa_decision_writer,issue1968_qa_decision_reader;
+GRANT USAGE ON SCHEMA issue1968_qa
+ TO issue1968_qa_decision_writer,issue1968_qa_decision_reader;
+CREATE TABLE issue1968_qa.signed_owner_decisions (
+ otp_attempt_sha256 text PRIMARY KEY CHECK(otp_attempt_sha256 ~ '^[a-f0-9]{64}$'),
+ receipt_sha256 text NOT NULL UNIQUE CHECK(receipt_sha256 ~ '^[a-f0-9]{64}$'),
+ receipt_json jsonb NOT NULL,
+ scope text NOT NULL DEFAULT 'ISSUE1968_SIGNED_DEV_DECISION'
+   CHECK(scope='ISSUE1968_SIGNED_DEV_DECISION'),
+ inserted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ CONSTRAINT issue1968_decision_exact_scope CHECK(
+   jsonb_typeof(receipt_json)='object'
+   AND receipt_json->>'kind'='ISSUE1968_SIGNED_DEV_DECISION_RECEIPT_V1'
+   AND receipt_json->'decision'->>'kind'='ISSUE1968_OWNER_DEV_DECISION_V1'
+   AND receipt_json->'decision'->>'issue'='1968'
+   AND receipt_json->'decision'->>'environment'='CST-DEV'
+   AND receipt_json->'decision'->>'action'='APPROVE_OPENAI_DEFAULT_OFF_7_FILE_CANDIDATE'
+   AND receipt_json->'decision'->>'decision'='APPROVE_DEV_DEFAULT_OFF_CANDIDATE_ONLY'
+   AND receipt_json->'decision'->>'baselineSha'=
+     '387c802f8b2d6e92d6653b88ccb72496fec16510'
+   AND receipt_json->'decision'->>'candidateSha'=
+     'bd179706aa2ee578f01d630145249db7e4c28549'
+   AND receipt_json->'decision'->>'archiveSha256'=
+     '640ea0e7e1af6ca1ff10cd63c77ec3b1235c16521c439e14ba311ae60860673c'
+   AND receipt_json->'decision'->>'otpAttemptSha256'=otp_attempt_sha256
+   AND receipt_json->>'signerSpkiSha256' ~ '^[a-f0-9]{64}$'
+   AND receipt_json->>'signatureBase64url' ~ '^[A-Za-z0-9_-]{86}$'
+ )
+);
+ALTER TABLE issue1968_qa.signed_owner_decisions OWNER TO issue1968_qa_owner;
+ALTER TABLE issue1968_qa.signed_owner_decisions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE issue1968_qa.signed_owner_decisions FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE issue1968_qa.signed_owner_decisions FROM PUBLIC;
+GRANT INSERT(otp_attempt_sha256,receipt_sha256,receipt_json)
+ ON TABLE issue1968_qa.signed_owner_decisions TO issue1968_qa_decision_writer;
+GRANT SELECT(otp_attempt_sha256,receipt_sha256,receipt_json,scope)
+ ON TABLE issue1968_qa.signed_owner_decisions TO issue1968_qa_decision_reader;
+CREATE POLICY issue1968_decision_writer_append
+ ON issue1968_qa.signed_owner_decisions AS PERMISSIVE
+ FOR INSERT TO issue1968_qa_decision_writer
+ WITH CHECK(scope='ISSUE1968_SIGNED_DEV_DECISION');
+CREATE POLICY issue1968_decision_reader_select
+ ON issue1968_qa.signed_owner_decisions AS PERMISSIVE
+ FOR SELECT TO issue1968_qa_decision_reader
+ USING(scope='ISSUE1968_SIGNED_DEV_DECISION');
+COMMIT;
