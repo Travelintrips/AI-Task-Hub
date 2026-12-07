@@ -52,7 +52,9 @@ export async function captureB00106ReviewFromHost({
   'IMPLEMENTATION_MERGE_DEPLOY_PROD_AUTH=false',
   'Otherwise output NO_GO. No file modifications, approvals or claims.'
  ].join('\n');
- const args=[paths[2],'agent','--agent','cst-engineering-reviewer',
+ // --local is required for the tool-using embedded agent. Do not use the
+ // Gateway/model-completion route: it may not create a filesystem read receipt.
+ const args=[paths[2],'agent','--local','--agent','cst-engineering-reviewer',
   '--message',msg,'--json','--timeout','120'];
  let result;
  try{
@@ -67,9 +69,29 @@ export async function captureB00106ReviewFromHost({
   deny('EXECUTABLE_CHANGED_DURING_REVIEW');
  if(!result||typeof result.stdout!=='string'||result.stderr?.includes('Error:')===true)
   deny('CLI_OUTPUT_NOT_TRUSTED');
- let cli;try{cli=JSON.parse(result.stdout.replace(/^\uFEFF/,''))}catch{
+ let raw;try{raw=JSON.parse(result.stdout.replace(/^\uFEFF/,''))}catch{
   deny('CLI_JSON_INVALID');
  }
+ // The real `openclaw agent --local --json` result is {payloads,meta}.
+ // Older injected tests supplied {status,summary,runId,result} instead:
+ // never trust those host-success fields from model/provider output.
+ const topKeys=raw&&typeof raw==='object'&&!Array.isArray(raw)?
+  Object.keys(raw).sort().join('|'):'';
+ const summary=raw?.meta?.toolSummary;
+ const terminal=raw?.meta?.agentMeta?.terminalReceipt;
+ if(topKeys!=='meta|payloads'||
+    raw.meta?.agentMeta?.agentHarnessId!=='openclaw'||
+    raw.meta?.aborted!==false||raw.meta?.replayInvalid===true||
+    summary?.calls!==1||summary?.failures!==0||
+    !Array.isArray(summary?.tools)||summary.tools.length!==1||
+    summary.tools[0]!=='read'||
+    !Array.isArray(terminal?.successfulToolNames)||
+    terminal.successfulToolNames.length!==1||
+    terminal.successfulToolNames[0]!=='read')
+  deny('RAW_LOCAL_CLI_READ_RECEIPT_REQUIRED');
+ // The host knows that its own execFile completed with exit code 0; the
+ // raw model output never supplies host process status or runId authority.
+ const cli={status:'ok',summary:'completed',runId:terminal.runId,result:raw};
  const receipt=issueB00106ReviewReceiptFromCliSource({
   cli,expectedSourceCommit:sourceSha256,nowMs,exitCode:0,
   serverReviewSecretBase64url
