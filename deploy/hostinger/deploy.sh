@@ -108,8 +108,31 @@ if [ "$TARGET" = "development" ] &&
   COMPOSE_FILES+=(-f "$TRUST_OVERRIDE")
 fi
 
-# B001-06 is deliberately separate from GPT02 public trust. No implicit
-# mounting, file creation, credential provisioning or production fallback.
+# Reuse existing, root-protected B001-06 DEV credentials with OTP/consent OFF.
+# Explicit host opt-in survives both manual and GitHub workflow_dispatch deploys.
+# This adds no account, key, model invocation, mail or DB action by itself.
+if [ "$TARGET" = "development" ] &&
+   [ "${B00106_OWNER_RUNTIME_STAGING_ENABLED:-false}" = "true" ]; then
+  if [ "${B00106_OWNER_REVIEW_MOUNT_ENABLED:-false}" = "true" ]; then
+    echo "B00106 duplicate review mount not permitted with runtime staging." >&2
+    exit 1
+  fi
+  B00106_STAGE_OVERRIDE="/etc/ai-task/b00106-owner-otp/compose-otp-disabled-stage.yml"
+  if [ ! -f "$B00106_STAGE_OVERRIDE" ]; then
+    echo "B00106 DEV runtime staging file missing." >&2
+    exit 1
+  fi
+  COMPOSE_FILES+=(-f "$B00106_STAGE_OVERRIDE")
+  # This pipeline validates the resolved 27 fields and Linux root custody.
+  # JSON contains secrets only in the pipe; do not log, persist or echo it.
+  if ! docker compose --env-file "$COMPOSE_ENV" "${COMPOSE_FILES[@]}" config --format json |
+     python3 -B scripts/dev/b00106-existing-runtime-staging-preflight.py; then
+    echo "B00106 existing-runtime staging denied before Docker build." >&2
+    exit 1
+  fi
+fi
+
+# B001-06 independent review mount remains a separate DEV-only choice.
 # An absent or unsafe host manifest must deny BEFORE docker build/up.
 if [ "$TARGET" = "development" ] &&
    [ "${B00106_OWNER_REVIEW_MOUNT_ENABLED:-false}" = "true" ]; then

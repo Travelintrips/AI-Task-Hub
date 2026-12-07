@@ -39,3 +39,30 @@ would not establish authentic OpenClaw host review, Google Owner OTP,
 SMTP, database TLS credentials or release authority. PROD remains
 untouched. Run `node --test scripts/dev/b00106-owner-review-mount-contract.test.mjs`
 to reproduce the static opt-in, read-only and GPT02 separation tests.
+
+## Persisting existing B001-06 DEV staging across manual Hostinger dispatch
+
+A 7 Dec 2026 `workflow_dispatch` DEV deploy re-created the app from exact
+`develop`, overwriting a one-off local Compose override. The app remained
+healthy, but B00106 scoped SMTP/database/HMAC environment variables were no
+longer attached. `HOSTINGER_AUTO_DEPLOY=false` does not block **manual**
+`workflow_dispatch`, and does not preserve additional untracked overlays.
+
+`deploy/hostinger/deploy.sh development` now supports explicit, DEV-only
+`B00106_OWNER_RUNTIME_STAGING_ENABLED=true` in the existing root-controlled
+`/etc/ai-task/compose.development.env`. It loads the **already-existing**
+`/etc/ai-task/b00106-owner-otp/compose-otp-disabled-stage.yml`; no credentials,
+new keys, alternate email sender accounts or review receipts are generated.
+The opt-in defaults OFF. It rejects simultaneous
+`B00106_OWNER_REVIEW_MOUNT_ENABLED=true`, since the staging overlay already
+includes the read-only review directory mount.
+
+Before any image build, a dedicated preflight checks exact root ownership,
+file modes, the 27 required environment fields, distinct keys/DB passwords,
+SMTP sender restrictions, source SHA-256 and CA pin, read-only mount, and **all
+four B00106 OTP/consent/claim flags OFF**. It prints no secret values and
+blocks deployment rather than accepting partial configuration. The source-only
+negative tests run in DEV CI. This staging is **not** Owner approval, an
+authenticated OpenClaw host review receipt, claim/worker/ACK permission or PROD
+authorization. Do not enable OTP unless an authentic short-lived host HMAC,
+Google Owner proof and scoped PostgreSQL/SMTP are separately validated.
