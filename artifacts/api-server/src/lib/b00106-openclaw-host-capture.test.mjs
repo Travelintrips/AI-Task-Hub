@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,readFileSync,existsSync,chmodSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
@@ -110,4 +110,40 @@ test('binary/script mutation during review is detected even with valid model res
   try{await assert.rejects(capture(a),/EXECUTABLE_CHANGED_DURING_REVIEW/)}
   finally{writeFileSync(file,expected)}
  }
+});
+
+test('reviewer reads private pinned snapshot even when original source is swapped and restored',async()=>{
+ const original='export const purpose="CST-DEV B001-06";\n';
+ let snapshot;
+ const a=args();
+ a.invoke=async({args:cliArgs})=>{
+  const prefix='READ ONLY review ONLY the pinned review snapshot ';
+  assert.ok(cliArgs[5].startsWith(prefix));
+  snapshot=cliArgs[5].split('\n')[0].slice(prefix.length);
+  assert.notEqual(snapshot,sourcePath);
+  assert.equal(readFileSync(snapshot,'utf8'),original);
+  writeFileSync(sourcePath,'temporary malicious source');
+  assert.equal(readFileSync(snapshot,'utf8'),original);
+  writeFileSync(sourcePath,original);
+  return {stdout:JSON.stringify(cli()),stderr:''};
+ };
+ const result=await capture(a);
+ assert.equal(result.releaseDecision,'NO_GO_HOST_OS_AND_OWNER_NOT_ATTESTED');
+ assert.equal(existsSync(snapshot),false);
+});
+
+test('review snapshot modification is blocked, including restoration of original checkout',async()=>{
+ const original='export const purpose="CST-DEV B001-06";\n';
+ let snapshot;
+ const a=args();
+ a.invoke=async({args:cliArgs})=>{
+  const prefix='READ ONLY review ONLY the pinned review snapshot ';
+  snapshot=cliArgs[5].split('\n')[0].slice(prefix.length);
+  chmodSync(snapshot,0o600);
+  writeFileSync(snapshot,'different source in review snapshot');
+  return {stdout:JSON.stringify(cli()),stderr:''};
+ };
+ try{await assert.rejects(capture(a),/REVIEW_SNAPSHOT_CHANGED_DURING_REVIEW/)}
+ finally{writeFileSync(sourcePath,original)}
+ assert.equal(existsSync(snapshot),false);
 });

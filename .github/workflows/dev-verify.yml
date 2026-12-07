@@ -32,6 +32,18 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Verify B001-06 source and host QA fail-closed on Linux (no activation)
+        run: |
+          node --test \
+            scripts/dev/b00106-oc-bound-review-envelope.test.mjs \
+            scripts/dev/b00106-oc-bound-review-proof.test.mjs \
+            scripts/dev/b00106-oc-host-capture-signature.test.mjs \
+            scripts/dev/b00106-oc-host-process-capture.test.mjs \
+            scripts/dev/b00106-oc-local-read-attestation.test.mjs \
+            scripts/dev/b00106-reviewer-host-readiness.test.mjs \
+            artifacts/api-server/src/lib/b00106-openclaw-review-origin.test.mjs \
+            artifacts/api-server/src/lib/b00106-openclaw-review-receipt.test.mjs \
+            scripts/dev/b00106-paid-review-once.test.mjs
       - name: Verify Hostinger DEV exact-SHA release gate (isolated, no deploy)
         run: |
           node --test scripts/dev/verify-hostinger-dev-ci-run.test.mjs
