@@ -123,15 +123,23 @@ export function assertB00106IdentityOtpIssued(input: unknown, nowMs = Date.now()
   ticket: string; expiresAt: number;
 } {
   const v = input as Record<string, unknown> | null;
+  const ttlMs = 240000;
+  const maxServerClockLeadMs = 60000;
+  if (!Number.isSafeInteger(nowMs) || nowMs <= 0)
+    throw new Error("B00106_IDENTITY_OTP_ISSUE_RESPONSE_INVALID");
   if (!v || Array.isArray(v) ||
     v.kind !== "B00106_DEV_IDENTITY_OTP_ISSUED" ||
     v.identityOnly !== true || !identityOnlyNoGrant(v) ||
     typeof v.ticket !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(v.ticket) ||
     !Number.isSafeInteger(v.expiresAt) ||
     (v.expiresAt as number) <= nowMs ||
-    (v.expiresAt as number) - nowMs > 240000)
+    (v.expiresAt as number) - nowMs > ttlMs + maxServerClockLeadMs)
     throw new Error("B00106_IDENTITY_OTP_ISSUE_RESPONSE_INVALID");
-  return { ticket: v.ticket, expiresAt: v.expiresAt as number };
+  // The API server controls the real TTL. A modest clock skew can make the
+  // absolute expiry appear longer than four minutes on the browser; never
+  // allow the UI to treat a ticket as valid beyond a local four-minute cap.
+  return { ticket: v.ticket as string,
+    expiresAt: Math.min(v.expiresAt as number, nowMs + ttlMs) };
 }
 export function assertB00106IdentityOtpConfirmed(input: unknown): void {
   const v = input as Record<string, unknown> | null;

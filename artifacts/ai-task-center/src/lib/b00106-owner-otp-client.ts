@@ -196,9 +196,10 @@ async function identityTransport(injected?: IdentityTransport): Promise<Identity
   };
 }
 export async function issueB00106IdentityOnlyOtpFromFreshGoogle({
-  appToken, transport, nowMs = Date.now(),
+  appToken, transport, nowMs = Date.now(), readNow = Date.now,
 }: {
   appToken: string; transport?: IdentityTransport; nowMs?: number;
+  readNow?: () => number;
 }): Promise<number> {
   if (inFlight) throw new Error("Permintaan OTP sedang diproses.");
   const proof = activeProof(appToken, nowMs, 100000);
@@ -215,7 +216,10 @@ export async function issueB00106IdentityOnlyOtpFromFreshGoogle({
       csrf: status.csrf, googleAccessToken: proof.googleToken,
       purpose: B00106_IDENTITY_OTP_PURPOSE,
     }, requestOptions(proof, true));
-    const ticket = assertB00106IdentityOtpIssued(issued, nowMs);
+    // Network latency and server/client clock skew must not invalidate an
+    // otherwise legitimate email that was already delivered. Read the clock
+    // AFTER issue returns; only the server authoritatively expires the ticket.
+    const ticket = assertB00106IdentityOtpIssued(issued, readNow());
     proof.ticket = ticket.ticket;
     proof.ticketExpiresAtMs = ticket.expiresAt;
     return ticket.expiresAt;

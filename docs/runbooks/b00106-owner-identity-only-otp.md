@@ -42,7 +42,10 @@ map with an HMAC of the OTP, Owner ID/email, Google subject and session
 digest. It expires in four minutes. A successful or incorrect confirmation
 deletes the ticket before code comparison. A restart, another replica or
 uncertain response **fails closed**, rather than creating a reusable
-approval. The single pending ticket per Owner is a temporary UX guard.
+approval. Browser validation runs **after the HTTP issue response**, not
+at request start; a bounded 60-second server-clock lead is tolerated and
+the local countdown is capped at four minutes. The server's expiry is
+always authoritative. An uncertain confirmation is never retried. The single pending ticket per Owner is a temporary UX guard.
 Do not treat this transient identity-only proof as durable Owner approval.
 
 No new accounts, secrets, database tables, SMTP mailboxes, scheduled

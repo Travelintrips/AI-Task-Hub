@@ -254,3 +254,38 @@ test('identity-only client never sends legacy approval intent',async()=>{
   assert.equal(getB00106OwnerOtpMemoryState(now).phase,'idle');
  }finally{clearB00106OwnerOtpMemory()}
 });
+
+test('delayed 4-minute OTP issue is validated at response receipt, not request start',async()=>{
+ let simulatedClock=now;
+ const transport={
+  getB00106OwnerIdentityOtpStatus:async()=>identityStatus,
+  issueB00106OwnerIdentityOtp:async()=>{
+   simulatedClock+=2300; // Emulate a round trip that finishes after issue.
+   return {...identityIssued,expiresAt:simulatedClock+240000};
+  },
+  confirmB00106OwnerIdentityOtp:async()=>{throw Error('NOT_FOR_ISSUE')}
+ };
+ try{
+  assert.equal(fresh(),true);
+  const localExpiry=await issueB00106IdentityOnlyOtpFromFreshGoogle({
+   appToken:jwt,transport,nowMs:now,readNow:()=>simulatedClock});
+  assert.equal(localExpiry,simulatedClock+240000);
+  assert.equal(getB00106OwnerOtpMemoryState(simulatedClock).phase,'issued');
+ }finally{clearB00106OwnerOtpMemory()}
+});
+test('bounded server-clock lead is capped and excessive drift is rejected',()=>{
+ const arrivedAt=now+1800;
+ const fortyFiveSecondsAhead={...identityIssued,
+  expiresAt:arrivedAt+240000+45000};
+ const normalized=assertB00106IdentityOtpIssued(
+  fortyFiveSecondsAhead,arrivedAt);
+ assert.equal(normalized.expiresAt,arrivedAt+240000);
+ for(const response of [
+  {...fortyFiveSecondsAhead,expiresAt:arrivedAt+240000+60001},
+  {...fortyFiveSecondsAhead,expiresAt:arrivedAt-1},
+  {...fortyFiveSecondsAhead,ownerApprovalRecorded:true}
+ ]){
+  assert.throws(()=>assertB00106IdentityOtpIssued(response,arrivedAt),
+   /ISSUE_RESPONSE_INVALID/);
+ }
+});
