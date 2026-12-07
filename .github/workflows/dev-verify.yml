@@ -127,8 +127,8 @@ jobs:
         run: node --test artifacts/api-server/src/lib/b00106-owner-approval-evidence.test.mjs
       - name: Verify B001-06 root-owned review custody permits nonroot read only, no group write
         run: node --test artifacts/api-server/src/lib/b00106-owner-review-file.test.mjs
-      - name: Verify B001-06 signed host SOURCE_ONLY review and persistent nonce fail closed
-        run: node --test artifacts/api-server/src/lib/b00106-trusted-host-review-admission.test.mjs artifacts/api-server/src/lib/b00106-root-review-nonce.test.mjs
+      - name: Verify B001-06 source-only host witness requires approved external Supabase nonce
+        run: node --test artifacts/api-server/src/lib/b00106-trusted-host-review-admission.test.mjs
       - name: Verify B001-06 DEV-only review mount is gated and isolated from GPT02 public trust
         run: node --test scripts/dev/b00106-owner-review-mount-contract.test.mjs
       - name: Verify B001-06 existing credential reuse staging stays DEV-only and all feature gates OFF
@@ -137,6 +137,8 @@ jobs:
         run: |
           node --test artifacts/api-server/src/lib/b00106-owner-otp-readiness-route.test.mjs
           node --experimental-strip-types --test artifacts/ai-task-center/src/lib/b00106-owner-otp-flow.test.mjs
+      - name: Verify DEV identity-only OTP is separate from OpenClaw, consent, claim and worker
+        run: node --test artifacts/api-server/src/lib/b00106-owner-identity-only-otp.test.mjs artifacts/api-server/src/lib/b00106-owner-identity-mail.test.mjs artifacts/api-server/src/lib/b00106-owner-identity-runtime-ports.test.mjs artifacts/api-server/src/lib/b00106-owner-identity-http-loopback.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-http-rate-db.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-rate-readiness.test.mjs artifacts/api-server/src/lib/b00106-owner-rate-tls-client.test.mjs
       - name: Verify B001-06 correct OTP requires independent durable reader and never grants approval
         run: |
           node --test artifacts/api-server/src/lib/b00106-single-owner-otp.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-http-router.test.mjs artifacts/api-server/src/lib/b00106-owner-runtime-ports.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-reader-tls-client.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-writer-tls-client.test.mjs

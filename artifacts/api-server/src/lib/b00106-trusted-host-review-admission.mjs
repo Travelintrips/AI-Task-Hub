@@ -1,7 +1,9 @@
 // CST-DEV B001-06: optional host-attested SOURCE_ONLY review -> existing OTP HMAC.
 // Not an HTTP handler, Windows signer, permission grant, or runnable live issuer.
-// Both trust pins and the nonce consumer must be injected by an authenticated,
-// root-controlled host. Evidence may NEVER choose its own trusted public keys.
+// Both trust pins and nonce consumer must be injected by an independently
+// authenticated host. There is NO default nonce persistence or local fallback:
+// runtime wiring requires a separately approved CST-DEV Supabase-only port.
+// Evidence may NEVER choose its own trusted public keys.
 import {createHash,createPublicKey,timingSafeEqual,verify as edVerify} from 'node:crypto';
 import {issueB00106ReviewReceiptFromCliSource,inspectCliReview} from './b00106-openclaw-review-origin.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';

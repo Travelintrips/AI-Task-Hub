@@ -42,20 +42,21 @@ is not accepted as a substitute for that independent review.
 - The existing AI-Core-DEV-DELL CurrentUser device certificate is RSA, is
   accessible to the reviewer's account and returned a partial certificate
   chain, so it cannot stand in for an independently protected Ed25519 key.
-- A root-owned filesystem nonce port now exists **in source code only**. It
-  creates a fresh challenge and uses an exclusive consumed marker with file
-  and directory fsync. Its fixed path is the existing DEV custody directory,
-  without schema or service changes. It has NOT been wired or executed live.
+- There is **no local filesystem nonce ledger**. Persistent one-shot
+  admission must use an independently reviewed, authorized CST-DEV Supabase
+  port; none is bound in the active runtime. The earlier filesystem candidate
+  was removed after a P1 architecture finding (AGENTS.md).
 - No independently authenticated host witness signature exists; keep
-  review.json absent and both OTP gates OFF.
+  review.json absent and both legacy approval-OTP gates OFF.
 
 ## Local verification
 
-Run Node tests for trusted-host-review-admission, root-review-nonce,
+Run Node tests for trusted-host-review-admission,
 openclaw-review-origin, openclaw-review-receipt, owner-review-file, and
 simple-owner-review-policy in artifacts/api-server/src/lib. The tests
-use ephemeral signing keys and a temporary test-only filesystem directory.
-They never write a live review.json, send OTP, or approve claims.
+use ephemeral Ed25519 keys and test-only nonce callback fixtures.
+No new filesystem/SQL ledger is introduced, and the fixtures cannot prove
+real Supabase custody or an independent host process.
 
 ## Exact next admission gate
 
@@ -64,9 +65,11 @@ They never write a live review.json, send OTP, or approve claims.
 2. Bind the same exact reviewed SHA-256, stdout, PID, nonce and process SID
    to domain-separated host and custodian signatures. The public pins must
    be approved out of band, not promoted from self-reported test JSON.
-3. Bind the persistent, atomic nonce consume port and perform one DEV-only
-   dry run with actual host evidence. Prove expiry, replay and revocation
-   fail-closed; do not call an OpenAI API for ordinary status checks.
+3. Use an Owner-approved Supabase persistence pathway for a one-shot nonce
+   consume port (with independent scoped reader/writer evidence) and perform
+   DEV-only dry runs with actual host evidence. Do not reuse the command
+   approval nonce ledger or substitute a filesystem ledger. Prove expiry,
+   replay and revocation fail-closed; do not call OpenAI for routine checks.
 4. After a full local gate, independent review and exact-SHA CI, consider
    narrowly connecting the already-existing DEV root-owned HMAC issuer to
    the read-only mount. Coordinate genuine Owner Google login + OTP inside

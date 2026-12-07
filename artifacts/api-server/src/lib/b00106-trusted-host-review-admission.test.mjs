@@ -1,15 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {existsSync,readFileSync} from 'node:fs';
 import {createHash,generateKeyPairSync,randomBytes,sign} from 'node:crypto';
 import {b00106HostWitnessSigningBytes,verifyB00106HostReviewWitness,
  issueB00106ReviewFromTrustedHost} from './b00106-trusted-host-review-admission.mjs';
 import {verifyB00106OpenClawReviewReceipt} from './b00106-openclaw-review-receipt.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
-import {createB00106RootReviewNoncePort} from './b00106-root-review-nonce.mjs';
-import {mkdtempSync,rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-process.env.NODE_ENV='test';
+// Nonce persistence is an injected, approved Supabase-only runtime port.
+// Tests use synthetic callbacks; they are NOT a production ledger.
 
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const now=1800000000000;
@@ -189,19 +187,9 @@ test('syntactically plausible but fake OpenClaw CLI review does not get a HMAC',
  assert.equal(calls,0);
 });
 
-test('two signed host proofs + durable file challenge permit exactly one HMAC candidate',async()=>{
- const baseDir=mkdtempSync(join(tmpdir(),'b00106-host-root-challenge-'));
- try{
-  const port=createB00106RootReviewNoncePort({
-   baseDir,fixture:true,now:()=>now});
-  const issued=port.issueChallengeOnce({sourceSha256,reviewRunId});
-  const args={...fixture(issued.nonce),consumeChallengeOnce:port.consumeChallengeOnce,
-   serverReviewSecretBase64url:reviewSecret};
-  const out=await issueB00106ReviewFromTrustedHost(args);
-  assert.equal(out.challengeConsumedByTrustedPort,true);
-  assert.equal(out.review.sourceCommit,sourceSha256);
-  assert.equal(out.reviewReceipt.expiresAtMs-now,90000);
-  await assert.rejects(issueB00106ReviewFromTrustedHost(args),
-   /CHALLENGE_NOT_ATOMICALLY_CONSUMED/);
- }finally{rmSync(baseDir,{recursive:true,force:true})}
+test('no unapproved filesystem nonce ledger or hidden runtime fallback is shipped',()=>{
+ const forbidden=new URL('./b00106-root-review-nonce.mjs',import.meta.url);
+ const source=new URL('./b00106-trusted-host-review-admission.mjs',import.meta.url);
+ assert.equal(existsSync(forbidden),false);
+ assert.doesNotMatch(readFileSync(source,'utf8'),/node:fs|writeFile|mkdir|openSync/);
 });

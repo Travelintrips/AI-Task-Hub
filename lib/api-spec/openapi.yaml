@@ -32,6 +32,65 @@ tags:
     description: Authenticated read-only system diagnostics
 
 paths:
+  # Separate Owner identity-only OTP; never a B001-06 approval or release.
+  /auth/gpt02/b00106-owner-identity-otp/status:
+    get:
+      operationId: getB00106OwnerIdentityOtpStatus
+      tags: [system]
+      summary: DEV-only identity OTP transport readiness, unrelated to OpenClaw review
+      responses:
+        "200":
+          description: Configured identity-only OTP status and session-bound CSRF
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00106IdentityOtpStatus"}
+        "401": {description: Signed app JWT required}
+        "403": {description: Global Google Super Admin required}
+        "404": {description: DEV only}
+  /auth/gpt02/b00106-owner-identity-otp/issue:
+    post:
+      operationId: issueB00106OwnerIdentityOtp
+      tags: [system]
+      summary: Send identity-only email OTP to verified Google Super Admin
+      description: Uses existing scoped rate writer and SMTP; never writes command approval.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/B00106IdentityOtpIssueRequest"}
+      responses:
+        "200":
+          description: Identity OTP issued, no consent or command approval
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00106IdentityOtpIssued"}
+        "401": {description: Existing signed app JWT required}
+        "403": {description: Fresh Google identity or CSRF required}
+        "404": {description: Feature OFF or not DEV}
+        "429": {description: Persistent rate limit or pending challenge}
+        "503": {description: Scoped database/SMTP port unavailable}
+  /auth/gpt02/b00106-owner-identity-otp/confirm:
+    post:
+      operationId: confirmB00106OwnerIdentityOtp
+      tags: [system]
+      summary: Verify a one-shot identity OTP without approval evidence
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/B00106IdentityOtpConfirmRequest"}
+      responses:
+        "200":
+          description: Identity confirmed only; no additional authority
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/B00106IdentityOtpConfirmed"}
+        "401": {description: Signed app JWT required}
+        "403": {description: Invalid or expired or replayed or mismatched ticket}
+        "404": {description: Feature OFF or not DEV}
+        "429": {description: Persistent rate limit}
+        "503": {description: Rate writer unavailable}
+
   # B001-06 DEV-only existing Google Owner identity + OTP flow.
   # This is never a release/claim/worker/ACK authorization API.
   /auth/gpt02/b00106-owner-otp/status:
@@ -1320,6 +1379,71 @@ paths:
 
 components:
   schemas:
+    B00106IdentityOtpStatus:
+      type: object
+      additionalProperties: false
+      required: [kind, configured, requiresFreshGoogleLogin, identityOnly, csrf, ownerApprovalRecorded, consentEvidenceStored, grantsClaim, grantsWorker, grantsAck, releaseDecision]
+      properties:
+        kind: {type: string, enum: [B00106_DEV_IDENTITY_OTP_STATUS_V1]}
+        configured: {type: boolean}
+        requiresFreshGoogleLogin: {type: boolean, enum: [true]}
+        identityOnly: {type: boolean, enum: [true]}
+        csrf: {type: [string, "null"]}
+        ownerApprovalRecorded: {type: boolean, enum: [false]}
+        consentEvidenceStored: {type: boolean, enum: [false]}
+        grantsClaim: {type: boolean, enum: [false]}
+        grantsWorker: {type: boolean, enum: [false]}
+        grantsAck: {type: boolean, enum: [false]}
+        releaseDecision: {type: string, enum: [NO_GO]}
+    B00106IdentityOtpIssueRequest:
+      type: object
+      additionalProperties: false
+      required: [csrf, googleAccessToken, purpose]
+      properties:
+        csrf: {type: string, minLength: 43, maxLength: 43}
+        googleAccessToken: {type: string, minLength: 20, maxLength: 8192}
+        purpose: {type: string, enum: [VERIFY_OWNER_IDENTITY_B00106_DEV_V1]}
+    B00106IdentityOtpConfirmRequest:
+      type: object
+      additionalProperties: false
+      required: [csrf, googleAccessToken, purpose, ticket, otp]
+      properties:
+        csrf: {type: string, minLength: 43, maxLength: 43}
+        googleAccessToken: {type: string, minLength: 20, maxLength: 8192}
+        purpose: {type: string, enum: [VERIFY_OWNER_IDENTITY_B00106_DEV_V1]}
+        ticket: {type: string, minLength: 43, maxLength: 43}
+        otp: {type: string, pattern: "^[0-9]{8}$"}
+    B00106IdentityOtpIssued:
+      type: object
+      additionalProperties: false
+      required: [kind, ticket, expiresAt, identityOnly, ownerApprovalRecorded, consentEvidenceStored, grantsClaim, grantsWorker, grantsAck, releaseDecision]
+      properties:
+        kind: {type: string, enum: [B00106_DEV_IDENTITY_OTP_ISSUED]}
+        ticket: {type: string}
+        expiresAt: {type: integer}
+        identityOnly: {type: boolean, enum: [true]}
+        ownerApprovalRecorded: {type: boolean, enum: [false]}
+        consentEvidenceStored: {type: boolean, enum: [false]}
+        grantsClaim: {type: boolean, enum: [false]}
+        grantsWorker: {type: boolean, enum: [false]}
+        grantsAck: {type: boolean, enum: [false]}
+        releaseDecision: {type: string, enum: [NO_GO]}
+    B00106IdentityOtpConfirmed:
+      type: object
+      additionalProperties: false
+      required: [kind, identityVerified, identityOnly, approvalEvidenceStored, ownerApprovalRecorded, consentEvidenceStored, grantsClaim, grantsWorker, grantsAck, releaseDecision]
+      properties:
+        kind: {type: string, enum: [B00106_DEV_OWNER_IDENTITY_VERIFIED]}
+        identityVerified: {type: boolean, enum: [true]}
+        identityOnly: {type: boolean, enum: [true]}
+        approvalEvidenceStored: {type: boolean, enum: [false]}
+        ownerApprovalRecorded: {type: boolean, enum: [false]}
+        consentEvidenceStored: {type: boolean, enum: [false]}
+        grantsClaim: {type: boolean, enum: [false]}
+        grantsWorker: {type: boolean, enum: [false]}
+        grantsAck: {type: boolean, enum: [false]}
+        releaseDecision: {type: string, enum: [NO_GO]}
+
     B00106OwnerOtpStatus:
       type: object
       additionalProperties: false

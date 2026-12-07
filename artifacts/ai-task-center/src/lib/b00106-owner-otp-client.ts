@@ -4,6 +4,8 @@
 import {
   B00106_OTP_ACTION, b00106MemoryGoogleProofUntil,
   assertB00106OwnerCsrf, assertB00106OtpIssued, assertB00106OtpConfirmed,
+  B00106_IDENTITY_OTP_PURPOSE, assertB00106IdentityOtpStatus,
+  assertB00106IdentityOtpIssued, assertB00106IdentityOtpConfirmed,
 } from "./b00106-owner-otp-flow.ts";
 
 // The OpenAPI codegen clients are loaded only when a real request is made.
@@ -77,22 +79,28 @@ function activeProof(appToken: string, nowMs: number, minRemainingMs = 0): LiveP
   return live;
 }
 
-function requestOptions(proof: LiveProof): RequestInit {
+function requestOptions(proof: LiveProof, identityOnly = false): RequestInit {
   const headers: Record<string, string> = {
     "Authorization": "Bearer " + proof.appToken,
     "Accept": "application/json",
   };
-  if (proof.csrf) headers["x-b00106-owner-csrf"] = proof.csrf;
+  if (proof.csrf) headers[identityOnly ? "x-b00106-identity-csrf" : "x-b00106-owner-csrf"] = proof.csrf;
   return {
     cache: "no-store", credentials: "same-origin",
     headers, signal: AbortSignal.timeout(15000),
   };
 }
 
-function sanitizedOtpError(cause: unknown): Error {
+function sanitizedOtpError(cause: unknown, identityOnly = false): Error {
   const value = cause as { status?: unknown } | null;
   const status = value && typeof value.status === "number" ? value.status : 0;
   // Never include provider tokens, OTP, raw server body or ticket in a toast.
+  if (identityOnly) return new Error(status === 404 || status === 503
+    ? "OTP identitas DEV belum aktif atau transport email/database tidak tersedia."
+    : status === 401 || status === 403
+      ? "Identitas Google, sesi Owner atau kode OTP tidak valid. Login Google ulang."
+      : status === 429 ? "Batas percobaan OTP tercapai." :
+        "Verifikasi identitas OTP belum berhasil.");
   return new Error(status === 404 || status === 503
     ? "OTP B001-06 belum aktif atau bukti review DEV belum tersedia."
     : status === 401 || status === 403
@@ -169,6 +177,85 @@ export async function confirmB00106OwnerOtpFromFreshGoogle({
     throw sanitizedOtpError(cause);
   } finally {
     // Correct, wrong, timed-out, or unknown outcome: no second consumption.
+    clearB00106OwnerOtpMemory();
+  }
+}
+
+
+// This route is identity-only. Do not call the historical APPROVE_* OTP API.
+type IdentityTransport = Pick<typeof import("@workspace/api-client-react"),
+  "getB00106OwnerIdentityOtpStatus" | "issueB00106OwnerIdentityOtp" |
+  "confirmB00106OwnerIdentityOtp">;
+async function identityTransport(injected?: IdentityTransport): Promise<IdentityTransport> {
+  if (injected) return injected;
+  const generated = await import("@workspace/api-client-react");
+  return {
+    getB00106OwnerIdentityOtpStatus: generated.getB00106OwnerIdentityOtpStatus,
+    issueB00106OwnerIdentityOtp: generated.issueB00106OwnerIdentityOtp,
+    confirmB00106OwnerIdentityOtp: generated.confirmB00106OwnerIdentityOtp,
+  };
+}
+export async function issueB00106IdentityOnlyOtpFromFreshGoogle({
+  appToken, transport, nowMs = Date.now(), readNow = Date.now,
+}: {
+  appToken: string; transport?: IdentityTransport; nowMs?: number;
+  readNow?: () => number;
+}): Promise<number> {
+  if (inFlight) throw new Error("Permintaan OTP sedang diproses.");
+  const proof = activeProof(appToken, nowMs, 100000);
+  if (proof.ticket) throw new Error("Tiket OTP sebelumnya masih berlaku.");
+  inFlight = true;
+  try {
+    const ops = await identityTransport(transport);
+    const status = assertB00106IdentityOtpStatus(
+      await ops.getB00106OwnerIdentityOtpStatus(requestOptions(proof, true)));
+    if (!status.configured || !status.csrf)
+      throw new Error("OTP identitas DEV belum aktif.");
+    proof.csrf = status.csrf;
+    const issued = await ops.issueB00106OwnerIdentityOtp({
+      csrf: status.csrf, googleAccessToken: proof.googleToken,
+      purpose: B00106_IDENTITY_OTP_PURPOSE,
+    }, requestOptions(proof, true));
+    // Network latency and server/client clock skew must not invalidate an
+    // otherwise legitimate email that was already delivered. Read the clock
+    // AFTER issue returns; only the server authoritatively expires the ticket.
+    const ticket = assertB00106IdentityOtpIssued(issued, readNow());
+    proof.ticket = ticket.ticket;
+    proof.ticketExpiresAtMs = ticket.expiresAt;
+    return ticket.expiresAt;
+  } catch (cause) {
+    clearB00106OwnerOtpMemory();
+    throw sanitizedOtpError(cause, true);
+  } finally { inFlight = false; }
+}
+export async function confirmB00106IdentityOnlyOtpFromFreshGoogle({
+  appToken, otp, transport, nowMs = Date.now(),
+}: {
+  appToken: string; otp: string; transport?: IdentityTransport;
+  nowMs?: number;
+}): Promise<void> {
+  if (inFlight) throw new Error("Konfirmasi OTP sedang diproses.");
+  const proof = activeProof(appToken, nowMs);
+  if (!proof.ticket || !proof.csrf || !proof.ticketExpiresAtMs ||
+      nowMs >= proof.ticketExpiresAtMs || !/^[0-9]{8}$/.test(otp))
+    throw new Error("Masukkan kode OTP delapan digit yang masih berlaku.");
+  inFlight = true;
+  try {
+    const ops = await identityTransport(transport);
+    const status = assertB00106IdentityOtpStatus(
+      await ops.getB00106OwnerIdentityOtpStatus(requestOptions(proof, true)));
+    if (!status.configured || status.csrf !== proof.csrf)
+      throw new Error("Sesi OTP identitas DEV tidak lagi siap.");
+    const confirmed = await ops.confirmB00106OwnerIdentityOtp({
+      csrf: proof.csrf, googleAccessToken: proof.googleToken,
+      purpose: B00106_IDENTITY_OTP_PURPOSE, ticket: proof.ticket, otp,
+    }, requestOptions(proof, true));
+    assertB00106IdentityOtpConfirmed(confirmed);
+  } catch (cause) {
+    throw sanitizedOtpError(cause, true);
+  } finally {
+    // The server consumes a ticket exactly once. Never automatically retry
+    // even if the client times out after a successful server response.
     clearB00106OwnerOtpMemory();
   }
 }
