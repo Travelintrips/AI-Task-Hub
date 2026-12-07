@@ -127,6 +127,8 @@ jobs:
         run: node --test artifacts/api-server/src/lib/b00106-owner-review-file.test.mjs
       - name: Verify B001-06 DEV-only review mount is gated and isolated from GPT02 public trust
         run: node --test scripts/dev/b00106-owner-review-mount-contract.test.mjs
+      - name: Verify B001-06 existing credential reuse staging stays DEV-only and all feature gates OFF
+        run: python3 -B -m unittest discover -s scripts/dev -p "test_b00106_existing_runtime_staging_preflight.py" -v
       - name: Verify B001-06 correct OTP requires independent durable reader and never grants approval
         run: |
           node --test artifacts/api-server/src/lib/b00106-single-owner-otp.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-http-router.test.mjs artifacts/api-server/src/lib/b00106-owner-runtime-ports.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-reader-tls-client.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-writer-tls-client.test.mjs
