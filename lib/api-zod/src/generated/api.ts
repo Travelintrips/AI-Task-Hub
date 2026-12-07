@@ -30,6 +30,32 @@ export const GetVpsStorageInventoryResponse = zod.object({
 
 
 /**
+ * Returns pinned source/manifest metadata for an existing recently verified Google Super Admin. Feature OFF unless server enabled. The response never records an Owner decision, OTP, signature, dispatch or release authorization.
+
+ * @summary CST-DEV Issue1968 release readiness (GET-only, never approval)
+ */
+export const GetIssue1968ReleaseReadinessResponse = zod.object({
+  "kind": zod.enum(['CST_DEV_ISSUE1968_OWNER_READINESS_READONLY_V1']),
+  "issue": zod.literal(1968),
+  "environment": zod.enum(['CST-DEV']),
+  "baselineSha": zod.enum(['387c802f8b2d6e92d6653b88ccb72496fec16510']),
+  "candidateSha": zod.enum(['bd179706aa2ee578f01d630145249db7e4c28549']),
+  "archiveSha256": zod.enum(['640ea0e7e1af6ca1ff10cd63c77ec3b1235c16521c439e14ba311ae60860673c']),
+  "scope": zod.enum(['OPENAI_DEFAULT_OFF_7_FILE_BASELINE_ONLY']),
+  "readOnly": zod.literal(true),
+  "ownerDecisionRecorded": zod.literal(false),
+  "ownerOtpIssued": zod.literal(false),
+  "signatureVerified": zod.literal(false),
+  "independentReleaseReviewVerified": zod.literal(false),
+  "releaseAuthorized": zod.literal(false),
+  "workerDispatchAuthorized": zod.literal(false),
+  "canApprove": zod.literal(false),
+  "releaseDecision": zod.enum(['NO_GO']),
+  "reason": zod.enum(['OWNER_RELEASE_APPROVAL_CHANNEL_NOT_ACTIVATED'])
+})
+
+
+/**
  * @summary Health check
  */
 export const HealthCheckResponse = zod.object({

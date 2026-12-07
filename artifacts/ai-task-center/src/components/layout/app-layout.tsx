@@ -132,7 +132,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
       ? [{ name: "AI Operations", href: "/ai-operations", icon: Cpu }]
       : []),
     ...(user?.role === "super_admin"
-      ? [{ name: "GPT02 Owner Approval", href: "/gpt02-owner-approval", icon: ShieldCheck }]
+      ? [{ name: "GPT02 Owner Approval", href: "/gpt02-owner-approval", icon: ShieldCheck },
+          ...(isVpsStorageDevHost() ? [{ name: "Tinjauan Rilis DEV #1968", href: "/issue1968-release-review", icon: ShieldCheck }] : [])]
       : []),
   ];
 
