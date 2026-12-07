@@ -358,7 +358,8 @@ test('existing application auth router stages B001-06 behind requireAuth with no
   assert.equal(mount.includes(secret),false);
  const provider=source.slice(source.indexOf('async function verifyB00106HttpOwner('),start);
  assert.match(provider,/supabase\.auth\.getUser\(googleAccessToken\)/);
- assert.match(provider,/matchingProfiles\.length !== 1/);
+ assert.match(provider,/readB00106CanonicalCurrentOwner\(/);
+ assert.match(source,/trustedGoogleDevProfilePin\(providerAppMetadata, USER_ROLES\)/);
  assert.match(provider,/hasRecentVerifiedGpt02DevGoogleOperator\(req\.user\)/);
  assert.match(provider,/bindB00106OwnerMailRecipient\(/);
  assert.match(provider,/verifiedGoogleOwner: true/);

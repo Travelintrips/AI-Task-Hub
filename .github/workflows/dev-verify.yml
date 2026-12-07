@@ -48,6 +48,8 @@ jobs:
         run: node --test scripts/dev/vps-storage-google-login-entrypoint.test.mjs
       - name: Verify DEV Google OAuth refuses ambiguous or inactive profiles
         run: node --experimental-strip-types --test scripts/dev/dev-google-unambiguous-profile.test.mjs
+      - name: Verify B001-06 canonical global Owner rejects unpinned duplicate and numeric tenant
+        run: node --experimental-strip-types --test scripts/dev/b00106-owner-canonical-profile.test.mjs
       - name: Verify VPS identity uses a dedicated least-privilege DEV reader
         run: node --experimental-strip-types --test scripts/dev/vps-identity-reader-contract.test.mjs
       - name: Verify VPS identity reader RLS on disposable PostgreSQL 16

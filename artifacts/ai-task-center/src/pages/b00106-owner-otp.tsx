@@ -27,8 +27,10 @@ export default function B00106OwnerOtpPage() {
 
   const devHost = typeof window !== "undefined" &&
     window.location.hostname === B00106_OTP_DEV_HOST;
+  // CST-DEV global Super Admin is stored with company_id NULL.
+  // Do not treat a numeric company/tenant administrator as global Owner.
   const owner = isAuthenticated && user?.role === "super_admin" &&
-    user.companyId === "default";
+    (user.companyId === "default" || user.companyId === null);
   const flow = useMemo(() => getB00106OwnerOtpMemoryState(clock), [clock]);
   const secondsRemaining = flow.expiresAtMs
     ? Math.max(0, Math.ceil((flow.expiresAtMs - clock) / 1000)) : 0;

@@ -215,3 +215,15 @@ test('browser rechecks expiring source HMAC before issuing or consuming OTP',()=
  assert.match(page,/if \(!assertB00106OtpStatus\(reply\)\.configured\)/);
  assert.match(page,/clearB00106OwnerOtpMemory\(\);\s*setStatus\("disabled"\)/);
 });
+
+test('actual global NULL-company Super Admin may inspect SOURCE_ONLY OTP readiness',async()=>{
+ const globalOwner={...owner,companyId:null};
+ const accepted=await status({env:envOn,user:globalOwner,p:ports()});
+ assert.equal(accepted.ok.status,200);
+ assert.equal(accepted.ok.body.configured,true);
+ assert.equal(accepted.ok.body.ownerApprovalRecorded,false);
+ assert.equal(accepted.ok.body.grantsClaim,false);
+ const numeric=await status({env:envOn,user:{...owner,companyId:2},p:ports()});
+ assert.equal(numeric.ok.status,403);
+ assert.equal(numeric.state.portCalls,0);
+});

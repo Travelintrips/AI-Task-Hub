@@ -62,7 +62,7 @@ test('Google preflight issues CSRF challenge only after provider and unique DB O
  assert.ok(start>0&&end>start);
  const route=src.slice(start,end);
  const provider=route.indexOf('supabase.auth.getUser(accessToken)');
- const unique=route.indexOf('matchingAdmins.length === 1');
+ const unique=route.indexOf('readB00106CanonicalCurrentOwner(');
  const bound=route.indexOf('bindB00106OwnerMailRecipient(');
  const csrf=route.indexOf('issueB00106OwnerHttpCsrf(');
  assert.ok(provider>=0&&unique>provider&&bound>unique&&csrf>bound);
@@ -73,4 +73,23 @@ test('Google preflight issues CSRF challenge only after provider and unique DB O
  for(const blocked of ['issueB00106SingleOwnerOtp(','createB00106OwnerMailPort(',
   'reserveB00106OwnerOtpIssueOnce(','db.insert(','postnativeClaimIntent('])
    assert.equal(route.includes(blocked),false);
+});
+
+test('global NULL-company Super Admin accepted with signed Google JWT, numeric tenants denied',()=>{
+ const global={...user(),companyId:null};
+ const req={...args(),appUser:global,
+  headers:{...headers(),
+   'x-b00106-owner-csrf':challenge({authorization:bearer,appUser:global,env:env()})},
+ };
+ req.body={...body(),csrf:req.headers['x-b00106-owner-csrf']};
+ const r=inspect(req);
+ assert.equal(r.csrfBoundToSessionByThisGuard,true);
+ assert.equal(r.grantsClaim,false);
+ assert.equal(r.ownerApproved,false);
+ for(const companyId of [2,0,'2','tenant',undefined]){
+  const bad={...user(),companyId};
+  assert.throws(()=>challenge({authorization:bearer,appUser:bad,env:env()}),
+   /VERIFIED_OWNER_APP_SESSION_REQUIRED/);
+  assert.throws(()=>inspect({...req,appUser:bad}),/VERIFIED_OWNER_APP_SESSION_REQUIRED/);
+ }
 });

@@ -27,7 +27,7 @@ export function createB00106OwnerOtpStatusHandler({
     grantsClaim:false,grantsAck:false,releaseDecision:'NO_GO'
    });
   if(!req.user||req.user.role!=='super_admin'||
-     req.user.companyId!=='default'||
+     (req.user.companyId!=='default'&&req.user.companyId!==null)||
      req.user.authSource!=='supabase_google_identity')
    return res.status(403).json({
     error:'B00106_OWNER_GOOGLE_SESSION_REQUIRED',

@@ -150,3 +150,31 @@ page load, it clears the transient Google proof and blocks the OTP operation
 **before consuming** an HTTP rate-limit reservation or OTP attempt. This is
 a fail-closed safety enhancement, not a mechanism to extend the 90-second
 receipt, perform an automatic retry or grant release.
+
+### Global Owner canonical Google profile binding — no DB mutations
+
+CST-DEV actual `public.users` uses TEXT ID and nullable INTEGER
+`company_id`. The one active global Super Admin has `company_id=NULL`
+and shares a normalized email with one other app profile. The existing
+Supabase Auth **app_metadata**, not browser metadata or email text, already
+contains a complete canonical `ai_task_user_id`, `ai_task_role=super_admin`,
+`ai_task_company_id=@NULL@` pin matching that global Owner. The existing DEV
+Google OAuth login independently authenticates the Google token via
+`supabase.auth.getUser` and queries the exact canonical profile.
+
+The B001-06 operator preflight and email-OTP issue/confirm now reuse the
+same pin logic. Duplicate normalized email cannot pick the first profile:
+the verifier must re-query the current database by **verified Google email
+AND exact TEXT profile ID**, then match active/role/status, nullable company,
+signed app JWT ID, verified provider email and full trusted app_metadata pin.
+Without a valid complete pin, duplicates still fail closed. Numeric company
+tenants, mismatched signed JWT, stale Google or wrong profile cannot borrow
+the Owner OTP. Global `company_id=NULL` is accepted only for `super_admin`
+when the source roles and signature already prove it; this does not mint
+another role, create a new account, or add Owner approval.
+
+All real OTP, durable consent, claim, worker and PROD feature gates remain
+default-OFF. A real email test must be initiated by the genuine Owner's
+fresh Google session and backed by the separately authenticated 90-second
+source-only review manifest. No database rows or Auth metadata were changed
+to repair canonical identity.
