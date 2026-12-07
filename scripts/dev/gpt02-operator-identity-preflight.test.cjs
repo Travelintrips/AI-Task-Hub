@@ -17,9 +17,20 @@ test("Google identity is checked independently and matched to active Super Admin
  assert.match(route,/supabase\.auth\.getUser\(accessToken\)/);
  assert.match(route,/googleUser\?\.email_confirmed_at/);
  assert.match(route,/hasGoogleIdentity/);
- assert.match(route,/activeAdmin\.isActive/);
- assert.match(route,/activeAdmin\.role !== "super_admin"/);
- assert.match(route,/String\(activeAdmin\.id\) !== String\(req\.user\.id\)/);
+ // The invariant now lives in the reused DEV Google canonical-pin matcher,
+ // after a separate current TEXT ID + verified-email database readback.
+ const matcher=readFileSync(require("node:path").join(__dirname,
+  "../../artifacts/api-server/src/lib/google-dev-profile-match.ts"),"utf8");
+ const reader=src.slice(src.indexOf("async function readB00106CanonicalCurrentOwner("),start);
+ assert.match(route,/readB00106CanonicalCurrentOwner\(/);
+ assert.match(reader,/trustedGoogleDevProfilePin\(providerAppMetadata, USER_ROLES\)/);
+ assert.match(reader,/\$\{usersTable\.id\}::text = \$\{pin\.id\}/);
+ assert.match(reader,/selectB00106CanonicalGlobalOwner\(/);
+ assert.match(matcher,/profile\.isActive === true/);
+ assert.match(matcher,/profile\.loginStatus === "active"/);
+ assert.match(matcher,/candidate\.role !== "super_admin"/);
+ assert.match(matcher,/String\(candidate\.id\) !== String\(signedAppUser\.id\)/);
+ assert.match(matcher,/candidate\.companyId !== signedAppUser\.companyId/);
  assert.match(route,/SUPER_ADMIN_ACCOUNT_MISMATCH/);
 });
 test("identity preflight cannot mutate, authorize issuer, or dispatch",()=>{
