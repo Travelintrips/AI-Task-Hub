@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
-import {admission,boundRequest,POLICY,runOneShot,isolatedConfig,proxyAuthorized} from './b00106-paid-review-once.mjs';
+import {admission,boundRequest,POLICY,runOneShot,isolatedConfig,proxyAuthorized,listenOnce} from './b00106-paid-review-once.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const src=Buffer.from('non-secret source review fixture');
 const expectedSha256=sha(src);
@@ -169,4 +169,51 @@ test('chat completions use compact system instructions, not unsupported instruct
  assert.equal(parsed.messages[0].role,'system');
  assert.equal(parsed.messages[1].role,'user');
  assert.ok(sent.length<=24000);
+});
+
+test('offline end-to-end proxy compacts two model turns before mocked API transport',async()=>{
+ const forwarded=[];
+ const mockFetch=async(url,opts)=>{
+  assert.equal(url,'https://api.openai.com/v1/responses');
+  assert.equal(opts.headers.Authorization,'Bearer '+key);
+  const raw=Buffer.from(opts.body);
+  assert.ok(raw.length<=POLICY.maxInputBytesPerRequest);
+  forwarded.push(JSON.parse(raw.toString('utf8')));
+  return new Response(JSON.stringify({id:'mock-'+forwarded.length,status:'completed',output:[]}),
+   {status:200,headers:{'content-type':'application/json'}});
+ };
+ const proxy=await listenOnce(key,{upstreamFetch:mockFetch});
+ const endpoint='http://127.0.0.1:'+proxy.port+'/v1/responses';
+ const post=(payload,auth='Bearer '+proxy.localToken)=>fetch(endpoint,{
+  method:'POST',headers:{authorization:auth,'content-type':'application/json'},
+  body:JSON.stringify(payload)});
+ try{
+  const boot='LOCAL_BOOTSTRAP '.repeat(4800);
+  const first=await post({model:POLICY.model,instructions:boot,
+   input:[{role:'user',content:'review'}],tools:[{type:'function',name:'read',
+    description:'tool docs '.repeat(1000)}]});
+  assert.equal(first.status,200);
+  const output='source file bytes\n'.repeat(275);
+  const second=await post({model:POLICY.model,instructions:boot,
+   input:[{role:'user',content:'review'},
+    {type:'function_call',name:'read',call_id:'review-call-1',
+     arguments:'{"path":"review-source.mjs"}'},
+    {type:'function_call_output',call_id:'review-call-1',output}],
+   tools:[{type:'function',name:'read',description:'tool docs '.repeat(1000)}]});
+  assert.equal(second.status,200);
+  assert.equal(forwarded.length,2);
+  assert.equal(forwarded[1].input[2].output,output);
+  assert.equal(forwarded[1].input[2].call_id,'review-call-1');
+  const third=await post({model:POLICY.model,input:[{role:'user',content:'again'}]});
+  assert.equal(third.status,403);
+  const unauthorized=await post({model:POLICY.model,input:[]},'Bearer invalid');
+  assert.equal(unauthorized.status,403);
+  assert.equal(forwarded.length,2);
+  const stats=proxy.stats();
+  assert.equal(stats.requests,2);
+  assert.equal(stats.compactedRequests,2);
+  assert.ok(stats.maxInboundBytes>24000);
+  assert.ok(stats.maxForwardedBytes<=24000);
+  assert.ok(stats.errors.some(x=>x.includes('REQUEST_LIMIT')));
+ }finally{await new Promise(resolve=>proxy.server.close(resolve))}
 });

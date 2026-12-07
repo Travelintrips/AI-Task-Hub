@@ -90,7 +90,7 @@ export function proxyAuthorized(authorization,localToken){
  return typeof authorization==='string'&&Buffer.byteLength(authorization)===Buffer.byteLength(expected)&&
     timingSafeEqual(Buffer.from(authorization),Buffer.from(expected));
 }
-async function listenOnce(key){
+export async function listenOnce(key,{upstreamFetch=fetch}={}){
  const localToken=randomBytes(32).toString('base64url');
  let used=0,errors=[],maxInboundBytes=0,maxForwardedBytes=0,compactedRequests=0;
  const server=createServer(async(req,res)=>{
@@ -109,7 +109,7 @@ async function listenOnce(key){
    if(raw.length<size)compactedRequests++;
    used++;
    const url='https://api.openai.com'+req.url.split('?')[0];
-   const up=await fetch(url,{method:'POST',
+   const up=await upstreamFetch(url,{method:'POST',
     headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
     body:raw,redirect:'error',signal:AbortSignal.timeout(90000)});
    res.writeHead(up.status,{'Content-Type':up.headers.get('content-type')||'application/json'});
