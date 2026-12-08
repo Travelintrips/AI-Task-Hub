@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,mkdtempSync,rmSync,mkdirSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {createHash,createHmac} from 'node:crypto';
 import {canonicalJson} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {prepareB00106OwnerReviewManifest as prepare,
- isB00106ActiveReviewReplayCandidate as sameActiveReview}
+ isB00106ActiveReviewReplayCandidate as sameActiveReview,
+ withB00106ExclusiveReviewPublicationLock as withLock}
  from './b00106-root-review-manifest.mjs';
 
 const secret=Buffer.alloc(32,11).toString('base64url');
@@ -106,4 +109,50 @@ test('receiver sends server-side run and source pin to preflight, then nonce gua
  const source=readFileSync(new URL('../../../../scripts/dev/b00106-ssh-review-receiver.mjs',import.meta.url),'utf8');
  assert.match(source,/preflightB00106OwnerReviewRoot\(\{\s*reviewRunId:payload\?\.envelope\?\.claims\?\.reviewRunId,\s*sourceSha256:payload\?\.sourceSha256/);
  assert.match(source,/admitB00106SignedReviewFromSsh/);
+});
+
+test('two simultaneous publishers cannot both hold the fixed exclusive lock',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'b00106-lock-'));
+ const lockPath=join(dir,'manifest.lock');
+ const prev=process.env.NODE_ENV;
+ try{
+  process.env.NODE_ENV='test';
+  const first=withLock({lockPath,operation:()=>{
+   assert.throws(()=>withLock({lockPath,operation:()=> 'OVERWRITE'}),
+    /REVIEW_PUBLICATION_LOCK_BUSY/);
+   return 'FIRST';
+  }});
+  assert.equal(first,'FIRST');
+  assert.equal(withLock({lockPath,operation:()=> 'AFTER_RELEASE'}),'AFTER_RELEASE');
+  mkdirSync(lockPath);
+  assert.throws(()=>withLock({lockPath,operation:()=> 'STEAL'}),
+   /REVIEW_PUBLICATION_LOCK_BUSY/);
+ }finally{
+  if(prev===undefined)delete process.env.NODE_ENV;
+  else process.env.NODE_ENV=prev;
+  rmSync(dir,{force:true,recursive:true});
+ }
+});
+test('lock is released even when publication fails and rejects untrusted paths',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'b00106-lock-failure-'));
+ const lockPath=join(dir,'manifest.lock');
+ const prev=process.env.NODE_ENV;
+ try{
+  process.env.NODE_ENV='test';
+  assert.throws(()=>withLock({lockPath,operation:()=>{throw Error('FAIL_CLOSED')}}),/FAIL_CLOSED/);
+  assert.equal(withLock({lockPath,operation:()=> 'RETRIED_AFTER_ERROR'}),'RETRIED_AFTER_ERROR');
+  process.env.NODE_ENV='development';
+  assert.throws(()=>withLock({lockPath,operation:()=> 'FORGED'}),/FIXED_ROOT_LOCK_REQUIRED/);
+ }finally{
+  if(prev===undefined)delete process.env.NODE_ENV;
+  else process.env.NODE_ENV=prev;
+  rmSync(dir,{force:true,recursive:true});
+ }
+});
+test('active review is rechecked under cross-process lock before replacement',()=>{
+ const src=readFileSync(new URL('./b00106-root-review-manifest.mjs',import.meta.url),'utf8');
+ const publish=src.slice(src.indexOf('export function publishB00106OwnerReviewManifest'));
+ assert.ok(publish.indexOf('withB00106ExclusiveReviewPublicationLock(')>=0);
+ assert.ok(publish.indexOf('const old=rootDirReady()')>publish.indexOf('withB00106ExclusiveReviewPublicationLock('));
+ assert.ok(publish.indexOf("deny('EXISTING_REVIEW_STILL_ACTIVE')")<publish.indexOf('fs.renameSync(tmp,FILE)'));
 });

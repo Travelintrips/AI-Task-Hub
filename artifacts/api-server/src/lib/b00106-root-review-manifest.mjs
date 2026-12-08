@@ -7,6 +7,7 @@ import {verifyB00106OpenClawReviewReceipt} from './b00106-openclaw-review-receip
 
 const DIR='/etc/ai-task/b00106-owner-otp';
 const FILE=join(DIR,'review.json');
+const LOCK=join(DIR,'.review-publication.lock');
 const deny=x=>{throw Error('B00106_OWNER_REVIEW_MANIFEST_'+x)};
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const fixedScope='B00106_SSH_REVIEW_NONCE_CONSUMED_SOURCE_ONLY';
@@ -90,11 +91,27 @@ export function preflightB00106OwnerReviewRoot({
  }
  return Object.freeze({ready:true,releaseDecision:'NO_GO'});
 }
+// Atomic directory creation serializes multiple independently authenticated
+// root SSH receivers. An abandoned lock intentionally fails closed; a trusted
+// root custodian must inspect it rather than allowing automatic lock stealing.
+export function withB00106ExclusiveReviewPublicationLock({
+ operation,lockPath=LOCK
+}={}){
+ if(typeof operation!=='function'||
+    (lockPath!==LOCK&&process.env.NODE_ENV!=='test'))
+  deny('FIXED_ROOT_LOCK_REQUIRED');
+ try{fs.mkdirSync(lockPath,{mode:0o700})}
+ catch{deny('REVIEW_PUBLICATION_LOCK_BUSY')}
+ try{return operation()}
+ finally{fs.rmdirSync(lockPath)}
+}
 export function publishB00106OwnerReviewManifest({
  recorded,sourceSha256,serverReviewSecretBase64url,nowMs=Date.now()
 }={}){
  const document=prepareB00106OwnerReviewManifest({
   recorded,sourceSha256,serverReviewSecretBase64url,nowMs});
+ return withB00106ExclusiveReviewPublicationLock({operation:()=>{
+ // Recheck the active manifest AFTER obtaining the cross-process lock.
  const old=rootDirReady();
  if(old){
   let prior;
@@ -127,4 +144,5 @@ export function publishB00106OwnerReviewManifest({
  return Object.freeze({published:true,ownerApprovalRecorded:false,
   grantsClaim:false,grantsWorker:false,grantsAck:false,
   releaseDecision:'NO_GO'});
+ }});
 }
