@@ -159,6 +159,8 @@ jobs:
           node --test scripts/dev/b00106-safe-review-diagnostics.test.mjs artifacts/api-server/src/lib/b00106-one-openclaw-gateway-capture.test.mjs
           node --test artifacts/api-server/src/lib/b00106-ssh-review-transfer.test.mjs artifacts/api-server/src/lib/b00106-single-openclaw-review-nonce.test.mjs artifacts/api-server/src/lib/b00106-single-review-tls-connector.test.mjs
           node --test artifacts/api-server/src/lib/b00106-root-review-manifest.test.mjs artifacts/api-server/src/lib/b00106-owner-review-file.test.mjs
+          node --test scripts/dev/b00106-private-v6-ssh.test.mjs scripts/dev/b00106-ssh-owner-source-pin.test.mjs
+          bash -n scripts/dev/b00106-ssh-review-private-v6.sh
           node --check scripts/dev/b00106-ssh-review-receiver.mjs
           node --check scripts/dev/b00106-ssh-review-host-preflight.mjs
           node --check scripts/dev/b00106-ssh-review-capture-once.mjs
