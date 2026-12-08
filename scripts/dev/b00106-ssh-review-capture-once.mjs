@@ -17,7 +17,8 @@ const deny=s=>{throw Error('B00106_DELL_SSH_CAPTURE_'+s)};
 let stage='LOCAL_PREFLIGHT';
 const REPO=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 const HOST='72.61.210.205';
-const SOURCE='artifacts/api-server/src/lib/b00106-single-review-source-only-bridge.mjs';
+// Review the exact source required by the Owner OTP runtime pin.
+const SOURCE='artifacts/api-server/src/lib/b00106-owner-otp-http-router.mjs';
 const GATEWAY_KEY=join(homedir(),'.openclaw','b00106-review','gateway-hmac.key');
 const SSH_KEY=join(homedir(),'.ssh','openclaw_vps_dev_v2');
 const CLI_NODE=join(homedir(),'.openclaw','tools','cli-node','tools','node','node.exe');
