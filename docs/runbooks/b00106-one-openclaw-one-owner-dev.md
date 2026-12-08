@@ -41,16 +41,26 @@ not delete legacy source-only code and does not issue a live release.
 
 ## Supabase-only nonce, no reused command or relay ledger
 
-- `scripts/dev/b00106-single-openclaw-review-nonce-proposal.sql` is **not
-  applied to CST-DEV**. It proposes one dedicated exact-job table with a
-  unique nonce digest and unique review run, 90-second TTL checked using the
-  database clock, FORCE RLS, and one **NOLOGIN** insert-only staging role.
+- `scripts/dev/b00106-single-openclaw-review-nonce-proposal.sql` defines the
+  exact-job table with unique nonce and run IDs, database-clock 90-second TTL,
+  FORCE RLS and a **NOLOGIN** insert-only writer. Read-only Supabase inspection
+  on 2026-12-08 confirmed the table and role already exist in CST-DEV,
+  with RLS/FORCE RLS, one insert policy, no public INSERT and zero consumed
+  nonces. This does **not** prove a live authenticated gateway writer exists.
 - No service role, no public grants, no broad table INSERT, no SELECT/UPDATE,
   no SECURITY DEFINER, no filesystem nonce ledger, no event13 write.
 - `b00106-single-openclaw-review-nonce.mjs` only accepts an injected
-  authenticated scoped Supabase PostgreSQL connector with exact approved role,
-  TLS peer/CA, RLS and column-level permission preflight. It does not create
-  a new runtime connector or start a connection when imported.
+  authenticated scoped Supabase PostgreSQL connector with TLS peer/CA, RLS
+  and column-level permission preflight. It does not create a new runtime
+  connector or start a connection when imported.
+- PostgreSQL `NOLOGIN` roles cannot authenticate directly. The writer remains
+  `NOLOGIN`; a separately approved LOGIN authenticates with pinned TLS,
+  starts a transaction, uses `SET LOCAL ROLE`, checks current/session user,
+  then inserts a nonce atomically and commits; failures roll back.
+- `b00106-single-openclaw-review-login-proposal.sql` stages a dedicated LOGIN
+  role with a NULL password and only SET ROLE membership (no inheritance).
+  Runtime credentials and gateway binding require a separate approved DEV
+  cutover. Do not store passwords in source, SQL, logs, or browser state.
 - Production binding must be done through a separately reviewed gateway
   identity and dedicated secure DB credential provisioning. The role is
   **NOLOGIN and cannot be used live** until an approved cutover.

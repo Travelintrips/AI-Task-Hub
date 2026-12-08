@@ -12,7 +12,9 @@ from concurrent.futures import ThreadPoolExecutor
 BIN = Path(r"C:\Program Files\PostgreSQL\17\bin")
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATION = ROOT / "scripts" / "dev" / "b00106-single-openclaw-review-nonce-proposal.sql"
+LOGIN_MIGRATION = ROOT / "scripts" / "dev" / "b00106-single-openclaw-review-login-proposal.sql"
 ROLE = "ai_task_b00106_openclaw_review_writer_dev"
+LOGIN = "ai_task_b00106_openclaw_review_login_dev"
 TABLE = "ai_task_bridge.b00106_openclaw_review_consumptions"
 JOB = "978fd789-c82f-487a-8a6c-ba5039f0bf5c"
 RUN = "4b311293-aef8-432e-827a-a74813b2f18b"
@@ -73,6 +75,7 @@ try:
         CREATE ROLE service_role NOLOGIN;
         CREATE ROLE aicore_dev_runtime NOLOGIN;""")
     sql(file=MIGRATION)
+    sql(file=LOGIN_MIGRATION)
     role = sql(f"""SELECT (NOT rolcanlogin AND NOT rolinherit AND
         NOT rolsuper AND NOT rolbypassrls AND rolconnlimit=0)::int
         FROM pg_roles WHERE rolname='{ROLE}'""", tuples=True).stdout.strip()
@@ -134,6 +137,35 @@ try:
     assert insert(nonce="x"*64, review=REVIEW2).returncode != 0
     count = sql(f"SELECT count(*) FROM {TABLE}", tuples=True).stdout.strip()
     assert count == "1", count
+    membership = sql(f"""SELECT (pg_has_role('{LOGIN}','{ROLE}','SET')
+      AND NOT pg_has_role('{LOGIN}','{ROLE}','USAGE'))::int""", tuples=True).stdout.strip()
+    assert membership == "1", membership
+    # The transport session can SET LOCAL ROLE, while the NOLOGIN writer
+    # remains non-authenticatable and the LOGIN session cannot INSERT directly.
+    direct = sql(f"""SET SESSION AUTHORIZATION {LOGIN};
+      INSERT INTO {TABLE} (job_id,nonce_sha256,source_sha256,
+        review_run_id,issued_at,expires_at)
+      VALUES ('{JOB}','{'8'*64}','{HEX}',
+        '7b311293-aef8-432e-827a-a74813b2f18b',
+        clock_timestamp(),clock_timestamp()+interval '90 seconds');""",
+      check=False)
+    assert direct.returncode != 0, direct.stdout
+    scoped = sql(f"""SET SESSION AUTHORIZATION {LOGIN};
+      BEGIN; SET LOCAL ROLE {ROLE};
+      SELECT row_to_json(q) FROM ({role_sql}) q;
+      INSERT INTO {TABLE} (job_id,nonce_sha256,source_sha256,
+        review_run_id,issued_at,expires_at)
+      VALUES ('{JOB}','{'9'*64}','{HEX}',
+        '8b311293-aef8-432e-827a-a74813b2f18b',
+        clock_timestamp(),clock_timestamp()+interval '90 seconds');
+      COMMIT;""", check=False)
+    assert scoped.returncode == 0 and 'INSERT 0 1' in scoped.stdout, scoped.stderr
+    assert f'"actor":"{ROLE}"' in scoped.stdout, scoped.stdout
+    assert f'"login":"{LOGIN}"' in scoped.stdout, scoped.stdout
+    final_count = sql(f"SELECT count(*) FROM {TABLE}", tuples=True).stdout.strip()
+    assert final_count == "2", final_count
+    print("B00106_NOLOGIN_WRITER_SCOPED_LOGIN_TRANSACTION=PASS")
+    print("DIRECT_LOGIN_INSERT=DENY; SET_LOCAL_ROLE_INSERT=PASS")
     print("B00106_SINGLE_OPENCLAW_PG17=PASS")
     print("ONE_SHOT_NONCE=PASS; REPLAY=DENY; SAME_RUN_DUPLICATE=DENY")
     print("EXPIRED_FUTURE_WRONG_JOB_WRONG_ROLE=DENY")

@@ -2,18 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createB00106SingleReviewNoncePort as port,
  B00106_SINGLE_REVIEW_NONCE_INSERT_SQL as insertSql,
- B00106_SINGLE_REVIEW_NONCE_ROLE_SQL as roleSql}
+ B00106_SINGLE_REVIEW_NONCE_ROLE_SQL as roleSql,
+ B00106_SINGLE_REVIEW_NONCE_BEGIN_SQL as beginSql,
+ B00106_SINGLE_REVIEW_NONCE_SET_ROLE_SQL as setRoleSql,
+ B00106_SINGLE_REVIEW_NONCE_COMMIT_SQL as commitSql,
+ B00106_SINGLE_REVIEW_NONCE_ROLLBACK_SQL as rollbackSql}
  from './b00106-single-openclaw-review-nonce.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 
 process.env.NODE_ENV='test';
 const role='ai_task_b00106_openclaw_review_writer_dev';
+const login='ai_task_b00106_openclaw_review_login_dev';
 const env={NODE_ENV:'development',APP_ENV:'development',
  B00106_SINGLE_OPENCLAW_REVIEW_ENABLED:'true'};
 const input={jobId:B006_RECLAIM_BRIDGE,nonceSha256:'a'.repeat(64),
  sourceSha256:'b'.repeat(64),reviewRunId:'4b311293-aef8-432e-827a-a74813b2f18b',
  issuedAtMs:1_800_000_000_000,expiresAtMs:1_800_000_090_000};
-const goodRole={actor:role,login:role,can_login:true,superuser:false,
+const goodRole={actor:role,login,can_login:false,login_can_login:true,
+ login_superuser:false,login_bypassrls:false,superuser:false,
  bypassrls:false,tls_active:true,tls_version:'TLSv1.3',
  rls:true,force_rls:true,can_insert:true,broad_insert:false,
  insert_job_id:true,insert_nonce_sha256:true,
@@ -28,9 +34,10 @@ const client=(opts={})=>{
   __b00106SingleReviewSyntheticTls:true,
   connectionParameters:{
    host:'db.xssrfshdrtdfupgqwfdw.supabase.co',port:5432,
-   user:role,database:'postgres'},
+   user:login,database:'postgres'},
   async query(sql,values){
    calls++;
+   if([beginSql,setRoleSql,commitSql,rollbackSql].includes(sql))return {command:sql};
    if(sql===roleSql)return {rowCount:1,rows:[{...goodRole,...opts.role}]};
    assert.equal(sql,insertSql);
    assert.deepEqual(values,[
@@ -51,11 +58,12 @@ const client=(opts={})=>{
 test('single DEV writer uses fixed table, returns true once and closes connection',async()=>{
  const c=client();
  assert.equal(await port({withWriter:async()=>c,env})(input),true);
- assert.equal(c.calls,2);
+ assert.equal(c.calls,5);
  assert.equal(c.closed,true);
  assert.match(insertSql,/b00106_openclaw_review_consumptions/);
  assert.doesNotMatch(insertSql,/v2_owner_nonce_intents|job_events|owner_approval_evidence/);
  assert.doesNotMatch(insertSql,/RETURNING|SET ROLE|UPDATE |DELETE /);
+ assert.match(setRoleSql,/^SET LOCAL ROLE /);
 });
 test('durable conflict returns false, never treated as consumed',async()=>{
  const c=client({inserted:false});
@@ -75,8 +83,10 @@ test('no enabled stage or PROD, do not even open writer',async()=>{
 test('client must pin exact CST-DEV host, role and TLS instead of forged readback',async()=>{
  for(const changes of [{host:'db.other.supabase.co'},
   {user:'postgres'},{synthetic:false},
-  {role:{login:'postgres'}},{role:{superuser:true}},
-  {role:{bypassrls:true}},{role:{can_login:false}},
+  {role:{login:'postgres'}},{role:{login_can_login:false}},
+  {role:{login_superuser:true}},{role:{login_bypassrls:true}},
+  {role:{superuser:true}},
+  {role:{bypassrls:true}},{role:{can_login:true}},
   {role:{rls:false}},{role:{force_rls:false}},
   {role:{can_insert:false}},{role:{broad_insert:true}},
   {role:{insert_nonce_sha256:false}},
