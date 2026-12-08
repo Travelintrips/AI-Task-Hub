@@ -19,7 +19,11 @@ def config():
          "B00106_CONFIRMED_CONSENT_STAGE_ENABLED": "true",
          "AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED": "false",
          "B00106_REVIEW_SOURCE_SHA256": hashlib.sha256(SOURCE).hexdigest(),
-         "SMTP_HOST": "smtp.hostinger.com", "SMTP_PORT": "465"}
+         "SMTP_HOST": "smtp.hostinger.com", "SMTP_PORT": "465",
+         "SMTP_USER": "owner-mail@cstlogistic.co.id",
+         "SMTP_FROM": "owner-mail@cstlogistic.co.id",
+         "SMTP_PASS": "synthetic-smtp-password-for-tests",
+         "B00106_REVIEW_SECRET_BASE64URL": "synthetic-server-key-test-value"}
     for name, role, pw in (
         ("WRITER", "ai_task_b00106_consent_writer_dev", "writer_synthetic_long_password"),
         ("READER", "ai_task_b00106_consent_reader_dev", "reader_synthetic_long_password")):
@@ -27,6 +31,12 @@ def config():
             ("HOST", "db.xssrfshdrtdfupgqwfdw.supabase.co"),
             ("PORT", "5432"), ("USER", role), ("PASSWORD", pw)):
             e["B00106_CONSENT_" + name + "_DB_" + key] = val
+    for i,(name,role) in enumerate(module.BASE_ROLES.items(),start=1):
+        prefix="B00106_"+name+"_DB_"
+        e[prefix+"HOST"]="db.xssrfshdrtdfupgqwfdw.supabase.co"
+        e[prefix+"PORT"]="5432"
+        e[prefix+"USER"]=role
+        e[prefix+"PASSWORD"]="synthetic-base-role-"+str(i)*24
     return {"services": {"app": {"environment": e,
         "volumes": [
             {"source": "/etc/ai-task/b00106-owner-otp",
@@ -75,6 +85,25 @@ class GateTests(unittest.TestCase):
             with self.subTest(fault=fault):
                 with self.assertRaises(ValueError):
                     module.validate(cfg, SOURCE)
+    def test_reject_each_worker_ack_and_claim_capture_flag(self):
+        for flag in module.EXECUTION_FLAGS:
+            cfg=config()
+            cfg["services"]["app"]["environment"][flag]="true"
+            with self.subTest(flag=flag):
+                with self.assertRaises(ValueError):module.validate(cfg,SOURCE)
+    def test_base_and_consent_roles_use_six_distinct_passwords(self):
+        cfg=config();env=cfg["services"]["app"]["environment"]
+        env["B00106_CONSENT_WRITER_DB_PASSWORD"]=env["B00106_ISSUER_DB_PASSWORD"]
+        with self.assertRaises(ValueError):module.validate(cfg,SOURCE)
+        cfg=config();cfg["services"]["app"]["environment"]["B00106_RATE_DB_USER"]="postgres"
+        with self.assertRaises(ValueError):module.validate(cfg,SOURCE)
+    def test_existing_smtp_and_review_signer_match(self):
+        cfg=config();env=cfg["services"]["app"]["environment"]
+        module.require_signer_otp_verifier_match(env,env["B00106_REVIEW_SECRET_BASE64URL"])
+        with self.assertRaises(ValueError):
+            module.require_signer_otp_verifier_match(env,"different-root-signer")
+        env["SMTP_FROM"]="attacker@other.invalid"
+        with self.assertRaises(ValueError):module.validate(cfg,SOURCE)
     def test_override_is_exactly_3_flags_no_credentials_or_prod(self):
         text = module.EXPECTED
         self.assertEqual(text.count('"true"'), 3)
