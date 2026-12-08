@@ -31,7 +31,9 @@ const create=()=>{
   'FORMAL_GITHUB_APPROVAL=false',
   'IMPLEMENTATION_MERGE_DEPLOY_PROD_AUTH=false'];
  // Real Gateway CLI --json envelope (not embedded/local output).
+ // Gateway 2026.11.13 includes this non-delivery metadata in the result.
  const raw={runId,status:'ok',summary:'completed',result:{
+  sourceReplyDeliveryState:'missing',
   payloads:[{text:lines.join('\n')}],meta:{
    aborted:false,replayInvalid:false,toolSummary:{calls:1,failures:0,tools:['read']},
    agentMeta:{agentHarnessId:'openclaw',provider:'ai-core',model:'ai-core-agent',
@@ -237,6 +239,9 @@ test('P1: actual Gateway JSON envelope is required before signing any receipt',a
   raw=>{raw.followUpPayloads=[{text:'untrusted followup'}]},
   raw=>{raw.result.meta.agentMeta.terminalReceipt.runId='different-run'},
   raw=>{raw.result={payloads:raw.result.payloads}},
+  raw=>{raw.result.sourceReplyDeliveryState='delivered'},
+  raw=>{raw.result.sourceReplyDeliveryState='pending'},
+  raw=>{raw.result.sourceReplyDeliveryState=null},
   raw=>{raw.result.extra='untrusted'}
  ]){
   const f=create();
@@ -254,4 +259,20 @@ test('P1: actual Gateway JSON envelope is required before signing any receipt',a
    invoke:async()=>({stdout:JSON.stringify(embedded),stderr:''})}),
    /VERIFIABLE_REVIEW_RUN_ID_REQUIRED/);
  }finally{f.clean()}
+});
+
+test('Gateway delivery metadata is preserved verbatim in MAC-bound stdout; legacy omission remains accepted',async()=>{
+ for(const legacy of [false,true]){
+  const f=create();
+  try{
+   if(legacy)delete f.raw.result.sourceReplyDeliveryState;
+   const bytes=JSON.stringify(f.raw);
+   const result=await capture({...f.args,invoke:async()=>({
+    stdout:bytes,stderr:''
+   })});
+   assert.equal(result.cliStdoutBytes.toString('utf8'),bytes);
+   assert.equal(result.grantsClaim,false);
+   assert.equal(result.grantsWorker,false);
+  }finally{f.clean()}
+ }
 });

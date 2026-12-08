@@ -124,13 +124,22 @@ export async function captureB00106OneOpenClawGatewayReview({
  // signed bytes below remain the actual, unmodified Gateway stdout.
  const runId=raw?.runId;
  const gatewayFields=new Set(['runId','status','summary','result']);
+ // OpenClaw's real Gateway JSON adds sourceReplyDeliveryState:'missing'
+ // when no message delivery was requested. It is delivery metadata, NOT
+ // reviewer provenance. Allow only this exact non-delivery value; never
+ // strip it from the signed original stdout or tolerate extra fields.
+ const resultKeys=raw?.result&&typeof raw.result==='object'&&
+   !Array.isArray(raw.result)?Object.keys(raw.result).sort().join('|'):'';
+ const resultShapeValid=resultKeys==='meta|payloads'||
+   (resultKeys==='meta|payloads|sourceReplyDeliveryState'&&
+    raw.result.sourceReplyDeliveryState==='missing');
  if(!raw||typeof raw!=='object'||Array.isArray(raw)||
     Object.keys(raw).some(k=>!gatewayFields.has(k))||
     raw.status!=='ok'||
     typeof runId!=='string'||!/^[a-f0-9]{8}-[a-f0-9-]{27,}$/i.test(runId)||
     !raw.result||typeof raw.result!=='object'||
     Array.isArray(raw.result)||
-    Object.keys(raw.result).sort().join('|')!=='meta|payloads'||
+    !resultShapeValid||
     raw.result.meta?.agentMeta?.terminalReceipt?.runId!==runId)
   deny('VERIFIABLE_REVIEW_RUN_ID_REQUIRED');
  // A long-running review cannot mint an already-expired proof. The real

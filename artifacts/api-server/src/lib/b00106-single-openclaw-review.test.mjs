@@ -28,6 +28,7 @@ function fixture(){
   'FORMAL_GITHUB_APPROVAL=false',
   'IMPLEMENTATION_MERGE_DEPLOY_PROD_AUTH=false'].join('\n');
  const raw={runId,status:'ok',summary:'completed',result:{
+  sourceReplyDeliveryState:'missing',
   payloads:[{text:message}],meta:{aborted:false,replayInvalid:false,
   toolSummary:{calls:1,failures:0,tools:['read']},
   agentMeta:{agentHarnessId:'openclaw',provider:'ai-core',
@@ -164,6 +165,9 @@ test('P1: full Gateway response status, run ID, and result envelope are MAC-boun
   raw=>{raw.result.meta.agentMeta.terminalReceipt.runId='another-run'},
   raw=>{raw.result.meta.agentMeta.model='other-model'},
   raw=>{raw.result.meta.toolSummary.tools=['write']},
+  raw=>{raw.result.sourceReplyDeliveryState='delivered'},
+  raw=>{raw.result.sourceReplyDeliveryState='pending'},
+  raw=>{raw.result.sourceReplyDeliveryState=null},
   raw=>{raw.result.extra='untrusted'}
  ]){
   const a=fixture();
@@ -180,4 +184,16 @@ test('P1: full Gateway response status, run ID, and result envelope are MAC-boun
  a.envelope.claims.cliSha256=hash(a.cliStdoutBytes);
  resign(a);
  assert.throws(()=>verify(a),/B00106_SINGLE_OPENCLAW_REVIEW_/);
+});
+
+test('optional absent non-delivery field remains compatible without relaxing HMAC',()=>{
+ const a=fixture();
+ const raw=JSON.parse(a.cliStdoutBytes.toString('utf8'));
+ delete raw.result.sourceReplyDeliveryState;
+ a.cliStdoutBytes=Buffer.from(JSON.stringify(raw));
+ a.envelope.claims.cliSha256=hash(a.cliStdoutBytes);
+ resign(a);
+ const result=verify(a);
+ assert.equal(result.gatewayMacVerified,true);
+ assert.equal(result.grantsWorker,false);
 });
