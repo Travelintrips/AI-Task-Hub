@@ -26,8 +26,11 @@ function pinFile(p,max){
   deny('PINNED_SOURCE_OR_EXECUTABLE_REQUIRED');
  return sha(readFileSync(p));
 }
-async function deliver(payload,gitSha){
- const remote='env NODE_ENV=development APP_ENV=development '+
+async function deliver(payload,gitSha,preflight=false){
+ const remote=preflight?
+  'node /root/apps/ai-task/development/scripts/dev/'+
+  'b00106-ssh-review-host-preflight.mjs '+gitSha:
+  'env NODE_ENV=development APP_ENV=development '+
   'B00106_SINGLE_OPENCLAW_REVIEW_ENABLED=true '+
   'B00106_CONFIRMED_CONSENT_STAGE_ENABLED=false '+
   'node /root/apps/ai-task/development/scripts/dev/'+
@@ -52,7 +55,7 @@ async function deliver(payload,gitSha){
   child.on('close',code=>{clearTimeout(timeout);if(!settled){settled=true;
    resolvePromise({code,stdout:stdout.replace(/\r/g,'').trim()})}});
   child.stdin.on('error',()=>{}); // Remote may reject before reading.
-  child.stdin.end(JSON.stringify(payload)+'\n');
+  child.stdin.end(preflight?'':JSON.stringify(payload)+'\n');
  });
 }
 async function main(){
@@ -79,6 +82,12 @@ async function main(){
  const sourceSha256=pinFile(sourcePath,262144);
  const cliNodeSha256=pinFile(CLI_NODE,300_000_000);
  const openclawEntrypointSha256=pinFile(OPENCLAW,30_000_000);
+ // Never charge the OpenClaw/model review if the VPS has no host-pinned
+ // runtime dependency, secret custody, exact SHA or authenticated TLS role.
+ const readiness=await deliver(null,expectedGitSha,true);
+ if(readiness.code!==0||readiness.stdout!==
+    'B00106_VPS_HOST_DEPENDENCIES_AND_TLS=PASS\nNO_NONCE_INSERT_NO_OTP_NO_WORKER=TRUE')
+  deny('VPS_HOST_DEPENDENCIES_NOT_READY');
  // No model call unless the exact source, SSH identity and key exist.
  const captured=await captureB00106OneOpenClawGatewayReview({
   sourcePath,sourceSha256,cliNodeExecutable:CLI_NODE,cliNodeSha256,

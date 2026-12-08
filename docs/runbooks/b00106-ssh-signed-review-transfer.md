@@ -28,22 +28,32 @@ background service, API route, Owner consent, worker, result or ACK.
 
 1. Confirm both devices refer to the **same merge SHA**; DEV container is
    healthy and all B001-06 command/worker flags remain OFF.
-2. Run the approved local DELL key-enrolment CLI once with the exact SHA.
+2. Provide the receiver's **host Node runtime** and locked `pg@8.20.0`
+   dependency before invoking OpenClaw. Deployment's Docker image alone is
+   not sufficient for scripts executed from the VPS checkout. Verify the
+   existing workspace package using the read-only VPS host preflight;
+   from the clean pinned checkout; if missing, an authorized root custodian
+   may run the repository's existing pinned `pnpm install --frozen-lockfile`
+   on **DEV host only** (never relaxed TLS or arbitrary npm package).
+   The VPS read-only host preflight verifies the actual installed pg version,
+   root custody, SHA, pinned CA and dedicated TLS role. A failed preflight
+   blocks the review **before any model call**.
+3. Run the approved local DELL key-enrolment CLI once with the exact SHA.
    It verifies host-key-pinned root SSH, creates DELL restricted ACL custody,
    initializes a separate VPS-only review secret, sends the gateway key via
    encrypted SSH stdin and compares a non-secret key fingerprint.
    Never paste key contents in a terminal, chat or GitHub.
-3. Run the DELL **one-shot** review capture CLI, explicitly using local DEV
+4. Run the DELL **one-shot** review capture CLI, explicitly using local DEV
    source-only stage variables and the same SHA. It invokes OpenClaw once and
    sends only the signed capture payload over SSH stdin. VPS verifies the
    review, consumes exactly one nonce, writes a root-only source receipt.
    The CLI sends the **same** payload again strictly to prove replay denial;
    it does **not** call OpenClaw a second time.
-4. Independently read the CST-DEV Supabase nonce ledger via privileged
+5. Independently read the CST-DEV Supabase nonce ledger via privileged
    read-only connector: exactly one new entry tied to the reviewed source,
    runId and nonce. Verify the root-only receipt exists and its modes are
    `0600`, without exposing receipt signature or secret.
-5. Keep `B00106_SINGLE_OPENCLAW_REVIEW_ENABLED` **unset/OFF in the
+6. Keep `B00106_SINGLE_OPENCLAW_REVIEW_ENABLED` **unset/OFF in the
    application container**. Explicit CLI flags affect only the foreground
    one-shot process. Never enable Owner OTP, claim, worker, ACK or PROD here.
 
