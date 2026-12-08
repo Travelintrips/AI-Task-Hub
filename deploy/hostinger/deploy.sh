@@ -132,6 +132,31 @@ if [ "$TARGET" = "development" ] &&
   fi
 fi
 
+# An explicit, root-controlled DEV-only consent HTTP activation may be layered
+# AFTER the original OFF-only staging proof. It never changes the default
+# staging mode, and cannot grant Owner approval, claim, worker, ACK or PROD.
+# No root-owned activation override means NO activation, even if requested.
+if [ "$TARGET" = "development" ] &&
+   [ "${B00106_DEV_CONSENT_HTTP_ACTIVATION_ENABLED:-false}" = "true" ]; then
+  if [ "${B00106_OWNER_RUNTIME_STAGING_ENABLED:-false}" != "true" ]; then
+    echo "B00106_CONSENT_DEV_STAGING_REQUIRED" >&2
+    exit 1
+  fi
+  CONSENT_OVERRIDE="/etc/ai-task/b00106-owner-otp/compose-otp-consent-dev.yml"
+  if [ ! -f "$CONSENT_OVERRIDE" ]; then
+    echo "B00106_CONSENT_ROOT_ACTIVATION_OVERRIDE_MISSING" >&2
+    exit 1
+  fi
+  COMPOSE_FILES+=(-f "$CONSENT_OVERRIDE")
+  # Revalidate final compose (includes root-held secrets) exclusively in the
+  # pipe; never echo, persist or expand it into the shell's diagnostics.
+  if ! docker compose --env-file "$COMPOSE_ENV" "${COMPOSE_FILES[@]}" config --format json |
+     python3 -B scripts/dev/b00106-consent-activation-preflight.py; then
+    echo "B00106_DEV_CONSENT_ACTIVATION_DENIED_BEFORE_BUILD" >&2
+    exit 1
+  fi
+fi
+
 # B001-06 independent review mount remains a separate DEV-only choice.
 # An absent or unsafe host manifest must deny BEFORE docker build/up.
 if [ "$TARGET" = "development" ] &&
