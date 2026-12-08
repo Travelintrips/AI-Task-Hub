@@ -1,7 +1,10 @@
 // CST-DEV B001-06: source-only, default-OFF direct TLS nonce connector.
 // No runtime route, password provisioning, Owner consent or dispatch.
 // Separate owner decision required for this new scoped pg connector.
-import {createHash} from 'node:crypto';
+import {createHash,X509Certificate} from 'node:crypto';
+import {TLSSocket} from 'node:tls';
+import {B00106_DEV_SUPABASE_ROOT_CA_DER_SHA256,
+ hasB00106PinnedDevPeerChain} from './b00106-v2-event13-tls-client.mjs';
 import pg from 'pg';
 import {createB00106SingleReviewNoncePort} from './b00106-single-openclaw-review-nonce.mjs';
 const deny=code=>{throw Error('B00106_SINGLE_REVIEW_TLS_'+code)};
@@ -27,6 +30,22 @@ export function createB00106SingleReviewTlsNonceConsumer({
     !/^[0-9a-f]{64}$/.test(caSha256)||
     createHash('sha256').update(caPem).digest('hex')!==caSha256)
   deny('PINNED_CST_DEV_TLS_SETTINGS_REQUIRED');
+ // Hashing caller CA with caller digest is not a trusted pin.
+ // Verify against the independent, reviewed Supabase Root 2021 CA fingerprint.
+ let cert;
+ try{
+  if((caPem.match(/-----BEGIN CERTIFICATE-----/g)||[]).length!==1||
+     (caPem.match(/-----END CERTIFICATE-----/g)||[]).length!==1)
+   deny('SINGLE_TRUSTED_CA_REQUIRED');
+  cert=new X509Certificate(caPem);
+ }catch{deny('SINGLE_TRUSTED_CA_REQUIRED')}
+ if(createHash('sha256').update(cert.raw).digest('hex')!==
+       B00106_DEV_SUPABASE_ROOT_CA_DER_SHA256||
+    cert.ca!==true||!cert.checkIssued(cert)||!cert.verify(cert.publicKey)||
+    !Number.isFinite(Date.parse(cert.validFrom))||
+    Date.parse(cert.validFrom)>Date.now()||
+    !Number.isFinite(Date.parse(cert.validTo))||Date.parse(cert.validTo)<=Date.now())
+  deny('INDEPENDENT_SUPABASE_CA_PIN_REQUIRED');
  if(createClient!==undefined&&process.env.NODE_ENV!=='test')
   deny('TEST_CLIENT_INJECTION_NOT_ALLOWED');
  const factory=createClient??(o=>new pg.Client(o));
@@ -39,8 +58,18 @@ export function createB00106SingleReviewTlsNonceConsumer({
   if(!client||typeof client.connect!=='function'||
      typeof client.query!=='function'||typeof client.end!=='function')
    deny('PG_CLIENT_UNAVAILABLE');
-  try{await client.connect();return client}
-  catch{await client.end().catch(()=>{});deny('AUTHENTICATED_CST_DEV_CONNECT_FAILED')}
+  try{
+   await client.connect();
+   if(process.env.NODE_ENV!=='test'){
+    const stream=client.connection?.stream;
+    if(!(stream instanceof TLSSocket)||stream.authorized!==true||
+       stream.encrypted!==true||stream.destroyed===true||
+       !['TLSv1.2','TLSv1.3'].includes(stream.getProtocol())||
+       !hasB00106PinnedDevPeerChain(stream.getPeerCertificate(true)))
+     deny('PINNED_CST_DEV_PEER_REQUIRED');
+   }
+   return client;
+  }catch{await client.end().catch(()=>{});deny('AUTHENTICATED_CST_DEV_CONNECT_FAILED')}
  };
  // The inner port validates TLS socket, actual current_user/session_user,
  // FORCE RLS, exact column privileges, and atomic duplicate denial.

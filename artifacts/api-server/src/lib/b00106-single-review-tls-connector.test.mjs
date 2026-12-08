@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash,X509Certificate} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {rootCertificates} from 'node:tls';
+import {B00106_DEV_SUPABASE_ROOT_CA_DER_SHA256} from './b00106-v2-event13-tls-client.mjs';
 import {createB00106SingleReviewTlsNonceConsumer as connector} from './b00106-single-review-tls-connector.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {B00106_SINGLE_REVIEW_NONCE_ROLE_SQL as roleSql,
@@ -8,7 +11,14 @@ import {B00106_SINGLE_REVIEW_NONCE_ROLE_SQL as roleSql,
 process.env.NODE_ENV='test';
 const host='db.xssrfshdrtdfupgqwfdw.supabase.co';
 const user='ai_task_b00106_openclaw_review_login_dev';
-const caPem='-----BEGIN CERTIFICATE-----\nTEST-ISOLATED-ONLY\n-----END CERTIFICATE-----';
+const caPem=readFileSync(new URL('./b00106-v2-event13-ca.fixture.pem',import.meta.url),'utf8');
+const rogueCa=rootCertificates.find(pem=>{
+ try{return new X509Certificate(pem).ca===true&&
+  createHash('sha256').update(new X509Certificate(pem).raw).digest('hex')!==
+   B00106_DEV_SUPABASE_ROOT_CA_DER_SHA256}
+ catch{return false}
+});
+if(!rogueCa)throw Error('ROGUE_CA_TEST_FIXTURE_MISSING');
 const settings={host,port:5432,database:'postgres',user,
  password:'unique-unusable-test-password-1234567890',caPem,
  caSha256:createHash('sha256').update(caPem).digest('hex'),tlsServerName:host};
@@ -38,9 +48,10 @@ test('strict direct DEV TLS/CA settings deny alternative endpoints or secrets',(
  for(const change of [{host:'other.supabase.co'},{port:6543},
   {user:'postgres'},{database:'dev'},{tlsServerName:'invalid'},
   {password:'short'},{caPem:'bogus'},{caSha256:'f'.repeat(64)},
+  {caPem:rogueCa,caSha256:createHash('sha256').update(rogueCa).digest('hex')},
   {unexpected:'exposed'}]){
   assert.throws(()=>connector({settings:{...settings,...change},env:enabled,
-   createClient:()=>{throw Error('must not run')}}),/PINNED_|EXACT_SETTINGS/);
+   createClient:()=>{throw Error('must not run')}}),/PINNED_|EXACT_SETTINGS|INDEPENDENT_SUPABASE_CA_PIN_REQUIRED/);
  }
 });
 test('source-only injected authenticated client permits one nonce insert and closes',async()=>{

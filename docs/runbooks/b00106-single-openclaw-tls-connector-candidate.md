@@ -11,9 +11,13 @@ on the application router or server startup.
 - Connection parameters are exact and explicit; **no connectionString** (it
   can silently override client TLS settings), no fallback host/pooler, no
   service role and no global env scanning for secrets.
-- Pinned CA digest, verified TLS server name, certificate validation and
-  minimum TLS version are required. The nonce port additionally inspects
-  the real TLS socket and current_user/session_user, FORCE RLS and grants.
+- An independently pinned Supabase Root 2021 CA DER fingerprint (shared with
+  the reviewed event13 connector) is required, **not merely a matching
+  caller-supplied CA + digest**. The certificate must be a valid self-signed
+  CA, in its validity window, and the live TLS peer chain must terminate at
+  that pinned root. Verified TLS server name and minimum TLS version are
+  required. The nonce port also checks the real socket and
+  current_user/session_user, FORCE RLS and column-level grants.
 - Invalid stage rejects before connection. Errors redact credential text.
   Tests substitute a synthetic client **only under NODE_ENV=test**.
 - This role may INSERT exactly six nonce columns through RLS; the nonce and
