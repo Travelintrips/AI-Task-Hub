@@ -62,7 +62,7 @@ export async function captureB00106OneOpenClawGatewayReview({
  const msg=[
   'READ ONLY the pinned B001-06 source: '+paths[0],
   'Make exactly ONE successful tool call named read for this pinned source file; do not inspect other files or repeat read.',
-  'If you cannot review with one read tool call, return BLOCKED.',
+  'If you cannot review with exactly one successful read tool call, return BLOCKED_REASON=READ_FAILED.',
   'Exact source SHA256: '+sourceSha256,
   'Use only the ai-core/ai-core-agent model. Do not call paid providers.',
   'Do not write files, call owner OTP, database, worker, claim, ACK or PROD.',
@@ -75,7 +75,7 @@ export async function captureB00106OneOpenClawGatewayReview({
   'OPENCLAW_TECHNICAL_VERDICT=PASS_SCOPED_SOURCE_ONLY',
   'FORMAL_GITHUB_APPROVAL=false',
   'IMPLEMENTATION_MERGE_DEPLOY_PROD_AUTH=false',
-  'Otherwise return BLOCKED.'
+  'Otherwise return exactly one of: BLOCKED_REASON=READ_FAILED, BLOCKED_REASON=SOURCE_INCOMPLETE, BLOCKED_REASON=SECURITY_FINDING, BLOCKED_REASON=SHA_MISMATCH, BLOCKED_REASON=OTHER. Do not include an explanation or source text.'
  ].join('\n');
  // Strict allowlist: preserve only the existing AI Core provider key
  // needed to authenticate OpenClaw. Never forward Supabase, SMTP, other
