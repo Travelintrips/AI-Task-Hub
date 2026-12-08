@@ -51,9 +51,12 @@ test('single gateway launches one pinned OpenClaw reviewer, no witness',async()=
    assert.equal(executable,f.files[1]);
    assert.deepEqual(args.slice(0,6),
     [f.files[2],'agent','--local','--agent',
-     'cst-engineering-reviewer','--thinking']);
+     'cst-engineering-reviewer','--session-id']);
    assert.ok(args.includes('off'));
    assert.ok(args.includes('--json'));
+   const sessionIdx=args.indexOf('--session-id');
+   assert.ok(sessionIdx>0);
+   assert.match(args[sessionIdx+1],/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i);
    assert.ok(!args.includes('--deliver'));
    assert.equal(child.OPENAI_API_KEY,undefined);
    assert.equal(child.B00106_GATEWAY_REVIEW_KEY,undefined);
@@ -73,6 +76,20 @@ test('single gateway launches one pinned OpenClaw reviewer, no witness',async()=
   });
   assert.equal(admitted.atomicSupabaseNonceConsumed,true);
   assert.equal(admitted.ownerApprovalRecorded,false);
+ }finally{f.clean()}
+});
+test('each source review uses a fresh server-selected session',async()=>{
+ const f=create();
+ try{
+  const sessions=[];
+  for(let i=0;i<2;i++)await capture({...f.args,invoke:async({args})=>{
+   const index=args.indexOf('--session-id');
+   assert.ok(index>=0);
+   sessions.push(args[index+1]);
+   return {stdout:JSON.stringify(f.raw),stderr:''};
+  }});
+  assert.equal(sessions.length,2);
+  assert.notEqual(sessions[0],sessions[1]);
  }finally{f.clean()}
 });
 test('no PIN or PROD feature gate can invoke reviewer',async()=>{
