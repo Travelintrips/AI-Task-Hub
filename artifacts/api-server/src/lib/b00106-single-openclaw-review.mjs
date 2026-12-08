@@ -94,9 +94,14 @@ export function verifyB00106SingleOpenClawGatewayReview({
  // reconstructed result. Current OpenClaw may mirror deliveryStatus from
  // result to top level; that sideband must match exactly and grants nothing.
  // In-flight, partial, or unauthenticated output remains fail-closed.
- const allowedGateway=new Set(['runId','status','summary','result','deliveryStatus']);
+ // OpenClaw's successful terminal frame may carry this boolean after
+ // its input processing completes. It has no authorization semantics.
+ const allowedGateway=new Set(['runId','status','summary','result',
+   'deliveryStatus','inputProcessingCompleted']);
  const gatewayValid=raw&&typeof raw==='object'&&!Array.isArray(raw)&&
    Object.keys(raw).every(k=>allowedGateway.has(k))&&
+   (!Object.prototype.hasOwnProperty.call(raw,'inputProcessingCompleted')||
+    raw.inputProcessingCompleted===true)&&
    raw.status==='ok'&&raw.runId===c.reviewRunId&&
    (raw.summary===undefined||typeof raw.summary==='string')&&
    (exact(raw.result,['meta','payloads'])||
