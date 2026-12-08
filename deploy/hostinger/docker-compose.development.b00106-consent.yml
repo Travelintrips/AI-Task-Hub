@@ -1,0 +1,10 @@
+# CST-DEV only. Never loaded automatically. The base stage remains OFF.
+# This overlay supplies no secrets, accounts, worker, ACK or PROD permissions.
+# The deployment must validate resolved credentials and explicit root opt-in.
+services:
+  app:
+    environment:
+      B00106_OWNER_OTP_ISSUE_ENABLED: "true"
+      B00106_OWNER_OTP_HTTP_BINDING_ENABLED: "true"
+      B00106_CONFIRMED_CONSENT_STAGE_ENABLED: "true"
+      AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED: "false"

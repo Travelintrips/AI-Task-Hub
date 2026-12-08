@@ -132,6 +132,33 @@ if [ "$TARGET" = "development" ] &&
   fi
 fi
 
+# Optional DEV-only, purpose-specific Owner consent OTP activation.
+# The existing 27-field staging preflight above MUST have succeeded with
+# every gate OFF. This separate reviewed overlay cannot alter that baseline.
+# An explicit root-held opt-in plus exact-SHA deployment is required.
+if [ "$TARGET" = "development" ] &&
+   [ "${B00106_OWNER_CONSENT_ACTIVATION_ENABLED:-false}" = "true" ]; then
+  if [ "${B00106_OWNER_RUNTIME_STAGING_ENABLED:-false}" != "true" ] ||
+     [ "${B00106_OWNER_REVIEW_MOUNT_ENABLED:-false}" = "true" ]; then
+    echo "B00106 consent DEV activation requires safe existing staging." >&2
+    exit 1
+  fi
+  B00106_CONSENT_OVERRIDE="deploy/hostinger/docker-compose.development.b00106-consent.yml"
+  if [ ! -f "$B00106_CONSENT_OVERRIDE" ]; then
+    echo "B00106 reviewed DEV consent override missing." >&2
+    exit 1
+  fi
+  COMPOSE_FILES+=(-f "$B00106_CONSENT_OVERRIDE")
+  # Resolve all inherited root-held secrets only in a pipe, never print them.
+  # Enforce three true flags, claim OFF, six distinct TLS roles, CA/source pins,
+  # root HMAC signer/verifier equality, and existing read-only trust mounts.
+  if ! docker compose --env-file "$COMPOSE_ENV" "${COMPOSE_FILES[@]}" config --format json |
+     python3 -B scripts/dev/b00106-owner-consent-activation-preflight.py; then
+    echo "B00106 DEV consent activation denied before Docker build." >&2
+    exit 1
+  fi
+fi
+
 # B001-06 independent review mount remains a separate DEV-only choice.
 # An absent or unsafe host manifest must deny BEFORE docker build/up.
 if [ "$TARGET" = "development" ] &&
