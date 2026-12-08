@@ -1,0 +1,173 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,writeFileSync,rmSync,readFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {captureB00106OneOpenClawGatewayReview as capture}
+ from './b00106-one-openclaw-gateway-capture.mjs';
+import {admitB00106SingleOpenClawReviewOnce as admit}
+ from './b00106-single-openclaw-review.mjs';
+process.env.NODE_ENV='test';
+const now=1_800_000_000_000;
+const key=Buffer.alloc(32,71).toString('base64url');
+const reviewSecret=Buffer.alloc(32,83).toString('base64url');
+const hash=b=>createHash('sha256').update(b).digest('hex');
+const env={NODE_ENV:'development',APP_ENV:'development',
+ B00106_SINGLE_OPENCLAW_REVIEW_ENABLED:'true',
+ B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'false'};
+const runId='4b311293-aef8-432e-827a-a74813b2f18b';
+const create=()=>{
+ const dir=mkdtempSync(join(tmpdir(),'b00106-one-openclaw-gateway-'));
+ const files=['owner-application-review.mjs','qa-node.exe','qa-openclaw.mjs']
+  .map(n=>join(dir,n));
+ for(const [i,f] of files.entries())
+  writeFileSync(f,'QA source bytes '+i+' repeated for pinning.');
+ const sourceSha256=hash(readFileSync(files[0]));
+ const lines=['B00106_REVIEW_SOURCE_SHA256='+sourceSha256,
+  'B00106_REVIEW_AGENT=cst-engineering-reviewer',
+  'B00106_REVIEW_SCOPE=SOURCE_ONLY',
+  'OPENCLAW_TECHNICAL_VERDICT=PASS_SCOPED_SOURCE_ONLY',
+  'FORMAL_GITHUB_APPROVAL=false',
+  'IMPLEMENTATION_MERGE_DEPLOY_PROD_AUTH=false'];
+ const raw={payloads:[{text:lines.join('\n')}],meta:{
+  aborted:false,replayInvalid:false,toolSummary:{calls:1,failures:0,tools:['read']},
+  agentMeta:{agentHarnessId:'openclaw',provider:'ai-core',model:'ai-core-agent',
+   terminalReceipt:{runId,successfulToolNames:['read'],
+    terminalDisposition:'visible'}}}};
+ const args={sourcePath:files[0],sourceSha256,
+  cliNodeExecutable:files[1],cliNodeSha256:hash(readFileSync(files[1])),
+  openclawEntrypoint:files[2],openclawEntrypointSha256:hash(readFileSync(files[2])),
+  gatewayKeyBase64url:key,nowMs:now,env};
+ const clean=()=>rmSync(dir,{recursive:true,force:true});
+ return {args,files,raw,clean};
+};
+test('single gateway launches one pinned OpenClaw reviewer, no witness',async()=>{
+ const f=create();
+ try{
+  let invoked=0;
+  const result=await capture({...f.args,invoke:async({executable,args,env:child})=>{
+   invoked++;
+   assert.equal(executable,f.files[1]);
+   assert.deepEqual(args.slice(0,6),
+    [f.files[2],'agent','--local','--agent',
+     'cst-engineering-reviewer','--thinking']);
+   assert.ok(args.includes('off'));
+   assert.ok(args.includes('--json'));
+   assert.ok(!args.includes('--deliver'));
+   assert.equal(child.OPENAI_API_KEY,undefined);
+   assert.equal(child.B00106_GATEWAY_REVIEW_KEY,undefined);
+   return {stdout:JSON.stringify(f.raw),stderr:''};
+  }});
+  assert.equal(invoked,1);
+  assert.equal(result.windowsWitnessRequired,false);
+  assert.equal(result.ownerApprovalRecorded,false);
+  assert.equal(result.grantsClaim,false);
+  assert.equal(result.grantsWorker,false);
+  assert.equal(result.grantsAck,false);
+  assert.equal(result.releaseDecision,'NO_GO');
+  const admitted=await admit({
+   ...result,gatewayKeyBase64url:key,
+   serverReviewSecretBase64url:reviewSecret,nowMs:now,env,
+   consumeReviewNonceOnce:async()=>true
+  });
+  assert.equal(admitted.atomicSupabaseNonceConsumed,true);
+  assert.equal(admitted.ownerApprovalRecorded,false);
+ }finally{f.clean()}
+});
+test('no PIN or PROD feature gate can invoke reviewer',async()=>{
+ const f=create();try{
+  let calls=0;
+  for(const bad of [{...env,B00106_SINGLE_OPENCLAW_REVIEW_ENABLED:'false'},
+   {...env,NODE_ENV:'production'},
+   {...env,APP_ENV:'production'}]){
+   await assert.rejects(capture({...f.args,env:bad,
+    invoke:async()=>{calls++;throw Error('NOT_TO_RUN')}}),
+    /DEV_GATEWAY_DISABLED/);
+  }
+  assert.equal(calls,0);
+ }finally{f.clean()}
+});
+test('wrong CLI result, wrong model, no read, or aborted agent are blocked',async()=>{
+ for(const change of [
+  raw=>{raw.payloads[0].text='BLOCKED'},
+  raw=>{raw.meta.agentMeta.model='openai'},
+  raw=>{raw.meta.aborted=true},
+  raw=>{raw.meta.toolSummary.tools=['write']},
+  raw=>{raw.meta.agentMeta.terminalReceipt.successfulToolNames=['write']}
+ ]){
+  const f=create();
+  try{
+   change(f.raw);
+   await assert.rejects(capture({...f.args,
+    invoke:async()=>({stdout:JSON.stringify(f.raw),stderr:''})}),
+    /B00106_SINGLE_OPENCLAW_REVIEW_|B00106_OPENCLAW_REVIEW_ORIGIN_/);
+  }finally{f.clean()}
+ }
+});
+test('tampered source or runtime pin is rejected before or after CLI call',async()=>{
+ for(const which of [0,1,2]){
+  const f=create();
+  try{
+   const altered={...f.args};
+   altered[['sourceSha256','cliNodeSha256','openclawEntrypointSha256'][which]]
+    ='f'.repeat(64);
+   let calls=0;
+   await assert.rejects(capture({...altered,
+    invoke:async()=>{calls++;return {stdout:JSON.stringify(f.raw)}}}),
+    /SOURCE_OR_RUNTIME_PIN_MISMATCH/);
+   assert.equal(calls,0);
+  }finally{f.clean()}
+ }
+ const f=create();
+ try{
+  await assert.rejects(capture({...f.args,invoke:async()=>{
+   writeFileSync(f.files[0],'source changed in process '+now);
+   return {stdout:JSON.stringify(f.raw)};
+  }}),/SOURCE_OR_RUNTIME_PIN_MISMATCH/);
+ }finally{f.clean()}
+});
+test('CLI failure cannot generate a gateway-signed review envelope',async()=>{
+ const f=create();
+ try{
+  await assert.rejects(capture({...f.args,
+   invoke:async()=>{throw Error('EXIT 1')}}),/REVIEW_CLI_EXIT_NOT_ZERO/);
+  await assert.rejects(capture({...f.args,
+   invoke:async()=>({stdout:'not json'})}),/RAW_CLI_CAPTURE_REQUIRED|RAW_CLI_JSON_INVALID/);
+ }finally{f.clean()}
+});
+
+test('P1: reviewer subprocess never inherits Supabase or SMTP credentials',async()=>{
+ const f=create();
+ const names=['SUPABASE_SERVICE_ROLE_KEY','SUPABASE_SERVICE_ROLE_KEY_DEV',
+  'SUPABASE_DATABASE_URL','SUPABASE_DATABASE_URL_DEV','SMTP_PASS',
+  'OPENAI_API_KEY','B00106_REVIEW_SECRET_BASE64URL','DATABASE_URL'];
+ const saved=Object.fromEntries(names.map(k=>[k,process.env[k]]));
+ try{
+  for(const name of names)process.env[name]='synthetic-secret-MUST-NOT-INHERIT';
+  const result=await capture({...f.args,invoke:async({env:child})=>{
+   for(const name of names)assert.equal(child[name],undefined,name);
+   assert.equal(child.NODE_OPTIONS,undefined);
+   return {stdout:JSON.stringify(f.raw),stderr:''};
+  }});
+  assert.equal(result.windowsWitnessRequired,false);
+ }finally{
+  for(const name of names){
+   if(saved[name]===undefined)delete process.env[name];
+   else process.env[name]=saved[name];
+  }
+  f.clean();
+ }
+});
+test('P2: real-sized Node and OpenClaw launchers are allowed when SHA-pinned',async()=>{
+ const f=create();
+ try{
+  writeFileSync(f.files[1],Buffer.alloc(3_500_000,42));
+  writeFileSync(f.files[2],Buffer.alloc(3_000_000,56));
+  f.args.cliNodeSha256=hash(readFileSync(f.files[1]));
+  f.args.openclawEntrypointSha256=hash(readFileSync(f.files[2]));
+  const result=await capture({...f.args,invoke:async()=>({
+   stdout:JSON.stringify(f.raw),stderr:''})});
+  assert.equal(result.executableHashesPinned,true);
+ }finally{f.clean()}
+});

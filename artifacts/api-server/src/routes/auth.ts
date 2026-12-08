@@ -11,6 +11,8 @@ import { bindB00106OwnerMailRecipient } from "../lib/b00106-owner-mail-identity.
 import { issueB00106OwnerHttpCsrf } from "../lib/b00106-owner-http-guard.mjs";
 import { createB00106OwnerOtpHttpRouter } from "../lib/b00106-owner-otp-http-router.mjs";
 import { createB00106OwnerOtpStatusHandler } from "../lib/b00106-owner-otp-status.mjs";
+import { createB00106OwnerIdentityOnlyOtpHandlers } from "../lib/b00106-owner-identity-only-otp.mjs";
+import { createB00106OwnerIdentityRuntimePorts } from "../lib/b00106-owner-identity-runtime-ports.mjs";
 import { createB00106OwnerRuntimePorts } from "../lib/b00106-owner-runtime-ports.mjs";
 import {
   selectUniqueActiveGoogleDevProfile,
@@ -536,8 +538,9 @@ async function verifyB00106HttpOwner({ req, googleAccessToken }: {
   googleIdentityProof: { verifiedGoogleOwner: true; googleSubjectId: string;
     googleVerifiedAtMs: number } }> {
   if (isProduction || process.env.APP_ENV !== "development" ||
-      process.env.B00106_OWNER_OTP_ISSUE_ENABLED !== "true" ||
-      process.env.B00106_OWNER_OTP_HTTP_BINDING_ENABLED !== "true" ||
+      !(process.env.B00106_OWNER_IDENTITY_OTP_ENABLED === "true" ||
+        (process.env.B00106_OWNER_OTP_ISSUE_ENABLED === "true" &&
+         process.env.B00106_OWNER_OTP_HTTP_BINDING_ENABLED === "true")) ||
       !req.user || req.user.role !== "super_admin" ||
       !hasRecentVerifiedGpt02DevGoogleOperator(req.user)) {
     throw new Error("B00106_VERIFIED_OWNER_REQUIRED");
@@ -601,6 +604,19 @@ async function verifyB00106HttpOwner({ req, googleAccessToken }: {
     googleIdentityProof: { verifiedGoogleOwner: true,
       googleSubjectId: googleUser.id, googleVerifiedAtMs: verifiedGoogleAt } };
 }
+
+// DEV-only Owner identity OTP. Separate from legacy command approval OTP.
+// No HMAC review, consent, event13, approval evidence or worker adapters.
+const b00106IdentityOtp = createB00106OwnerIdentityOnlyOtpHandlers({
+  getPorts: () => createB00106OwnerIdentityRuntimePorts(),
+  verifyOwner: verifyB00106HttpOwner,
+});
+router.get("/auth/gpt02/b00106-owner-identity-otp/status", requireAuth,
+  b00106IdentityOtp.status);
+router.post("/auth/gpt02/b00106-owner-identity-otp/issue", requireAuth,
+  b00106IdentityOtp.issue);
+router.post("/auth/gpt02/b00106-owner-identity-otp/confirm", requireAuth,
+  b00106IdentityOtp.confirm);
 
 // B001-06 read-only status uses the EXISTING JWT and server-owned port factory,
 // without changing the SHA-pinned source-only issue/confirm router or issuing OTP.

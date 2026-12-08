@@ -1,15 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+// The standard OTP browser regression suite also runs the simplified Owner
+// controls. CI does not need to change its protected workflow definition.
+import './b00106-owner-simple-flow.test.mjs';
 import {
  B00106_OTP_DEV_HOST, B00106_OTP_ACTION, B00106_OTP_STEPUP_INTENT_KEY,
  stageB00106OtpStepup,consumeB00106OtpStepup,
  assertB00106OtpStatus,assertB00106OwnerCsrf,assertB00106OtpIssued,
  assertB00106OtpConfirmed,
+ B00106_IDENTITY_OTP_PURPOSE,assertB00106IdentityOtpStatus,
+ assertB00106IdentityOtpIssued,assertB00106IdentityOtpConfirmed,
 } from './b00106-owner-otp-flow.ts';
 import {
  bindB00106FreshGoogleMemory,clearB00106OwnerOtpMemory,
  getB00106OwnerOtpMemoryState,issueB00106OwnerOtpFromFreshGoogle,
  confirmB00106OwnerOtpFromFreshGoogle,
+ issueB00106IdentityOnlyOtpFromFreshGoogle,
+ confirmB00106IdentityOnlyOtpFromFreshGoogle,
 } from './b00106-owner-otp-client.ts';
 
 const store=()=>{const data=new Map();return {
@@ -208,4 +215,123 @@ test('non-Owner, stale proof and malformed email never retain provider token',()
   assert.equal(fresh(),true);
   assert.equal(getB00106OwnerOtpMemoryState(now+300001).phase,'idle');
  }finally{clearB00106OwnerOtpMemory()}
+});
+
+const identityStatus={kind:'B00106_DEV_IDENTITY_OTP_STATUS_V1',
+ configured:true,requiresFreshGoogleLogin:true,identityOnly:true,csrf,
+ ownerApprovalRecorded:false,consentEvidenceStored:false,
+ grantsClaim:false,grantsWorker:false,grantsAck:false,releaseDecision:'NO_GO'};
+const identityIssued={kind:'B00106_DEV_IDENTITY_OTP_ISSUED',
+ ticket:'Q'.repeat(43),expiresAt:now+200000,identityOnly:true,
+ ownerApprovalRecorded:false,consentEvidenceStored:false,
+ grantsClaim:false,grantsWorker:false,grantsAck:false,releaseDecision:'NO_GO'};
+const identityConfirmed={kind:'B00106_DEV_OWNER_IDENTITY_VERIFIED',
+ identityVerified:true,identityOnly:true,approvalEvidenceStored:false,
+ ownerApprovalRecorded:false,consentEvidenceStored:false,
+ grantsClaim:false,grantsWorker:false,grantsAck:false,releaseDecision:'NO_GO'};
+test('identity-only browser flow uses separate endpoints, purpose, CSRF and memory',async()=>{
+ const calls=[];
+ const transport={
+  getB00106OwnerIdentityOtpStatus:async opts=>{
+   calls.push('status');
+   assert.equal(opts.credentials,'same-origin');
+   assert.equal(opts.headers.Authorization,'Bearer '+jwt);
+   return identityStatus;
+  },
+  issueB00106OwnerIdentityOtp:async (body,opts)=>{
+   calls.push('issue');
+   assert.deepEqual(body,{csrf,googleAccessToken:google,
+    purpose:B00106_IDENTITY_OTP_PURPOSE});
+   assert.equal(opts.headers['x-b00106-identity-csrf'],csrf);
+   assert.equal(opts.headers['x-b00106-owner-csrf'],undefined);
+   return identityIssued;
+  },
+  confirmB00106OwnerIdentityOtp:async(body,opts)=>{
+   calls.push('confirm');
+   assert.deepEqual(body,{csrf,googleAccessToken:google,
+    purpose:B00106_IDENTITY_OTP_PURPOSE,
+    ticket:identityIssued.ticket,otp:'12345678'});
+   assert.equal(opts.headers['x-b00106-identity-csrf'],csrf);
+   return identityConfirmed;
+  }
+ };
+ try{
+  assert.equal(fresh(),true);
+  const expires=await issueB00106IdentityOnlyOtpFromFreshGoogle({
+   appToken:jwt,transport,nowMs:now});
+  assert.equal(expires,identityIssued.expiresAt);
+  assert.equal(getB00106OwnerOtpMemoryState(now).phase,'issued');
+  await confirmB00106IdentityOnlyOtpFromFreshGoogle({
+   appToken:jwt,otp:'12345678',transport,nowMs:now});
+  assert.equal(getB00106OwnerOtpMemoryState(now).phase,'idle');
+  assert.deepEqual(calls,['status','issue','status','confirm']);
+ }finally{clearB00106OwnerOtpMemory()}
+});
+test('identity-only response cannot spoof consent or release',()=>{
+ assert.deepEqual(assertB00106IdentityOtpStatus(identityStatus),
+  {configured:true,csrf});
+ assert.equal(assertB00106IdentityOtpIssued(identityIssued,now).ticket,
+  identityIssued.ticket);
+ assert.equal(assertB00106IdentityOtpConfirmed(identityConfirmed),undefined);
+ for(const bad of [
+  {...identityStatus,ownerApprovalRecorded:true},
+  {...identityStatus,grantsWorker:true},
+  {...identityStatus,csrf:null}
+ ]){
+  assert.throws(()=>assertB00106IdentityOtpStatus(bad),/STATUS_INVALID/);
+ }
+ assert.throws(()=>assertB00106IdentityOtpIssued(
+  {...identityIssued,grantsClaim:true},now),/ISSUE_RESPONSE_INVALID/);
+ assert.throws(()=>assertB00106IdentityOtpConfirmed(
+  {...identityConfirmed,approvalEvidenceStored:true}),/CONFIRM_RESPONSE_INVALID/);
+ assert.throws(()=>assertB00106IdentityOtpConfirmed(
+  {...identityConfirmed,releaseDecision:'GO'}),/CONFIRM_RESPONSE_INVALID/);
+});
+test('identity-only client never sends legacy approval intent',async()=>{
+ try{
+  assert.equal(fresh(),true);
+  const transport={
+   getB00106OwnerIdentityOtpStatus:async()=>identityStatus,
+   issueB00106OwnerIdentityOtp:async()=>({...identityIssued,ownerApprovalRecorded:true}),
+   confirmB00106OwnerIdentityOtp:async()=>{throw Error('SHOULD_NOT_CONFIRM')}
+  };
+  await assert.rejects(issueB00106IdentityOnlyOtpFromFreshGoogle({
+   appToken:jwt,transport,nowMs:now}),/OTP/);
+  assert.equal(getB00106OwnerOtpMemoryState(now).phase,'idle');
+ }finally{clearB00106OwnerOtpMemory()}
+});
+
+test('delayed 4-minute OTP issue is validated at response receipt, not request start',async()=>{
+ let simulatedClock=now;
+ const transport={
+  getB00106OwnerIdentityOtpStatus:async()=>identityStatus,
+  issueB00106OwnerIdentityOtp:async()=>{
+   simulatedClock+=2300; // Emulate a round trip that finishes after issue.
+   return {...identityIssued,expiresAt:simulatedClock+240000};
+  },
+  confirmB00106OwnerIdentityOtp:async()=>{throw Error('NOT_FOR_ISSUE')}
+ };
+ try{
+  assert.equal(fresh(),true);
+  const localExpiry=await issueB00106IdentityOnlyOtpFromFreshGoogle({
+   appToken:jwt,transport,nowMs:now,readNow:()=>simulatedClock});
+  assert.equal(localExpiry,simulatedClock+240000);
+  assert.equal(getB00106OwnerOtpMemoryState(simulatedClock).phase,'issued');
+ }finally{clearB00106OwnerOtpMemory()}
+});
+test('bounded server-clock lead is capped and excessive drift is rejected',()=>{
+ const arrivedAt=now+1800;
+ const fortyFiveSecondsAhead={...identityIssued,
+  expiresAt:arrivedAt+240000+45000};
+ const normalized=assertB00106IdentityOtpIssued(
+  fortyFiveSecondsAhead,arrivedAt);
+ assert.equal(normalized.expiresAt,arrivedAt+240000);
+ for(const response of [
+  {...fortyFiveSecondsAhead,expiresAt:arrivedAt+240000+60001},
+  {...fortyFiveSecondsAhead,expiresAt:arrivedAt-1},
+  {...fortyFiveSecondsAhead,ownerApprovalRecorded:true}
+ ]){
+  assert.throws(()=>assertB00106IdentityOtpIssued(response,arrivedAt),
+   /ISSUE_RESPONSE_INVALID/);
+ }
 });

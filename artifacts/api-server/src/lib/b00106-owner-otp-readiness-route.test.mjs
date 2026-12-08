@@ -245,6 +245,9 @@ test('OpenAPI-generated client remains contract-first and source-only',()=>{
  const page=readFileSync(new URL('../../../ai-task-center/src/pages/b00106-owner-otp.tsx',import.meta.url),'utf8');
  for(const [route,operation] of [
   ['/auth/gpt02/b00106-owner-otp/status:','getB00106OwnerOtpStatus'],
+  ['/auth/gpt02/b00106-owner-identity-otp/status:','getB00106OwnerIdentityOtpStatus'],
+  ['/auth/gpt02/b00106-owner-identity-otp/issue:','issueB00106OwnerIdentityOtp'],
+  ['/auth/gpt02/b00106-owner-identity-otp/confirm:','confirmB00106OwnerIdentityOtp'],
   ['/auth/gpt02/operator-identity-preflight:','postB00106OwnerIdentityPreflight'],
   ['/auth/gpt02/b00106-owner-otp/issue:','issueB00106OwnerOtp'],
   ['/auth/gpt02/b00106-owner-otp/confirm:','confirmB00106OwnerOtp'],
@@ -252,24 +255,31 @@ test('OpenAPI-generated client remains contract-first and source-only',()=>{
   assert.equal(spec.includes('  '+route),true,'OPENAPI_ROUTE_MISSING_'+route);
   assert.equal(spec.includes('operationId: '+operation),true,'OPENAPI_OPERATION_MISSING_'+operation);
   assert.equal(generated.includes('export const '+operation+' ='),true,'ORVAL_CLIENT_MISSING_'+operation);
-  assert.equal(client.includes(operation)||page.includes(operation),true,'UI_NOT_USING_GENERATED_'+operation);
+  // Retain the old review-dependent API as an independent, non-UI approval
+  // workflow. The identity screen MUST use only the distinct operations.
+  if(operation!=='getB00106OwnerOtpStatus')
+   assert.equal(client.includes(operation)||page.includes(operation),true,
+    'UI_NOT_USING_GENERATED_'+operation);
  }
  assert.match(client,/import\("@workspace\/api-client-react"\)/);
- assert.match(page,/import \{ getB00106OwnerOtpStatus \} from "@workspace\/api-client-react"/);
+ assert.match(page,/import \{ getB00106OwnerIdentityOtpStatus \} from "@workspace\/api-client-react"/);
+ assert.doesNotMatch(page,/getB00106OwnerOtpStatus|approveB00106/);
  assert.doesNotMatch(client,/localStorage\.setItem|sessionStorage\.setItem|window\.location\.hash/);
  const guard=readFileSync(new URL('./b00106-owner-otp-status.mjs',import.meta.url),'utf8');
  assert.match(guard,/consentMode==='false'\|\|consentMode==='true'/);
  assert.match(guard,/ports\.preflightConfirmedConsent\(\)/);
 });
 
-test('browser rechecks expiring source HMAC before issuing or consuming OTP',()=>{
+test('browser rechecks identity-only readiness while legacy approval still needs HMAC',()=>{
  const page=readFileSync(new URL('../../../ai-task-center/src/pages/b00106-owner-otp.tsx',import.meta.url),'utf8');
- assert.match(page,/const assertReviewReadyNow = async/);
- assert.match(page,/await assertReviewReadyNow\(token\);\s*await issueB00106OwnerOtpFromFreshGoogle/);
- assert.match(page,/await assertReviewReadyNow\(token\);\s*const consentRecorded = await confirmB00106OwnerOtpFromFreshGoogle/);
- assert.match(page,/setVerified\(consentRecorded\)/);
- assert.match(page,/if \(!assertB00106OtpStatus\(reply\)\.configured\)/);
+ assert.match(page,/const assertIdentityReadyNow = async/);
+ assert.match(page,/await assertIdentityReadyNow\(token\);\s*await issueB00106IdentityOnlyOtpFromFreshGoogle/);
+ assert.match(page,/await assertIdentityReadyNow\(token\);\s*await confirmB00106IdentityOnlyOtpFromFreshGoogle/);
+ assert.match(page,/if \(!assertB00106IdentityOtpStatus\(reply\)\.configured\)/);
  assert.match(page,/clearB00106OwnerOtpMemory\(\);\s*setStatus\("disabled"\)/);
+ const legacy=readFileSync(new URL('./b00106-owner-otp-status.mjs',import.meta.url),'utf8');
+ assert.match(legacy,/verifyB00106OpenClawReviewReceipt/);
+ assert.doesNotMatch(page,/issueB00106OwnerOtpFromFreshGoogle|confirmB00106OwnerOtpFromFreshGoogle/);
 });
 
 test('actual global NULL-company Super Admin may inspect SOURCE_ONLY OTP readiness',async()=>{

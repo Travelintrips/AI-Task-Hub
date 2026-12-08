@@ -7,7 +7,7 @@ import {isB00106Target} from '@/lib/b00106-owner-solution';
 
 const BRIDGE='978fd789-c82f-487a-8a6c-ba5039f0bf5c';
 const CALLBACK='b00106-owner-'+BRIDGE;
-type Props={batchId:string;jobKey:string;status:string;bridgeJobId?:string|null;callbackId?:string|null};
+type Props={batchId:string;jobKey:string;status:string;bridgeJobId?:string|null;callbackId?:string|null;locked?:boolean};
 
 export function B00106PostnativeOwner(props:Props) {
  const client=useQueryClient();
@@ -75,8 +75,15 @@ export function B00106PostnativeOwner(props:Props) {
    },
    onSettled:()=>client.invalidateQueries({queryKey:['b00106-postnative-readiness',props.batchId]})
  });
+ // A failure or uncertain result must not allow a second hidden approval.
+ // The server remains authoritative; this is an additional browser guard.
+ const postnativeLocked=!!props.locked||approval.isPending||renewedApproval.isPending||
+   approval.isError||renewedApproval.isError||approval.isSuccess||renewedApproval.isSuccess;
  if(!visible)return null;
  return <div className="space-y-2 border-t pt-3">
+   {postnativeLocked&&<p role="status" className="text-sm text-muted-foreground">
+     Tindakan pemulihan tambahan terkunci. Periksa status terbaru dan buka ulang halaman bila ada hasil tidak pasti.
+   </p>}
    <p className="text-sm font-medium">Pemulihan khusus setelah native BLOCKED — B001-06</p>
    {q.isFetching&&<p className="text-sm text-muted-foreground">Memeriksa bukti native dan persetujuan post-native…</p>}
    {q.isError&&<p role="alert" className="text-sm text-red-600">Kesiapan pemulihan post-native belum dapat diperiksa. Tidak ada eksekusi yang diizinkan.</p>}
@@ -88,7 +95,8 @@ export function B00106PostnativeOwner(props:Props) {
      <p className="text-sm text-red-600">Bukti custodian kedaluwarsa atau berubah; perlu attestation baru.</p>}
    {q.data?.readiness==='READY_POSTNATIVE_OWNER'&&<div className="space-y-2">
      <p className="text-sm">Bukti capture native BLOCKED telah dicatat oleh custodian independen. Tindakan ini hanya mengizinkan satu pemulihan DEV baru, bukan mengubah laporan BLOCKED, membuat ACK, atau menyatakan PASS.</p>
-     <Button size="sm" disabled={approval.isPending||q.isFetching} onClick={()=>approval.mutate()}>
+     <Button size="sm" disabled={postnativeLocked||q.isFetching}
+       onClick={()=>{if(!postnativeLocked)approval.mutate()}}>
        {approval.isPending?'Memverifikasi persetujuan…':'Setujui pemulihan post-native B001-06 (Owner)'}
      </Button>
    </div>}
@@ -104,8 +112,8 @@ export function B00106PostnativeOwner(props:Props) {
      <p className="text-sm">Custodian independen sudah mencatat bukti baru setelah
        persetujuan sebelumnya kedaluwarsa. Tindakan ini membuat persetujuan Owner
        terpisah, bukan memperpanjang receipt lama atau mengeksekusi worker.</p>
-     <Button size="sm" disabled={approval.isPending||renewedApproval.isPending||q.isFetching}
-       onClick={()=>renewedApproval.mutate()}>
+     <Button size="sm" disabled={postnativeLocked||q.isFetching}
+       onClick={()=>{if(!postnativeLocked)renewedApproval.mutate()}}>
        {renewedApproval.isPending?'Memverifikasi receipt baru…':
          'Setujui ulang pemulihan post-native B001-06 (Owner)'}
      </Button>

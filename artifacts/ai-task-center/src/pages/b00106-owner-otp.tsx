@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Clock3, KeyRound, LockKeyhole, Mail, ShieldAlert } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { getStoredToken } from "@/lib/auth-api";
-import { getB00106OwnerOtpStatus } from "@workspace/api-client-react";
+import { getB00106OwnerIdentityOtpStatus } from "@workspace/api-client-react";
+import { B00106_BATCH_ID } from "@/lib/b00106-owner-solution";
 import {
-  B00106_OTP_DEV_HOST, stageB00106OtpStepup, assertB00106OtpStatus,
+  B00106_OTP_DEV_HOST, stageB00106OtpStepup, assertB00106IdentityOtpStatus,
 } from "@/lib/b00106-owner-otp-flow";
 import {
   clearB00106OwnerOtpMemory, getB00106OwnerOtpMemoryState,
-  issueB00106OwnerOtpFromFreshGoogle, confirmB00106OwnerOtpFromFreshGoogle,
+  issueB00106IdentityOnlyOtpFromFreshGoogle, confirmB00106IdentityOnlyOtpFromFreshGoogle,
 } from "@/lib/b00106-owner-otp-client";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -56,11 +57,11 @@ export default function B00106OwnerOtpPage() {
       return;
     }
     setStatus("checking");
-    void getB00106OwnerOtpStatus({
+    void getB00106OwnerIdentityOtpStatus({
       cache: "no-store", credentials: "same-origin",
       headers: { Authorization: "Bearer " + session, Accept: "application/json" },
       signal: controller.signal,
-    }).then(assertB00106OtpStatus).then((result) => {
+    }).then(assertB00106IdentityOtpStatus).then((result) => {
       if (!cancelled) {
         if (!result.configured) clearB00106OwnerOtpMemory();
         setStatus(result.configured ? "configured" : "disabled");
@@ -91,19 +92,18 @@ export default function B00106OwnerOtpPage() {
     }
   };
 
-  const assertReviewReadyNow = async (session: string): Promise<void> => {
-    // The 90-second review can expire after this page loads. Recheck the
-    // server's root-owned HMAC proof BEFORE an OTP issue/confirm can consume
-    // the limited database attempt budget. No Google or mail call here.
-    const reply = await getB00106OwnerOtpStatus({
+  const assertIdentityReadyNow = async (session: string): Promise<void> => {
+    // Recheck identity-only transport readiness without relying on OpenClaw.
+    // This is not command approval or a source-review HMAC receipt.
+    const reply = await getB00106OwnerIdentityOtpStatus({
       cache: "no-store", credentials: "same-origin",
       headers: { Authorization: "Bearer " + session, Accept: "application/json" },
       signal: AbortSignal.timeout(8000),
     });
-    if (!assertB00106OtpStatus(reply).configured) {
+    if (!assertB00106IdentityOtpStatus(reply).configured) {
       clearB00106OwnerOtpMemory();
       setStatus("disabled");
-      throw new Error("Bukti review OpenClaw telah habis atau OTP DEV belum aktif. Tidak ada permintaan OTP yang dikirim.");
+      throw new Error("OTP identitas DEV belum aktif. Tidak ada permintaan OTP yang dikirim.");
     }
   };
 
@@ -113,8 +113,8 @@ export default function B00106OwnerOtpPage() {
     if (!token) { setError("Sesi Owner berakhir. Silakan login Google ulang."); return; }
     setBusy(true); setError(null); setVerified(false);
     try {
-      await assertReviewReadyNow(token);
-      await issueB00106OwnerOtpFromFreshGoogle({ appToken: token });
+      await assertIdentityReadyNow(token);
+      await issueB00106IdentityOnlyOtpFromFreshGoogle({ appToken: token });
       setClock(Date.now());
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "OTP belum dapat dikirim.");
@@ -130,10 +130,9 @@ export default function B00106OwnerOtpPage() {
     }
     setBusy(true); setError(null);
     try {
-      await assertReviewReadyNow(token);
-      const consentRecorded = await confirmB00106OwnerOtpFromFreshGoogle({ appToken: token, otp });
-      setVerified(consentRecorded);
-      if (!consentRecorded) setError("OTP terverifikasi, tetapi persetujuan Owner belum dicatat. Perlu aktivasi jalur persetujuan DEV yang sah; jangan ulangi tiket OTP yang sama.");
+      await assertIdentityReadyNow(token);
+      await confirmB00106IdentityOnlyOtpFromFreshGoogle({ appToken: token, otp });
+      setVerified(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Konfirmasi OTP ditolak.");
     } finally {
@@ -172,12 +171,12 @@ export default function B00106OwnerOtpPage() {
     </Alert>
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Status OTP B001-06</CardTitle>
+        <CardTitle className="text-base">Status OTP identitas B001-06</CardTitle>
         <CardDescription>Akun aktif: {user?.email}. Tidak membuat email, tiket, atau persetujuan saat halaman dibuka.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {status === "checking" && <p className="text-sm">Memeriksa konfigurasi DEV…</p>}
-        {status === "disabled" && <Alert><ShieldAlert className="h-4 w-4" /><AlertTitle>OTP belum siap</AlertTitle><AlertDescription>Fitur DEV masih OFF atau bukti review OpenClaw server belum tersedia atau masa berlakunya terlalu singkat. Tidak ada OTP dikirim. Lakukan verifikasi Google setelah status siap.</AlertDescription></Alert>}
+        {status === "disabled" && <Alert><ShieldAlert className="h-4 w-4" /><AlertTitle>OTP belum siap</AlertTitle><AlertDescription>Fitur OTP identitas DEV masih OFF atau koneksi server belum dikonfigurasi. Tidak ada OTP dikirim.</AlertDescription></Alert>}
         {status === "denied" && <Alert variant="destructive"><ShieldAlert className="h-4 w-4" /><AlertTitle>Kesiapan belum dapat diverifikasi</AlertTitle><AlertDescription>Periksa sesi Super Admin dan backend DEV. Tidak ada OTP dikirim.</AlertDescription></Alert>}
         {status === "configured" && !verified && <>
           <Button type="button" onClick={beginGoogleStepup} disabled={busy || flow.phase !== "idle"} variant="outline">
@@ -207,8 +206,11 @@ export default function B00106OwnerOtpPage() {
         {verified && <Alert>
           <CheckCircle2 className="h-4 w-4" />
           <AlertTitle>OTP terverifikasi</AlertTitle>
-          <AlertDescription>Bukti OTP dan pembacaan database independen lulus. Ini bukan persetujuan rilis; claim, worker, dan ACK tetap tidak diizinkan.</AlertDescription>
+          <AlertDescription>Kode email Owner telah diverifikasi satu kali. Ini bukan bukti persetujuan atau izin eksekusi; claim, worker, dan ACK tetap tidak diizinkan.</AlertDescription>
         </Alert>}
+        {verified && <a href={`/autonomous-batches/${B00106_BATCH_ID}`} className="inline-block text-sm text-primary underline underline-offset-2">
+          Lihat status pekerjaan B001-06
+        </a>}
         {error && <Alert variant="destructive" role="alert">
           <ShieldAlert className="h-4 w-4" />
           <AlertTitle>Permintaan tidak berhasil</AlertTitle>
