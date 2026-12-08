@@ -30,6 +30,7 @@ const csrf=sha("CST_DEV_PHASE0_CUTOVER_CSRF_V1:"+jwt);
 const project="xssrfshdrtdfupgqwfdw";
 const digest=sha("REVIEWED_STAGED_PHASE0_BUNDLE");
 const key=randomBytes(32).toString("base64url");
+const auditKey=randomBytes(32).toString("base64url");
 const owner=()=>({
   id:"trusted-signed-hub-user",email:"owner@example.test",
   role:"super_admin",authSource:"supabase_google_identity",
@@ -47,7 +48,8 @@ async function setup({enabled=true,review=true,ownerUser=owner(),
   verified=true,mailOkay=true}={}){
   const dir=await mkdtemp(join(tmpdir(),"cst1947-preconsent-"));
   const store=await createPhase0CutoverPrivateStore({
-    directory:dir,secretBase64url:key
+    directory:dir,secretBase64url:auditKey,
+    receiptSecretBase64url:key
   });
   const events={owner:0,ports:0,email:0,review:0,otp:null,validReview:review};
   const bodyUser=ownerUser;

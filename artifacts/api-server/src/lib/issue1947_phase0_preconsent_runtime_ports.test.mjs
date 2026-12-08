@@ -158,3 +158,69 @@ test("missing SMTP credentials or new SMTP provider always denied",async()=>{
     }),/ISSUE1947_PRECONSENT_PORTS_NOT_AUTHORIZED/);
   }finally{await f.cleanup()}
 });
+
+test("real runtime ports with DISTINCT audit and intent keys record a valid OTP receipt once",async()=>{
+  const f=await fixture();try{
+    const {createPhase0CutoverIntent}=await import("./issue1947_phase0_cutover_intent.mjs");
+    let emailedOtp=null;
+    const ports=await createIssue1947Phase0PreconsentRuntimePorts({
+      env:f.env,
+      createTransport:()=>({sendMail:async message=>{
+        emailedOtp=message.text.match(/Kode persetujuan pra-aktivasi Phase-0 DEV: ([0-9]{8})/)?.[1]??null;
+        return {accepted:["owner@example.test"],rejected:[]};
+      }}),
+      fetcher:async()=>({status:403})
+    });
+    assert.notEqual(f.env.ISSUE1947_PHASE0_AUDIT_KEY,
+      f.env.ISSUE1947_PHASE0_INTENT_KEY);
+    const token="a".repeat(45)+"."+"b".repeat(45)+"."+"c".repeat(45);
+    const csrf=createHash("sha256").update("CST_DEV_PHASE0_CUTOVER_CSRF_V1:"+token).digest("hex");
+    const input={token,csrf,origin:"https://dev-ai-task.cstlogistic.co.id",
+      explicitAction:CUTOVER_ACTION};
+    // Test-only trusted Google/review fixture. The production HTTP handlers
+    // use the real Supabase Owner verification and current GitHub review.
+    const core=createPhase0CutoverIntent({
+      enabled:true,expectedOwnerId:ports.expectedOwnerId,
+      buildDigestSha256:ports.bundleDigestSha256,
+      secretBase64url:ports.secretBase64url,
+      store:ports.store,sendOtp:ports.sendOtp,
+      verifyHubOwner:async()=>({
+        identitySource:"VERIFIED_CST_HUB_GOOGLE_SUPERADMIN",
+        ownerLinked:true,ownerId:27,email:"owner@example.test",
+        role:"owner",accountType:"internal",status:"active",
+        mustChangePassword:false,verifiedAtMs:Date.now()
+      }),
+      verifyCurrentGithubReview:async()=>true
+    });
+    const issued=await core.issue(input);
+    assert.equal(issued.code,"CUTOVER_OTP_SENT");
+    assert.match(emailedOtp,/^[0-9]{8}$/);
+    const confirmed=await core.confirm({
+      ...input,challengeId:issued.challengeId,otp:emailedOtp
+    });
+    assert.equal(confirmed.code,"CUTOVER_INTENT_RECORDED");
+    assert.equal(confirmed.cutoverIntentRecorded,true);
+    assert.equal(confirmed.releaseAuthorized,false);
+    assert.equal(confirmed.devRuntimeActivated,false);
+    assert.equal(confirmed.prodAuthorized,false);
+    assert.equal((await core.confirm({
+      ...input,challengeId:issued.challengeId,otp:emailedOtp
+    })).code,"CUTOVER_OTP_OR_RECEIPT_DENIED");
+    const stored=await readdir(f.dir);
+    assert.equal(stored.filter(x=>x.startsWith("receipt-")).length,1);
+  }finally{await f.cleanup()}
+});
+test("private receipt store refuses missing or reused intent key",async()=>{
+  const f=await fixture();try{
+    const {createPhase0CutoverPrivateStore}=await import("./issue1947_phase0_cutover_private_store.mjs");
+    await assert.rejects(createPhase0CutoverPrivateStore({
+      directory:f.dir,secretBase64url:f.env.ISSUE1947_PHASE0_AUDIT_KEY
+    }),/CUTOVER_PRIVATE_STORE_UNAVAILABLE/);
+    await assert.rejects(createPhase0CutoverPrivateStore({
+      directory:f.dir,
+      secretBase64url:f.env.ISSUE1947_PHASE0_AUDIT_KEY,
+      receiptSecretBase64url:f.env.ISSUE1947_PHASE0_AUDIT_KEY
+    }),/CUTOVER_PRIVATE_STORE_UNAVAILABLE/);
+    assert.deepEqual(await readdir(f.dir),[]);
+  }finally{await f.cleanup()}
+});

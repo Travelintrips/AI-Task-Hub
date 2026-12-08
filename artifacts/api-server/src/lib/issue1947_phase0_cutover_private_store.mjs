@@ -33,13 +33,20 @@ const rowValid=(x,now)=>{
 };
 const match=(full,check)=>fields.every(k=>full[k]===check[k]);
 export async function createPhase0CutoverPrivateStore({
-  directory,secretBase64url,clock=()=>Date.now()
+  directory,secretBase64url,receiptSecretBase64url,clock=()=>Date.now()
 }={}) {
   if(typeof directory!=="string"||!isAbsolute(directory)||resolve(directory)!==directory||
     directory.length>1024||typeof secretBase64url!=="string"||
-    !/^[A-Za-z0-9_-]{43}$/.test(secretBase64url)||typeof clock!=="function")deny();
+    !/^[A-Za-z0-9_-]{43}$/.test(secretBase64url)||
+    typeof receiptSecretBase64url!=="string"||
+    !/^[A-Za-z0-9_-]{43}$/.test(receiptSecretBase64url)||
+    receiptSecretBase64url===secretBase64url||
+    typeof clock!=="function")deny();
   const key=Buffer.from(secretBase64url,"base64url");
-  if(key.length!==32||key.toString("base64url")!==secretBase64url)deny();
+  const receiptKey=Buffer.from(receiptSecretBase64url,"base64url");
+  if(key.length!==32||key.toString("base64url")!==secretBase64url||
+    receiptKey.length!==32||
+    receiptKey.toString("base64url")!==receiptSecretBase64url)deny();
   const safeFolder=async()=>{
     const st=await lstat(directory);
     if(!st.isDirectory()||st.isSymbolicLink()||await realpath(directory)!==directory)deny();
@@ -87,7 +94,10 @@ export async function createPhase0CutoverPrivateStore({
     if(row.challengeId!==id)deny();
     return row;
   };
-  const receiptMac=(row,x)=>h(key,JSON.stringify([
+  // The storage-only key signs private on-disk files; the DISTINCT
+  // consent-intent key signs the receipt consumed by Owner HTTP core.
+  // Never reuse the audit key as an external Owner consent MAC.
+  const receiptMac=(row,x)=>h(receiptKey,JSON.stringify([
     "CST_DEV_PHASE0_CUTOVER_RECEIPT_V1",row.challengeId,row.ownerId,
     row.purpose,row.sourceSha,row.buildDigestSha256,row.contextSha256,
     row.sessionSha256,row.emailHmac,x.receiptId,x.receiptSha256

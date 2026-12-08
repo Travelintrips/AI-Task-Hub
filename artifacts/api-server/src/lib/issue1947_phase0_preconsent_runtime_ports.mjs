@@ -64,7 +64,8 @@ export async function createIssue1947Phase0PreconsentRuntimePorts({
   // Never creates the directory or grants access to the Hub DB.
   const store=await createPhase0CutoverPrivateStore({
     directory:env.ISSUE1947_PHASE0_PRIVATE_RECEIPT_DIR,
-    secretBase64url:env.ISSUE1947_PHASE0_AUDIT_KEY
+    secretBase64url:env.ISSUE1947_PHASE0_AUDIT_KEY,
+    receiptSecretBase64url:env.ISSUE1947_PHASE0_INTENT_KEY
   });
   const review=createPhase0CurrentGithubReview({
     enabled:true,reviewedHeadSha:CUTOVER_SOURCE_SHA,
