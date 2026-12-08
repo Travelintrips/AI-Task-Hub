@@ -9,6 +9,77 @@ import * as zod from 'zod';
 
 
 /**
+ * Read-only status; password-backed or stale Google sessions may obtain readiness, but never send OTP. Existing signed Hub app JWT required.
+ * @summary DEV-only authenticated Super Admin readiness for new Google step-up
+ */
+export const getIssue1947Phase0PreconsentStatusResponseTargetSourceShaRegExp = new RegExp('^[a-f0-9]{40}$');
+export const getIssue1947Phase0PreconsentStatusResponseCsrfRegExp = new RegExp('^[a-f0-9]{64}$');
+
+
+export const GetIssue1947Phase0PreconsentStatusResponse = zod.object({
+  "kind": zod.enum(['CST_DEV_PHASE0_PRECONSENT_STATUS_V1']),
+  "purpose": zod.enum(['CST_DEV_ISSUE1947_PHASE0_RUNTIME_CUTOVER_V1']),
+  "action": zod.enum(['APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY']),
+  "targetSourceSha": zod.string().regex(getIssue1947Phase0PreconsentStatusResponseTargetSourceShaRegExp),
+  "csrf": zod.string().regex(getIssue1947Phase0PreconsentStatusResponseCsrfRegExp),
+  "requiresFreshGoogleStepUp": zod.literal(true),
+  "cutoverIntentRecorded": zod.literal(false),
+  "releaseAuthorized": zod.literal(false),
+  "devRuntimeActivated": zod.literal(false),
+  "prodAuthorized": zod.literal(false)
+})
+
+
+/**
+ * Requires fresh independent Google and canonical Hub Owner, current approved Core source, pinned bundle and separate HMAC keys. Intent only; no release.
+ * @summary Email a distinct short-lived Phase-0 preactivation Owner OTP
+ */
+export const issueIssue1947Phase0PreconsentOtpBodyGoogleAccessTokenMin = 20;
+export const issueIssue1947Phase0PreconsentOtpBodyGoogleAccessTokenMax = 8192;
+
+
+
+export const IssueIssue1947Phase0PreconsentOtpBody = zod.object({
+  "explicitAction": zod.enum(['APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY']),
+  "googleAccessToken": zod.string().min(issueIssue1947Phase0PreconsentOtpBodyGoogleAccessTokenMin).max(issueIssue1947Phase0PreconsentOtpBodyGoogleAccessTokenMax)
+})
+
+
+/**
+ * Produces a durable scoped receipt, but does not grant release, schema, worker, or PROD authority.
+ * @summary Verify one-shot Phase-0 Owner email OTP and record limited intent
+ */
+export const confirmIssue1947Phase0PreconsentOtpBodyGoogleAccessTokenMin = 20;
+export const confirmIssue1947Phase0PreconsentOtpBodyGoogleAccessTokenMax = 8192;
+
+export const confirmIssue1947Phase0PreconsentOtpBodyOtpRegExp = new RegExp('^[0-9]{8}$');
+
+
+export const ConfirmIssue1947Phase0PreconsentOtpBody = zod.object({
+  "explicitAction": zod.enum(['APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY']),
+  "googleAccessToken": zod.string().min(confirmIssue1947Phase0PreconsentOtpBodyGoogleAccessTokenMin).max(confirmIssue1947Phase0PreconsentOtpBodyGoogleAccessTokenMax),
+  "challengeId": zod.string().uuid(),
+  "otp": zod.string().regex(confirmIssue1947Phase0PreconsentOtpBodyOtpRegExp)
+})
+
+export const confirmIssue1947Phase0PreconsentOtpResponseReceiptSha256RegExp = new RegExp('^[a-f0-9]{64}$');
+
+
+export const ConfirmIssue1947Phase0PreconsentOtpResponse = zod.object({
+  "code": zod.enum(['CUTOVER_INTENT_RECORDED']),
+  "receiptId": zod.string().uuid(),
+  "receiptSha256": zod.string().regex(confirmIssue1947Phase0PreconsentOtpResponseReceiptSha256RegExp),
+  "cutoverIntentRecorded": zod.literal(true),
+  "releaseAuthorized": zod.literal(false),
+  "schemaAuthorized": zod.literal(false),
+  "loginRoleAuthorized": zod.literal(false),
+  "workerDispatchAuthorized": zod.literal(false),
+  "devRuntimeActivated": zod.literal(false),
+  "prodAuthorized": zod.literal(false)
+})
+
+
+/**
  * @summary DEV-only identity OTP transport readiness, unrelated to OpenClaw review
  */
 export const GetB00106OwnerIdentityOtpStatusResponse = zod.object({

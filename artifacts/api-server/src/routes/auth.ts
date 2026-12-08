@@ -13,6 +13,8 @@ import { createB00106OwnerOtpHttpRouter } from "../lib/b00106-owner-otp-http-rou
 import { createB00106OwnerOtpStatusHandler } from "../lib/b00106-owner-otp-status.mjs";
 import { createB00106OwnerIdentityOnlyOtpHandlers } from "../lib/b00106-owner-identity-only-otp.mjs";
 import { createB00106OwnerIdentityRuntimePorts } from "../lib/b00106-owner-identity-runtime-ports.mjs";
+import { createIssue1947Phase0PreconsentHandlers } from "../lib/issue1947_phase0_preconsent_http.mjs";
+import { createIssue1947Phase0PreconsentRuntimePorts } from "../lib/issue1947_phase0_preconsent_runtime_ports.mjs";
 import { createB00106OwnerRuntimePorts } from "../lib/b00106-owner-runtime-ports.mjs";
 import {
   selectUniqueActiveGoogleDevProfile,
@@ -531,16 +533,20 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
 // Reuse the same authenticated Supabase Google and unique-current-Owner
 // checks as /operator-identity-preflight. This is one live provider callback,
 // NOT a browser-supplied Owner identity or permission to issue OTP.
-async function verifyB00106HttpOwner({ req, googleAccessToken }: {
+async function verifyB00106HttpOwner({ req, googleAccessToken, identityScope }: {
   req: Request; googleAccessToken: string;
+  identityScope?: "ISSUE1947_PHASE0_PRECONSENT";
 }): Promise<{ user: AuthUser; sessionToken: string; verifiedGoogleOwner: true;
   verifiedOwnerEmail: string;
   googleIdentityProof: { verifiedGoogleOwner: true; googleSubjectId: string;
     googleVerifiedAtMs: number } }> {
-  if (isProduction || process.env.APP_ENV !== "development" ||
-      !(process.env.B00106_OWNER_IDENTITY_OTP_ENABLED === "true" ||
+  const identityEnabled = identityScope === "ISSUE1947_PHASE0_PRECONSENT"
+    ? process.env.ISSUE1947_PHASE0_PRECONSENT_ENABLED === "true"
+    : (process.env.B00106_OWNER_IDENTITY_OTP_ENABLED === "true" ||
         (process.env.B00106_OWNER_OTP_ISSUE_ENABLED === "true" &&
-         process.env.B00106_OWNER_OTP_HTTP_BINDING_ENABLED === "true")) ||
+         process.env.B00106_OWNER_OTP_HTTP_BINDING_ENABLED === "true"));
+  if (isProduction || process.env.APP_ENV !== "development" ||
+      !identityEnabled ||
       !req.user || req.user.role !== "super_admin" ||
       !hasRecentVerifiedGpt02DevGoogleOperator(req.user)) {
     throw new Error("B00106_VERIFIED_OWNER_REQUIRED");
@@ -604,6 +610,24 @@ async function verifyB00106HttpOwner({ req, googleAccessToken }: {
     googleIdentityProof: { verifiedGoogleOwner: true,
       googleSubjectId: googleUser.id, googleVerifiedAtMs: verifiedGoogleAt } };
 }
+
+// ISSUE1947 Phase-0 PRE-ACTIVATION consent: this route belongs to the
+// already-live Hub DEV, not the Phase-0 candidate. Its own purpose-scoped
+// OTP/receipt has NO B001-06 approval, SQL, worker or deployment authority.
+// Default OFF; existing signed app JWT and fresh independent Google
+// provider/current canonical Super Admin identity are both required.
+const issue1947Preconsent=createIssue1947Phase0PreconsentHandlers({
+  verifyOwner:({req,googleAccessToken})=>verifyB00106HttpOwner({
+    req,googleAccessToken,identityScope:"ISSUE1947_PHASE0_PRECONSENT"
+  }),
+  getPorts:()=>createIssue1947Phase0PreconsentRuntimePorts(),
+});
+router.get("/auth/issue1947/phase0-preconsent/status",requireAuth,
+  issue1947Preconsent.status);
+router.post("/auth/issue1947/phase0-preconsent/issue",requireAuth,
+  issue1947Preconsent.issue);
+router.post("/auth/issue1947/phase0-preconsent/confirm",requireAuth,
+  issue1947Preconsent.confirm);
 
 // DEV-only Owner identity OTP. Separate from legacy command approval OTP.
 // No HMAC review, consent, event13, approval evidence or worker adapters.

@@ -32,6 +32,10 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Verify Issue1947 pre-activation Owner OTP remains isolated (source-only, no deploy)
+        run: |
+          node --test artifacts/api-server/src/lib/issue1947_phase0_preconsent_http.test.mjs artifacts/api-server/src/lib/issue1947_phase0_preconsent_runtime_ports.test.mjs
+          node --experimental-strip-types --test artifacts/ai-task-center/src/lib/issue1947-phase0-preconsent-flow.test.mjs
       - name: Verify Hostinger DEV exact-SHA release gate (isolated, no deploy)
         run: |
           node --test scripts/dev/verify-hostinger-dev-ci-run.test.mjs

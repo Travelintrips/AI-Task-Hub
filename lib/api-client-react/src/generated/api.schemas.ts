@@ -5,6 +5,118 @@
  * AI Task Center API specification
  * OpenAPI spec version: 0.1.0
  */
+export type Issue1947Phase0PreconsentStatusKind = typeof Issue1947Phase0PreconsentStatusKind[keyof typeof Issue1947Phase0PreconsentStatusKind];
+
+
+export const Issue1947Phase0PreconsentStatusKind = {
+  CST_DEV_PHASE0_PRECONSENT_STATUS_V1: 'CST_DEV_PHASE0_PRECONSENT_STATUS_V1',
+} as const;
+
+export type Issue1947Phase0PreconsentStatusPurpose = typeof Issue1947Phase0PreconsentStatusPurpose[keyof typeof Issue1947Phase0PreconsentStatusPurpose];
+
+
+export const Issue1947Phase0PreconsentStatusPurpose = {
+  CST_DEV_ISSUE1947_PHASE0_RUNTIME_CUTOVER_V1: 'CST_DEV_ISSUE1947_PHASE0_RUNTIME_CUTOVER_V1',
+} as const;
+
+export type Issue1947Phase0PreconsentStatusAction = typeof Issue1947Phase0PreconsentStatusAction[keyof typeof Issue1947Phase0PreconsentStatusAction];
+
+
+export const Issue1947Phase0PreconsentStatusAction = {
+  APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY: 'APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY',
+} as const;
+
+export interface Issue1947Phase0PreconsentStatus {
+  kind: Issue1947Phase0PreconsentStatusKind;
+  purpose: Issue1947Phase0PreconsentStatusPurpose;
+  action: Issue1947Phase0PreconsentStatusAction;
+  /** @pattern ^[a-f0-9]{40}$ */
+  targetSourceSha: string;
+  /** @pattern ^[a-f0-9]{64}$ */
+  csrf: string;
+  requiresFreshGoogleStepUp: true;
+  cutoverIntentRecorded: false;
+  releaseAuthorized: false;
+  devRuntimeActivated: false;
+  prodAuthorized: false;
+}
+
+export type Issue1947Phase0PreconsentIssueRequestExplicitAction = typeof Issue1947Phase0PreconsentIssueRequestExplicitAction[keyof typeof Issue1947Phase0PreconsentIssueRequestExplicitAction];
+
+
+export const Issue1947Phase0PreconsentIssueRequestExplicitAction = {
+  APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY: 'APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY',
+} as const;
+
+export interface Issue1947Phase0PreconsentIssueRequest {
+  explicitAction: Issue1947Phase0PreconsentIssueRequestExplicitAction;
+  /**
+     * @minLength 20
+     * @maxLength 8192
+     */
+  googleAccessToken: string;
+}
+
+export type Issue1947Phase0PreconsentConfirmRequestExplicitAction = typeof Issue1947Phase0PreconsentConfirmRequestExplicitAction[keyof typeof Issue1947Phase0PreconsentConfirmRequestExplicitAction];
+
+
+export const Issue1947Phase0PreconsentConfirmRequestExplicitAction = {
+  APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY: 'APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY',
+} as const;
+
+export interface Issue1947Phase0PreconsentConfirmRequest {
+  explicitAction: Issue1947Phase0PreconsentConfirmRequestExplicitAction;
+  /**
+     * @minLength 20
+     * @maxLength 8192
+     */
+  googleAccessToken: string;
+  challengeId: string;
+  /** @pattern ^[0-9]{8}$ */
+  otp: string;
+}
+
+export type Issue1947Phase0PreconsentIssuedCode = typeof Issue1947Phase0PreconsentIssuedCode[keyof typeof Issue1947Phase0PreconsentIssuedCode];
+
+
+export const Issue1947Phase0PreconsentIssuedCode = {
+  CUTOVER_OTP_SENT: 'CUTOVER_OTP_SENT',
+} as const;
+
+export interface Issue1947Phase0PreconsentIssued {
+  code: Issue1947Phase0PreconsentIssuedCode;
+  challengeId: string;
+  expiresAt: string;
+  cutoverIntentRecorded: false;
+  releaseAuthorized: false;
+  schemaAuthorized: false;
+  loginRoleAuthorized: false;
+  workerDispatchAuthorized: false;
+  devRuntimeActivated: false;
+  prodAuthorized: false;
+}
+
+export type Issue1947Phase0PreconsentConfirmedCode = typeof Issue1947Phase0PreconsentConfirmedCode[keyof typeof Issue1947Phase0PreconsentConfirmedCode];
+
+
+export const Issue1947Phase0PreconsentConfirmedCode = {
+  CUTOVER_INTENT_RECORDED: 'CUTOVER_INTENT_RECORDED',
+} as const;
+
+export interface Issue1947Phase0PreconsentConfirmed {
+  code: Issue1947Phase0PreconsentConfirmedCode;
+  receiptId: string;
+  /** @pattern ^[a-f0-9]{64}$ */
+  receiptSha256: string;
+  cutoverIntentRecorded: true;
+  releaseAuthorized: false;
+  schemaAuthorized: false;
+  loginRoleAuthorized: false;
+  workerDispatchAuthorized: false;
+  devRuntimeActivated: false;
+  prodAuthorized: false;
+}
+
 export type B00106IdentityOtpStatusKind = typeof B00106IdentityOtpStatusKind[keyof typeof B00106IdentityOtpStatusKind];
 
 

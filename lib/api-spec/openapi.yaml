@@ -32,6 +32,69 @@ tags:
     description: Authenticated read-only system diagnostics
 
 paths:
+  # CST-DEV Issue1947: preactivation purpose-specific Owner OTP.
+  # Never reuses B001-06 OTP, grants database/worker/PROD or deploys Phase-0.
+  /auth/issue1947/phase0-preconsent/status:
+    get:
+      operationId: getIssue1947Phase0PreconsentStatus
+      tags: [system]
+      summary: DEV-only authenticated Super Admin readiness for new Google step-up
+      description: Read-only status; password-backed or stale Google sessions may obtain readiness, but never send OTP. Existing signed Hub app JWT required.
+      responses:
+        "200":
+          description: Source-only preconsent route is configured, not an approval
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Issue1947Phase0PreconsentStatus"}
+        "401": {description: Existing signed app session required}
+        "403": {description: Global Super Admin required}
+        "404": {description: DEV only or feature disabled}
+  /auth/issue1947/phase0-preconsent/issue:
+    post:
+      operationId: issueIssue1947Phase0PreconsentOtp
+      tags: [system]
+      summary: Email a distinct short-lived Phase-0 preactivation Owner OTP
+      description: Requires fresh independent Google and canonical Hub Owner, current approved Core source, pinned bundle and separate HMAC keys. Intent only; no release.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Issue1947Phase0PreconsentIssueRequest"}
+      responses:
+        "202":
+          description: Phase-0 purpose-bound OTP email was sent, no approval yet
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Issue1947Phase0PreconsentIssued"}
+        "400": {description: "Invalid purpose, request, token or keys"}
+        "401": {description: Existing signed app JWT required}
+        "403": {description: Fresh canonical Google Owner or reviewed source denied}
+        "404": {description: Feature disabled or untrusted DEV transport}
+        "429": {description: Owner OTP issue limit reached}
+        "503": {description: "Trusted sender, review or private audit not ready"}
+  /auth/issue1947/phase0-preconsent/confirm:
+    post:
+      operationId: confirmIssue1947Phase0PreconsentOtp
+      tags: [system]
+      summary: Verify one-shot Phase-0 Owner email OTP and record limited intent
+      description: Produces a durable scoped receipt, but does not grant release, schema, worker, or PROD authority.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Issue1947Phase0PreconsentConfirmRequest"}
+      responses:
+        "200":
+          description: Authenticated purpose-scoped Owner intent recorded; no release
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Issue1947Phase0PreconsentConfirmed"}
+        "400": {description: Invalid confirmation or OTP format}
+        "401": {description: Existing signed app JWT required}
+        "403": {description: "Owner, source, OTP, receipt or expiry denied"}
+        "404": {description: Feature disabled or untrusted transport}
+        "503": {description: Trusted custody unavailable}
+
   # Separate Owner identity-only OTP; never a B001-06 approval or release.
   /auth/gpt02/b00106-owner-identity-otp/status:
     get:
@@ -1379,6 +1442,68 @@ paths:
 
 components:
   schemas:
+    Issue1947Phase0PreconsentStatus:
+      type: object
+      additionalProperties: false
+      required: [kind, purpose, action, targetSourceSha, csrf, requiresFreshGoogleStepUp, cutoverIntentRecorded, releaseAuthorized, devRuntimeActivated, prodAuthorized]
+      properties:
+        kind: {type: string, enum: [CST_DEV_PHASE0_PRECONSENT_STATUS_V1]}
+        purpose: {type: string, enum: [CST_DEV_ISSUE1947_PHASE0_RUNTIME_CUTOVER_V1]}
+        action: {type: string, enum: [APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY]}
+        targetSourceSha: {type: string, pattern: "^[a-f0-9]{40}$"}
+        csrf: {type: string, pattern: "^[a-f0-9]{64}$"}
+        requiresFreshGoogleStepUp: {type: boolean, enum: [true]}
+        cutoverIntentRecorded: {type: boolean, enum: [false]}
+        releaseAuthorized: {type: boolean, enum: [false]}
+        devRuntimeActivated: {type: boolean, enum: [false]}
+        prodAuthorized: {type: boolean, enum: [false]}
+    Issue1947Phase0PreconsentIssueRequest:
+      type: object
+      additionalProperties: false
+      required: [explicitAction, googleAccessToken]
+      properties:
+        explicitAction: {type: string, enum: [APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY]}
+        googleAccessToken: {type: string, minLength: 20, maxLength: 8192}
+    Issue1947Phase0PreconsentConfirmRequest:
+      type: object
+      additionalProperties: false
+      required: [explicitAction, googleAccessToken, challengeId, otp]
+      properties:
+        explicitAction: {type: string, enum: [APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY]}
+        googleAccessToken: {type: string, minLength: 20, maxLength: 8192}
+        challengeId: {type: string, format: uuid}
+        otp: {type: string, pattern: "^[0-9]{8}$"}
+    Issue1947Phase0PreconsentIssued:
+      type: object
+      additionalProperties: false
+      required: [code, challengeId, expiresAt, cutoverIntentRecorded, releaseAuthorized, schemaAuthorized, loginRoleAuthorized, workerDispatchAuthorized, devRuntimeActivated, prodAuthorized]
+      properties:
+        code: {type: string, enum: [CUTOVER_OTP_SENT]}
+        challengeId: {type: string, format: uuid}
+        expiresAt: {type: string, format: date-time}
+        cutoverIntentRecorded: {type: boolean, enum: [false]}
+        releaseAuthorized: {type: boolean, enum: [false]}
+        schemaAuthorized: {type: boolean, enum: [false]}
+        loginRoleAuthorized: {type: boolean, enum: [false]}
+        workerDispatchAuthorized: {type: boolean, enum: [false]}
+        devRuntimeActivated: {type: boolean, enum: [false]}
+        prodAuthorized: {type: boolean, enum: [false]}
+    Issue1947Phase0PreconsentConfirmed:
+      type: object
+      additionalProperties: false
+      required: [code, receiptId, receiptSha256, cutoverIntentRecorded, releaseAuthorized, schemaAuthorized, loginRoleAuthorized, workerDispatchAuthorized, devRuntimeActivated, prodAuthorized]
+      properties:
+        code: {type: string, enum: [CUTOVER_INTENT_RECORDED]}
+        receiptId: {type: string, format: uuid}
+        receiptSha256: {type: string, pattern: "^[a-f0-9]{64}$"}
+        cutoverIntentRecorded: {type: boolean, enum: [true]}
+        releaseAuthorized: {type: boolean, enum: [false]}
+        schemaAuthorized: {type: boolean, enum: [false]}
+        loginRoleAuthorized: {type: boolean, enum: [false]}
+        workerDispatchAuthorized: {type: boolean, enum: [false]}
+        devRuntimeActivated: {type: boolean, enum: [false]}
+        prodAuthorized: {type: boolean, enum: [false]}
+
     B00106IdentityOtpStatus:
       type: object
       additionalProperties: false
