@@ -90,6 +90,25 @@ test('untrusted Google and dangerous response are rejected',()=>{
  assert.throws(()=>assertB00106OtpIssued({...issuedPayload,grantsClaim:true},now),/ISSUE_RESPONSE_INVALID/);
  assert.throws(()=>assertB00106OtpConfirmed({...confirmedPayload,ownerApprovalRecorded:true}),/CONFIRM_RESPONSE_INVALID/);
  assert.throws(()=>assertB00106OtpConfirmed({...confirmedPayload,consentEvidenceStored:true}),/CONFIRM_RESPONSE_INVALID/);
+ assert.throws(()=>assertB00106OtpConfirmed({...confirmedPayload,grantsClaim:true}),/CONFIRM_RESPONSE_INVALID/);
+});
+test('confirmed OTP distinguishes durable Owner approval from source-only evidence',()=>{
+ const source=assertB00106OtpConfirmed(confirmedPayload);
+ assert.deepEqual(source,{ownerApprovalRecorded:false,consentEvidenceStored:false});
+ const recorded={...confirmedPayload,ownerApprovalRecorded:true,
+  consentEvidenceStored:true,releaseDecision:'NO_GO_RELEASE_SEPARATELY_AUTHORIZED'};
+ assert.deepEqual(assertB00106OtpConfirmed(recorded),
+  {ownerApprovalRecorded:true,consentEvidenceStored:true});
+ for(const drift of [
+  {...recorded,releaseDecision:'GO'},
+  {...recorded,grantsClaim:true},
+  {...recorded,grantsAck:true},
+  {...recorded,otpIndependentlyDbVerified:false},
+  {...recorded,approvalEvidenceStored:false},
+  {...recorded,ownerApprovalRecorded:false},
+  {...recorded,consentEvidenceStored:false},
+  {...confirmedPayload,releaseDecision:'NO_GO_RELEASE_SEPARATELY_AUTHORIZED'}
+ ])assert.throws(()=>assertB00106OtpConfirmed(drift),/CONFIRM_RESPONSE_INVALID/);
 });
 test('generated transport: existing HTTP contract issue then confirm, memory-only Google proof',async()=>{
  try{
@@ -99,11 +118,35 @@ test('generated transport: existing HTTP contract issue then confirm, memory-onl
    appToken:jwt,transport:fakeTransport(),nowMs:now});
   assert.equal(expiry,issuedPayload.expiresAt);
   assert.equal(getB00106OwnerOtpMemoryState(now).phase,'issued');
-  await confirmB00106OwnerOtpFromFreshGoogle({appToken:jwt,otp:'12345678',
+  const approved=await confirmB00106OwnerOtpFromFreshGoogle({appToken:jwt,otp:'12345678',
    transport:fakeTransport(),nowMs:now});
+  assert.equal(approved,false,'source-only OTP success is not Owner approval');
   assert.equal(getB00106OwnerOtpMemoryState(now).phase,'idle');
   await assert.rejects(confirmB00106OwnerOtpFromFreshGoogle({appToken:jwt,otp:'12345678',
    transport:fakeTransport(),nowMs:now}),/Bukti Google sementara/);
+ }finally{clearB00106OwnerOtpMemory()}
+});
+test('durably confirmed Owner OTP returns true once; no replay or claim',async()=>{
+ try{
+  assert.equal(fresh(),true);
+  await issueB00106OwnerOtpFromFreshGoogle({
+   appToken:jwt,transport:fakeTransport(),nowMs:now});
+  let calls=0;
+  const transport={...fakeTransport(),confirmB00106OwnerOtp:async(body,options)=>{
+   calls++;
+   assert.equal(body.otp,'12345678');
+   checkOptions(options,true);
+   return {...confirmedPayload,ownerApprovalRecorded:true,
+    consentEvidenceStored:true,releaseDecision:'NO_GO_RELEASE_SEPARATELY_AUTHORIZED'};
+  }};
+  const approved=await confirmB00106OwnerOtpFromFreshGoogle({
+   appToken:jwt,otp:'12345678',transport,nowMs:now});
+  assert.equal(approved,true);
+  assert.equal(calls,1);
+  assert.equal(getB00106OwnerOtpMemoryState(now).phase,'idle');
+  await assert.rejects(confirmB00106OwnerOtpFromFreshGoogle({
+   appToken:jwt,otp:'12345678',transport,nowMs:now}),/Bukti Google sementara/);
+  assert.equal(calls,1);
  }finally{clearB00106OwnerOtpMemory()}
 });
 test('wrong signed Owner app JWT denies issue without loading generated transport',async()=>{

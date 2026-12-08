@@ -131,8 +131,9 @@ export default function B00106OwnerOtpPage() {
     setBusy(true); setError(null);
     try {
       await assertReviewReadyNow(token);
-      await confirmB00106OwnerOtpFromFreshGoogle({ appToken: token, otp });
-      setVerified(true);
+      const consentRecorded = await confirmB00106OwnerOtpFromFreshGoogle({ appToken: token, otp });
+      setVerified(consentRecorded);
+      if (!consentRecorded) setError("OTP terverifikasi, tetapi persetujuan Owner belum dicatat. Perlu aktivasi jalur persetujuan DEV yang sah; jangan ulangi tiket OTP yang sama.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Konfirmasi OTP ditolak.");
     } finally {

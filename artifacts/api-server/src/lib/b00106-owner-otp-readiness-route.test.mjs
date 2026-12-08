@@ -266,7 +266,8 @@ test('browser rechecks expiring source HMAC before issuing or consuming OTP',()=
  const page=readFileSync(new URL('../../../ai-task-center/src/pages/b00106-owner-otp.tsx',import.meta.url),'utf8');
  assert.match(page,/const assertReviewReadyNow = async/);
  assert.match(page,/await assertReviewReadyNow\(token\);\s*await issueB00106OwnerOtpFromFreshGoogle/);
- assert.match(page,/await assertReviewReadyNow\(token\);\s*await confirmB00106OwnerOtpFromFreshGoogle/);
+ assert.match(page,/await assertReviewReadyNow\(token\);\s*const consentRecorded = await confirmB00106OwnerOtpFromFreshGoogle/);
+ assert.match(page,/setVerified\(consentRecorded\)/);
  assert.match(page,/if \(!assertB00106OtpStatus\(reply\)\.configured\)/);
  assert.match(page,/clearB00106OwnerOtpMemory\(\);\s*setStatus\("disabled"\)/);
 });

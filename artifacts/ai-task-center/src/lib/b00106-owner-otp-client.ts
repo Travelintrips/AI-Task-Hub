@@ -150,7 +150,7 @@ export async function confirmB00106OwnerOtpFromFreshGoogle({
 }: {
   appToken: string; otp: string; transport?: GeneratedTransport;
   nowMs?: number;
-}): Promise<void> {
+}): Promise<boolean> {
   if (inFlight) throw new Error("Konfirmasi sebelumnya belum selesai.");
   const proof = activeProof(appToken, nowMs);
   if (!proof.ticket || !proof.csrf || !proof.ticketExpiresAtMs ||
@@ -164,7 +164,7 @@ export async function confirmB00106OwnerOtpFromFreshGoogle({
       csrf: proof.csrf, googleAccessToken: proof.googleToken,
       consent: B00106_OTP_ACTION, ticket: proof.ticket, otp,
     }, requestOptions(proof));
-    assertB00106OtpConfirmed(confirmed);
+    return assertB00106OtpConfirmed(confirmed).ownerApprovalRecorded;
   } catch (cause) {
     throw sanitizedOtpError(cause);
   } finally {

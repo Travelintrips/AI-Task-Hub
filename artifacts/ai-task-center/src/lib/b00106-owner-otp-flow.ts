@@ -81,16 +81,27 @@ export function assertB00106OtpIssued(input: unknown, nowMs = Date.now()): {
   return { ticket: v.ticket, expiresAt: v.expiresAt };
 }
 
-export function assertB00106OtpConfirmed(input: unknown): void {
+export function assertB00106OtpConfirmed(input: unknown): {
+  ownerApprovalRecorded: boolean;
+  consentEvidenceStored: boolean;
+} {
   const v = input as Record<string, unknown> | null;
+  const sourceOnly = v?.ownerApprovalRecorded === false &&
+    v?.consentEvidenceStored === false &&
+    v?.releaseDecision === "NO_GO_INDEPENDENT_APPROVAL_EVENT_NOT_RECORDED";
+  const durableConsent = v?.ownerApprovalRecorded === true &&
+    v?.consentEvidenceStored === true &&
+    v?.releaseDecision === "NO_GO_RELEASE_SEPARATELY_AUTHORIZED";
   if (!v || Array.isArray(v) ||
       v.kind !== "B00106_SINGLE_OWNER_OTP_SOURCE_PRECHECK" ||
       v.otpPortReportedConsumed !== true ||
       v.otpIndependentlyDbVerified !== true ||
       v.approvalEvidenceStored !== true ||
-      v.ownerApprovalRecorded !== false ||
-      v.consentEvidenceStored !== false ||
       v.grantsClaim !== false || v.grantsAck !== false ||
-      v.releaseDecision !== "NO_GO_INDEPENDENT_APPROVAL_EVENT_NOT_RECORDED")
+      (!sourceOnly && !durableConsent))
     throw new Error("B00106_OWNER_OTP_CONFIRM_RESPONSE_INVALID");
+  // Only a genuine backend-confirmed durable consent may be shown as
+  // Owner approval. Successful OTP alone never grants that status.
+  return { ownerApprovalRecorded: durableConsent,
+    consentEvidenceStored: durableConsent };
 }
