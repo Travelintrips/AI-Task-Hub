@@ -49,9 +49,10 @@ test('single gateway launches one pinned OpenClaw reviewer, no witness',async()=
   const result=await capture({...f.args,invoke:async({executable,args,env:child})=>{
    invoked++;
    assert.equal(executable,f.files[1]);
-   assert.deepEqual(args.slice(0,6),
-    [f.files[2],'agent','--local','--agent',
+   assert.deepEqual(args.slice(0,5),
+    [f.files[2],'agent','--agent',
      'cst-engineering-reviewer','--session-id']);
+   assert.ok(!args.includes('--local'), 'reuse live gateway, not embedded agent');
    assert.ok(args.includes('off'));
    assert.ok(args.includes('--json'));
    const prompt=args[args.indexOf('--message')+1];

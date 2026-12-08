@@ -87,10 +87,12 @@ export async function captureB00106OneOpenClawGatewayReview({
  ]);
  const childEnv=Object.fromEntries(
   Object.entries(process.env).filter(([name])=>allowedEnv.has(name.toUpperCase())));
- // Isolate each technical review from previous agent conversations. A reused
- // default session can inflate prompts and produce a narrative instead of the
- // exact six-line SOURCE_ONLY receipt. Never use a caller-chosen session id.
- const args=[paths[2],'agent','--local','--agent',
+ // Use the existing authenticated OpenClaw Gateway instead of launching a
+ // second embedded agent per review. The embedded path has exhausted the
+ // bounded 120s deadline; gateway still must supply the full observed tool
+ // receipt and exact model/agent provenance or validation fails CLOSED.
+ // A fresh random session keeps every review isolated from chat history.
+ const args=[paths[2],'agent','--agent',
   'cst-engineering-reviewer','--session-id',randomUUID(),
   '--thinking','off','--json',
   '--timeout','105','--message',msg];
