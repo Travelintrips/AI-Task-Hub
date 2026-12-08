@@ -21,9 +21,11 @@ on the application router or server startup.
 
 ## Remaining release gates (not completed by source code)
 
-1. AGENTS.md limits the direct PostgreSQL SDK exception to five named
-   connectors. **A fresh, explicit Owner architecture exception is required
-   for this new connector** before any live activation or merge promotion.
+1. Owner explicitly approved the seventh source-only connector on 8 Dec 2026.
+   AGENTS.md now lists exactly seven named PostgreSQL connectors; the first
+   six remain unchanged. This authorization is **only for source and review**,
+   not for provisioning, runtime binding, OTP or dispatch. CI must enforce the
+   exact seven-entry list with no wildcard.
 2. A secure privileged path must provision the dedicated LOGIN password
    without printing/storing it in logs, chat, PR or application source.
 3. Independent security review of the exact source SHA and CI must PASS.
