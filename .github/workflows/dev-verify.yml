@@ -146,6 +146,7 @@ jobs:
         run: node --test scripts/dev/b00106-owner-pg-exception-contract.test.mjs artifacts/api-server/src/lib/b00106-v2-event13-source-prep.test.mjs
       - name: Verify B001-06 host-key-pinned SSH signed source review and nonce fail closed
         run: |
+          node --test scripts/dev/b00106-safe-review-diagnostics.test.mjs artifacts/api-server/src/lib/b00106-one-openclaw-gateway-capture.test.mjs
           node --test artifacts/api-server/src/lib/b00106-ssh-review-transfer.test.mjs artifacts/api-server/src/lib/b00106-single-openclaw-review-nonce.test.mjs artifacts/api-server/src/lib/b00106-single-review-tls-connector.test.mjs
           node --check scripts/dev/b00106-ssh-review-receiver.mjs
           node --check scripts/dev/b00106-ssh-review-host-preflight.mjs

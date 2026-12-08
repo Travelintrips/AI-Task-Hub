@@ -11,7 +11,10 @@ import {captureB00106OneOpenClawGatewayReview}
  from '../../artifacts/api-server/src/lib/b00106-one-openclaw-gateway-capture.mjs';
 import {packB00106SignedReviewForSsh}
  from '../../artifacts/api-server/src/lib/b00106-ssh-review-transfer.mjs';
+import {safeB00106ReviewFailure} from './b00106-safe-review-diagnostics.mjs';
 const deny=s=>{throw Error('B00106_DELL_SSH_CAPTURE_'+s)};
+// Fixed stage labels expose no model content, SSH stderr or secrets.
+let stage='LOCAL_PREFLIGHT';
 const REPO=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 const HOST='72.61.210.205';
 const SOURCE='artifacts/api-server/src/lib/b00106-single-review-source-only-bridge.mjs';
@@ -84,23 +87,27 @@ async function main(){
  const openclawEntrypointSha256=pinFile(OPENCLAW,30_000_000);
  // Never charge the OpenClaw/model review if the VPS has no host-pinned
  // runtime dependency, secret custody, exact SHA or authenticated TLS role.
+ stage='SSH_PREFLIGHT';
  const readiness=await deliver(null,expectedGitSha,true);
  if(readiness.code!==0||readiness.stdout!==
     'B00106_VPS_HOST_DEPENDENCIES_AND_TLS=PASS\nNO_NONCE_INSERT_NO_OTP_NO_WORKER=TRUE')
   deny('VPS_HOST_DEPENDENCIES_NOT_READY');
  // No model call unless the exact source, SSH identity and key exist.
+ stage='OPENCLAW_REVIEW';
  const captured=await captureB00106OneOpenClawGatewayReview({
   sourcePath,sourceSha256,cliNodeExecutable:CLI_NODE,cliNodeSha256,
   openclawEntrypoint:OPENCLAW,openclawEntrypointSha256,
   gatewayKeyBase64url,timeoutMs:120000
  });
  const payload=packB00106SignedReviewForSsh(captured);
+ stage='SSH_NONCE_TRANSFER';
  const first=await deliver(payload,expectedGitSha);
  if(first.code!==0||first.stdout!==
   'B00106_DEV_SIGNED_SOURCE_REVIEW_NONCE=PASS\nB00106_RELEASE_DECISION=NO_GO')
   deny('VPS_DURABLE_NONCE_NOT_CONFIRMED');
  console.log('B00106_DELL_VPS_SOURCE_ONLY_DURABLE_NONCE=PASS');
  // One same-envelope replay test, no second OpenClaw/model call.
+ stage='SSH_REPLAY_TEST';
  const again=await deliver(payload,expectedGitSha);
  if(again.code!==2||!again.stdout.includes(
    'FAILURE_CLASS=B00106_SINGLE_OPENCLAW_REVIEW_REVIEW_NONCE_NOT_ATOMICALLY_CONSUMED'))
@@ -109,9 +116,10 @@ async function main(){
  console.log('OWNER_OTP_WORKER_ACK_PROD=NO_GO');
 }
 main().catch(e=>{
- const s=e?.message??'UNKNOWN';
+ const diagnostic=safeB00106ReviewFailure({stage,cause:e?.message});
  console.log('B00106_DELL_VPS_SOURCE_ONLY_DURABLE_NONCE=NO_GO');
- console.log('FAILURE_CLASS='+(/^B00106_DELL_SSH_CAPTURE_[A-Z0-9_]+$/.test(s)?
-  s:'PINNED_REVIEW_OR_SSH_TRANSPORT_FAILURE'));
+ console.log('FAILURE_STAGE='+diagnostic.stage);
+ console.log('FAILURE_CLASS='+diagnostic.code);
+ console.log('RELEASE_DECISION=NO_GO');
  process.exitCode=2;
 });
