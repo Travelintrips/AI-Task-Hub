@@ -142,8 +142,8 @@ jobs:
       - name: Verify B001-06 correct OTP requires independent durable reader and never grants approval
         run: |
           node --test artifacts/api-server/src/lib/b00106-single-owner-otp.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-http-router.test.mjs artifacts/api-server/src/lib/b00106-owner-runtime-ports.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-reader-tls-client.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-writer-tls-client.test.mjs
-      - name: Verify Owner-approved B001-06 pg exception stays exact and CST-DEV only
-        run: node --test scripts/dev/b00106-owner-pg-exception-contract.test.mjs
+      - name: Verify Owner-approved B001-06 pg exception and unsigned event13 handoff stay inert
+        run: node --test scripts/dev/b00106-owner-pg-exception-contract.test.mjs artifacts/api-server/src/lib/b00106-v2-event13-source-prep.test.mjs
       - name: Verify B001-06 confirmed Owner consent and two separate database roles fail closed
         run: node --test artifacts/api-server/src/lib/b00106-owner-confirmed-consent.test.mjs artifacts/api-server/src/lib/b00106-owner-confirmed-consent-db.test.mjs
       - name: Verify B001-06 post-native new independent custodian Owner and one-shot CAS guards

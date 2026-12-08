@@ -9,7 +9,7 @@ const deny=x=>{throw Error('B00106_SINGLE_REVIEW_NONCE_'+x)};
 const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(x);
 const TABLE='ai_task_bridge.b00106_openclaw_review_consumptions';
-const ROLE='ai_task_b00106_openclaw_review_writer_dev';
+const LOGIN='ai_task_b00106_openclaw_review_login_dev';
 export const B00106_SINGLE_REVIEW_NONCE_INSERT_SQL=
  'INSERT INTO '+TABLE+
  ' (job_id,nonce_sha256,source_sha256,review_run_id,issued_at,expires_at)'+
@@ -60,7 +60,7 @@ function role(record){
   'insert_consumed_at','can_select','can_update','can_delete',
   'can_truncate','can_create','insert_policy_count','other_policy_count'];
  if(!record||Object.keys(record).sort().join('|')!==keys.sort().join('|')||
-    record.actor!==ROLE||record.login!==ROLE||
+    record.actor!==LOGIN||record.login!==LOGIN||
     record.can_login!==true||record.superuser!==false||
     record.bypassrls!==false||record.tls_active!==true||
     !['TLSv1.2','TLSv1.3'].includes(record.tls_version)||
@@ -92,7 +92,7 @@ export function createB00106SingleReviewNoncePort({
    if(!client||typeof client.query!=='function'||typeof client.end!=='function'||
       client.connectionParameters?.host!=='db.xssrfshdrtdfupgqwfdw.supabase.co'||
       client.connectionParameters?.port!==5432||
-      client.connectionParameters?.user!==ROLE||
+      client.connectionParameters?.user!==LOGIN||
       client.connectionParameters?.database!=='postgres')
     deny('PINNED_CST_DEV_DB_CLIENT_REQUIRED');
    if(!(process.env.NODE_ENV==='test'&&
@@ -107,6 +107,8 @@ export function createB00106SingleReviewNoncePort({
        settings.ssl.servername!==settings.host)
       deny('AUTHENTICATED_CST_DEV_TLS_REQUIRED');
    }
+   // This single INSERT is atomic under PostgreSQL unique constraints.
+   // Authenticated LOGIN is the current/session user; never SET ROLE.
    const checked=await client.query(B00106_SINGLE_REVIEW_NONCE_ROLE_SQL);
    if(checked?.rowCount!==1||checked.rows?.length!==1)
     deny('AUTHENTICATED_DB_ROLE_UNAVAILABLE');

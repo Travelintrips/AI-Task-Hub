@@ -19,10 +19,11 @@ const allow=[
  'b00106-owner-rate-tls-client.mjs',
  'b00106-owner-approval-reader-tls-client.mjs',
  'b00106-owner-approval-writer-tls-client.mjs',
- 'b00106-owner-confirmed-consent-db.mjs'
+ 'b00106-owner-confirmed-consent-db.mjs',
+ 'b00106-v2-event13-tls-client.mjs'
 ].map(n=>lib+n).sort();
 
-test('approved pg exception identifies exactly five B001-06 server-only connectors',()=>{
+test('approved pg exception identifies exactly six B001-06 server-only connectors',()=>{
  assert.match(policy.slice(0,first),/ALL data persistence MUST use Supabase client only/);
  assert.match(policy.slice(0,first),/NO other DB SDKs allowed/);
  const entries=section.split(/\r?\n/).filter(l=>l.startsWith('- ')&&l.includes('.mjs'))
@@ -35,6 +36,18 @@ test('approved pg exception identifies exactly five B001-06 server-only connecto
   .filter(f=>/\bimport\s+pg\s+from\s+['"]pg['"]/.test(readFileSync(path.join(dir,f),'utf8')))
   .map(f=>lib+f).sort();
  assert.deepEqual(usingPg,allow);
+});
+test('8 Dec Owner scope admits only one dormant sixth connector, not activation',()=>{
+ const adapter=readFileSync(path.join(root,lib,'b00106-v2-event13-tls-client.mjs'),'utf8');
+ assert.match(section,/On 8 Dec 2026 the single human Owner approved exactly ONE additional/);
+ assert.match(section,/source-only, default-OFF, CST-DEV-only/);
+ assert.match(section,/B00106_EVENT13_WRITER_CONNECT_ENABLED=true/);
+ assert.match(section,/NOLOGIN/);
+ assert.match(section,/does NOT authorize making it LOGIN/);
+ assert.match(adapter,/process\.env\.B00106_EVENT13_WRITER_CONNECT_ENABLED!=='true'/);
+ assert.match(adapter,/requireB00106Event13DedicatedWriterPrincipal/);
+ assert.match(adapter,/releaseDecision!=='NO_GO_LIVE_CUSTODY_AND_POSTCOMMIT_READBACK_REQUIRED'/);
+ assert.doesNotMatch(adapter,/\bINSERT\s+INTO\b|\bALTER\s+ROLE\b|\bCREATE\s+ROLE\b/i);
 });
 test('exception remains direct CST-DEV Supabase only with strict database boundaries',()=>{
  for(const phrase of ['xssrfshdrtdfupgqwfdw',
