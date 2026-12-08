@@ -55,15 +55,37 @@ function rootDirReady(){
   deny('PREEXISTING_REVIEW_FILE_CUSTODY_DRIFT');
  return current;
 }
-export function preflightB00106OwnerReviewRoot({nowMs=Date.now()}={}){
+// This is only a preflight exception for an EXACT replay of the review
+// currently on disk. The subsequent SSH HMAC and atomic PostgreSQL nonce
+// check MUST still reject the duplicate; it never grants publication.
+export function isB00106ActiveReviewReplayCandidate({
+ current,reviewRunId,sourceSha256,nowMs=Date.now()
+}={}){
+ return Number.isSafeInteger(nowMs)&&nowMs>0&&
+  typeof reviewRunId==='string'&&/^[a-f0-9-]{36}$/.test(reviewRunId)&&
+  sha(sourceSha256)&&current?.review?.reviewRunId===reviewRunId&&
+  current?.review?.sourceCommit===sourceSha256&&
+  current?.review?.scope==='SOURCE_ONLY'&&
+  current?.review?.verdict==='PASS_SCOPED_SOURCE_ONLY'&&
+  current?.reviewReceipt?.reviewRunId===reviewRunId&&
+  current?.reviewReceipt?.sourceCommit===sourceSha256&&
+  Number.isSafeInteger(current?.reviewReceipt?.expiresAtMs)&&
+  current.reviewReceipt.expiresAtMs>nowMs;
+}
+export function preflightB00106OwnerReviewRoot({
+ nowMs=Date.now(),reviewRunId,sourceSha256
+}={}){
  const existing=rootDirReady();
  if(existing){
   let prior;
   try{prior=JSON.parse(fs.readFileSync(FILE,'utf8'))}
   catch{deny('PREEXISTING_REVIEW_UNREADABLE')}
-  // Prevent burning a new one-shot nonce while an earlier review is still
-  // being used for the Owner's issue/confirm flow.
-  if(Number(prior?.reviewReceipt?.expiresAtMs)>nowMs)
+  // Do not consume a different nonce while the Owner is confirming OTP.
+  // Permit only the matching active review to reach the independent
+  // PostgreSQL replay rejection (never permission to publish a new file).
+  if(Number(prior?.reviewReceipt?.expiresAtMs)>nowMs&&
+    !isB00106ActiveReviewReplayCandidate({
+     current:prior,reviewRunId,sourceSha256,nowMs}))
    deny('EXISTING_REVIEW_STILL_ACTIVE');
  }
  return Object.freeze({ready:true,releaseDecision:'NO_GO'});

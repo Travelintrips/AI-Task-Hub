@@ -4,13 +4,14 @@ import {readFileSync} from 'node:fs';
 import {createHash,createHmac} from 'node:crypto';
 import {canonicalJson} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
-import {prepareB00106OwnerReviewManifest as prepare}
+import {prepareB00106OwnerReviewManifest as prepare,
+ isB00106ActiveReviewReplayCandidate as sameActiveReview}
  from './b00106-root-review-manifest.mjs';
 
 const secret=Buffer.alloc(32,11).toString('base64url');
 const sourceSha256='a'.repeat(64);
 const nowMs=1796750000000;
-const reviewRunId='b00106-review-7fe82c51';
+const reviewRunId='4b311293-aef8-432e-827a-a74813b2f18b';
 function make(){
  const review={reviewer:'cst-engineering-reviewer',reviewRunId,
   scope:'SOURCE_ONLY',sourceCommit:sourceSha256,
@@ -62,7 +63,7 @@ test('expired, stale and nearly-expired reviews reject without duration extensio
 test('SSH receiver gates root custody BEFORE atomic nonce and publishes only AFTER admission',()=>{
  const source=readFileSync(new URL('../../../../scripts/dev/b00106-ssh-review-receiver.mjs',
   import.meta.url),'utf8');
- const pre=source.indexOf('preflightB00106OwnerReviewRoot();');
+ const pre=source.indexOf('preflightB00106OwnerReviewRoot({');
  const nonce=source.indexOf('await admitB00106SignedReviewFromSsh(');
  const publish=source.indexOf('publishB00106OwnerReviewManifest({recorded,');
  assert.ok(pre>0&&nonce>pre&&publish>nonce);
@@ -78,4 +79,31 @@ test('filesystem publishing is fixed-path root-only, atomic and cannot expand pr
  assert.match(source,/fs\.fchmodSync\(fd,0o640\)/);
  assert.match(source,/fs\.renameSync\(tmp,FILE\)/);
  assert.doesNotMatch(source,/chmodSync\([^\n]*0o777/);
+});
+
+test('matching active review can reach PostgreSQL replay check, never republish',()=>{
+ const current=call(make());
+ assert.equal(sameActiveReview({
+  current,reviewRunId,sourceSha256,nowMs:nowMs+1000}),true);
+ for(const invalid of [
+  {reviewRunId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'},
+  {sourceSha256:'b'.repeat(64)},
+  {nowMs:nowMs+90001},
+  {current:{...current,review:{...current.review,scope:'EXECUTION'}}},
+  {current:{...current,reviewReceipt:{...current.reviewReceipt,reviewRunId:'mismatched'}}}
+ ]){
+  assert.equal(sameActiveReview({
+   current,reviewRunId,sourceSha256,nowMs:nowMs+1000,...invalid}),false);
+ }
+ const src=readFileSync(new URL('./b00106-root-review-manifest.mjs',import.meta.url),'utf8');
+ assert.match(src,/!isB00106ActiveReviewReplayCandidate\(\{/);
+ // This exception is ONLY in preflight. The publication check still blocks
+ // any unexpired review, including the exact same one.
+ const after=src.slice(src.indexOf('export function publishB00106OwnerReviewManifest'));
+ assert.match(after,/if\(Number\(prior\?\.reviewReceipt\?\.expiresAtMs\)>nowMs\)\s*deny\('EXISTING_REVIEW_STILL_ACTIVE'\)/);
+});
+test('receiver sends server-side run and source pin to preflight, then nonce guard',()=>{
+ const source=readFileSync(new URL('../../../../scripts/dev/b00106-ssh-review-receiver.mjs',import.meta.url),'utf8');
+ assert.match(source,/preflightB00106OwnerReviewRoot\(\{\s*reviewRunId:payload\?\.envelope\?\.claims\?\.reviewRunId,\s*sourceSha256:payload\?\.sourceSha256/);
+ assert.match(source,/admitB00106SignedReviewFromSsh/);
 });

@@ -76,7 +76,10 @@ async function main(){
  const payload=await stdinJson();
  // Fail before consuming the one-shot nonce if the Owner runtime file
  // cannot be safely published under the existing root/service-group mount.
- preflightB00106OwnerReviewRoot();
+ preflightB00106OwnerReviewRoot({
+  reviewRunId:payload?.envelope?.claims?.reviewRunId,
+  sourceSha256:payload?.sourceSha256
+ });
  const settings={host:HOST,port:5432,database:'postgres',user:ROLE,
    password:creds.password,caPem,caSha256:createHash('sha256').update(caPem).digest('hex'),
    tlsServerName:HOST};
