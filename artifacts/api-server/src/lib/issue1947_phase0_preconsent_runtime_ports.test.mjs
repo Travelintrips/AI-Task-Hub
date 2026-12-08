@@ -42,7 +42,7 @@ function config(dir){
     SMTP_HOST:"smtp.hostinger.com",SMTP_PORT:"465",
     SMTP_USER:"sender@example.test",SMTP_FROM:"sender@example.test",
     SMTP_PASS:"test-only-no-real-account",
-    CST_PHASE0_GITHUB_TOKEN_READONLY:"X".repeat(60)
+    ISSUE1947_GITHUB_ROOT_SOCKET_DIR:"/var/lib/cst-issue1947-gh-readonly"
   };
 }
 const scope={
@@ -69,7 +69,8 @@ test("PROD, invalid source, missing secret or different purpose denied",async()=
       {ISSUE1947_PHASE0_OWNER_EMAIL:"other@not-a-valid-email"},
       {ISSUE1947_PHASE0_BUNDLE_DIGEST_SHA256:"no-digest"},
       {ISSUE1947_PHASE0_INTENT_KEY:"bad"},
-      {CST_PHASE0_GITHUB_TOKEN_READONLY:""}
+      {ISSUE1947_GITHUB_ROOT_SOCKET_DIR:"/tmp/untrusted"},
+      {CST_PHASE0_GITHUB_TOKEN_READONLY:"X".repeat(60)}
     ];
     for(const update of bad)
       await assert.rejects(createIssue1947Phase0PreconsentRuntimePorts({
