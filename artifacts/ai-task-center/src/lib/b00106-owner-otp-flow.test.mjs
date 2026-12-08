@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 // The standard OTP browser regression suite also runs the simplified Owner
 // controls. CI does not need to change its protected workflow definition.
 import './b00106-owner-simple-flow.test.mjs';
@@ -334,4 +335,17 @@ test('bounded server-clock lead is capped and excessive drift is rejected',()=>{
   assert.throws(()=>assertB00106IdentityOtpIssued(response,arrivedAt),
    /ISSUE_RESPONSE_INVALID/);
  }
+});
+
+test('B001-06 Owner UI gates consent separately from identity-only verification',()=>{
+ const source=readFileSync(new URL('../pages/b00106-owner-otp.tsx',import.meta.url),'utf8');
+ assert.match(source,/getB00106OwnerOtpStatus/);
+ assert.match(source,/assertB00106OtpStatus\(result\)\.configured/);
+ assert.match(source,/consentStatus === "configured" && !consentApproved/);
+ assert.match(source,/issueB00106OwnerOtpFromFreshGoogle/);
+ assert.match(source,/confirmB00106OwnerOtpFromFreshGoogle/);
+ assert.match(source,/if \(recorded === true\) setConsentApproved\(true\)/);
+ assert.match(source,/review OpenClaw aktif/i);
+ assert.match(source,/Ini tidak mengizinkan claim, worker, ACK, atau PROD/);
+ assert.doesNotMatch(source,/setConsentApproved\(verified\)/);
 });

@@ -2,14 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Clock3, KeyRound, LockKeyhole, Mail, ShieldAlert } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { getStoredToken } from "@/lib/auth-api";
-import { getB00106OwnerIdentityOtpStatus } from "@workspace/api-client-react";
+import { getB00106OwnerIdentityOtpStatus, getB00106OwnerOtpStatus } from "@workspace/api-client-react";
 import { B00106_BATCH_ID } from "@/lib/b00106-owner-solution";
 import {
   B00106_OTP_DEV_HOST, stageB00106OtpStepup, assertB00106IdentityOtpStatus,
+  assertB00106OtpStatus,
 } from "@/lib/b00106-owner-otp-flow";
 import {
   clearB00106OwnerOtpMemory, getB00106OwnerOtpMemoryState,
   issueB00106IdentityOnlyOtpFromFreshGoogle, confirmB00106IdentityOnlyOtpFromFreshGoogle,
+  issueB00106OwnerOtpFromFreshGoogle, confirmB00106OwnerOtpFromFreshGoogle,
 } from "@/lib/b00106-owner-otp-client";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -24,6 +26,11 @@ export default function B00106OwnerOtpPage() {
   const [otp, setOtp] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [verified, setVerified] = useState(false);
+  const [consentStatus, setConsentStatus] = useState<Status>("checking");
+  const [consentBusy, setConsentBusy] = useState(false);
+  const [consentOtp, setConsentOtp] = useState("");
+  const [consentApproved, setConsentApproved] = useState(false);
+  const [consentError, setConsentError] = useState<string | null>(null);
   const [clock, setClock] = useState(Date.now());
 
   const devHost = typeof window !== "undefined" &&
@@ -63,16 +70,45 @@ export default function B00106OwnerOtpPage() {
       signal: controller.signal,
     }).then(assertB00106IdentityOtpStatus).then((result) => {
       if (!cancelled) {
-        if (!result.configured) clearB00106OwnerOtpMemory();
+        // Approval has a separate readiness gate: identity-only OFF must not
+        // discard an in-flight, freshly verified Google approval step-up.
         setStatus(result.configured ? "configured" : "disabled");
       }
     }).catch(() => {
       if (!cancelled) {
-        clearB00106OwnerOtpMemory();
         setStatus("denied");
       }
     });
     return () => { cancelled = true; controller.abort(); };
+  }, [isLoading, owner, devHost, user?.id]);
+
+  // Approval has its OWN readiness gate. Identity OTP must never imply consent.
+  const checkConsentReadiness = async (): Promise<boolean> => {
+    const session = getStoredToken();
+    if (!devHost || !owner || !session) {
+      setConsentStatus("denied");
+      return false;
+    }
+    try {
+      const result = await getB00106OwnerOtpStatus({
+        cache: "no-store", credentials: "same-origin",
+        headers: { Authorization: "Bearer " + session, Accept: "application/json" },
+        signal: AbortSignal.timeout(8000),
+      });
+      const ready = assertB00106OtpStatus(result).configured;
+      setConsentStatus(ready ? "configured" : "disabled");
+      return ready;
+    } catch {
+      setConsentStatus("denied");
+      return false;
+    }
+  };
+
+  useEffect(() => {
+    if (isLoading) return;
+    if (!owner || !devHost) { setConsentStatus("denied"); return; }
+    // Status is read-only. It must never initiate a review or send email.
+    void checkConsentReadiness();
   }, [isLoading, owner, devHost, user?.id]);
 
   const beginGoogleStepup = () => {
@@ -141,6 +177,64 @@ export default function B00106OwnerOtpPage() {
       setOtp("");
       setClock(Date.now());
       setBusy(false);
+    }
+  };
+
+  const beginConsentGoogleStepup = () => {
+    if (!devHost || !owner || consentStatus !== "configured" ||
+        consentBusy || busy || flow.phase !== "idle") return;
+    setConsentError(null);
+    setConsentOtp("");
+    setConsentApproved(false);
+    clearB00106OwnerOtpMemory();
+    try {
+      stageB00106OtpStepup({ host: window.location.hostname,
+        storage: window.sessionStorage });
+      window.location.assign("/api/auth/google/start");
+    } catch {
+      setConsentError("Bukti Google belum dapat dimulai. Tidak ada OTP dikirim.");
+    }
+  };
+
+  const issueConsentOtp = async () => {
+    if (consentBusy || busy || consentStatus !== "configured" ||
+        flow.phase !== "google_ready") return;
+    const token = getStoredToken();
+    if (!token) { setConsentError("Login Google Owner ulang diperlukan."); return; }
+    setConsentBusy(true);
+    setConsentError(null);
+    try {
+      if (!await checkConsentReadiness()) throw Error(
+        "Review aktif atau pengaman persetujuan belum siap. Tidak ada OTP dikirim.");
+      await issueB00106OwnerOtpFromFreshGoogle({ appToken: token });
+      setClock(Date.now());
+    } catch (cause) {
+      setConsentError(cause instanceof Error ? cause.message :
+        "Penerbitan OTP persetujuan tidak berhasil.");
+    } finally { setConsentBusy(false); }
+  };
+
+  const confirmConsentOtp = async () => {
+    if (consentBusy || busy || flow.phase !== "issued" ||
+        !/^[0-9]{8}$/.test(consentOtp)) return;
+    const token = getStoredToken();
+    if (!token) { setConsentError("Sesi Owner sudah berakhir."); return; }
+    setConsentBusy(true);
+    setConsentError(null);
+    try {
+      const recorded = await confirmB00106OwnerOtpFromFreshGoogle({
+        appToken: token, otp: consentOtp
+      });
+      if (recorded === true) setConsentApproved(true);
+      else setConsentError("OTP diperiksa, tetapi persetujuan Owner belum tercatat.");
+    } catch (cause) {
+      setConsentError(cause instanceof Error ? cause.message :
+        "Persetujuan belum terverifikasi.");
+    } finally {
+      // Always treat confirmation as one-shot, even after a network timeout.
+      setConsentOtp("");
+      setClock(Date.now());
+      setConsentBusy(false);
     }
   };
 
@@ -215,6 +309,69 @@ export default function B00106OwnerOtpPage() {
           <ShieldAlert className="h-4 w-4" />
           <AlertTitle>Permintaan tidak berhasil</AlertTitle>
           <AlertDescription>{error} Jangan klik ulang tiket yang sama; lakukan verifikasi Google baru apabila diperlukan.</AlertDescription>
+        </Alert>}
+      </CardContent>
+    </Card>
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Persetujuan pekerjaan B001-06 — terpisah</CardTitle>
+        <CardDescription>
+          Persetujuan hanya dapat diproses dengan review OpenClaw aktif, Google Owner,
+          OTP khusus pekerjaan, dan bukti PostgreSQL independen. Verifikasi identitas
+          sebelumnya tidak otomatis menyetujui pekerjaan.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {consentStatus === "checking" && <p className="text-sm">Memeriksa gerbang persetujuan…</p>}
+        {consentStatus !== "configured" && <Alert>
+          <ShieldAlert className="h-4 w-4" />
+          <AlertTitle>Persetujuan belum tersedia</AlertTitle>
+          <AlertDescription>
+            {consentStatus === "denied"
+              ? "Sesi Owner atau kesiapan server belum dapat diverifikasi."
+              : "Review aktif, konektor persetujuan, atau fitur DEV belum siap. Tidak ada OTP dikirim."}
+          </AlertDescription>
+        </Alert>}
+        {!consentApproved && <Button type="button" variant="outline"
+          disabled={consentBusy || busy}
+          onClick={() => void checkConsentReadiness()}>
+          Periksa ulang kesiapan persetujuan
+        </Button>}
+        {consentStatus === "configured" && !consentApproved && <>
+          {flow.phase === "idle" && <Button type="button"
+            disabled={consentBusy || busy} onClick={beginConsentGoogleStepup}>
+            Verifikasi Google untuk persetujuan B001-06
+          </Button>}
+          {flow.phase === "google_ready" && <Button type="button"
+            disabled={consentBusy || busy || secondsRemaining < 100}
+            onClick={() => void issueConsentOtp()}>
+            Kirim OTP persetujuan B001-06
+          </Button>}
+          {flow.phase === "issued" && <div className="space-y-2">
+            <p className="text-sm">Sisa OTP: {secondsRemaining} detik — sekali pakai.</p>
+            <Input type="text" inputMode="numeric" autoComplete="one-time-code"
+              maxLength={8} value={consentOtp} aria-label="OTP persetujuan B001-06"
+              onChange={e => setConsentOtp(e.target.value.replace(/[^0-9]/g, "").slice(0, 8))}
+              placeholder="8 digit OTP persetujuan" />
+            <Button type="button" disabled={consentBusy || busy ||
+              consentOtp.length !== 8 || secondsRemaining <= 0}
+              onClick={() => void confirmConsentOtp()}>
+              Konfirmasi persetujuan khusus B001-06
+            </Button>
+          </div>}
+        </>}
+        {consentApproved && <Alert>
+          <CheckCircle2 className="h-4 w-4" />
+          <AlertTitle>Persetujuan Owner tercatat</AlertTitle>
+          <AlertDescription>
+            Backend melaporkan persetujuan tersimpan dan terverifikasi independen.
+            Ini tidak mengizinkan claim, worker, ACK, atau PROD.
+          </AlertDescription>
+        </Alert>}
+        {consentError && <Alert variant="destructive" role="alert">
+          <ShieldAlert className="h-4 w-4" />
+          <AlertTitle>Belum berhasil</AlertTitle>
+          <AlertDescription>{consentError} Jangan ulangi tiket OTP yang sama.</AlertDescription>
         </Alert>}
       </CardContent>
     </Card>
