@@ -41,19 +41,29 @@ not delete legacy source-only code and does not issue a live release.
 
 ## Supabase-only nonce, no reused command or relay ledger
 
-- `scripts/dev/b00106-single-openclaw-review-nonce-proposal.sql` is **not
-  applied to CST-DEV**. It proposes one dedicated exact-job table with a
-  unique nonce digest and unique review run, 90-second TTL checked using the
-  database clock, FORCE RLS, and one **NOLOGIN** insert-only staging role.
+- `scripts/dev/b00106-single-openclaw-review-nonce-proposal.sql` defines the
+  exact-job table with unique nonce and run IDs, database-clock 90-second TTL,
+  FORCE RLS and a **NOLOGIN** insert-only writer. Read-only Supabase inspection
+  on 2026-12-08 confirmed the table and role already exist in CST-DEV,
+  with RLS/FORCE RLS, one insert policy, no public INSERT and zero consumed
+  nonces. This does **not** prove a live authenticated gateway writer exists.
 - No service role, no public grants, no broad table INSERT, no SELECT/UPDATE,
   no SECURITY DEFINER, no filesystem nonce ledger, no event13 write.
 - `b00106-single-openclaw-review-nonce.mjs` only accepts an injected
-  authenticated scoped Supabase PostgreSQL connector with exact approved role,
-  TLS peer/CA, RLS and column-level permission preflight. It does not create
-  a new runtime connector or start a connection when imported.
-- Production binding must be done through a separately reviewed gateway
-  identity and dedicated secure DB credential provisioning. The role is
-  **NOLOGIN and cannot be used live** until an approved cutover.
+  authenticated scoped Supabase PostgreSQL connector with TLS peer/CA, RLS
+  and column-level permission preflight. It does not create a new runtime
+  connector or start a connection when imported.
+- PostgreSQL `NOLOGIN` roles cannot authenticate directly. Keep the original
+  NOLOGIN writer unchanged. The proposed dedicated LOGIN authenticates via
+  pinned TLS and receives only six column-level INSERT grants plus its own
+  exact-job FORCE RLS policy. `current_user=session_user`; **no SET ROLE**.
+- `b00106-single-openclaw-review-login-proposal.sql` creates this isolated
+  LOGIN with a NULL password, NOINHERIT and a connection limit. A real password
+  and gateway binding still require a separately approved DEV cutover.
+  Do not store passwords in source, SQL, logs, or browser state.
+- Runtime binding must use separately reviewed gateway identity and dedicated
+  secure DB credentials. The existing legacy writer stays NOLOGIN; the new
+  proposed LOGIN remains unusable over password authentication until cutover.
 
 ## LOCAL FIRST and actual release barriers
 
