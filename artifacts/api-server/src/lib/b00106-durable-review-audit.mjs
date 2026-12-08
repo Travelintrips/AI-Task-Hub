@@ -39,7 +39,10 @@ export function inspectB00106DurableReviewAudit({receipt, consumption} = {}) {
      !Number.isSafeInteger(proof.issuedAtMs) ||
      !Number.isSafeInteger(proof.expiresAtMs) ||
      proof.expiresAtMs - proof.issuedAtMs !== 90_000 ||
-     Math.abs(proof.issuedAtMs - issued) > 15_000)
+     // Gateway admission permits the server receipt to be issued up to
+     // 60s after gateway issuance (30s remaining), or 5s before it.
+     proof.issuedAtMs < issued - 5_000 ||
+     proof.issuedAtMs > issued + 60_000)
   deny('HISTORICAL_NONCE_WINDOW_INVALID');
  // This is historical evidence only, including after expiry. This result
  // MUST NOT be accepted by any authorization or OTP issuance code.

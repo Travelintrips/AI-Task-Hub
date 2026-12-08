@@ -66,10 +66,21 @@ test('realistic six-second receipt/database issue clock skew is historical only'
  assert.equal(result.historicalRowMatchesReceipt,true);
  assert.equal(result.currentReviewAuthorization,false);
 });
-test('unreasonable time divergence and stale database consumption denied',()=>{
- const r=receipt();r.reviewReceipt.issuedAtMs+=16_000;
- r.reviewReceipt.expiresAtMs+=16_000;
- assert.throws(()=>inspect({receipt:r,consumption:db()}));
+test('gateway-to-server admission delay up to 60 seconds remains historical',()=>{
+ for(const delay of [20_000,45_000,60_000]){
+  const r=receipt();r.reviewReceipt.issuedAtMs+=delay;
+  r.reviewReceipt.expiresAtMs+=delay;
+  const result=inspect({receipt:r,consumption:db()});
+  assert.equal(result.historicalRowMatchesReceipt,true);
+  assert.equal(result.currentReviewAuthorization,false);
+ }
+});
+test('beyond admission time window and late database consumption denied',()=>{
+ for(const shift of [-5_001,60_001]){
+  const r=receipt();r.reviewReceipt.issuedAtMs+=shift;
+  r.reviewReceipt.expiresAtMs+=shift;
+  assert.throws(()=>inspect({receipt:r,consumption:db()}));
+ }
  const late=db();late.consumed_at='2026-12-08T11:46:40Z';
  assert.throws(()=>inspect({receipt:receipt(),consumption:late}));
  const wide=db();wide.expires_at='2026-12-08T11:47:30Z';
