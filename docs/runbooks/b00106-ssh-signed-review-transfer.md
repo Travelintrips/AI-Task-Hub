@@ -31,8 +31,9 @@ background service, API route, Owner consent, worker, result or ACK.
 2. Provide the receiver's **host Node runtime** and locked `pg@8.20.0`
    dependency before invoking OpenClaw. Deployment's Docker image alone is
    not sufficient for scripts executed from the VPS checkout. Verify the
-   existing workspace package using the read-only VPS host preflight;
-   from the clean pinned checkout; if missing, an authorized root custodian
+   installed host dependency before enrollment. The full read-only VPS
+   preflight runs at step 4, after key enrollment in step 3. If the
+   dependency is missing, an authorized root custodian
    may run the repository's existing pinned `pnpm install --frozen-lockfile`
    on **DEV host only** (never relaxed TLS or arbitrary npm package).
    The VPS read-only host preflight verifies the actual installed pg version,
