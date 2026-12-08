@@ -16,6 +16,11 @@ test('model timeout is separate from CLI exit and bad output',()=>{
  assert.equal(safeB00106ReviewFailure({stage,cause:'B00106_ONE_OPENCLAW_CAPTURE_REVIEW_CLI_EXIT_NOT_ZERO'}).code,'OPENCLAW_CLI_EXIT_NONZERO');
  assert.equal(safeB00106ReviewFailure({stage,cause:'B00106_ONE_OPENCLAW_CAPTURE_RAW_CLI_JSON_INVALID'}).code,'OPENCLAW_INVALID_JSON');
 });
+test('gateway identity and terminal evidence have distinct safe fail-closed codes',()=>{
+ const stage='OPENCLAW_REVIEW';
+ assert.equal(safeB00106ReviewFailure({stage,cause:'B00106_ONE_OPENCLAW_CAPTURE_VERIFIABLE_REVIEW_RUN_ID_REQUIRED'}).code,'OPENCLAW_GATEWAY_RUN_ID_MISSING');
+ assert.equal(safeB00106ReviewFailure({stage,cause:'B00106_ONE_OPENCLAW_CAPTURE_VERIFIABLE_TERMINAL_RECEIPT_REQUIRED'}).code,'OPENCLAW_TERMINAL_RECEIPT_MISSING');
+});
 test('nonce transfer and replay never share the same diagnostic',()=>{
  assert.equal(safeB00106ReviewFailure({stage:'SSH_NONCE_TRANSFER',cause:'B00106_DELL_SSH_CAPTURE_VPS_DURABLE_NONCE_NOT_CONFIRMED'}).code,'SSH_NONCE_RECEIVER_DENIED');
  assert.equal(safeB00106ReviewFailure({stage:'SSH_REPLAY_TEST',cause:'B00106_DELL_SSH_CAPTURE_REPLAY_BLOCK_NOT_INDEPENDENTLY_PROVEN'}).code,'SSH_REPLAY_EVIDENCE_MISSING');
