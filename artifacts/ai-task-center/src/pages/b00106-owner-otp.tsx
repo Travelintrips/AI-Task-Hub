@@ -202,13 +202,13 @@ export default function B00106OwnerOtpPage() {
     </Alert>
     <div className="flex flex-wrap gap-2">
       <Button type="button" variant={mode === "identity" ? "default" : "outline"}
-        disabled={busy || flow.phase !== "idle"} onClick={() => {
+        disabled={busy || flow.phase !== "idle" || mode === "identity"} onClick={() => {
           clearB00106OwnerOtpMemory(); setMode("identity");
           window.sessionStorage.removeItem(MODE_KEY);
           setVerified(false); setError(null); setStatus("checking");
         }}>Verifikasi identitas saja</Button>
       <Button type="button" variant={mode === "consent" ? "default" : "outline"}
-        disabled={busy || flow.phase !== "idle"} onClick={() => {
+        disabled={busy || flow.phase !== "idle" || mode === "consent"} onClick={() => {
           clearB00106OwnerOtpMemory(); setMode("consent");
           window.sessionStorage.setItem(MODE_KEY, "consent");
           setVerified(false); setError(null); setStatus("checking");

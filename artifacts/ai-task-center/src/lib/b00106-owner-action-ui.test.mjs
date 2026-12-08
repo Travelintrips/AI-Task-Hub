@@ -28,3 +28,12 @@ test('Google step-up may precede short-lived review without issuing a command OT
   assert.match(page,/Periksa kesiapan persetujuan lagi/);
   assert.match(page,/disabled=\{busy \|\| status !== "configured" \|\| secondsRemaining < 100\}/);
 });
+
+test('already selected Owner mode cannot reset readiness into permanent checking',()=>{
+  // Clicking a selected mode previously set status=checking with no mode
+  // transition, so the readiness effect never re-ran.
+  assert.match(page,/variant=\{mode === "identity" \? "default" : "outline"\}\s*disabled=\{busy \|\| flow\.phase !== "idle" \|\| mode === "identity"\}/);
+  assert.match(page,/variant=\{mode === "consent" \? "default" : "outline"\}\s*disabled=\{busy \|\| flow\.phase !== "idle" \|\| mode === "consent"\}/);
+  assert.match(page,/\[isLoading, owner, devHost, user\?\.id, mode, refreshKey\]/);
+  assert.match(page,/setRefreshKey\(v => v \+ 1\)/);
+});
