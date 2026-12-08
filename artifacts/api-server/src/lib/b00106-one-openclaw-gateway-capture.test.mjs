@@ -58,6 +58,8 @@ test('single gateway launches one pinned OpenClaw reviewer, no witness',async()=
    assert.ok(args.includes('off'));
    assert.ok(args.includes('--json'));
    const prompt=args[args.indexOf('--message')+1];
+   assert.match(prompt,/exactly ONE successful tool call named read/);
+   assert.match(prompt,/If you cannot review with one read tool call, return BLOCKED/);
    assert.match(prompt,/STRICT OUTPUT CONTRACT: no introductory sentence/);
    assert.match(prompt,/the FIRST characters of your answer MUST be/);
    const sessionIdx=args.indexOf('--session-id');
@@ -83,6 +85,18 @@ test('single gateway launches one pinned OpenClaw reviewer, no witness',async()=
   assert.equal(admitted.atomicSupabaseNonceConsumed,true);
   assert.equal(admitted.ownerApprovalRecorded,false);
  }finally{f.clean()}
+});
+test('gateway run id and independently witnessed terminal receipt remain mandatory',async()=>{
+ for(const variant of ['missing_gateway_run_id','missing_terminal_receipt','mismatched_terminal_run_id']){
+  const f=create();
+  try{
+   if(variant==='missing_gateway_run_id')delete f.raw.runId;
+   if(variant==='missing_terminal_receipt')delete f.raw.result.meta.agentMeta.terminalReceipt;
+   if(variant==='mismatched_terminal_run_id')f.raw.result.meta.agentMeta.terminalReceipt.runId='00000000-0000-4000-8000-000000000000';
+   const expected=variant==='missing_gateway_run_id'?'VERIFIABLE_REVIEW_RUN_ID_REQUIRED':'VERIFIABLE_TERMINAL_RECEIPT_REQUIRED';
+   await assert.rejects(capture({...f.args,invoke:async()=>({stdout:JSON.stringify(f.raw),stderr:''})}),new RegExp(expected));
+  }finally{f.clean()}
+ }
 });
 test('each source review uses a fresh server-selected session',async()=>{
  const f=create();
@@ -244,7 +258,7 @@ test('P1: actual Gateway JSON envelope is required before signing any receipt',a
    mutate(f.raw);
    await assert.rejects(capture({...f.args,
     invoke:async()=>({stdout:JSON.stringify(f.raw),stderr:''})}),
-    /VERIFIABLE_REVIEW_RUN_ID_REQUIRED/);
+    /VERIFIABLE_REVIEW_RUN_ID_REQUIRED|VERIFIABLE_TERMINAL_RECEIPT_REQUIRED/);
   }finally{f.clean()}
  }
  const f=create();

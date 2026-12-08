@@ -59,6 +59,8 @@ export async function captureB00106OneOpenClawGatewayReview({
  const nonceSha256=sha(randomBytes(32));
  const msg=[
   'READ ONLY the pinned B001-06 source: '+paths[0],
+  'Make exactly ONE successful tool call named read for this pinned source file; do not inspect other files or repeat read.',
+  'If you cannot review with one read tool call, return BLOCKED.',
   'Exact source SHA256: '+sourceSha256,
   'Use only the ai-core/ai-core-agent model. Do not call paid providers.',
   'Do not write files, call owner OTP, database, worker, claim, ACK or PROD.',
@@ -124,15 +126,18 @@ export async function captureB00106OneOpenClawGatewayReview({
  // signed bytes below remain the actual, unmodified Gateway stdout.
  const runId=raw?.runId;
  const gatewayFields=new Set(['runId','status','summary','result']);
+ // Distinguish missing gateway run identity from missing *terminal* proof.
+ // Fail closed in both cases; never print raw model output, IDs or secrets.
  if(!raw||typeof raw!=='object'||Array.isArray(raw)||
     Object.keys(raw).some(k=>!gatewayFields.has(k))||
     raw.status!=='ok'||
     typeof runId!=='string'||!/^[a-f0-9]{8}-[a-f0-9-]{27,}$/i.test(runId)||
     !raw.result||typeof raw.result!=='object'||
     Array.isArray(raw.result)||
-    Object.keys(raw.result).sort().join('|')!=='meta|payloads'||
-    raw.result.meta?.agentMeta?.terminalReceipt?.runId!==runId)
+    Object.keys(raw.result).sort().join('|')!=='meta|payloads')
   deny('VERIFIABLE_REVIEW_RUN_ID_REQUIRED');
+ if(raw.result.meta?.agentMeta?.terminalReceipt?.runId!==runId)
+  deny('VERIFIABLE_TERMINAL_RECEIPT_REQUIRED');
  // A long-running review cannot mint an already-expired proof. The real
  // gateway uses its observed completion time, never the start-of-run clock.
  const issuedAtMs=process.env.NODE_ENV==='test'?nowMs:Date.now();
