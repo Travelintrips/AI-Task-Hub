@@ -1,0 +1,108 @@
+// Publish a real, nonce-consumed SSH OpenClaw review for the EXISTING
+// B001-06 Owner OTP loader. No Owner consent, worker or release authorization.
+import fs from 'node:fs';
+import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {verifyB00106OpenClawReviewReceipt} from './b00106-openclaw-review-receipt.mjs';
+
+const DIR='/etc/ai-task/b00106-owner-otp';
+const FILE=join(DIR,'review.json');
+const deny=x=>{throw Error('B00106_OWNER_REVIEW_MANIFEST_'+x)};
+const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const fixedScope='B00106_SSH_REVIEW_NONCE_CONSUMED_SOURCE_ONLY';
+export function prepareB00106OwnerReviewManifest({
+ recorded,sourceSha256,serverReviewSecretBase64url,nowMs=Date.now()
+}={}){
+ if(recorded?.kind!==fixedScope||recorded.releaseDecision!=='NO_GO'||
+   recorded.ownerApprovalRecorded!==false||
+   recorded.grantsClaim!==false||recorded.grantsWorker!==false||
+   recorded.grantsAck!==false||!sha(sourceSha256)||
+   typeof recorded.reviewRunId!=='string')
+  deny('ATOMIC_SSH_REVIEW_REQUIRED');
+ const review={reviewer:'cst-engineering-reviewer',
+  reviewRunId:recorded.reviewRunId,scope:'SOURCE_ONLY',
+  sourceCommit:sourceSha256,verdict:'PASS_SCOPED_SOURCE_ONLY'};
+ const receipt=recorded.reviewReceipt;
+ if(receipt?.sourceCommit!==sourceSha256||
+   receipt?.reviewRunId!==recorded.reviewRunId||
+   !Number.isSafeInteger(receipt?.issuedAtMs)||
+   !Number.isSafeInteger(receipt?.expiresAtMs)||
+   receipt.expiresAtMs-receipt.issuedAtMs!==90000||
+   receipt.expiresAtMs-nowMs<30000)
+  deny('SOURCE_PIN_OR_FRESHNESS_REQUIRED');
+ const proof=verifyB00106OpenClawReviewReceipt({
+  review,receipt,nowMs,serverReviewSecretBase64url});
+ if(proof.cryptographicReceiptMacMatched!==true||
+   proof.ownerApprovalRecorded!==false||proof.grantsClaim!==false||
+   proof.grantsAck!==false)deny('SERVER_HMAC_VERIFICATION_REQUIRED');
+ return Object.freeze({review:Object.freeze(review),reviewReceipt:receipt});
+}
+function rootDirReady(){
+ if(process.platform!=='linux'||process.getuid?.()!==0)
+  deny('ROOT_LINUX_REQUIRED');
+ for(const [path,uid,gid,mode] of [
+  ['/etc',0,0,0o755],['/etc/ai-task',0,0,0o750],
+  [DIR,0,1000,0o750]]){
+  const s=fs.lstatSync(path);
+  if(!s.isDirectory()||s.isSymbolicLink()||
+    s.uid!==uid||s.gid!==gid||(s.mode&0o7777)!==mode)
+   deny('ROOT_DIRECTORY_CUSTODY_REQUIRED');
+ }
+ const current=fs.existsSync(FILE)?fs.lstatSync(FILE):null;
+ if(current&&(current.isSymbolicLink()||!current.isFile()||
+    current.uid!==0||current.gid!==1000||
+    (current.mode&0o7777)!==0o640||current.nlink!==1))
+  deny('PREEXISTING_REVIEW_FILE_CUSTODY_DRIFT');
+ return current;
+}
+export function preflightB00106OwnerReviewRoot({nowMs=Date.now()}={}){
+ const existing=rootDirReady();
+ if(existing){
+  let prior;
+  try{prior=JSON.parse(fs.readFileSync(FILE,'utf8'))}
+  catch{deny('PREEXISTING_REVIEW_UNREADABLE')}
+  // Prevent burning a new one-shot nonce while an earlier review is still
+  // being used for the Owner's issue/confirm flow.
+  if(Number(prior?.reviewReceipt?.expiresAtMs)>nowMs)
+   deny('EXISTING_REVIEW_STILL_ACTIVE');
+ }
+ return Object.freeze({ready:true,releaseDecision:'NO_GO'});
+}
+export function publishB00106OwnerReviewManifest({
+ recorded,sourceSha256,serverReviewSecretBase64url,nowMs=Date.now()
+}={}){
+ const document=prepareB00106OwnerReviewManifest({
+  recorded,sourceSha256,serverReviewSecretBase64url,nowMs});
+ const old=rootDirReady();
+ if(old){
+  let prior;
+  try{prior=JSON.parse(fs.readFileSync(FILE,'utf8'))}
+  catch{deny('PREEXISTING_REVIEW_UNREADABLE')}
+  if(Number(prior?.reviewReceipt?.expiresAtMs)>nowMs)
+   deny('EXISTING_REVIEW_STILL_ACTIVE');
+ }
+ const content=JSON.stringify(document)+'\n';
+ if(Buffer.byteLength(content)>8192)deny('MANIFEST_TOO_LARGE');
+ const tmp=join(DIR,'.review-'+randomUUID()+'.tmp');
+ let fd;
+ try{
+  fd=fs.openSync(tmp,fs.constants.O_CREAT|fs.constants.O_EXCL|
+   (fs.constants.O_NOFOLLOW??0)|fs.constants.O_WRONLY,0o600);
+  fs.writeFileSync(fd,content,'utf8');
+  fs.fchownSync(fd,0,1000);
+  fs.fchmodSync(fd,0o640);
+  fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;
+  // Atomic replacement in the already-mounted, root-owned directory.
+  // Recheck custody before rename to fail closed on unexpected changes.
+  rootDirReady();
+  fs.renameSync(tmp,FILE);
+  const dirFd=fs.openSync(DIR,fs.constants.O_RDONLY);
+  try{fs.fsyncSync(dirFd)}finally{fs.closeSync(dirFd)}
+ }finally{
+  if(fd!==undefined)fs.closeSync(fd);
+  if(fs.existsSync(tmp))fs.unlinkSync(tmp);
+ }
+ return Object.freeze({published:true,ownerApprovalRecorded:false,
+  grantsClaim:false,grantsWorker:false,grantsAck:false,
+  releaseDecision:'NO_GO'});
+}

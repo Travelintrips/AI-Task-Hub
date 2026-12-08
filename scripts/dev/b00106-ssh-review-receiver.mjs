@@ -6,6 +6,8 @@ import {createHash,X509Certificate} from 'node:crypto';
 import {resolve} from 'node:path';
 import {admitB00106SignedReviewFromSsh}
  from '../../artifacts/api-server/src/lib/b00106-ssh-review-transfer.mjs';
+import {preflightB00106OwnerReviewRoot,publishB00106OwnerReviewManifest}
+ from '../../artifacts/api-server/src/lib/b00106-root-review-manifest.mjs';
 
 const fail=s=>{throw Error('B00106_SSH_RECEIVER_'+s)};
 const REPO='/root/apps/ai-task/development';
@@ -72,6 +74,9 @@ async function main(){
  if(sourceBytes.length<16||sourceBytes.length>262144)
   fail('SOURCE_NOT_BOUNDED');
  const payload=await stdinJson();
+ // Fail before consuming the one-shot nonce if the Owner runtime file
+ // cannot be safely published under the existing root/service-group mount.
+ preflightB00106OwnerReviewRoot();
  const settings={host:HOST,port:5432,database:'postgres',user:ROLE,
    password:creds.password,caPem,caSha256:createHash('sha256').update(caPem).digest('hex'),
    tlsServerName:HOST};
@@ -87,6 +92,11 @@ async function main(){
    sourceCommitSha:sha,recordedUtc:new Date().toISOString(),
    releaseDecision:'NO_GO',grantsWorker:false,ownerApprovalRecorded:false};
  fs.writeFileSync(receiptPath,JSON.stringify(record)+'\n',{flag:'wx',mode:0o600});
+ // Publish ONLY the already verified, one-time nonce review in the fixed
+ // read-only-mounted Owner OTP directory. The manifest is valid for 90s;
+ // this does NOT enable the OTP or authorize any subsequent execution.
+ publishB00106OwnerReviewManifest({recorded,
+  sourceSha256:payload.sourceSha256,serverReviewSecretBase64url});
  console.log('B00106_DEV_SIGNED_SOURCE_REVIEW_NONCE=PASS');
  console.log('B00106_RELEASE_DECISION=NO_GO');
 }
