@@ -79,11 +79,21 @@ export function verifyB00106SingleOpenClawGatewayReview({
  let raw;
  try{raw=JSON.parse(cliStdoutBytes.toString('utf8'))}
  catch{deny('CAPTURED_OPENCLAW_JSON_INVALID')}
- const meta=raw?.meta,agent=meta?.agentMeta,terminal=agent?.terminalReceipt;
+ // Preserve and verify the full raw Gateway CLI JSON, not a reconstructed
+ // embedded result. The Gateway sends {runId,status,summary,result}, where
+ // result contains {payloads,meta}. A yielded/in-flight/error response is
+ // never sufficient to publish a 90-second review receipt.
+ const allowedGateway=new Set(['runId','status','summary','result']);
+ const gatewayValid=raw&&typeof raw==='object'&&!Array.isArray(raw)&&
+   Object.keys(raw).every(k=>allowedGateway.has(k))&&
+   raw.status==='ok'&&raw.runId===c.reviewRunId&&
+   (raw.summary===undefined||typeof raw.summary==='string')&&
+   exact(raw.result,['meta','payloads']);
+ const reply=gatewayValid?raw.result:null;
+ const meta=reply?.meta,agent=meta?.agentMeta,terminal=agent?.terminalReceipt;
  const tools=meta?.toolSummary;
- if(!exact(raw,['meta','payloads'])||
-    !Array.isArray(raw.payloads)||raw.payloads.length!==1||
-    typeof raw.payloads[0]?.text!=='string'||
+ if(!gatewayValid||!Array.isArray(reply.payloads)||reply.payloads.length!==1||
+    typeof reply.payloads[0]?.text!=='string'||
     meta?.aborted!==false||meta?.replayInvalid===true||
     agent?.agentHarnessId!=='openclaw'||agent?.provider!=='ai-core'||
     agent?.model!=='ai-core-agent'||terminal?.runId!==c.reviewRunId||
@@ -96,7 +106,7 @@ export function verifyB00106SingleOpenClawGatewayReview({
     tools.tools.length<1||tools.tools.some(t=>t!=='read'))
    deny('AUTHENTICATED_READ_ONLY_GATEWAY_RUN_REQUIRED');
  const cli={status:'ok',summary:'completed',runId:c.reviewRunId,
-  result:{payloads:raw.payloads,meta:{agentMeta:{terminalReceipt:terminal},
+  result:{payloads:reply.payloads,meta:{agentMeta:{terminalReceipt:terminal},
    aborted:false}}};
  const review=inspectCliReview({cli,expectedSourceCommit:expectedSourceSha256,
   nowMs,exitCode:0});

@@ -30,11 +30,13 @@ const create=()=>{
   'OPENCLAW_TECHNICAL_VERDICT=PASS_SCOPED_SOURCE_ONLY',
   'FORMAL_GITHUB_APPROVAL=false',
   'IMPLEMENTATION_MERGE_DEPLOY_PROD_AUTH=false'];
- const raw={payloads:[{text:lines.join('\n')}],meta:{
-  aborted:false,replayInvalid:false,toolSummary:{calls:1,failures:0,tools:['read']},
-  agentMeta:{agentHarnessId:'openclaw',provider:'ai-core',model:'ai-core-agent',
-   terminalReceipt:{runId,successfulToolNames:['read'],
-    terminalDisposition:'visible'}}}};
+ // Real Gateway CLI --json envelope (not embedded/local output).
+ const raw={runId,status:'ok',summary:'completed',result:{
+  payloads:[{text:lines.join('\n')}],meta:{
+   aborted:false,replayInvalid:false,toolSummary:{calls:1,failures:0,tools:['read']},
+   agentMeta:{agentHarnessId:'openclaw',provider:'ai-core',model:'ai-core-agent',
+    terminalReceipt:{runId,successfulToolNames:['read'],
+     terminalDisposition:'visible'}}}}};
  const args={sourcePath:files[0],sourceSha256,
   cliNodeExecutable:files[1],cliNodeSha256:hash(readFileSync(files[1])),
   openclawEntrypoint:files[2],openclawEntrypointSha256:hash(readFileSync(files[2])),
@@ -111,12 +113,12 @@ test('no PIN or PROD feature gate can invoke reviewer',async()=>{
 });
 test('wrong CLI result, wrong model, no read, or aborted agent are blocked',async()=>{
  for(const change of [
-  raw=>{raw.payloads[0].text='BLOCKED'},
-  raw=>{raw.payloads[0].text='The code review passes.\n'+raw.payloads[0].text},
-  raw=>{raw.meta.agentMeta.model='openai'},
-  raw=>{raw.meta.aborted=true},
-  raw=>{raw.meta.toolSummary.tools=['write']},
-  raw=>{raw.meta.agentMeta.terminalReceipt.successfulToolNames=['write']}
+  raw=>{raw.result.payloads[0].text='BLOCKED'},
+  raw=>{raw.result.payloads[0].text='The code review passes.\n'+raw.result.payloads[0].text},
+  raw=>{raw.result.meta.agentMeta.model='openai'},
+  raw=>{raw.result.meta.aborted=true},
+  raw=>{raw.result.meta.toolSummary.tools=['write']},
+  raw=>{raw.result.meta.agentMeta.terminalReceipt.successfulToolNames=['write']}
  ]){
   const f=create();
   try{
@@ -224,4 +226,32 @@ test('only existing scoped AI Core provider key is forwarded; no app secrets',as
   }
   f.clean();
  }
+});
+
+test('P1: actual Gateway JSON envelope is required before signing any receipt',async()=>{
+ for(const mutate of [
+  raw=>{raw.status='in_flight'},
+  raw=>{raw.status='error'},
+  raw=>{raw.runId='different-run'},
+  raw=>{delete raw.runId},
+  raw=>{raw.followUpPayloads=[{text:'untrusted followup'}]},
+  raw=>{raw.result.meta.agentMeta.terminalReceipt.runId='different-run'},
+  raw=>{raw.result={payloads:raw.result.payloads}},
+  raw=>{raw.result.extra='untrusted'}
+ ]){
+  const f=create();
+  try{
+   mutate(f.raw);
+   await assert.rejects(capture({...f.args,
+    invoke:async()=>({stdout:JSON.stringify(f.raw),stderr:''})}),
+    /VERIFIABLE_REVIEW_RUN_ID_REQUIRED/);
+  }finally{f.clean()}
+ }
+ const f=create();
+ try{
+  const embedded=f.raw.result;
+  await assert.rejects(capture({...f.args,
+   invoke:async()=>({stdout:JSON.stringify(embedded),stderr:''})}),
+   /VERIFIABLE_REVIEW_RUN_ID_REQUIRED/);
+ }finally{f.clean()}
 });
