@@ -64,6 +64,19 @@ test('one trusted AI Core reviewer source-only review does not grant any release
   assert.equal(r[key],false);
  assert.equal(r.releaseDecision,'NO_GO');
 });
+test('CLI deliveryStatus projection must be exact and MAC-bound on verifier',()=>{
+ const a=fixture();
+ const raw=JSON.parse(a.cliStdoutBytes.toString('utf8'));
+ raw.result.deliveryStatus={status:'skipped',reason:'not_delivered'};
+ raw.deliveryStatus={status:'skipped',reason:'not_delivered'};
+ a.cliStdoutBytes=Buffer.from(JSON.stringify(raw));
+ a.envelope.claims.cliSha256=hash(a.cliStdoutBytes);resign(a);
+ assert.equal(verify(a).gatewayMacVerified,true);
+ raw.deliveryStatus.status='delivered';
+ a.cliStdoutBytes=Buffer.from(JSON.stringify(raw));
+ a.envelope.claims.cliSha256=hash(a.cliStdoutBytes);resign(a);
+ assert.throws(()=>verify(a),/AUTHENTICATED_READ_ONLY_GATEWAY_RUN_REQUIRED/);
+});
 test('disabled by default or PROD; no gateway proof accepted',()=>{
  for(const bad of [{...env,B00106_SINGLE_OPENCLAW_REVIEW_ENABLED:'false'},
   {...env,APP_ENV:'production'},{...env,NODE_ENV:'production'},

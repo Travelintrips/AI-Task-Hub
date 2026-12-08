@@ -24,6 +24,17 @@ const REVIEW_LIFETIME_MS=90_000;
 const MIN_REMAINING_MS=30_000;
 const exact=(object,keys)=>object!==null&&typeof object==='object'&&!Array.isArray(object)&&
  Object.keys(object).sort().join('|')===keys.slice().sort().join('|');
+const owns=(obj,k)=>obj!==null&&typeof obj==='object'&&
+ Object.prototype.hasOwnProperty.call(obj,k);
+// OpenClaw 2026.11 CLI `--json` may project result.deliveryStatus onto the
+// top level. The projection is informational only, never authorization.
+// Require the CLI's exact mirrored value, or reject the whole signed frame.
+export function hasB00106ExactDeliveryProjection(raw){
+ const top=owns(raw,'deliveryStatus');
+ const inner=owns(raw?.result,'deliveryStatus');
+ return top===inner&&(!top||
+  JSON.stringify(raw.deliveryStatus)===JSON.stringify(raw.result.deliveryStatus));
+}
 function key(value){
  if(typeof value!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(value))deny('GATEWAY_KEY_REQUIRED');
  const bytes=Buffer.from(value,'base64url');
@@ -79,16 +90,18 @@ export function verifyB00106SingleOpenClawGatewayReview({
  let raw;
  try{raw=JSON.parse(cliStdoutBytes.toString('utf8'))}
  catch{deny('CAPTURED_OPENCLAW_JSON_INVALID')}
- // Preserve and verify the full raw Gateway CLI JSON, not a reconstructed
- // embedded result. The Gateway sends {runId,status,summary,result}, where
- // result contains {payloads,meta}. A yielded/in-flight/error response is
- // never sufficient to publish a 90-second review receipt.
- const allowedGateway=new Set(['runId','status','summary','result']);
+ // Preserve and authenticate the *full* Gateway CLI stdout, never a
+ // reconstructed result. Current OpenClaw may mirror deliveryStatus from
+ // result to top level; that sideband must match exactly and grants nothing.
+ // In-flight, partial, or unauthenticated output remains fail-closed.
+ const allowedGateway=new Set(['runId','status','summary','result','deliveryStatus']);
  const gatewayValid=raw&&typeof raw==='object'&&!Array.isArray(raw)&&
    Object.keys(raw).every(k=>allowedGateway.has(k))&&
    raw.status==='ok'&&raw.runId===c.reviewRunId&&
    (raw.summary===undefined||typeof raw.summary==='string')&&
-   exact(raw.result,['meta','payloads']);
+   (exact(raw.result,['meta','payloads'])||
+    exact(raw.result,['meta','payloads','deliveryStatus']))&&
+   hasB00106ExactDeliveryProjection(raw);
  const reply=gatewayValid?raw.result:null;
  const meta=reply?.meta,agent=meta?.agentMeta,terminal=agent?.terminalReceipt;
  const tools=meta?.toolSummary;

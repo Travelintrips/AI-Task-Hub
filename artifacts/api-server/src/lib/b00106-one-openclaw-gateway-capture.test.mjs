@@ -98,6 +98,36 @@ test('gateway run id and independently witnessed terminal receipt remain mandato
   }finally{f.clean()}
  }
 });
+test('OpenClaw CLI deliveryStatus mirror is accepted but gives no authority',async()=>{
+ const f=create();
+ try{
+  f.raw.result.deliveryStatus={status:'skipped',reason:'source_only'};
+  f.raw.deliveryStatus={status:'skipped',reason:'source_only'};
+  const r=await capture({...f.args,
+   invoke:async()=>({stdout:JSON.stringify(f.raw),stderr:''})});
+  assert.equal(r.releaseDecision,'NO_GO');
+  assert.equal(r.grantsWorker,false);
+  assert.equal(r.grantsAck,false);
+  const signed=await admit({...r,gatewayKeyBase64url:key,
+   serverReviewSecretBase64url:reviewSecret,nowMs:now,env,
+   consumeReviewNonceOnce:async()=>true});
+  assert.equal(signed.ownerApprovalRecorded,false);
+ }finally{f.clean()}
+ for(const variant of ['top_missing','result_missing','unequal','extra_field']){
+  const q=create();
+  try{
+   q.raw.result.deliveryStatus={status:'skipped'};
+   q.raw.deliveryStatus={status:'skipped'};
+   if(variant==='top_missing')delete q.raw.deliveryStatus;
+   if(variant==='result_missing')delete q.raw.result.deliveryStatus;
+   if(variant==='unequal')q.raw.deliveryStatus={status:'delivered'};
+   if(variant==='extra_field')q.raw.result.unexpected='not_allowed';
+   await assert.rejects(capture({...q.args,
+    invoke:async()=>({stdout:JSON.stringify(q.raw),stderr:''})}),
+    /GATEWAY_DELIVERY_PROJECTION_MISMATCH|GATEWAY_FRAME_SCHEMA_UNSUPPORTED/);
+  }finally{q.clean()}
+ }
+});
 test('each source review uses a fresh server-selected session',async()=>{
  const f=create();
  try{
@@ -258,7 +288,7 @@ test('P1: actual Gateway JSON envelope is required before signing any receipt',a
    mutate(f.raw);
    await assert.rejects(capture({...f.args,
     invoke:async()=>({stdout:JSON.stringify(f.raw),stderr:''})}),
-    /VERIFIABLE_REVIEW_RUN_ID_REQUIRED|VERIFIABLE_TERMINAL_RECEIPT_REQUIRED/);
+    /VERIFIABLE_REVIEW_RUN_ID_REQUIRED|VERIFIABLE_TERMINAL_RECEIPT_REQUIRED|GATEWAY_RESULT_NOT_COMPLETED|GATEWAY_FRAME_SCHEMA_UNSUPPORTED/);
   }finally{f.clean()}
  }
  const f=create();
