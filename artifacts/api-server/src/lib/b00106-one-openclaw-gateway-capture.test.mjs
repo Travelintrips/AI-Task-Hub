@@ -171,3 +171,32 @@ test('P2: real-sized Node and OpenClaw launchers are allowed when SHA-pinned',as
   assert.equal(result.executableHashesPinned,true);
  }finally{f.clean()}
 });
+
+test('only existing scoped AI Core provider key is forwarded; no app secrets',async()=>{
+ const f=create();
+ const providerKey='synthetic-ai-core-only-credential-qa';
+ const saved=process.env.OPENCLAW_AI_CORE_API_KEY;
+ const names=['SUPABASE_SERVICE_ROLE_KEY','SUPABASE_SERVICE_ROLE_KEY_DEV',
+  'SUPABASE_DATABASE_URL','SUPABASE_DATABASE_URL_DEV','DATABASE_URL',
+  'OPENAI_API_KEY','B00106_GATEWAY_REVIEW_KEY','SMTP_PASS'];
+ const old=Object.fromEntries(names.map(k=>[k,process.env[k]]));
+ try{
+  process.env.OPENCLAW_AI_CORE_API_KEY=providerKey;
+  for(const k of names)process.env[k]='DO_NOT_FORWARD_SYNTHETIC';
+  const result=await capture({...f.args,invoke:async({env:child})=>{
+   assert.equal(child.OPENCLAW_AI_CORE_API_KEY,providerKey);
+   for(const k of names)assert.equal(child[k],undefined,k);
+   return {stdout:JSON.stringify(f.raw),stderr:''};
+  }});
+  assert.equal(result.grantsClaim,false);
+  assert.equal(result.ownerApprovalRecorded,false);
+ }finally{
+  if(saved===undefined)delete process.env.OPENCLAW_AI_CORE_API_KEY;
+  else process.env.OPENCLAW_AI_CORE_API_KEY=saved;
+  for(const k of names){
+   if(old[k]===undefined)delete process.env[k];
+   else process.env[k]=old[k];
+  }
+  f.clean();
+ }
+});
