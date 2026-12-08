@@ -13,6 +13,16 @@ const needed = [
 const hex64=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const SOURCE_ONLY='SOURCE_ONLY';
 const minRemainingReviewMs=30_000;
+const consentFields=['kind','ready','writerAuthenticated','readerAuthenticated',
+ 'ownerApprovalRecorded','grantsClaim','grantsAck','releaseDecision'];
+const exact=(value,fields)=>!!value&&typeof value==='object'&&
+ !Array.isArray(value)&&Object.keys(value).sort().join('|')===fields.slice().sort().join('|');
+const readyConsent=proof=>exact(proof,consentFields)&&
+ proof.kind==='B00106_CONSENT_TWO_ROLES_PREFLIGHT'&&
+ proof.ready===true&&proof.writerAuthenticated===true&&
+ proof.readerAuthenticated===true&&proof.ownerApprovalRecorded===false&&
+ proof.grantsClaim===false&&proof.grantsAck===false&&
+ proof.releaseDecision==='NO_GO';
 
 export function createB00106OwnerOtpStatusHandler({
  env=process.env,getPorts,now=()=>Date.now()
@@ -36,15 +46,23 @@ export function createB00106OwnerOtpStatusHandler({
    });
 
   let configured=false;
-  // Never invoke any protected port at all unless BOTH OTP gates are on
-  // and durable Owner consent is explicitly OFF. This is SOURCE_ONLY UI.
+  // The old status gate accepted only consent OFF while the issue/confirm
+  // router requires consent ON to persist Owner approval: that made an
+  // authenticated, durable Owner consent impossible through the UI.
+  // Admit BOTH explicitly scoped modes; a real consent-capable flow must
+  // additionally authenticate the two dedicated TLS/RLS roles before the
+  // UI becomes ready. Unknown/missing flags always fail CLOSED.
+  const consentMode=env.B00106_CONFIRMED_CONSENT_STAGE_ENABLED;
   if(env.B00106_OWNER_OTP_ISSUE_ENABLED==='true'&&
      env.B00106_OWNER_OTP_HTTP_BINDING_ENABLED==='true'&&
-     env.B00106_CONFIRMED_CONSENT_STAGE_ENABLED==='false'&&
+     (consentMode==='false'||consentMode==='true')&&
      hex64(env.B00106_REVIEW_SOURCE_SHA256)){
    try{
     const ports=getPorts();
     const adequate=!!ports&&needed.every(k=>typeof ports[k]==='function')&&
+      (consentMode==='false'||(
+       typeof ports.preflightConfirmedConsent==='function'&&
+       typeof ports.recordConfirmedConsentOnce==='function'))&&
       typeof ports.serverReviewSecretBase64url==='string'&&
       typeof ports.secretBase64url==='string';
     if(adequate){
@@ -67,9 +85,16 @@ export function createB00106OwnerOtpStatusHandler({
        review,receipt,nowMs:timestamp,
        serverReviewSecretBase64url:ports.serverReviewSecretBase64url
       });
-      configured=verified.cryptographicReceiptMacMatched===true&&
+      const reviewReady=verified.cryptographicReceiptMacMatched===true&&
        verified.ownerApprovalRecorded===false&&
        verified.grantsClaim===false&&verified.grantsAck===false;
+      if(reviewReady&&consentMode==='true'){
+       // One read-only, independent DEV DB preflight. Never infer a
+       // usable consent writer/reader from env flags or callable ports.
+       // The issue/confirm handler repeats this same guard before OTP DML.
+       const consent=await ports.preflightConfirmedConsent();
+       configured=readyConsent(consent);
+      }else configured=reviewReady&&consentMode==='false';
      }
     }
    }catch{
