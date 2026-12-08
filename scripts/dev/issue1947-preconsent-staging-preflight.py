@@ -25,6 +25,39 @@ OWNER_ID = "27"
 HUB_OWNER_ID = "google_103728868378401731050"
 PROJECT_ID = "xssrfshdrtdfupgqwfdw"
 KEYS = ("ISSUE1947_PHASE0_INTENT_KEY", "ISSUE1947_PHASE0_AUDIT_KEY")
+EXPECTED_OVERRIDE = (
+    "services:\n"
+    "  app:\n"
+    "    env_file:\n"
+    "      - /etc/ai-task/issue1947-preconsent.staged.env\n"
+    "    volumes:\n"
+    "      - type: bind\n"
+    "        source: /var/lib/cst-issue1947-preconsent\n"
+    "        target: /var/lib/cst-issue1947-preconsent\n"
+    "        read_only: false\n"
+)
+ALLOWED_STAGE_KEYS = frozenset((
+    "ISSUE1947_PHASE0_PRECONSENT_ENABLED",
+    "ISSUE1947_PHASE0_SOURCE_HEAD",
+    "ISSUE1947_PHASE0_PROJECT",
+    "ISSUE1947_PHASE0_OWNER_ID",
+    "ISSUE1947_PHASE0_HUB_OWNER_ID",
+    "ISSUE1947_PHASE0_OWNER_EMAIL",
+    "ISSUE1947_PHASE0_BUNDLE_DIGEST_SHA256",
+    "ISSUE1947_PHASE0_AUDIT_KEY",
+    "ISSUE1947_PHASE0_INTENT_KEY",
+    "ISSUE1947_PHASE0_PRIVATE_RECEIPT_DIR",
+))
+
+B00106_FORBIDDEN_EXECUTION_FLAGS = (
+    "AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED",
+    "AI_TASK_DEV_B00106_WORKER_EXECUTE",
+    "AI_TASK_DEV_B00106_WORKER_EXECUTE_ENABLED",
+    "AI_TASK_DEV_B00106_POSTNATIVE_WORKER_EXECUTE",
+    "AI_TASK_DEV_B00106_POSTNATIVE_ACK_HOST_EXECUTE",
+    "AI_TASK_DEV_B00106_POSTNATIVE_SIGNED_ACK_ENABLED",
+    "AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_CAPTURE_ENABLED",
+)
 
 
 def fail(code):
@@ -39,6 +72,36 @@ def is_key(value):
         return len(bytes_) == 32 and base64.urlsafe_b64encode(bytes_).rstrip(b"=").decode() == value
     except (ValueError, TypeError):
         return False
+
+
+def validate_staged_sources(override_text, stage_env_text):
+    # The host-only overlay must have EXACTLY one env_file and one RW bind.
+    # Reject any second env_file, environment entry, hook or B001-06 override.
+    if override_text != EXPECTED_OVERRIDE:
+        fail("ROOT_OVERLAY_SHAPE_CHANGED")
+    lines = stage_env_text.splitlines()
+    if len(lines) != len(ALLOWED_STAGE_KEYS):
+        fail("STAGED_ENV_EXTRA_OR_MISSING_KEYS")
+    keys = {}
+    for line in lines:
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*=.+", line):
+            fail("STAGED_ENV_FORMAT_DENIED")
+        k, v = line.split("=", 1)
+        if k in keys:
+            fail("STAGED_ENV_DUPLICATE_KEY")
+        keys[k] = v
+    if frozenset(keys) != ALLOWED_STAGE_KEYS:
+        fail("STAGED_ENV_NAMESPACE_DENIED")
+    if keys.get("ISSUE1947_PHASE0_PRECONSENT_ENABLED") != "false":
+        fail("STAGED_ENV_FEATURE_MUST_BE_OFF")
+    return keys
+
+
+def validate_staged_values(document, stage_values):
+    env = document.get("services", {}).get("app", {}).get("environment", {})
+    if not isinstance(env, dict) or any(env.get(k) != v for k, v in stage_values.items()):
+        fail("STAGED_ENV_OVERWRITE_DENIED")
+    return True
 
 
 def validate_resolved(document):
@@ -82,6 +145,10 @@ def validate_resolved(document):
     )
     if any(v in b00106_keys for v in values):
         fail("B00106_SECRET_REUSE_FORBIDDEN")
+    # This is the FINAL rendered configuration, including every overlay.
+    # Issue1947 staging must not grant any B001-06 claim/worker/ACK effect.
+    if any(env.get(k, "false") != "false" for k in B00106_FORBIDDEN_EXECUTION_FLAGS):
+        fail("B00106_CLAIM_WORKER_ACK_MUST_REMAIN_OFF")
     if (env.get("SMTP_HOST") != "smtp.hostinger.com" or env.get("SMTP_PORT") != "465"
             or not env.get("SMTP_PASS") or not env.get("SMTP_USER")
             or env.get("SMTP_FROM") != env.get("SMTP_USER")):
@@ -123,12 +190,15 @@ def validate_host():
     check_path(OVERRIDE, "file", 0, 0o600)
     check_path(STAGE_ENV, "file", 0, 0o600)
     check_path(RECEIPT, "dir", 1000, 0o700)
+    return validate_staged_sources(OVERRIDE.read_text(), STAGE_ENV.read_text())
 
 
 if __name__ == "__main__":
     try:
-        validate_host()
-        validate_resolved(json.load(sys.stdin))
+        expected_stage = validate_host()
+        resolved = json.load(sys.stdin)
+        validate_resolved(resolved)
+        validate_staged_values(resolved, expected_stage)
         print("ISSUE1947_DEV_ROOT_STAGING=PASS")
         print("ISSUE1947_RECEIPT_UID1000_WRITABLE_BIND=PASS")
         print("ISSUE1947_DEV_PRECONSENT_ENABLED=FALSE")

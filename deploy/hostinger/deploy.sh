@@ -207,6 +207,12 @@ if [ "$TARGET" = "development" ] &&
     echo "ISSUE1947_DEV_PRECONSENT_DEFAULT_OFF_STAGING_DENIED" >&2
     exit 1
   fi
+  # B001-06's original preflight remains unchanged and passes BEFORE
+  # this overlay. Its global "all mounts read-only" rule cannot be re-run
+  # after adding the dedicated Issue1947 RW receipt bind. Instead the new
+  # preflight pins the added root-only override to EXACTLY one env_file and
+  # that one RW bind, permits ONLY Issue1947 keys in the staging env_file,
+  # and rejects final B001-06 claim/worker/ACK flags if they differ from OFF.
   echo "ISSUE1947_DEV_PRECONSENT_DEFAULT_OFF_STAGE_VERIFIED"
 fi
 
