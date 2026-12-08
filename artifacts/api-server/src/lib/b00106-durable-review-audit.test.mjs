@@ -1,0 +1,57 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {inspectB00106DurableReviewAudit as inspect} from './b00106-durable-review-audit.mjs';
+const id='131d35cb-b8ac-4a05-9a3e-9dbd475e8a81';
+const nonce='a'.repeat(64),source='b'.repeat(64);
+const receipt=()=>({
+ kind:'B00106_SSH_REVIEW_NONCE_CONSUMED_SOURCE_ONLY',
+ reviewRunId:id, nonceSha256:nonce,sourceCommitSha:'c'.repeat(40),
+ reviewReceipt:{kind:'B00106_OPENCLAW_REVIEW_HMAC_RECEIPT_V1',
+  reviewRunId:id,sourceCommit:source,reviewSha256:'d'.repeat(64)},
+ releaseDecision:'NO_GO',grantsWorker:false,ownerApprovalRecorded:false
+});
+const db=()=>({review_run_id:id,nonce_sha256:nonce,source_sha256:source,
+ consumed_at:'2026-12-08T11:45:57.460Z'});
+test('matching historical evidence is always non-authorizing',()=>{
+ const p=inspect({receipt:receipt(),consumption:db()});
+ assert.equal(p.historicalRowMatchesReceipt,true);
+ for(const k of ['currentReviewAuthorization','ownerApprovalRecorded','grantsClaim',
+  'grantsWorker','grantsAck','cryptographicReceiptMacVerifiedByThisModule',
+  'databaseSessionAuthenticatedByThisModule'])assert.equal(p[k],false);
+ assert.equal(p.releaseDecision,'NO_GO');
+ assert.equal(Object.isFrozen(p),true);
+});
+test('missing evidence rejected',()=>{
+ for(const input of [{},{receipt:receipt()},{consumption:db()},
+  {receipt:[],consumption:db()}])
+  assert.throws(()=>inspect(input));
+});
+test('mismatched nonce, source and review are rejected',()=>{
+ for(const [k,v] of [['nonce_sha256','f'.repeat(64)],
+ ['source_sha256','e'.repeat(64)],['review_run_id','00000000-0000-4000-8000-000000000001']]){
+  const row=db();row[k]=v;
+  assert.throws(()=>inspect({receipt:receipt(),consumption:row}));
+ }
+});
+test('receipt may not claim worker, Owner or release permission',()=>{
+ for(const [k,v] of [['grantsWorker',true],['ownerApprovalRecorded',true],
+ ['releaseDecision','GO']]){
+  const r=receipt();r[k]=v;
+  assert.throws(()=>inspect({receipt:r,consumption:db()}));
+ }
+});
+test('bad receipt type, SHA and inner binding rejected',()=>{
+ for(const modify of [
+ r=>{r.kind='APPROVED'},r=>{r.sourceCommitSha='xyz'},
+ r=>{r.reviewReceipt.reviewRunId='other'},
+ r=>{r.reviewReceipt.sourceCommit='e'.repeat(64)},
+ r=>{r.reviewReceipt.kind='FAKE'},r=>{r.nonceSha256='not-a-hash'}
+ ]){
+  const r=receipt();modify(r);
+  assert.throws(()=>inspect({receipt:r,consumption:db()}));
+ }
+});
+test('invalid database timestamp rejected',()=>{
+ const row=db();row.consumed_at='not-a-time';
+ assert.throws(()=>inspect({receipt:receipt(),consumption:row}));
+});
