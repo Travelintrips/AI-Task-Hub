@@ -9,6 +9,7 @@ import {resolve,isAbsolute,dirname} from 'node:path';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {B00106_SINGLE_OPENCLAW_TRANSPORT_FIELDS as fields,
  B00106_SINGLE_OPENCLAW_TRANSPORT_DOMAIN as domain,
+ hasB00106ExactDeliveryProjection,
  verifyB00106SingleOpenClawGatewayReview} from './b00106-single-openclaw-review.mjs';
 const execFile=promisify(execFileCallback);
 const deny=x=>{throw Error('B00106_ONE_OPENCLAW_CAPTURE_'+x)};
@@ -121,21 +122,27 @@ export async function captureB00106OneOpenClawGatewayReview({
  let raw;
  try{raw=JSON.parse(cliStdoutBytes.toString('utf8'))}
  catch{deny('RAW_CLI_JSON_INVALID')}
- // Gateway CLI --json is a response envelope: {runId,status,summary,result}.
- // Do not misinterpret it as the embedded {payloads,meta} structure. The
- // signed bytes below remain the actual, unmodified Gateway stdout.
+ // Verify the real OpenClaw CLI --json envelope, never reconstruct it.
+ // In OpenClaw 2026.11 the optional result.deliveryStatus is also echoed
+ // as top-level deliveryStatus. This cannot confer authority: require the
+ // exact mirror and retain the HMAC hash of all original stdout bytes.
  const runId=raw?.runId;
- const gatewayFields=new Set(['runId','status','summary','result']);
- // Distinguish missing gateway run identity from missing *terminal* proof.
- // Fail closed in both cases; never print raw model output, IDs or secrets.
  if(!raw||typeof raw!=='object'||Array.isArray(raw)||
-    Object.keys(raw).some(k=>!gatewayFields.has(k))||
-    raw.status!=='ok'||
-    typeof runId!=='string'||!/^[a-f0-9]{8}-[a-f0-9-]{27,}$/i.test(runId)||
-    !raw.result||typeof raw.result!=='object'||
-    Array.isArray(raw.result)||
-    Object.keys(raw.result).sort().join('|')!=='meta|payloads')
+    typeof runId!=='string'||
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(runId))
   deny('VERIFIABLE_REVIEW_RUN_ID_REQUIRED');
+ if(raw.status!=='ok')deny('GATEWAY_RESULT_NOT_COMPLETED');
+ const gatewayFields=new Set(['runId','status','summary','result','deliveryStatus']);
+ const resultFields=new Set(['meta','payloads','deliveryStatus']);
+ if(Object.keys(raw).some(k=>!gatewayFields.has(k))||
+    (raw.summary!==undefined&&typeof raw.summary!=='string')||
+    !raw.result||typeof raw.result!=='object'||Array.isArray(raw.result)||
+    !Object.prototype.hasOwnProperty.call(raw.result,'meta')||
+    !Object.prototype.hasOwnProperty.call(raw.result,'payloads')||
+    Object.keys(raw.result).some(k=>!resultFields.has(k)))
+  deny('GATEWAY_FRAME_SCHEMA_UNSUPPORTED');
+ if(!hasB00106ExactDeliveryProjection(raw))
+  deny('GATEWAY_DELIVERY_PROJECTION_MISMATCH');
  if(raw.result.meta?.agentMeta?.terminalReceipt?.runId!==runId)
   deny('VERIFIABLE_TERMINAL_RECEIPT_REQUIRED');
  // A long-running review cannot mint an already-expired proof. The real

@@ -20,6 +20,9 @@ test('gateway identity and terminal evidence have distinct safe fail-closed code
  const stage='OPENCLAW_REVIEW';
  assert.equal(safeB00106ReviewFailure({stage,cause:'B00106_ONE_OPENCLAW_CAPTURE_VERIFIABLE_REVIEW_RUN_ID_REQUIRED'}).code,'OPENCLAW_GATEWAY_RUN_ID_MISSING');
  assert.equal(safeB00106ReviewFailure({stage,cause:'B00106_ONE_OPENCLAW_CAPTURE_VERIFIABLE_TERMINAL_RECEIPT_REQUIRED'}).code,'OPENCLAW_TERMINAL_RECEIPT_MISSING');
+ assert.equal(safeB00106ReviewFailure({stage,cause:'B00106_ONE_OPENCLAW_CAPTURE_GATEWAY_RESULT_NOT_COMPLETED'}).code,'OPENCLAW_GATEWAY_RUN_NOT_COMPLETE');
+ assert.equal(safeB00106ReviewFailure({stage,cause:'B00106_ONE_OPENCLAW_CAPTURE_GATEWAY_FRAME_SCHEMA_UNSUPPORTED'}).code,'OPENCLAW_GATEWAY_FRAME_SCHEMA_MISMATCH');
+ assert.equal(safeB00106ReviewFailure({stage,cause:'B00106_ONE_OPENCLAW_CAPTURE_GATEWAY_DELIVERY_PROJECTION_MISMATCH'}).code,'OPENCLAW_DELIVERY_PROJECTION_MISMATCH');
 });
 test('nonce transfer and replay never share the same diagnostic',()=>{
  assert.equal(safeB00106ReviewFailure({stage:'SSH_NONCE_TRANSFER',cause:'B00106_DELL_SSH_CAPTURE_VPS_DURABLE_NONCE_NOT_CONFIRMED'}).code,'SSH_NONCE_RECEIVER_DENIED');
