@@ -2,14 +2,15 @@ import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Clock3, KeyRound, LockKeyhole, Mail, ShieldAlert } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { getStoredToken } from "@/lib/auth-api";
-import { getB00106OwnerIdentityOtpStatus } from "@workspace/api-client-react";
+import { getB00106OwnerIdentityOtpStatus, getB00106OwnerOtpStatus } from "@workspace/api-client-react";
 import { B00106_BATCH_ID } from "@/lib/b00106-owner-solution";
 import {
-  B00106_OTP_DEV_HOST, stageB00106OtpStepup, assertB00106IdentityOtpStatus,
+  B00106_OTP_DEV_HOST, stageB00106OtpStepup, assertB00106IdentityOtpStatus, assertB00106OtpStatus,
 } from "@/lib/b00106-owner-otp-flow";
 import {
   clearB00106OwnerOtpMemory, getB00106OwnerOtpMemoryState,
   issueB00106IdentityOnlyOtpFromFreshGoogle, confirmB00106IdentityOnlyOtpFromFreshGoogle,
+  issueB00106OwnerOtpFromFreshGoogle, confirmB00106OwnerOtpFromFreshGoogle,
 } from "@/lib/b00106-owner-otp-client";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -17,9 +18,21 @@ import { Input } from "@/components/ui/input";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 type Status = "checking" | "disabled" | "configured" | "denied";
+const MODE_KEY = "cst_dev_b00106_owner_explicit_action_v1";
+type Mode = "identity" | "consent";
+function initialMode(): Mode {
+  if (typeof window === "undefined") return "identity";
+  // Only a non-secret UI choice survives OAuth. No OTP or Google token is stored.
+  if (new URLSearchParams(window.location.search).get("action") === "consent") {
+    window.sessionStorage.setItem(MODE_KEY, "consent");
+  }
+  return window.sessionStorage.getItem(MODE_KEY) === "consent" ? "consent" : "identity";
+}
 export default function B00106OwnerOtpPage() {
   const { user, isAuthenticated, isLoading } = useAuth();
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [status, setStatus] = useState<Status>("checking");
+  const [refreshKey, setRefreshKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [otp, setOtp] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -57,13 +70,14 @@ export default function B00106OwnerOtpPage() {
       return;
     }
     setStatus("checking");
-    void getB00106OwnerIdentityOtpStatus({
+    void (mode === "identity" ? getB00106OwnerIdentityOtpStatus : getB00106OwnerOtpStatus)({
       cache: "no-store", credentials: "same-origin",
       headers: { Authorization: "Bearer " + session, Accept: "application/json" },
       signal: controller.signal,
-    }).then(assertB00106IdentityOtpStatus).then((result) => {
+    }).then((v: unknown) => mode === "identity"
+      ? assertB00106IdentityOtpStatus(v) : assertB00106OtpStatus(v)).then((result) => {
       if (!cancelled) {
-        if (!result.configured) clearB00106OwnerOtpMemory();
+        if (!result.configured && mode === "identity") clearB00106OwnerOtpMemory();
         setStatus(result.configured ? "configured" : "disabled");
       }
     }).catch(() => {
@@ -73,10 +87,11 @@ export default function B00106OwnerOtpPage() {
       }
     });
     return () => { cancelled = true; controller.abort(); };
-  }, [isLoading, owner, devHost, user?.id]);
+  }, [isLoading, owner, devHost, user?.id, mode, refreshKey]);
 
   const beginGoogleStepup = () => {
-    if (!devHost || !owner || status !== "configured" || busy) return;
+    if (!devHost || !owner || busy ||
+        (mode === "identity" && status !== "configured")) return;
     setError(null);
     setOtp("");
     setVerified(false);
@@ -93,17 +108,21 @@ export default function B00106OwnerOtpPage() {
   };
 
   const assertIdentityReadyNow = async (session: string): Promise<void> => {
-    // Recheck identity-only transport readiness without relying on OpenClaw.
-    // This is not command approval or a source-review HMAC receipt.
-    const reply = await getB00106OwnerIdentityOtpStatus({
+    // Recheck the selected action against the live server; never infer readiness from UI mode.
+    const reply = await (mode === "identity" ? getB00106OwnerIdentityOtpStatus : getB00106OwnerOtpStatus)({
       cache: "no-store", credentials: "same-origin",
       headers: { Authorization: "Bearer " + session, Accept: "application/json" },
       signal: AbortSignal.timeout(8000),
     });
-    if (!assertB00106IdentityOtpStatus(reply).configured) {
-      clearB00106OwnerOtpMemory();
+    const ready = mode === "identity"
+      ? assertB00106IdentityOtpStatus(reply).configured
+      : assertB00106OtpStatus(reply).configured;
+    if (!ready) {
+      if (mode === "identity") clearB00106OwnerOtpMemory();
       setStatus("disabled");
-      throw new Error("OTP identitas DEV belum aktif. Tidak ada permintaan OTP yang dikirim.");
+      throw new Error(mode === "identity"
+        ? "OTP identitas DEV belum aktif. Tidak ada permintaan OTP yang dikirim."
+        : "Persetujuan B001-06 belum siap: pemeriksaan receipt review atau peran database belum PASS. Tidak ada OTP dikirim.");
     }
   };
 
@@ -114,7 +133,10 @@ export default function B00106OwnerOtpPage() {
     setBusy(true); setError(null); setVerified(false);
     try {
       await assertIdentityReadyNow(token);
-      await issueB00106IdentityOnlyOtpFromFreshGoogle({ appToken: token });
+      if (mode === "identity")
+        await issueB00106IdentityOnlyOtpFromFreshGoogle({ appToken: token });
+      else
+        await issueB00106OwnerOtpFromFreshGoogle({ appToken: token });
       setClock(Date.now());
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "OTP belum dapat dikirim.");
@@ -131,8 +153,14 @@ export default function B00106OwnerOtpPage() {
     setBusy(true); setError(null);
     try {
       await assertIdentityReadyNow(token);
-      await confirmB00106IdentityOnlyOtpFromFreshGoogle({ appToken: token, otp });
+      if (mode === "identity") {
+        await confirmB00106IdentityOnlyOtpFromFreshGoogle({ appToken: token, otp });
+      } else {
+        const approval = await confirmB00106OwnerOtpFromFreshGoogle({ appToken: token, otp });
+        if (!approval) throw new Error("OTP diperiksa, tetapi persetujuan pekerjaan belum tercatat. Periksa status server; jangan mengulang tiket ini.");
+      }
       setVerified(true);
+      if (mode === "consent") window.sessionStorage.removeItem(MODE_KEY);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Konfirmasi OTP ditolak.");
     } finally {
@@ -156,37 +184,62 @@ export default function B00106OwnerOtpPage() {
   return <div className="p-5 md:p-8 max-w-3xl mx-auto space-y-5">
     <header className="space-y-2">
       <p className="text-xs uppercase tracking-widest text-muted-foreground">CST-DEV · Batch 001 · B001-06</p>
-      <h1 className="text-2xl font-semibold flex items-center gap-2"><KeyRound className="h-6 w-6" />OTP email Owner</h1>
+      <h1 className="text-2xl font-semibold flex items-center gap-2"><KeyRound className="h-6 w-6" />{mode === "identity" ? "OTP identitas Owner" : "Persetujuan Owner B001-06"}</h1>
       <p className="text-sm text-muted-foreground">
-        Satu akun Super Admin. Verifikasi Google terlebih dahulu, lalu kirim dan konfirmasi OTP ke email Owner yang sudah diverifikasi server.
+        Satu akun Super Admin. {mode === "identity"
+          ? "Verifikasi Google dan OTP email hanya membuktikan identitas."
+          : "Persetujuan terbatas untuk B001-06 DEV menggunakan Google baru dan OTP khusus pekerjaan; bukan izin worker atau PROD."}
       </p>
     </header>
     <Alert>
       <LockKeyhole className="h-4 w-4" />
-      <AlertTitle>OTP bukan izin menjalankan pekerjaan</AlertTitle>
+      <AlertTitle>{mode === "identity" ? "OTP identitas bukan persetujuan pekerjaan" : "Persetujuan terbatas B001-06 DEV"}</AlertTitle>
       <AlertDescription>
-        Seluruh tahap ini hanya membuktikan identitas Owner dan OTP untuk CST-DEV.
-        Claim, worker, ACK, event13, dan rilis PROD tetap NO_GO.
+        {mode === "identity"
+          ? "Tahap ini hanya membuktikan identitas Owner. Tidak ada persetujuan eksekusi."
+          : "Server wajib memverifikasi review OpenClaw, OTP sekali pakai, dan bukti database. Claim, worker, ACK, event13 dan PROD tetap NO_GO."}
       </AlertDescription>
     </Alert>
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" variant={mode === "identity" ? "default" : "outline"}
+        disabled={busy || flow.phase !== "idle"} onClick={() => {
+          clearB00106OwnerOtpMemory(); setMode("identity");
+          window.sessionStorage.removeItem(MODE_KEY);
+          setVerified(false); setError(null); setStatus("checking");
+        }}>Verifikasi identitas saja</Button>
+      <Button type="button" variant={mode === "consent" ? "default" : "outline"}
+        disabled={busy || flow.phase !== "idle"} onClick={() => {
+          clearB00106OwnerOtpMemory(); setMode("consent");
+          window.sessionStorage.setItem(MODE_KEY, "consent");
+          setVerified(false); setError(null); setStatus("checking");
+        }}>Persetujuan pekerjaan B001-06</Button>
+    </div>
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Status OTP identitas B001-06</CardTitle>
+        <CardTitle className="text-base">{mode === "identity" ? "Status OTP identitas" : "Status OTP persetujuan khusus B001-06"}</CardTitle>
         <CardDescription>Akun aktif: {user?.email}. Tidak membuat email, tiket, atau persetujuan saat halaman dibuka.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {status === "checking" && <p className="text-sm">Memeriksa konfigurasi DEV…</p>}
-        {status === "disabled" && <Alert><ShieldAlert className="h-4 w-4" /><AlertTitle>OTP belum siap</AlertTitle><AlertDescription>Fitur OTP identitas DEV masih OFF atau koneksi server belum dikonfigurasi. Tidak ada OTP dikirim.</AlertDescription></Alert>}
+        {mode === "consent" && (status === "disabled" || (flow.phase === "google_ready" && status === "configured")) &&
+          <Button type="button" variant="outline" disabled={busy} onClick={() => setRefreshKey(v => v + 1)}>
+            Periksa kesiapan persetujuan lagi
+          </Button>}
+        {status === "disabled" && <Alert><ShieldAlert className="h-4 w-4" /><AlertTitle>OTP belum siap</AlertTitle><AlertDescription>{mode === "identity"
+          ? "OTP identitas DEV belum siap. Tidak ada OTP dikirim."
+          : "Persetujuan masih terkunci sampai review baru dan seluruh kesiapan server PASS. Google dapat diverifikasi terlebih dahulu; OTP persetujuan belum dapat dikirim."}</AlertDescription></Alert>}
         {status === "denied" && <Alert variant="destructive"><ShieldAlert className="h-4 w-4" /><AlertTitle>Kesiapan belum dapat diverifikasi</AlertTitle><AlertDescription>Periksa sesi Super Admin dan backend DEV. Tidak ada OTP dikirim.</AlertDescription></Alert>}
-        {status === "configured" && !verified && <>
+        {(status === "configured" || (mode === "consent" && status === "disabled")) && !verified && <>
           <Button type="button" onClick={beginGoogleStepup} disabled={busy || flow.phase !== "idle"} variant="outline">
             <KeyRound className="h-4 w-4" />Verifikasi Google untuk OTP
           </Button>
           {flow.phase === "google_ready" && (
             <div className="space-y-2">
-              <p className="text-sm">Bukti Google berhasil diterima. Klik sekali untuk mengirim OTP ke email Owner yang terdaftar.</p>
-              <Button type="button" onClick={issueEmail} disabled={busy || secondsRemaining < 100}>
-                <Mail className="h-4 w-4" />{busy ? "Memeriksa Owner dan mengirim…" : "Kirim OTP Owner"}
+              <p className="text-sm">Bukti Google diterima. {mode === "consent" && status !== "configured"
+                ? "OTP persetujuan masih terkunci; pemeriksaan review harus PASS dahulu."
+                : "Klik sekali untuk mengirim OTP yang sesuai tindakan terpilih."}</p>
+              <Button type="button" onClick={issueEmail} disabled={busy || status !== "configured" || secondsRemaining < 100}>
+                <Mail className="h-4 w-4" />{busy ? "Memeriksa Owner dan mengirim…" : mode === "identity" ? "Kirim OTP identitas" : "Kirim OTP persetujuan B001-06"}
               </Button>
             </div>
           )}
@@ -205,8 +258,10 @@ export default function B00106OwnerOtpPage() {
         </>}
         {verified && <Alert>
           <CheckCircle2 className="h-4 w-4" />
-          <AlertTitle>OTP terverifikasi</AlertTitle>
-          <AlertDescription>Kode email Owner telah diverifikasi satu kali. Ini bukan bukti persetujuan atau izin eksekusi; claim, worker, dan ACK tetap tidak diizinkan.</AlertDescription>
+          <AlertTitle>{mode === "identity" ? "Identitas OTP terverifikasi" : "Persetujuan Owner tercatat"}</AlertTitle>
+          <AlertDescription>{mode === "identity"
+            ? "Kode email telah memverifikasi identitas saja; tidak ada persetujuan operasional. claim, worker, dan ACK tetap tidak diizinkan."
+            : "Server mengonfirmasi persetujuan khusus B001-06 telah tercatat. Claim, worker, ACK, dan PROD memerlukan izin terpisah."}</AlertDescription>
         </Alert>}
         {verified && <a href={`/autonomous-batches/${B00106_BATCH_ID}`} className="inline-block text-sm text-primary underline underline-offset-2">
           Lihat status pekerjaan B001-06
