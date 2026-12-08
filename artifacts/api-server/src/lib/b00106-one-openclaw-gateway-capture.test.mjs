@@ -128,6 +128,53 @@ test('OpenClaw CLI deliveryStatus mirror is accepted but gives no authority',asy
   }finally{q.clean()}
  }
 });
+test('official Gateway delivery metadata is accepted only when it proves no side effects',async()=>{
+ for(const state of ['delivered','pending','missing']){
+  const f=create();
+  try{
+   // Real CLI envelope observed 2026-12-09: result includes this field,
+   // and the payload may include mediaUrl:null (not an outbound delivery).
+   f.raw.result.sourceReplyDeliveryState=state;
+   f.raw.result.payloads[0].mediaUrl=null;
+   const captured=await capture({...f.args,
+    invoke:async()=>({stdout:JSON.stringify(f.raw),stderr:''})});
+   assert.equal(captured.releaseDecision,'NO_GO');
+   assert.equal(captured.grantsWorker,false);
+   assert.equal(captured.grantsAck,false);
+   const admitted=await admit({...captured,gatewayKeyBase64url:key,
+    serverReviewSecretBase64url:reviewSecret,nowMs:now,env,
+    consumeReviewNonceOnce:async()=>true});
+   assert.equal(admitted.ownerApprovalRecorded,false);
+  }finally{f.clean()}
+ }
+ const mutations=[
+  r=>{r.didSendViaMessagingTool=true},
+  r=>{r.didDeliverSourceReplyViaMessageTool=true},
+  r=>{r.sourceReplyDelivered=true},
+  r=>{r.didSendDeterministicApprovalPrompt=true},
+  r=>{r.messagingToolSentTexts=['sent']},
+  r=>{r.messagingToolSentMediaUrls=['https://example.invalid/media']},
+  r=>{r.messagingToolSentTargets=[{text:'sent'}]},
+  r=>{r.messagingToolSourceReplyPayloads=[{text:'sent'}]},
+  r=>{r.acceptedSessionSpawns=[{runId:'x',childSessionKey:'x'}]},
+  r=>{r.successfulCronAdds=1},
+  r=>{r.deliverySucceeded=true},
+  r=>{r.deliverySucceeded=false},
+  r=>{r.requesterContinuationSettled=true},
+  r=>{r.sourceReplyDeliveryState='unexpected'},
+  r=>{r.deliveryStatus={requested:true,attempted:true,status:'sent'}}
+ ];
+ for(const mutate of mutations){
+  const f=create();
+  try{
+   mutate(f.raw.result);
+   if(f.raw.result.deliveryStatus)f.raw.deliveryStatus=f.raw.result.deliveryStatus;
+   await assert.rejects(capture({...f.args,
+    invoke:async()=>({stdout:JSON.stringify(f.raw),stderr:''})}),
+    /GATEWAY_FRAME_SCHEMA_UNSUPPORTED/);
+  }finally{f.clean()}
+ }
+});
 test('OpenClaw success frame accepts only literal inputProcessingCompleted true',async()=>{
  const f=create();
  try{
