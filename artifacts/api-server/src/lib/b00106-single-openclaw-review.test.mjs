@@ -27,11 +27,12 @@ function fixture(){
   'OPENCLAW_TECHNICAL_VERDICT=PASS_SCOPED_SOURCE_ONLY',
   'FORMAL_GITHUB_APPROVAL=false',
   'IMPLEMENTATION_MERGE_DEPLOY_PROD_AUTH=false'].join('\n');
- const raw={payloads:[{text:message}],meta:{aborted:false,replayInvalid:false,
+ const raw={runId,status:'ok',summary:'completed',result:{
+  payloads:[{text:message}],meta:{aborted:false,replayInvalid:false,
   toolSummary:{calls:1,failures:0,tools:['read']},
   agentMeta:{agentHarnessId:'openclaw',provider:'ai-core',
    model:'ai-core-agent',terminalReceipt:{runId,terminalDisposition:'visible',
-    successfulToolNames:['read']}}}};
+    successfulToolNames:['read']}}}}};
  const cliStdoutBytes=Buffer.from(JSON.stringify(raw));
  const claims={kind:'B00106_SINGLE_OPENCLAW_GATEWAY_REVIEW_V1',version:1,
   environment:'CST-DEV',jobId:B006_RECLAIM_BRIDGE,
@@ -92,16 +93,16 @@ test('server source digest, nonce and MAC must be exact and pinned',()=>{
 });
 test('cannot replay altered signed bytes or accept self-certified output',()=>{
  for(const update of [
-  raw=>{raw.meta.agentMeta.provider='openai'},
-  raw=>{raw.meta.agentMeta.model='untrusted'},
-  raw=>{raw.meta.agentMeta.agentHarnessId='self-claimed'},
-  raw=>{raw.meta.aborted=true},
-  raw=>{raw.meta.replayInvalid=true},
-  raw=>{raw.meta.toolSummary.failures=1},
-  raw=>{raw.meta.toolSummary.tools=['write']},
-  raw=>{raw.meta.agentMeta.terminalReceipt.successfulToolNames=['read','write']},
-  raw=>{raw.meta.agentMeta.terminalReceipt.runId='another-run'},
-  raw=>{raw.payloads[0].text='APPROVED'}
+  raw=>{raw.result.meta.agentMeta.provider='openai'},
+  raw=>{raw.result.meta.agentMeta.model='untrusted'},
+  raw=>{raw.result.meta.agentMeta.agentHarnessId='self-claimed'},
+  raw=>{raw.result.meta.aborted=true},
+  raw=>{raw.result.meta.replayInvalid=true},
+  raw=>{raw.result.meta.toolSummary.failures=1},
+  raw=>{raw.result.meta.toolSummary.tools=['write']},
+  raw=>{raw.result.meta.agentMeta.terminalReceipt.successfulToolNames=['read','write']},
+  raw=>{raw.result.meta.agentMeta.terminalReceipt.runId='another-run'},
+  raw=>{raw.result.payloads[0].text='APPROVED'}
  ]){
   const a=fixture();
   const raw=JSON.parse(a.cliStdoutBytes.toString('utf8'));update(raw);
@@ -151,4 +152,32 @@ test('invalid gateway cannot burn the one-shot nonce',async()=>{
  await assert.rejects(admit({...a,consumeReviewNonceOnce:async()=>{consumed++;return true}}),
   /UNBOUND_OR_EXPIRED_GATEWAY_REVIEW/);
  assert.equal(consumed,0);
+});
+
+test('P1: full Gateway response status, run ID, and result envelope are MAC-bound',()=>{
+ for(const change of [
+  raw=>{raw.status='error'},
+  raw=>{raw.status='accepted'},
+  raw=>{raw.runId='another-run'},
+  raw=>{delete raw.runId},
+  raw=>{raw.followUpPayloads=[{text:'not a synchronous review'}]},
+  raw=>{raw.result.meta.agentMeta.terminalReceipt.runId='another-run'},
+  raw=>{raw.result.meta.agentMeta.model='other-model'},
+  raw=>{raw.result.meta.toolSummary.tools=['write']},
+  raw=>{raw.result.extra='untrusted'}
+ ]){
+  const a=fixture();
+  const raw=JSON.parse(a.cliStdoutBytes.toString('utf8'));
+  change(raw);
+  a.cliStdoutBytes=Buffer.from(JSON.stringify(raw));
+  a.envelope.claims.cliSha256=hash(a.cliStdoutBytes);
+  resign(a);
+  assert.throws(()=>verify(a),/B00106_SINGLE_OPENCLAW_REVIEW_/);
+ }
+ const a=fixture();
+ const raw=JSON.parse(a.cliStdoutBytes.toString('utf8'));
+ a.cliStdoutBytes=Buffer.from(JSON.stringify(raw.result));
+ a.envelope.claims.cliSha256=hash(a.cliStdoutBytes);
+ resign(a);
+ assert.throws(()=>verify(a),/B00106_SINGLE_OPENCLAW_REVIEW_/);
 });

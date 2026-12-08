@@ -87,10 +87,12 @@ export async function captureB00106OneOpenClawGatewayReview({
  ]);
  const childEnv=Object.fromEntries(
   Object.entries(process.env).filter(([name])=>allowedEnv.has(name.toUpperCase())));
- // Isolate each technical review from previous agent conversations. A reused
- // default session can inflate prompts and produce a narrative instead of the
- // exact six-line SOURCE_ONLY receipt. Never use a caller-chosen session id.
- const args=[paths[2],'agent','--local','--agent',
+ // Use the existing authenticated OpenClaw Gateway instead of launching a
+ // second embedded agent per review. The embedded path has exhausted the
+ // bounded 120s deadline; gateway still must supply the full observed tool
+ // receipt and exact model/agent provenance or validation fails CLOSED.
+ // A fresh random session keeps every review isolated from chat history.
+ const args=[paths[2],'agent','--agent',
   'cst-engineering-reviewer','--session-id',randomUUID(),
   '--thinking','off','--json',
   '--timeout','105','--message',msg];
@@ -117,8 +119,19 @@ export async function captureB00106OneOpenClawGatewayReview({
  let raw;
  try{raw=JSON.parse(cliStdoutBytes.toString('utf8'))}
  catch{deny('RAW_CLI_JSON_INVALID')}
- const runId=raw?.meta?.agentMeta?.terminalReceipt?.runId;
- if(typeof runId!=='string'||!/^[a-f0-9]{8}-[a-f0-9-]{27,}$/i.test(runId))
+ // Gateway CLI --json is a response envelope: {runId,status,summary,result}.
+ // Do not misinterpret it as the embedded {payloads,meta} structure. The
+ // signed bytes below remain the actual, unmodified Gateway stdout.
+ const runId=raw?.runId;
+ const gatewayFields=new Set(['runId','status','summary','result']);
+ if(!raw||typeof raw!=='object'||Array.isArray(raw)||
+    Object.keys(raw).some(k=>!gatewayFields.has(k))||
+    raw.status!=='ok'||
+    typeof runId!=='string'||!/^[a-f0-9]{8}-[a-f0-9-]{27,}$/i.test(runId)||
+    !raw.result||typeof raw.result!=='object'||
+    Array.isArray(raw.result)||
+    Object.keys(raw.result).sort().join('|')!=='meta|payloads'||
+    raw.result.meta?.agentMeta?.terminalReceipt?.runId!==runId)
   deny('VERIFIABLE_REVIEW_RUN_ID_REQUIRED');
  // A long-running review cannot mint an already-expired proof. The real
  // gateway uses its observed completion time, never the start-of-run clock.
