@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+// Preserve legacy source-only regression while testing the preferred
+// single OpenClaw/Owner/Supabase path in the EXISTING GitHub CI step.
+import './b00106-single-openclaw-review.test.mjs';
+import './b00106-single-openclaw-review-nonce.test.mjs';
+import './b00106-one-openclaw-gateway-capture.test.mjs';
 import {existsSync,readFileSync} from 'node:fs';
 import {createHash,generateKeyPairSync,randomBytes,sign} from 'node:crypto';
 import {b00106HostWitnessSigningBytes,verifyB00106HostReviewWitness,
