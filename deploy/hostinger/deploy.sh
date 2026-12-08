@@ -183,6 +183,39 @@ if [ "$TARGET" = "development" ] &&
   COMPOSE_FILES+=(-f "$B00106_REVIEW_OVERRIDE")
 fi
 
+# Issue1947 Phase-0: opt-in DEV-only receipt staging with the feature OFF.
+# All credential contents stay root-only on the VPS and flow to Compose only
+# through stdin; no change to B001-06, legacy OTP, migration, or PROD.
+# Staging alone CANNOT authorize Owner OTP or Core Phase-0 release.
+if [ "$TARGET" = "development" ] &&
+   [ "${ISSUE1947_PHASE0_RUNTIME_STAGING_ENABLED:-false}" = "true" ]; then
+  ISSUE1947_STAGE_OVERRIDE="/etc/ai-task/issue1947-preconsent/compose-preconsent-disabled-stage.yml"
+  ISSUE1947_STAGE_ENV="/etc/ai-task/issue1947-preconsent.staged.env"
+  ISSUE1947_RECEIPT_DIR="/var/lib/cst-issue1947-preconsent"
+  if [ ! -f "$ISSUE1947_STAGE_OVERRIDE" ] ||
+     [ -L "$ISSUE1947_STAGE_OVERRIDE" ] ||
+     [ ! -f "$ISSUE1947_STAGE_ENV" ] ||
+     [ -L "$ISSUE1947_STAGE_ENV" ] ||
+     [ ! -d "$ISSUE1947_RECEIPT_DIR" ] ||
+     [ -L "$ISSUE1947_RECEIPT_DIR" ]; then
+    echo "ISSUE1947_DEV_ROOT_CUSTODY_PRECHECK_DENIED" >&2
+    exit 1
+  fi
+  COMPOSE_FILES+=(-f "$ISSUE1947_STAGE_OVERRIDE")
+  if ! docker compose --env-file "$COMPOSE_ENV" "${COMPOSE_FILES[@]}" config --format json |
+     python3 -B scripts/dev/issue1947-preconsent-staging-preflight.py; then
+    echo "ISSUE1947_DEV_PRECONSENT_DEFAULT_OFF_STAGING_DENIED" >&2
+    exit 1
+  fi
+  # B001-06's original preflight remains unchanged and passes BEFORE
+  # this overlay. Its global "all mounts read-only" rule cannot be re-run
+  # after adding the dedicated Issue1947 RW receipt bind. Instead the new
+  # preflight pins the added root-only override to EXACTLY one env_file and
+  # that one RW bind, permits ONLY Issue1947 keys in the staging env_file,
+  # and rejects final B001-06 claim/worker/ACK flags if they differ from OFF.
+  echo "ISSUE1947_DEV_PRECONSENT_DEFAULT_OFF_STAGE_VERIFIED"
+fi
+
 BUILD_ARGS=()
 if [ "$TARGET" = "development" ]; then
   BUILD_ARGS+=(--build-arg "AI_TASK_DEV_BUILD_SHA=$AI_TASK_DEV_EXPECTED_SHA")
