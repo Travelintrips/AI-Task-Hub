@@ -37,30 +37,55 @@ function pathFor(url,opts){
   return "/v1"+suffix;
 }
 
-async function fromSocket(path){
-  return await new Promise((resolve,reject)=>{
-    let done=false;
+function fromSocket(path,upstreamSignal,socketPath=SOCKET){
+  return new Promise((resolve,reject)=>{
+    let settled=false;
+    let hasResponse=false;
+    const fail=(message)=>{
+      if(settled)return;
+      settled=true;
+      reject(Error(message));
+    };
+    if(upstreamSignal?.aborted){
+      fail("ISSUE1947_PROXY_ABORTED");return;
+    }
+    // The verifier's AbortSignal and our own MAX duration apply to the
+    // entire response, even if the peer already delivered HTTP headers.
+    const ownSignal=AbortSignal.timeout(5_000);
+    const signal=upstreamSignal?
+      AbortSignal.any([upstreamSignal,ownSignal]):ownSignal;
     const conn=request({
-      method:"GET",socketPath:SOCKET,path,
+      method:"GET",socketPath,path,signal,
       headers:{"Accept":"application/json","Connection":"close"},
-      timeout:5000,
     },res=>{
+      hasResponse=true;
       const parts=[];let size=0;
       res.on("data",chunk=>{
+        if(settled)return;
         size+=chunk.length;
         if(size>MAX){
-          conn.destroy(Error("ISSUE1947_PROXY_RESPONSE_TOO_LARGE"));
+          fail("ISSUE1947_PROXY_RESPONSE_TOO_LARGE");
+          conn.destroy();
           return;
         }
         parts.push(chunk);
       });
-      res.on("end",()=>{
-        if(done)return;
-        done=true;
+      // A peer may send headers and only part of a Content-Length body,
+      // then close. In that case 'end' NEVER fires: reject immediately.
+      res.once("aborted",()=>fail("ISSUE1947_PROXY_INCOMPLETE_RESPONSE"));
+      res.once("error",()=>fail("ISSUE1947_PROXY_RESPONSE_ERROR"));
+      res.once("close",()=>{
+        if(!settled&&!res.complete)
+          fail("ISSUE1947_PROXY_INCOMPLETE_RESPONSE");
+      });
+      res.once("end",()=>{
+        if(settled)return;
+        if(res.complete!==true){
+          fail("ISSUE1947_PROXY_INCOMPLETE_RESPONSE");return;
+        }
         const body=Buffer.concat(parts);
-        const status=res.statusCode??503;
-        if(status!==200||body.length===0||body.length>MAX){
-          reject(Error("ISSUE1947_PROXY_NOT_AVAILABLE"));return;
+        if(res.statusCode!==200||body.length===0||body.length>MAX){
+          fail("ISSUE1947_PROXY_NOT_AVAILABLE");return;
         }
         const link=typeof res.headers.link==="string"?res.headers.link:undefined;
         const headers={
@@ -68,23 +93,33 @@ async function fromSocket(path){
           "Content-Length":String(body.length),
           ...(link?{"Link":link}:{})
         };
+        settled=true;
         resolve(new Response(body,{status:200,headers}));
       });
     });
-    conn.on("timeout",()=>conn.destroy(Error("ISSUE1947_PROXY_TIMEOUT")));
-    conn.on("error",err=>{if(!done){done=true;reject(err)}});
+    conn.once("error",()=>fail("ISSUE1947_PROXY_TRANSPORT_ERROR"));
+    conn.once("close",()=>{
+      if(!settled&&!hasResponse)
+        fail("ISSUE1947_PROXY_CONNECTION_CLOSED");
+    });
     conn.end();
   });
 }
 
-export function createRootGithubReadOnlyFetcher({readUnix}={}){
-  if(readUnix!==undefined&&
-     !(process.env.NODE_ENV==="test"&&process.env.APP_ENV==="development"))
+export function createRootGithubReadOnlyFetcher({readUnix,socketPath}={}){
+  // Injecting another reader/path is allowed ONLY in isolated, local
+  // tests. Deployed runtime always uses the single hard-pinned Unix path.
+  const testing=process.env.NODE_ENV==="test"&&
+    process.env.APP_ENV==="development";
+  if((readUnix!==undefined||socketPath!==undefined)&&!testing)
     refuse();
-  const read=readUnix??fromSocket;
+  if(socketPath!==undefined&&
+     (typeof socketPath!=="string"||socketPath.length===0))refuse();
+  const read=readUnix??((path,signal)=>
+    fromSocket(path,signal,socketPath??SOCKET));
   if(typeof read!=="function")refuse();
   return async (url,opts)=>{
     const path=pathFor(url,opts);
-    return await read(path);
+    return await read(path,opts.signal);
   };
 }
