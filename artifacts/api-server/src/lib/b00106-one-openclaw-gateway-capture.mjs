@@ -1,0 +1,131 @@
+// CST-DEV: one OpenClaw reviewer through the existing AI Core gateway.
+// NO second Windows signer/witness, HTTP route, OTP, command or worker.
+// OFF by default. Gateway signs what IT executed, not model-claimed status.
+import {execFile as execFileCallback} from 'node:child_process';
+import {promisify} from 'node:util';
+import {createHash,createHmac,randomBytes} from 'node:crypto';
+import {lstatSync,readFileSync} from 'node:fs';
+import {resolve,isAbsolute,dirname} from 'node:path';
+import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
+import {B00106_SINGLE_OPENCLAW_TRANSPORT_FIELDS as fields,
+ B00106_SINGLE_OPENCLAW_TRANSPORT_DOMAIN as domain,
+ verifyB00106SingleOpenClawGatewayReview} from './b00106-single-openclaw-review.mjs';
+const execFile=promisify(execFileCallback);
+const deny=x=>{throw Error('B00106_ONE_OPENCLAW_CAPTURE_'+x)};
+const sha=x=>createHash('sha256').update(x).digest('hex');
+const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+export async function captureB00106OneOpenClawGatewayReview({
+ sourcePath,sourceSha256,cliNodeExecutable,cliNodeSha256,
+ openclawEntrypoint,openclawEntrypointSha256,
+ gatewayKeyBase64url,nowMs=Date.now(),env=process.env,
+ timeoutMs=120_000,invoke
+}={}){
+ if(env?.NODE_ENV!=='development'||env?.APP_ENV!=='development'||
+    env?.B00106_SINGLE_OPENCLAW_REVIEW_ENABLED!=='true'||
+    env?.B00106_CONFIRMED_CONSENT_STAGE_ENABLED!=='false')
+  deny('DEV_GATEWAY_DISABLED');
+ if(invoke!==undefined&&process.env.NODE_ENV!=='test')
+  deny('TEST_INVOKE_NOT_ALLOWED');
+ if(typeof sourcePath!=='string'||!isAbsolute(sourcePath)||
+    typeof cliNodeExecutable!=='string'||!isAbsolute(cliNodeExecutable)||
+    typeof openclawEntrypoint!=='string'||!isAbsolute(openclawEntrypoint)||
+    !hex(sourceSha256)||!hex(cliNodeSha256)||
+    !hex(openclawEntrypointSha256)||!Number.isSafeInteger(nowMs)||
+    nowMs<=0||!Number.isSafeInteger(timeoutMs)||timeoutMs<1000||
+    timeoutMs>120_000||typeof gatewayKeyBase64url!=='string'||
+    !/^[A-Za-z0-9_-]{43}$/.test(gatewayKeyBase64url))
+  deny('PINNED_SOURCE_RUNTIME_AND_KEY_REQUIRED');
+ const protectedKey=Buffer.from(gatewayKeyBase64url,'base64url');
+ if(protectedKey.length!==32||
+    protectedKey.toString('base64url')!==gatewayKeyBase64url)
+  deny('GATEWAY_KEY_INVALID');
+ const paths=[sourcePath,cliNodeExecutable,openclawEntrypoint].map(p=>resolve(p));
+ const expected=[sourceSha256,cliNodeSha256,openclawEntrypointSha256];
+ const checkPinned=()=>{
+  for(let i=0;i<paths.length;i++){
+   let stat;
+   try{stat=lstatSync(paths[i])}catch{deny('PINNED_FILE_MISSING')}
+   if(!stat.isFile()||stat.isSymbolicLink()||
+      stat.size<16||stat.size>2_000_000)
+    deny('PINNED_FILE_INVALID');
+   if(sha(readFileSync(paths[i]))!==expected[i])
+    deny('SOURCE_OR_RUNTIME_PIN_MISMATCH');
+  }
+ };
+ checkPinned();
+ const sourceBytes=readFileSync(paths[0]);
+ const nonceSha256=sha(randomBytes(32));
+ const msg=[
+  'READ ONLY the pinned B001-06 source: '+paths[0],
+  'Exact source SHA256: '+sourceSha256,
+  'Use only the ai-core/ai-core-agent model. Do not call paid providers.',
+  'Do not write files, call owner OTP, database, worker, claim, ACK or PROD.',
+  'If code review passes, return EXACTLY the next six lines, no extra prose:',
+  'B00106_REVIEW_SOURCE_SHA256='+sourceSha256,
+  'B00106_REVIEW_AGENT=cst-engineering-reviewer',
+  'B00106_REVIEW_SCOPE=SOURCE_ONLY',
+  'OPENCLAW_TECHNICAL_VERDICT=PASS_SCOPED_SOURCE_ONLY',
+  'FORMAL_GITHUB_APPROVAL=false',
+  'IMPLEMENTATION_MERGE_DEPLOY_PROD_AUTH=false',
+  'Otherwise return BLOCKED.'
+ ].join('\n');
+ // Do not leak root-held signing/OTP keys to the reviewer subprocess.
+ const childEnv=Object.fromEntries(Object.entries(process.env).filter(([name])=>
+  !/^B00106_/i.test(name)&&
+  !/(_SECRET|_PASSWORD|_TOKEN|_API_KEY|^DATABASE_URL$|^SMTP_PASS$)/i.test(name)&&
+  !/^(OPENAI_API_KEY|ANTHROPIC_API_KEY|OPENROUTER_API_KEY|AZURE_OPENAI_API_KEY)$/i.test(name)));
+ const args=[paths[2],'agent','--local','--agent',
+  'cst-engineering-reviewer','--thinking','off','--json',
+  '--timeout','105','--message',msg];
+ let output;
+ try{
+  output=invoke?await invoke({executable:paths[1],args,timeoutMs,
+   env:childEnv}):await execFile(paths[1],args,{
+    cwd:dirname(paths[0]),shell:false,windowsHide:true,
+    timeout:timeoutMs,maxBuffer:524288,env:childEnv
+   });
+ }catch{deny('REVIEW_CLI_EXIT_NOT_ZERO')}
+ checkPinned();
+ if(!output||typeof output.stdout!=='string'||
+    output.stdout.length<16||output.stdout.length>262144)
+  deny('RAW_CLI_CAPTURE_REQUIRED');
+ const cliStdoutBytes=Buffer.from(output.stdout.replace(/^\uFEFF/,''));
+ let raw;
+ try{raw=JSON.parse(cliStdoutBytes.toString('utf8'))}
+ catch{deny('RAW_CLI_JSON_INVALID')}
+ const runId=raw?.meta?.agentMeta?.terminalReceipt?.runId;
+ if(typeof runId!=='string'||!/^[a-f0-9]{8}-[a-f0-9-]{27,}$/i.test(runId))
+  deny('VERIFIABLE_REVIEW_RUN_ID_REQUIRED');
+ // A long-running review cannot mint an already-expired proof. The real
+ // gateway uses its observed completion time, never the start-of-run clock.
+ const issuedAtMs=process.env.NODE_ENV==='test'?nowMs:Date.now();
+ const claims={
+  kind:'B00106_SINGLE_OPENCLAW_GATEWAY_REVIEW_V1',version:1,
+  environment:'CST-DEV',jobId:B006_RECLAIM_BRIDGE,
+  agentId:'cst-engineering-reviewer',gatewayProvider:'ai-core',
+  gatewayModel:'ai-core-agent',scope:'SOURCE_ONLY',authorization:'NONE',
+  sourceSha256,cliSha256:sha(cliStdoutBytes),reviewRunId:runId,
+  nonceSha256,issuedAtMs,expiresAtMs:issuedAtMs+90_000
+ };
+ const canonical=JSON.stringify(Object.fromEntries(
+  fields.map(field=>[field,claims[field]])));
+ const envelope={claims,gatewayMacBase64url:createHmac('sha256',protectedKey)
+  .update(domain+canonical).digest('base64url')};
+ const proof=verifyB00106SingleOpenClawGatewayReview({
+  envelope,cliStdoutBytes,sourceBytes,
+  expectedSourceSha256:sourceSha256,expectedNonceSha256:nonceSha256,
+  gatewayKeyBase64url,nowMs:issuedAtMs,env
+ });
+ if(proof.gatewayMacVerified!==true||
+    proof.grantsClaim!==false||proof.ownerApprovalRecorded!==false)
+  deny('GATEWAY_REVIEW_NOT_SOURCE_ONLY');
+ return Object.freeze({
+  kind:'B00106_ONE_OPENCLAW_GATEWAY_CAPTURED_SOURCE_ONLY',
+  envelope,cliStdoutBytes,sourceBytes,expectedSourceSha256:sourceSha256,
+  expectedNonceSha256:nonceSha256,
+  processExitObservedByGateway:true,executableHashesPinned:true,
+  windowsWitnessRequired:false,ownerApprovalRecorded:false,
+  grantsClaim:false,grantsWorker:false,grantsAck:false,
+  releaseDecision:'NO_GO'
+ });
+}

@@ -1,6 +1,13 @@
-# B001-06: trusted host-review admission (DEV, LOCAL FIRST)
+# B001-06: legacy trusted host-review admission (DEV, LOCAL FIRST)
 
-Status: **SOURCE-ONLY code candidate, default OFF; not a live OTP activation**.
+Status: **LEGACY SOURCE-ONLY OPTIONAL PATH, default OFF**. This old
+two-signature Windows host witness is NOT required by the new Owner-approved
+ONE OpenClaw / ONE Owner / Supabase design.
+See [simpler DEV design](b00106-one-openclaw-one-owner-dev.md).
+The legacy code remains inert for regression compatibility until independently
+reviewed cutover; do not interpret it as a mandatory live release gate.
+The new path itself is also OFF until its authenticated gateway, Supabase nonce,
+and Owner-specific consent evidence have been independently validated.
 
 The new module in artifacts/api-server/src/lib/b00106-trusted-host-review-admission.mjs
 provides an admission boundary around the existing source-only HMAC issuer.

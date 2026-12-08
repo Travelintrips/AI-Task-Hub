@@ -184,7 +184,7 @@ export function B00106OwnerSolution(props: Props) {
     </p>
     <ol className="space-y-2 text-sm" aria-label="Tiga tahap B001-06">
       <li><strong>1. Owner — identitas</strong><p className="text-muted-foreground">Login Google dan OTP email hanya untuk identitas. Tidak otomatis menyetujui pekerjaan.</p></li>
-      <li><strong>2. OpenClaw — review teknis</strong><p className="text-muted-foreground">Reviewer dan custodian harus menyediakan bukti sah sebelum persetujuan pekerjaan ditawarkan.</p></li>
+      <li><strong>2. OpenClaw — review teknis</strong><p className="text-muted-foreground">Gateway AI Core memverifikasi bukti OpenClaw. Jalur satu reviewer tanpa saksi Windows tambahan sedang disiapkan di DEV dan tetap terkunci sampai lulus.</p></li>
       <li><strong>3. Owner dan AI Core — keputusan dan hasil</strong><p className="text-muted-foreground">{complete ? 'PASS telah dikonfirmasi dari checkpoint fungsional.' : 'Claim, worker, ACK, dan PROD tetap terkunci sampai izin dan bukti terpisah lulus.'}</p></li>
     </ol>
     <p role="status" className="text-sm font-medium">Langkah berikut: {simple.nextInstruction}</p>
