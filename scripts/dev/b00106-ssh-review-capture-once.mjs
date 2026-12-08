@@ -111,7 +111,7 @@ async function main(){
 main().catch(e=>{
  const s=e?.message??'UNKNOWN';
  console.log('B00106_DELL_VPS_SOURCE_ONLY_DURABLE_NONCE=NO_GO');
- console.log('FAILURE_CLASS='+(/^B00106_DELL_SSH_CAPTURE_[A-Z0-9_]+$/.test(s)?
+ console.log('FAILURE_CLASS='+(/^B00106_(?:DELL_SSH_CAPTURE|ONE_OPENCLAW_CAPTURE)_[A-Z0-9_]+$/.test(s)?
   s:'PINNED_REVIEW_OR_SSH_TRANSPORT_FAILURE'));
  process.exitCode=2;
 });

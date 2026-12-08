@@ -148,6 +148,19 @@ test('tampered source or runtime pin is rejected before or after CLI call',async
   }}),/SOURCE_OR_RUNTIME_PIN_MISMATCH/);
  }finally{f.clean()}
 });
+test('CLI timeout reports a fixed redacted error without gateway receipt',async()=>{
+ const f=create();
+ try{
+  await assert.rejects(capture({...f.args,invoke:async()=>{
+   const e=Error('SENSITIVE_PROVIDER_MESSAGE_MUST_NOT_LEAK');
+   e.killed=true;e.signal='SIGTERM';throw e;
+  }}),e=>e.message==='B00106_ONE_OPENCLAW_CAPTURE_REVIEW_CLI_TIMEOUT');
+  await assert.rejects(capture({...f.args,invoke:async()=>{
+   const e=Error('SENSITIVE_PROVIDER_MESSAGE_MUST_NOT_LEAK');
+   e.code='ETIMEDOUT';throw e;
+  }}),e=>e.message==='B00106_ONE_OPENCLAW_CAPTURE_REVIEW_CLI_TIMEOUT');
+ }finally{f.clean()}
+});
 test('CLI failure cannot generate a gateway-signed review envelope',async()=>{
  const f=create();
  try{

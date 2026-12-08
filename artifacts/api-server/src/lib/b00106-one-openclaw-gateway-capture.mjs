@@ -101,7 +101,13 @@ export async function captureB00106OneOpenClawGatewayReview({
     cwd:dirname(paths[0]),shell:false,windowsHide:true,
     timeout:timeoutMs,maxBuffer:524288,env:childEnv
    });
- }catch{deny('REVIEW_CLI_EXIT_NOT_ZERO')}
+ }catch(error){
+  // Surface a fixed, secret-free timeout class; never print stderr, argv,
+  // session tokens, model text or provider error messages.
+  if(error?.killed===true||error?.code==='ETIMEDOUT')
+   deny('REVIEW_CLI_TIMEOUT');
+  deny('REVIEW_CLI_EXIT_NOT_ZERO');
+ }
  checkPinned();
  if(!output||typeof output.stdout!=='string'||
     output.stdout.length<16||output.stdout.length>262144)
