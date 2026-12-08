@@ -173,6 +173,17 @@ B001-06 dedicated-role TLS connectors, including their existing tests:
 - `artifacts/api-server/src/lib/b00106-owner-approval-reader-tls-client.mjs`
 - `artifacts/api-server/src/lib/b00106-owner-approval-writer-tls-client.mjs`
 - `artifacts/api-server/src/lib/b00106-owner-confirmed-consent-db.mjs`
+- `artifacts/api-server/src/lib/b00106-v2-event13-tls-client.mjs`
+
+On 8 Dec 2026 the single human Owner approved exactly ONE additional
+**source-only, default-OFF, CST-DEV-only** B001-06 event13 direct-TLS connector.
+This sixth connector may verify a future short-lived dedicated writer session;
+it must remain unbound from runtime routes, must perform no event13 INSERT,
+and must require `B00106_EVENT13_WRITER_CONNECT_ENABLED=true` for any real
+connection. That flag remains OFF by default. The existing database role is
+NOLOGIN; this code-only approval does NOT authorize making it LOGIN, issuing
+credentials, signing event13, Owner OTP, claim, Worker, ACK, merge, deploy,
+or PROD activation. Those require their respective independent gates.
 
 This exception is valid only for direct PostgreSQL connections to **CST-DEV**
 Supabase project `xssrfshdrtdfupgqwfdw`, pinned host

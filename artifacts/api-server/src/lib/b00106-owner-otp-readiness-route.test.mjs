@@ -53,6 +53,16 @@ const ports=(proof=hmacProof())=>({
  serverReviewSecretBase64url:KEY,
  secretBase64url:Buffer.alloc(32,12).toString('base64url'),
 });
+const consentProof=()=>({
+ kind:'B00106_CONSENT_TWO_ROLES_PREFLIGHT',ready:true,
+ writerAuthenticated:true,readerAuthenticated:true,
+ ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false,
+ releaseDecision:'NO_GO'
+});
+const consentPorts=(p=ports(),preflight=async()=>consentProof())=>({
+ ...p,preflightConfirmedConsent:preflight,
+ recordConfirmedConsentOnce:()=>{throw Error('CONSENT_MUST_NOT_WRITE_DURING_STATUS')}
+});
 const status=async({
  env=envDefault,user=owner,p=ports(),timestamp=nowMs,
 }={})=>{
@@ -139,10 +149,54 @@ test('expired, almost expired, tampered MAC and wrong source are all denied',asy
  const wrongKey={...full,serverReviewSecretBase64url:Buffer.alloc(32,21).toString('base64url')};
  assert.equal((await status({env:envOn,p:wrongKey})).ok.body.configured,false);
 });
-test('consent active or unknown blocks source-only UI before HMAC or DB',async()=>{
- for(const value of ['true','unknown','',undefined]){
+test('consent ON requires real dedicated reader/writer ports before any action',async()=>{
+ const env={...envOn,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true'};
+ const missing=await status({env,p:ports()});
+ assert.equal(missing.ok.status,200);
+ assert.equal(missing.ok.body.configured,false);
+ assert.equal(missing.state.portCalls,1);
+ for(const k of ['preflightConfirmedConsent','recordConfirmedConsentOnce']){
+  const broken=consentPorts();delete broken[k];
+  assert.equal((await status({env,p:broken})).ok.body.configured,false);
+ }
+});
+test('consent ON becomes ready ONLY after exact authenticated two-role preflight',async()=>{
+ const env={...envOn,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true'};
+ let checks=0;
+ const result=await status({env,p:consentPorts(ports(),async()=>{
+  checks++;return consentProof();
+ })});
+ assert.equal(result.ok.status,200);
+ assert.equal(result.ok.body.configured,true);
+ assert.equal(result.ok.body.releaseDecision,'NO_GO');
+ assert.equal(result.ok.body.ownerApprovalRecorded,false);
+ assert.equal(result.ok.body.grantsClaim,false);
+ assert.equal(result.ok.body.grantsAck,false);
+ assert.equal(checks,1);
+ assert.equal(result.state.portCalls,1);
+});
+test('consent preflight failures and forged role evidence fail closed',async()=>{
+ const env={...envOn,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true'};
+ for(const x of [null,{}, {...consentProof(),ready:false},
+  {...consentProof(),writerAuthenticated:false},
+  {...consentProof(),readerAuthenticated:false},
+  {...consentProof(),grantsClaim:true},
+  {...consentProof(),releaseDecision:'GO'},
+  {...consentProof(),extra:'forged'}]){
+  assert.equal((await status({env,p:consentPorts(ports(),async()=>x)})).ok.body.configured,false);
+ }
+ assert.equal((await status({env,p:consentPorts(ports(),async()=>{throw Error('NO_TLS')})})).ok.body.configured,false);
+ let called=0;
+ const tampered=consentPorts({
+  ...ports(),loadTrustedReview:async()=>({review:null,reviewReceipt:null})
+ },async()=>{called++;return consentProof()});
+ assert.equal((await status({env,p:tampered})).ok.body.configured,false);
+ assert.equal(called,0,'no DB preflight until real review HMAC verifies');
+});
+test('unknown or missing consent mode blocks before any port access',async()=>{
+ for(const value of ['unknown','',undefined]){
   const env={...envOn,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:value};
-  const r=await status({env});
+  const r=await status({env,p:consentPorts()});
   assert.equal(r.ok.status,200);
   assert.equal(r.ok.body.configured,false);
   assert.equal(r.state.portCalls,0);
@@ -212,7 +266,8 @@ test('OpenAPI-generated client remains contract-first and source-only',()=>{
  assert.doesNotMatch(page,/getB00106OwnerOtpStatus|approveB00106/);
  assert.doesNotMatch(client,/localStorage\.setItem|sessionStorage\.setItem|window\.location\.hash/);
  const guard=readFileSync(new URL('./b00106-owner-otp-status.mjs',import.meta.url),'utf8');
- assert.match(guard,/env\.B00106_CONFIRMED_CONSENT_STAGE_ENABLED==='false'/);
+ assert.match(guard,/consentMode==='false'\|\|consentMode==='true'/);
+ assert.match(guard,/ports\.preflightConfirmedConsent\(\)/);
 });
 
 test('browser rechecks identity-only readiness while legacy approval still needs HMAC',()=>{
