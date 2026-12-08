@@ -7,10 +7,13 @@ const receipt=()=>({
  kind:'B00106_SSH_REVIEW_NONCE_CONSUMED_SOURCE_ONLY',
  reviewRunId:id, nonceSha256:nonce,sourceCommitSha:'c'.repeat(40),
  reviewReceipt:{kind:'B00106_OPENCLAW_REVIEW_HMAC_RECEIPT_V1',
-  reviewRunId:id,sourceCommit:source,reviewSha256:'d'.repeat(64)},
+  reviewRunId:id,sourceCommit:source,reviewSha256:'d'.repeat(64),
+  issuedAtMs:Date.parse('2026-12-08T11:45:30Z'),
+  expiresAtMs:Date.parse('2026-12-08T11:47:00Z')},
  releaseDecision:'NO_GO',grantsWorker:false,ownerApprovalRecorded:false
 });
 const db=()=>({review_run_id:id,nonce_sha256:nonce,source_sha256:source,
+ issued_at:'2026-12-08T11:45:30Z',expires_at:'2026-12-08T11:47:00Z',
  consumed_at:'2026-12-08T11:45:57.460Z'});
 test('matching historical evidence is always non-authorizing',()=>{
  const p=inspect({receipt:receipt(),consumption:db()});
@@ -54,4 +57,20 @@ test('bad receipt type, SHA and inner binding rejected',()=>{
 test('invalid database timestamp rejected',()=>{
  const row=db();row.consumed_at='not-a-time';
  assert.throws(()=>inspect({receipt:receipt(),consumption:row}));
+});
+test('realistic six-second receipt/database issue clock skew is historical only',()=>{
+ const r=receipt();r.reviewReceipt.issuedAtMs+=6_000;
+ r.reviewReceipt.expiresAtMs+=6_000;
+ const result=inspect({receipt:r,consumption:db()});
+ assert.equal(result.historicalRowMatchesReceipt,true);
+ assert.equal(result.currentReviewAuthorization,false);
+});
+test('unreasonable time divergence and stale database consumption denied',()=>{
+ const r=receipt();r.reviewReceipt.issuedAtMs+=16_000;
+ r.reviewReceipt.expiresAtMs+=16_000;
+ assert.throws(()=>inspect({receipt:r,consumption:db()}));
+ const late=db();late.consumed_at='2026-12-08T11:46:40Z';
+ assert.throws(()=>inspect({receipt:receipt(),consumption:late}));
+ const wide=db();wide.expires_at='2026-12-08T11:47:30Z';
+ assert.throws(()=>inspect({receipt:receipt(),consumption:wide}));
 });

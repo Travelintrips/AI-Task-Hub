@@ -26,8 +26,21 @@ export function inspectB00106DurableReviewAudit({receipt, consumption} = {}) {
      consumption.nonce_sha256 !== receipt.nonceSha256 ||
      consumption.source_sha256 !== proof.sourceCommit ||
      typeof consumption.consumed_at !== 'string' ||
-     !Number.isFinite(Date.parse(consumption.consumed_at)))
+     typeof consumption.issued_at !== 'string' ||
+     typeof consumption.expires_at !== 'string')
   deny('DATABASE_SOURCE_AND_NONCE_MISMATCH');
+ const consumed = Date.parse(consumption.consumed_at);
+ const issued = Date.parse(consumption.issued_at);
+ const expires = Date.parse(consumption.expires_at);
+ if (![consumed, issued, expires].every(Number.isFinite) ||
+     expires - issued !== 90_000 ||
+     consumed < issued - 5_000 ||
+     consumed > expires - 30_000 ||
+     !Number.isSafeInteger(proof.issuedAtMs) ||
+     !Number.isSafeInteger(proof.expiresAtMs) ||
+     proof.expiresAtMs - proof.issuedAtMs !== 90_000 ||
+     Math.abs(proof.issuedAtMs - issued) > 15_000)
+  deny('HISTORICAL_NONCE_WINDOW_INVALID');
  // This is historical evidence only, including after expiry. This result
  // MUST NOT be accepted by any authorization or OTP issuance code.
  return Object.freeze({
