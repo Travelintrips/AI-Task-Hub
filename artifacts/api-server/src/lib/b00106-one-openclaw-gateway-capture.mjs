@@ -162,11 +162,27 @@ export async function captureB00106OneOpenClawGatewayReview({
   fields.map(field=>[field,claims[field]])));
  const envelope={claims,gatewayMacBase64url:createHmac('sha256',protectedKey)
   .update(domain+canonical).digest('base64url')};
- const proof=verifyB00106SingleOpenClawGatewayReview({
-  envelope,cliStdoutBytes,sourceBytes,
-  expectedSourceSha256:sourceSha256,expectedNonceSha256:nonceSha256,
-  gatewayKeyBase64url,nowMs:issuedAtMs,env
- });
+ // Preserve the original cryptographic/provenance and six-line PASS gates.
+ // Classify a failed review ONLY after the trusted verifier identifies the
+ // exact source-statement rejection. Never log or sign the model's raw text.
+ let proof;
+ try{
+  proof=verifyB00106SingleOpenClawGatewayReview({
+   envelope,cliStdoutBytes,sourceBytes,
+   expectedSourceSha256:sourceSha256,expectedNonceSha256:nonceSha256,
+   gatewayKeyBase64url,nowMs:issuedAtMs,env
+  });
+ }catch(error){
+  if(error?.message===
+     'B00106_OPENCLAW_REVIEW_ORIGIN_EXACT_SOURCE_REVIEW_STATEMENT_REQUIRED'){
+   const reply=raw.result.payloads[0].text;
+   const reasons=['READ_FAILED','SOURCE_INCOMPLETE','SECURITY_FINDING',
+    'SHA_MISMATCH','OTHER'];
+   const reason=reasons.find(r=>reply==='BLOCKED_REASON='+r);
+   deny(reason?'REVIEWER_DECLINED_'+reason:'REVIEWER_FORMAT_INVALID');
+  }
+  throw error;
+ }
  if(proof.gatewayMacVerified!==true||
     proof.grantsClaim!==false||proof.ownerApprovalRecorded!==false)
   deny('GATEWAY_REVIEW_NOT_SOURCE_ONLY');
