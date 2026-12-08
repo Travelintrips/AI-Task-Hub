@@ -136,3 +136,38 @@ test('CLI failure cannot generate a gateway-signed review envelope',async()=>{
    invoke:async()=>({stdout:'not json'})}),/RAW_CLI_CAPTURE_REQUIRED|RAW_CLI_JSON_INVALID/);
  }finally{f.clean()}
 });
+
+test('P1: reviewer subprocess never inherits Supabase or SMTP credentials',async()=>{
+ const f=create();
+ const names=['SUPABASE_SERVICE_ROLE_KEY','SUPABASE_SERVICE_ROLE_KEY_DEV',
+  'SUPABASE_DATABASE_URL','SUPABASE_DATABASE_URL_DEV','SMTP_PASS',
+  'OPENAI_API_KEY','B00106_REVIEW_SECRET_BASE64URL','DATABASE_URL'];
+ const saved=Object.fromEntries(names.map(k=>[k,process.env[k]]));
+ try{
+  for(const name of names)process.env[name]='synthetic-secret-MUST-NOT-INHERIT';
+  const result=await capture({...f.args,invoke:async({env:child})=>{
+   for(const name of names)assert.equal(child[name],undefined,name);
+   assert.equal(child.NODE_OPTIONS,undefined);
+   return {stdout:JSON.stringify(f.raw),stderr:''};
+  }});
+  assert.equal(result.windowsWitnessRequired,false);
+ }finally{
+  for(const name of names){
+   if(saved[name]===undefined)delete process.env[name];
+   else process.env[name]=saved[name];
+  }
+  f.clean();
+ }
+});
+test('P2: real-sized Node and OpenClaw launchers are allowed when SHA-pinned',async()=>{
+ const f=create();
+ try{
+  writeFileSync(f.files[1],Buffer.alloc(3_500_000,42));
+  writeFileSync(f.files[2],Buffer.alloc(3_000_000,56));
+  f.args.cliNodeSha256=hash(readFileSync(f.files[1]));
+  f.args.openclawEntrypointSha256=hash(readFileSync(f.files[2]));
+  const result=await capture({...f.args,invoke:async()=>({
+   stdout:JSON.stringify(f.raw),stderr:''})});
+  assert.equal(result.executableHashesPinned,true);
+ }finally{f.clean()}
+});

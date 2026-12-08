@@ -41,12 +41,14 @@ export async function captureB00106OneOpenClawGatewayReview({
   deny('GATEWAY_KEY_INVALID');
  const paths=[sourcePath,cliNodeExecutable,openclawEntrypoint].map(p=>resolve(p));
  const expected=[sourceSha256,cliNodeSha256,openclawEntrypointSha256];
+ // Source is intentionally small; a real Node executable may exceed 120 MB.
+ const maxBytes=[262144,300_000_000,30_000_000];
  const checkPinned=()=>{
   for(let i=0;i<paths.length;i++){
    let stat;
    try{stat=lstatSync(paths[i])}catch{deny('PINNED_FILE_MISSING')}
    if(!stat.isFile()||stat.isSymbolicLink()||
-      stat.size<16||stat.size>2_000_000)
+      stat.size<16||stat.size>maxBytes[i])
     deny('PINNED_FILE_INVALID');
    if(sha(readFileSync(paths[i]))!==expected[i])
     deny('SOURCE_OR_RUNTIME_PIN_MISMATCH');
@@ -69,11 +71,17 @@ export async function captureB00106OneOpenClawGatewayReview({
   'IMPLEMENTATION_MERGE_DEPLOY_PROD_AUTH=false',
   'Otherwise return BLOCKED.'
  ].join('\n');
- // Do not leak root-held signing/OTP keys to the reviewer subprocess.
- const childEnv=Object.fromEntries(Object.entries(process.env).filter(([name])=>
-  !/^B00106_/i.test(name)&&
-  !/(_SECRET|_PASSWORD|_TOKEN|_API_KEY|^DATABASE_URL$|^SMTP_PASS$)/i.test(name)&&
-  !/^(OPENAI_API_KEY|ANTHROPIC_API_KEY|OPENROUTER_API_KEY|AZURE_OPENAI_API_KEY)$/i.test(name)));
+ // Strict allowlist. Never forward application credentials to a model
+ // subprocess: Supabase URLs/keys, SMTP, provider API keys, command OTP
+ // secrets and review signing keys remain only in the trusted parent.
+ const allowedEnv=new Set([
+  'PATH','PATHEXT','SYSTEMROOT','WINDIR','COMSPEC','USERPROFILE',
+  'APPDATA','LOCALAPPDATA','PROGRAMDATA','TEMP','TMP',
+  'HOME','HOMEDRIVE','HOMEPATH','LANG','LC_ALL','TERM',
+  'XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_STATE_HOME'
+ ]);
+ const childEnv=Object.fromEntries(
+  Object.entries(process.env).filter(([name])=>allowedEnv.has(name.toUpperCase())));
  const args=[paths[2],'agent','--local','--agent',
   'cst-engineering-reviewer','--thinking','off','--json',
   '--timeout','105','--message',msg];
