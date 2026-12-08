@@ -3,7 +3,7 @@
 // OFF by default. Gateway signs what IT executed, not model-claimed status.
 import {execFile as execFileCallback} from 'node:child_process';
 import {promisify} from 'node:util';
-import {createHash,createHmac,randomBytes} from 'node:crypto';
+import {createHash,createHmac,randomBytes,randomUUID} from 'node:crypto';
 import {lstatSync,readFileSync} from 'node:fs';
 import {resolve,isAbsolute,dirname} from 'node:path';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
@@ -85,8 +85,12 @@ export async function captureB00106OneOpenClawGatewayReview({
  ]);
  const childEnv=Object.fromEntries(
   Object.entries(process.env).filter(([name])=>allowedEnv.has(name.toUpperCase())));
+ // Isolate each technical review from previous agent conversations. A reused
+ // default session can inflate prompts and produce a narrative instead of the
+ // exact six-line SOURCE_ONLY receipt. Never use a caller-chosen session id.
  const args=[paths[2],'agent','--local','--agent',
-  'cst-engineering-reviewer','--thinking','off','--json',
+  'cst-engineering-reviewer','--session-id',randomUUID(),
+  '--thinking','off','--json',
   '--timeout','105','--message',msg];
  let output;
  try{
