@@ -84,11 +84,17 @@ export function verifyB00106SingleOpenClawGatewayReview({
  // result contains {payloads,meta}. A yielded/in-flight/error response is
  // never sufficient to publish a 90-second review receipt.
  const allowedGateway=new Set(['runId','status','summary','result']);
+ // Keep the complete Gateway response in the signed bytes. The optional
+ // sourceReplyDeliveryState:'missing' only indicates no chat delivery;
+ // it cannot substitute for the read-tool receipt or model provenance.
+ const validReplyShape=exact(raw?.result,['meta','payloads'])||
+   (exact(raw?.result,['meta','payloads','sourceReplyDeliveryState'])&&
+    raw.result.sourceReplyDeliveryState==='missing');
  const gatewayValid=raw&&typeof raw==='object'&&!Array.isArray(raw)&&
    Object.keys(raw).every(k=>allowedGateway.has(k))&&
    raw.status==='ok'&&raw.runId===c.reviewRunId&&
    (raw.summary===undefined||typeof raw.summary==='string')&&
-   exact(raw.result,['meta','payloads']);
+   validReplyShape;
  const reply=gatewayValid?raw.result:null;
  const meta=reply?.meta,agent=meta?.agentMeta,terminal=agent?.terminalReceipt;
  const tools=meta?.toolSummary;
