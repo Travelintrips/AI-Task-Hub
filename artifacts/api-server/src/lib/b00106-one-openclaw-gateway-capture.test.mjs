@@ -154,6 +154,9 @@ test('CLI failure cannot generate a gateway-signed review envelope',async()=>{
   await assert.rejects(capture({...f.args,
    invoke:async()=>{throw Error('EXIT 1')}}),/REVIEW_CLI_EXIT_NOT_ZERO/);
   await assert.rejects(capture({...f.args,
+   invoke:async()=>{throw Object.assign(Error('private provider text'),{killed:true})}}),
+   /REVIEW_CLI_TIMEOUT_OR_BUFFER_LIMIT/);
+  await assert.rejects(capture({...f.args,
    invoke:async()=>({stdout:'not json'})}),/RAW_CLI_CAPTURE_REQUIRED|RAW_CLI_JSON_INVALID/);
  }finally{f.clean()}
 });
