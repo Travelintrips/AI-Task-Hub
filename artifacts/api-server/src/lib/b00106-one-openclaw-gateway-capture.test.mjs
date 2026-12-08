@@ -59,7 +59,8 @@ test('single gateway launches one pinned OpenClaw reviewer, no witness',async()=
    assert.ok(args.includes('--json'));
    const prompt=args[args.indexOf('--message')+1];
    assert.match(prompt,/exactly ONE successful tool call named read/);
-   assert.match(prompt,/If you cannot review with one read tool call, return BLOCKED/);
+   assert.match(prompt,/If you cannot review with exactly one successful read tool call, return BLOCKED_REASON=READ_FAILED/);
+   assert.match(prompt,/Otherwise return exactly one of: BLOCKED_REASON=READ_FAILED/);
    assert.match(prompt,/STRICT OUTPUT CONTRACT: no introductory sentence/);
    assert.match(prompt,/the FIRST characters of your answer MUST be/);
    const sessionIdx=args.indexOf('--session-id');
@@ -197,6 +198,18 @@ test('OpenClaw success frame accepts only literal inputProcessingCompleted true'
     invoke:async()=>({stdout:JSON.stringify(q.raw),stderr:''})}),
     /GATEWAY_FRAME_SCHEMA_UNSUPPORTED/);
   }finally{q.clean()}
+ }
+});
+test('all explicit reviewer BLOCKED_REASON categories are rejected before nonce or receipt',async()=>{
+ for(const reason of ['READ_FAILED','SOURCE_INCOMPLETE','SECURITY_FINDING',
+  'SHA_MISMATCH','OTHER']){
+  const f=create();
+  try{
+   f.raw.result.payloads[0].text='BLOCKED_REASON='+reason;
+   await assert.rejects(capture({...f.args,
+    invoke:async()=>({stdout:JSON.stringify(f.raw),stderr:''})}),
+    /EXACT_SOURCE_REVIEW_STATEMENT_REQUIRED/);
+  }finally{f.clean()}
  }
 });
 test('each source review uses a fresh server-selected session',async()=>{
