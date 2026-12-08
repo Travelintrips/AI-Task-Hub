@@ -71,14 +71,17 @@ export async function captureB00106OneOpenClawGatewayReview({
   'IMPLEMENTATION_MERGE_DEPLOY_PROD_AUTH=false',
   'Otherwise return BLOCKED.'
  ].join('\n');
- // Strict allowlist. Never forward application credentials to a model
- // subprocess: Supabase URLs/keys, SMTP, provider API keys, command OTP
- // secrets and review signing keys remain only in the trusted parent.
+ // Strict allowlist: preserve only the existing AI Core provider key
+ // needed to authenticate OpenClaw. Never forward Supabase, SMTP, other
+ // provider keys, command OTP secrets or gateway/review signing keys.
  const allowedEnv=new Set([
   'PATH','PATHEXT','SYSTEMROOT','WINDIR','COMSPEC','USERPROFILE',
   'APPDATA','LOCALAPPDATA','PROGRAMDATA','TEMP','TMP',
   'HOME','HOMEDRIVE','HOMEPATH','LANG','LC_ALL','TERM',
-  'XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_STATE_HOME'
+  'XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_STATE_HOME',
+  // Only this provider credential is needed to authenticate the existing
+  // OpenClaw -> AI Core connection. All Supabase/OTP/app secrets stay blocked.
+  'OPENCLAW_AI_CORE_API_KEY'
  ]);
  const childEnv=Object.fromEntries(
   Object.entries(process.env).filter(([name])=>allowedEnv.has(name.toUpperCase())));
