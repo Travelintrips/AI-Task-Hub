@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {inspectB00106DurableReviewAudit as inspect} from './b00106-durable-review-audit.mjs';
+import {inspectB00106DurableReviewAudit as inspect,
+ reconcileB00106DurableReviewAuditOnce as reconcile} from './b00106-durable-review-audit.mjs';
 const id='131d35cb-b8ac-4a05-9a3e-9dbd475e8a81';
 const nonce='a'.repeat(64),source='b'.repeat(64);
 const receipt=()=>({
@@ -73,4 +74,38 @@ test('unreasonable time divergence and stale database consumption denied',()=>{
  assert.throws(()=>inspect({receipt:receipt(),consumption:late}));
  const wide=db();wide.expires_at='2026-12-08T11:47:30Z';
  assert.throws(()=>inspect({receipt:receipt(),consumption:wide}));
+});
+
+test('two read-only ports reconcile exactly one historical nonce',async()=>{
+ let count=0;
+ const result=await reconcile({
+  readTrustedReceipt:async()=>{count++;return receipt()},
+  readConsumedNonce:async keys=>{
+   count++;
+   assert.deepEqual(keys,{reviewRunId:id,nonceSha256:nonce});
+   return db();
+  }
+ });
+ assert.equal(count,2);
+ assert.equal(result.historicalRowMatchesReceipt,true);
+ assert.equal(result.currentReviewAuthorization,false);
+ assert.equal(result.ownerApprovalRecorded,false);
+ assert.equal(result.releaseDecision,'NO_GO');
+});
+test('missing ports never read data and fail closed',async()=>{
+ await assert.rejects(reconcile({readTrustedReceipt:async()=>receipt()}));
+ await assert.rejects(reconcile({readConsumedNonce:async()=>db()}));
+});
+test('missing or substituted rows remain denied',async()=>{
+ for(const row of [null,undefined,{...db(),nonce_sha256:'e'.repeat(64)}]){
+  await assert.rejects(reconcile({
+   readTrustedReceipt:async()=>receipt(),readConsumedNonce:async()=>row
+  }));
+ }
+});
+test('reader failure never becomes approval',async()=>{
+ await assert.rejects(reconcile({
+  readTrustedReceipt:async()=>receipt(),
+  readConsumedNonce:async()=>{throw Error('TLS_OR_RLS_DENIED')}
+ }));
 });

@@ -56,3 +56,23 @@ export function inspectB00106DurableReviewAudit({receipt, consumption} = {}) {
   releaseDecision: 'NO_GO'
  });
 }
+
+
+// Explicit read-only adapter: the caller supplies authenticated, pre-existing
+// receipt/DB readers. It opens no connection, mints no key, and performs no
+// writes. A historical match is never an authorization credential.
+export async function reconcileB00106DurableReviewAuditOnce({
+ readTrustedReceipt, readConsumedNonce
+}={}) {
+ if (typeof readTrustedReceipt !== 'function' ||
+     typeof readConsumedNonce !== 'function')
+  deny('TWO_INDEPENDENT_READ_PORTS_REQUIRED');
+ const receipt = await readTrustedReceipt();
+ if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) ||
+     !uuid(receipt.reviewRunId) || !sha(receipt.nonceSha256))
+  deny('TRUSTED_RECEIPT_UNAVAILABLE');
+ const consumption = await readConsumedNonce({
+  reviewRunId:receipt.reviewRunId,nonceSha256:receipt.nonceSha256
+ });
+ return inspectB00106DurableReviewAudit({receipt,consumption});
+}
