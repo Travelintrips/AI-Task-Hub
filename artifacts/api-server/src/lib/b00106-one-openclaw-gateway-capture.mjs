@@ -132,9 +132,14 @@ export async function captureB00106OneOpenClawGatewayReview({
     !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(runId))
   deny('VERIFIABLE_REVIEW_RUN_ID_REQUIRED');
  if(raw.status!=='ok')deny('GATEWAY_RESULT_NOT_COMPLETED');
- const gatewayFields=new Set(['runId','status','summary','result','deliveryStatus']);
+ // The installed OpenClaw agent-turn service adds this boolean ONLY after
+ // successful user-turn processing. It is not Owner consent or an ACK.
+ const gatewayFields=new Set(['runId','status','summary','result',
+  'deliveryStatus','inputProcessingCompleted']);
  const resultFields=new Set(['meta','payloads','deliveryStatus']);
  if(Object.keys(raw).some(k=>!gatewayFields.has(k))||
+    (Object.prototype.hasOwnProperty.call(raw,'inputProcessingCompleted')&&
+     raw.inputProcessingCompleted!==true)||
     (raw.summary!==undefined&&typeof raw.summary!=='string')||
     !raw.result||typeof raw.result!=='object'||Array.isArray(raw.result)||
     !Object.prototype.hasOwnProperty.call(raw.result,'meta')||

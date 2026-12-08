@@ -77,6 +77,22 @@ test('CLI deliveryStatus projection must be exact and MAC-bound on verifier',()=
  a.envelope.claims.cliSha256=hash(a.cliStdoutBytes);resign(a);
  assert.throws(()=>verify(a),/AUTHENTICATED_READ_ONLY_GATEWAY_RUN_REQUIRED/);
 });
+test('successful OpenClaw input-processing flag is MAC-bound, not Owner consent',()=>{
+ const a=fixture();
+ const raw=JSON.parse(a.cliStdoutBytes.toString('utf8'));
+ raw.inputProcessingCompleted=true;
+ a.cliStdoutBytes=Buffer.from(JSON.stringify(raw));
+ a.envelope.claims.cliSha256=hash(a.cliStdoutBytes);resign(a);
+ const observed=verify(a);
+ assert.equal(observed.gatewayMacVerified,true);
+ assert.equal(observed.ownerApprovalRecorded,false);
+ assert.equal(observed.grantsWorker,false);
+ assert.equal(observed.grantsAck,false);
+ raw.inputProcessingCompleted=false;
+ a.cliStdoutBytes=Buffer.from(JSON.stringify(raw));
+ a.envelope.claims.cliSha256=hash(a.cliStdoutBytes);resign(a);
+ assert.throws(()=>verify(a),/AUTHENTICATED_READ_ONLY_GATEWAY_RUN_REQUIRED/);
+});
 test('disabled by default or PROD; no gateway proof accepted',()=>{
  for(const bad of [{...env,B00106_SINGLE_OPENCLAW_REVIEW_ENABLED:'false'},
   {...env,APP_ENV:'production'},{...env,NODE_ENV:'production'},

@@ -128,6 +128,30 @@ test('OpenClaw CLI deliveryStatus mirror is accepted but gives no authority',asy
   }finally{q.clean()}
  }
 });
+test('OpenClaw success frame accepts only literal inputProcessingCompleted true',async()=>{
+ const f=create();
+ try{
+  f.raw.inputProcessingCompleted=true;
+  const captured=await capture({...f.args,
+   invoke:async()=>({stdout:JSON.stringify(f.raw),stderr:''})});
+  assert.equal(captured.releaseDecision,'NO_GO');
+  assert.equal(captured.grantsWorker,false);
+  assert.equal(captured.grantsAck,false);
+  const admitted=await admit({...captured,gatewayKeyBase64url:key,
+   serverReviewSecretBase64url:reviewSecret,nowMs:now,env,
+   consumeReviewNonceOnce:async()=>true});
+  assert.equal(admitted.ownerApprovalRecorded,false);
+ }finally{f.clean()}
+ for(const value of [false,null,'true',{},0]){
+  const q=create();
+  try{
+   q.raw.inputProcessingCompleted=value;
+   await assert.rejects(capture({...q.args,
+    invoke:async()=>({stdout:JSON.stringify(q.raw),stderr:''})}),
+    /GATEWAY_FRAME_SCHEMA_UNSUPPORTED/);
+  }finally{q.clean()}
+ }
+});
 test('each source review uses a fresh server-selected session',async()=>{
  const f=create();
  try{
