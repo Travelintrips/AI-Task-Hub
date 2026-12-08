@@ -86,6 +86,23 @@ export function preflightB00106OwnerReviewManifestPublication({
  return Object.freeze({kind:'B00106_DEV_REVIEW_HOST_CUSTODY_READY',
   releaseDecision:'NO_GO',ownerApprovalRecorded:false,grantsWorker:false});
 }
+const LOCK=DIR+'/.review-publish.lock';
+// Atomic mkdir serializes separate root receiver processes. A crashed/stale
+// lock fails closed and must be cleared only by a trusted root operator.
+export function withExclusiveB00106ReviewPublicationLock({
+ operation,lockPath=LOCK
+}={}){
+ if(typeof operation!=='function'||
+   (lockPath!==LOCK&&process.env.NODE_ENV!=='test'))
+  deny('FIXED_ROOT_LOCK_REQUIRED');
+ let acquired=false;
+ try{
+  fs.mkdirSync(lockPath,{mode:0o700});
+  acquired=true;
+ }catch{deny('CONCURRENT_OR_STALE_LOCK_DENIED')}
+ try{return operation()}
+ finally{if(acquired)fs.rmdirSync(lockPath)}
+}
 export function publishB00106OwnerReviewManifest({
  recorded,expectedSourceSha256,serverReviewSecretBase64url,
  env=process.env,nowMs=Date.now()
@@ -96,6 +113,9 @@ export function publishB00106OwnerReviewManifest({
   serverReviewSecretBase64url,nowMs});
  const bytes=JSON.stringify(body)+'\n';
  if(Buffer.byteLength(bytes)>8192)deny('MANIFEST_TOO_LARGE');
+ return withExclusiveB00106ReviewPublicationLock({operation:()=>{
+  // Recheck AFTER acquiring the exclusive lock, not just in preflight.
+  existingAllowed(nowMs);
  const temp=DIR+'/.review-'+randomUUID()+'.tmp';
  const flags=fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|
   (fs.constants.O_NOFOLLOW??0);
@@ -118,4 +138,5 @@ export function publishB00106OwnerReviewManifest({
   reviewRunId:recorded.reviewRunId,ownerApprovalRecorded:false,
   grantsClaim:false,grantsWorker:false,grantsAck:false,
   releaseDecision:'NO_GO'});
+ }});
 }

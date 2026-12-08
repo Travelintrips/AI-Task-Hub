@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readFileSync,mkdtempSync,rmSync,mkdirSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {issueB00106ReviewReceiptFromCliSource as issue}
  from './b00106-openclaw-review-origin.mjs';
 import {prepareB00106OwnerReviewManifest as prepare,
- publishB00106OwnerReviewManifest as publish}
+ publishB00106OwnerReviewManifest as publish,
+ withExclusiveB00106ReviewPublicationLock as withLock}
  from './b00106-owner-review-host-manifest.mjs';
 const SOURCE='a'.repeat(64),NOW=1800000000000;
 const ID='12345678-1234-4234-8234-123456789abc';
@@ -70,4 +73,41 @@ test('SSH receiver publishes ONLY after signed nonce admission when explicitly a
  assert.match(fs.capture,/B00106_PUBLISH_OWNER_REVIEW_ENABLED/);
  assert.match(fs.preflight,/preflightB00106OwnerReviewManifestPublication/);
  assert.match(fs.capture,/B00106_DEV_OWNER_REVIEW_FILE=PASS/);
+});
+
+test('exclusive publication lock rejects a second publisher and releases afterward',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'b00106-publish-qa-'));
+ const lock=join(dir,'publish.lock');
+ const old=process.env.NODE_ENV;
+ try{
+  process.env.NODE_ENV='test';
+  const result=withLock({lockPath:lock,operation:()=>{
+   assert.throws(()=>withLock({lockPath:lock,operation:()=>false}),
+    /CONCURRENT_OR_STALE_LOCK_DENIED/);
+   return 'FIRST_ONLY';
+  }});
+  assert.equal(result,'FIRST_ONLY');
+  assert.equal(withLock({lockPath:lock,operation:()=> 'AFTER_RELEASE'}),'AFTER_RELEASE');
+  mkdirSync(lock);
+  assert.throws(()=>withLock({lockPath:lock,operation:()=>false}),
+   /CONCURRENT_OR_STALE_LOCK_DENIED/);
+ }finally{
+  if(old===undefined)delete process.env.NODE_ENV;
+  else process.env.NODE_ENV=old;
+  rmSync(dir,{recursive:true,force:true});
+ }
+});
+test('exclusive publication lock is removed even if the operation fails',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'b00106-publish-fail-'));
+ const lock=join(dir,'publish.lock');
+ const old=process.env.NODE_ENV;
+ try{
+  process.env.NODE_ENV='test';
+  assert.throws(()=>withLock({lockPath:lock,operation:()=>{throw Error('FAIL_CLOSED')}}),/FAIL_CLOSED/);
+  assert.equal(withLock({lockPath:lock,operation:()=> 'REOPENED'}),'REOPENED');
+ }finally{
+  if(old===undefined)delete process.env.NODE_ENV;
+  else process.env.NODE_ENV=old;
+  rmSync(dir,{recursive:true,force:true});
+ }
 });

@@ -12,8 +12,11 @@ and dedicated PostgreSQL TLS/RLS role **before any OpenClaw invocation**.
 Only after an actual authenticated source-only review and single-use nonce
 INSERT may the VPS write the exact `{review,reviewReceipt}` manifest to
 `/etc/ai-task/b00106-owner-otp/review.json`, root:1000 mode 0640.
-The write is atomic; an unexpired prior manifest blocks replacement.
-A second delivery of the same nonce fails closed. The receipt remains valid
+The write is atomic and guarded by an exclusive root-owned publication lock.
+Competing receivers cannot overwrite an active manifest; a stale lock fails
+closed and needs separate trusted root inspection before removal. An unexpired
+prior manifest blocks replacement, and a second delivery of the same nonce
+fails closed. The receipt remains valid
 for 90 seconds and Owner OTP status still requires 30 seconds remaining.
 
 **Do not trigger the one-shot review until the Owner has completed the Google
