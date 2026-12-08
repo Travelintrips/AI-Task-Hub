@@ -216,6 +216,30 @@ if [ "$TARGET" = "development" ] &&
   echo "ISSUE1947_DEV_PRECONSENT_DEFAULT_OFF_STAGE_VERIFIED"
 fi
 
+# Issue1947 Owner email OTP HTTP is a separate, default-OFF DEV admission.
+# The OFF staging + custody gate above must pass first. Only the exact
+# root-owned, one-variable overlay may enable the already-authenticated
+# issue/confirm route; no OTP is sent by deployment and no Core release occurs.
+if [ "$TARGET" = "development" ] &&
+   [ "${ISSUE1947_DEV_PRECONSENT_HTTP_ACTIVATION_ENABLED:-false}" = "true" ]; then
+  if [ "${ISSUE1947_PHASE0_RUNTIME_STAGING_ENABLED:-false}" != "true" ]; then
+    echo "ISSUE1947_DEV_PRECONSENT_ACTIVATION_REQUIRES_STAGING" >&2
+    exit 1
+  fi
+  ISSUE1947_ON_OVERRIDE="/etc/ai-task/issue1947-preconsent/compose-preconsent-owner-otp-dev.yml"
+  if [ ! -f "$ISSUE1947_ON_OVERRIDE" ] || [ -L "$ISSUE1947_ON_OVERRIDE" ]; then
+    echo "ISSUE1947_DEV_OWNER_HTTP_ROOT_ON_OVERLAY_ABSENT" >&2
+    exit 1
+  fi
+  COMPOSE_FILES+=(-f "$ISSUE1947_ON_OVERRIDE")
+  if ! docker compose --env-file "$COMPOSE_ENV" "${COMPOSE_FILES[@]}" config --format json |
+     python3 -B scripts/dev/issue1947-preconsent-activation-preflight.py; then
+    echo "ISSUE1947_DEV_OWNER_HTTP_AUTHENTICATED_ADMISSION_DENIED" >&2
+    exit 1
+  fi
+  echo "ISSUE1947_OWNER_HTTP_DEV_ACTIVATION_VERIFIED"
+fi
+
 BUILD_ARGS=()
 if [ "$TARGET" = "development" ]; then
   BUILD_ARGS+=(--build-arg "AI_TASK_DEV_BUILD_SHA=$AI_TASK_DEV_EXPECTED_SHA")

@@ -8,6 +8,8 @@ import {createPhase0CutoverPrivateStore} from
   "./issue1947_phase0_cutover_private_store.mjs";
 import {createPhase0CurrentGithubReview} from
   "./issue1947_policy_b_phase0_github_current_source.mjs";
+import {createRootGithubReadOnlyFetcher} from
+  "./issue1947_phase0_root_github_readonly_fetch.mjs";
 import {
   PHASE0_PROJECT,PHASE0_PURPOSE,PHASE0_SOURCE_SHA,
   PHASE0_MIGRATION_SHA256
@@ -55,7 +57,11 @@ export async function createIssue1947Phase0PreconsentRuntimePorts({
      !EMAIL.test(env.SMTP_USER??"")||
      env.SMTP_FROM!==env.SMTP_USER||
      !NONEMPTY(env.SMTP_PASS)||
-     !/^[A-Za-z0-9_.-]{40,512}$/.test(env.CST_PHASE0_GITHUB_TOKEN_READONLY??"")||
+     // Existing root-scoped authenticated GitHub CLI credential stays on VPS.
+     // Container connects ONLY to its fixed-source read-only Unix socket.
+     env.ISSUE1947_GITHUB_ROOT_SOCKET_DIR!==
+       "/var/lib/cst-issue1947-gh-readonly"||
+     env.CST_PHASE0_GITHUB_TOKEN_READONLY!==undefined||
      createTransport!==undefined && !(process.env.NODE_ENV==="test"&&
        process.env.APP_ENV==="development")||
      fetcher!==undefined && !(process.env.NODE_ENV==="test"&&
@@ -75,8 +81,8 @@ export async function createIssue1947Phase0PreconsentRuntimePorts({
   const review=createPhase0CurrentGithubReview({
     enabled:true,reviewedHeadSha:CUTOVER_SOURCE_SHA,
     builtSourceSha:CUTOVER_SOURCE_SHA,prNumber:1972,
-    readonlyToken:env.CST_PHASE0_GITHUB_TOKEN_READONLY,
-    ...(fetcher?{fetcher}:{})
+    trustedRootSocket:true,
+    fetcher:fetcher??createRootGithubReadOnlyFetcher()
   });
   const verifyCurrentGithubReview=async(scope)=>{
     if(!scope||scope.purpose!==CUTOVER_PURPOSE||
