@@ -174,6 +174,7 @@ B001-06 dedicated-role TLS connectors, including their existing tests:
 - `artifacts/api-server/src/lib/b00106-owner-approval-writer-tls-client.mjs`
 - `artifacts/api-server/src/lib/b00106-owner-confirmed-consent-db.mjs`
 - `artifacts/api-server/src/lib/b00106-v2-event13-tls-client.mjs`
+- `artifacts/api-server/src/lib/b00106-single-review-tls-connector.mjs`
 
 On 8 Dec 2026 the single human Owner approved exactly ONE additional
 **source-only, default-OFF, CST-DEV-only** B001-06 event13 direct-TLS connector.
@@ -184,6 +185,21 @@ connection. That flag remains OFF by default. The existing database role is
 NOLOGIN; this code-only approval does NOT authorize making it LOGIN, issuing
 credentials, signing event13, Owner OTP, claim, Worker, ACK, merge, deploy,
 or PROD activation. Those require their respective independent gates.
+
+On 8 Dec 2026 the Owner subsequently approved one seventh, separately
+scoped **SOURCE-ONLY, default-OFF, CST-DEV-only** connector at
+`b00106-single-review-tls-connector.mjs` exclusively for the existing
+B001-06 OpenClaw review nonce ledger. This replaces the Owner's earlier
+rejection of connector #7, but grants **no** database password provisioning,
+live OpenClaw admission, Owner command OTP, consent, event13, claim, worker,
+ACK, PROD action, or automatic merge/deployment. The six existing connector
+permissions and code remain unchanged. The new connector must use the
+existing dedicated nonce LOGIN identity and its exact six-column INSERT
+policy under FORCE RLS, use pinned direct TLS and CA verification, and be
+unbound from application routes and startup by default. The CI allowlist
+remains an exact seven-file enumeration; no wildcard or general-purpose
+PostgreSQL exception is authorized. Any new scope still requires an explicit
+Owner decision.
 
 This exception is valid only for direct PostgreSQL connections to **CST-DEV**
 Supabase project `xssrfshdrtdfupgqwfdw`, pinned host

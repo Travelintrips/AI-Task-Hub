@@ -20,10 +20,11 @@ const allow=[
  'b00106-owner-approval-reader-tls-client.mjs',
  'b00106-owner-approval-writer-tls-client.mjs',
  'b00106-owner-confirmed-consent-db.mjs',
- 'b00106-v2-event13-tls-client.mjs'
+ 'b00106-v2-event13-tls-client.mjs',
+ 'b00106-single-review-tls-connector.mjs'
 ].map(n=>lib+n).sort();
 
-test('approved pg exception identifies exactly six B001-06 server-only connectors',()=>{
+test('approved pg exception identifies exactly seven B001-06 server-only connectors',()=>{
  assert.match(policy.slice(0,first),/ALL data persistence MUST use Supabase client only/);
  assert.match(policy.slice(0,first),/NO other DB SDKs allowed/);
  const entries=section.split(/\r?\n/).filter(l=>l.startsWith('- ')&&l.includes('.mjs'))
@@ -36,6 +37,20 @@ test('approved pg exception identifies exactly six B001-06 server-only connector
   .filter(f=>/\bimport\s+pg\s+from\s+['"]pg['"]/.test(readFileSync(path.join(dir,f),'utf8')))
   .map(f=>lib+f).sort();
  assert.deepEqual(usingPg,allow);
+});
+test('Owner seventh connector exception is exact source-only and not runtime authority',()=>{
+ const p='b00106-single-review-tls-connector.mjs';
+ const src=readFileSync(path.join(root,lib,p),'utf8');
+ assert.match(section,/one seventh, separately/);
+ assert.match(section,/SOURCE-ONLY, default-OFF, CST-DEV-only/);
+ assert.match(section,/grants \*\*no\*\* database password provisioning/);
+ assert.match(section,/existing dedicated nonce LOGIN identity/);
+ assert.match(section,/exact seven-file enumeration/);
+ assert.match(section,/six existing connector/);
+ assert.match(src,/B00106_SINGLE_OPENCLAW_REVIEW_ENABLED!=='true'/);
+ assert.match(src,/rejectUnauthorized:true/);
+ assert.match(src,/createB00106SingleReviewNoncePort/);
+ assert.doesNotMatch(src,/\bALTER ROLE\b|\bCREATE ROLE\b|\bINSERT INTO\b/);
 });
 test('8 Dec Owner scope admits only one dormant sixth connector, not activation',()=>{
  const adapter=readFileSync(path.join(root,lib,'b00106-v2-event13-tls-client.mjs'),'utf8');
