@@ -95,3 +95,28 @@ test("UI and OAuth callback use a separate Phase0 intent, never B00106 receipt",
   assert.match(page,/Kirim OTP email khusus Phase-0/);
   assert.doesNotMatch(page,/issueB00106OwnerOtp|confirmB00106OwnerOtp/);
 });
+
+test("Issue1947 API contract and generated client replace handwritten fetch",()=>{
+  const src=dirname(fileURLToPath(import.meta.url));
+  const root=join(src,"../../../..");
+  const spec=readFileSync(join(root,"lib/api-spec/openapi.yaml"),"utf8");
+  const generated=readFileSync(join(root,"lib/api-client-react/src/generated/api.ts"),"utf8");
+  const zod=readFileSync(join(root,"lib/api-zod/src/generated/api.ts"),"utf8");
+  const client=readFileSync(join(src,"issue1947-phase0-preconsent-client.ts"),"utf8");
+  for(const route of [
+    "/auth/issue1947/phase0-preconsent/status:",
+    "/auth/issue1947/phase0-preconsent/issue:",
+    "/auth/issue1947/phase0-preconsent/confirm:"
+  ])assert.ok(spec.includes(route),"missing API spec: "+route);
+  for(const method of [
+    "getIssue1947Phase0PreconsentStatus",
+    "issueIssue1947Phase0PreconsentOtp",
+    "confirmIssue1947Phase0PreconsentOtp"
+  ]){
+    assert.ok(generated.includes("export const "+method+" ="),"missing generated "+method);
+    assert.ok(client.includes("ops."+method+"("),"client bypassed "+method);
+  }
+  assert.match(zod,/issue1947Phase0Preconsent/i);
+  assert.doesNotMatch(client,/\bfetch\s*\(/);
+  assert.doesNotMatch(client,/["']\/api\/auth\/issue1947\//);
+});

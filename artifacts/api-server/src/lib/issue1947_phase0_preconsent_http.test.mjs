@@ -33,7 +33,7 @@ const key=randomBytes(32).toString("base64url");
 const auditKey=randomBytes(32).toString("base64url");
 const owner=()=>({
   id:"trusted-signed-hub-user",email:"owner@example.test",
-  role:"super_admin",authSource:"supabase_google_identity",
+  role:"super_admin",companyId:null,authSource:"supabase_google_identity",
   authVerifiedAt:Date.now()
 });
 const env=(enabled=true)=>({
@@ -45,7 +45,8 @@ const noAuthority=reply=>{
     assert.equal(reply[k],false,k);
 };
 async function setup({enabled=true,review=true,ownerUser=owner(),
-  verified=true,mailOkay=true}={}){
+  verified=true,mailOkay=true,hubOwnerId="trusted-signed-hub-user",
+  coreOwnerId=27}={}){
   const dir=await mkdtemp(join(tmpdir(),"cst1947-preconsent-"));
   const store=await createPhase0CutoverPrivateStore({
     directory:dir,secretBase64url:auditKey,
@@ -71,7 +72,8 @@ async function setup({enabled=true,review=true,ownerUser=owner(),
     getPorts:async()=>{
       events.ports++;
       return {
-        expectedOwnerId:27,expectedOwnerEmail:"owner@example.test",
+        expectedOwnerId:coreOwnerId,expectedHubOwnerId:hubOwnerId,
+        expectedOwnerEmail:"owner@example.test",
         bundleDigestSha256:digest,secretBase64url:key,store,
         sendOtp:async(email,otp,scope)=>{
           events.email++;events.otp=otp;
@@ -203,11 +205,17 @@ test("fresh verified canonical Google Owner must pass on every request",async()=
     assert.equal((await readdir(x.dir)).length,0);
   }finally{await x.close()}
 });
-test("role label without Google signed app provenance never issues OTP",async()=>{
-  const x=await setup({ownerUser:{...owner(),authSource:"email_only"}});try{
-    assert.equal((await x.send("/status")).status,404);
+test("read-only status permits an authenticated Super Admin to restart Google step-up",async()=>{
+  const stale={...owner(),authSource:"email_only",authVerifiedAt:Date.now()-900_000};
+  const x=await setup({ownerUser:stale});try{
+    const status=await x.send("/status");
+    assert.equal(status.status,200);
+    assert.equal(status.body.requiresFreshGoogleStepUp,true);
+    noAuthority(status.body);
+    // Even with a valid CSRF, stale/unverified Google MUST NOT issue OTP.
     assert.equal((await x.send("/issue",issueBody)).status,404);
     assert.equal(x.events.ports,0);
+    assert.equal(x.events.email,0);
   }finally{await x.close()}
 });
 test("origin, host, csrf, cookie spoofing blocked before Google",async()=>{
@@ -264,5 +272,25 @@ test("bounded per-owner OTP issue throttle rejects a fourth send",async()=>{
     assert.equal(denied.body.code,"ISSUE1947_OTP_ISSUE_RATE_LIMITED");
     assert.equal(x.events.email,3);
     assert.equal(denied.body.releaseAuthorized,false);
+  }finally{await x.close()}
+});
+
+test("verified Hub Owner ID must match its separate server-side Hub pin",async()=>{
+  const x=await setup({hubOwnerId:"different-hub-account"});try{
+    const status=await x.send("/status");
+    assert.equal(status.status,200);
+    const denied=await x.send("/issue",issueBody);
+    assert.equal(denied.status,403);
+    assert.equal(denied.body.code,"ISSUE1947_FRESH_GOOGLE_OWNER_REQUIRED");
+    assert.equal(x.events.email,0);
+    assert.equal((await readdir(x.dir)).length,0);
+  }finally{await x.close()}
+});
+test("Core numeric Owner cannot be substituted with an unverified configured ID",async()=>{
+  const x=await setup({coreOwnerId:28});try{
+    const denied=await x.send("/issue",issueBody);
+    assert.equal(denied.status,503);
+    assert.equal(denied.body.code,"ISSUE1947_PRECONSENT_PORTS_UNAVAILABLE");
+    assert.equal(x.events.email,0);
   }finally{await x.close()}
 });

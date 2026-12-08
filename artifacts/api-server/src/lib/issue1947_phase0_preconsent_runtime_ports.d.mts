@@ -1,5 +1,6 @@
 export interface Issue1947PreconsentRuntimePorts {
   expectedOwnerId:number;
+  expectedHubOwnerId:string;
   expectedOwnerEmail:string;
   bundleDigestSha256:string;
   secretBase64url:string;

@@ -32,6 +32,7 @@ function config(dir){
     ISSUE1947_PHASE0_SOURCE_HEAD:CUTOVER_SOURCE_SHA,
     ISSUE1947_PHASE0_PROJECT:CUTOVER_PROJECT,
     ISSUE1947_PHASE0_OWNER_ID:"27",
+    ISSUE1947_PHASE0_HUB_OWNER_ID:"trusted-signed-hub-user",
     ISSUE1947_PHASE0_OWNER_EMAIL:"owner@example.test",
     ISSUE1947_PHASE0_BUNDLE_DIGEST_SHA256:digest,
     ISSUE1947_PHASE0_INTENT_KEY:secret(),
@@ -63,6 +64,8 @@ test("PROD, invalid source, missing secret or different purpose denied",async()=
       {ISSUE1947_PHASE0_SOURCE_HEAD:"0".repeat(40)},
       {ISSUE1947_PHASE0_PROJECT:"prod"},
       {ISSUE1947_PHASE0_OWNER_ID:"0"},
+      {ISSUE1947_PHASE0_OWNER_ID:"28"},
+      {ISSUE1947_PHASE0_HUB_OWNER_ID:""},
       {ISSUE1947_PHASE0_OWNER_EMAIL:"other@not-a-valid-email"},
       {ISSUE1947_PHASE0_BUNDLE_DIGEST_SHA256:"no-digest"},
       {ISSUE1947_PHASE0_INTENT_KEY:"bad"},
@@ -112,6 +115,7 @@ test("existing SMTP Hostinger sender accepted only for source-bound OTP",async()
       fetcher:async()=>({status:403})
     });
     assert.equal(ports.expectedOwnerId,27);
+    assert.equal(ports.expectedHubOwnerId,"trusted-signed-hub-user");
     assert.equal(ports.expectedOwnerEmail,"owner@example.test");
     assert.equal(ports.bundleDigestSha256,digest);
     assert.equal(transports,0);

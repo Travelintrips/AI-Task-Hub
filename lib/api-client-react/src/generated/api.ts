@@ -71,6 +71,11 @@ import type {
   GetB00106OpenaiSolutionAdmissionParams,
   GetOwnerBridgeRegistryParams,
   HealthStatus,
+  Issue1947Phase0PreconsentConfirmRequest,
+  Issue1947Phase0PreconsentConfirmed,
+  Issue1947Phase0PreconsentIssueRequest,
+  Issue1947Phase0PreconsentIssued,
+  Issue1947Phase0PreconsentStatus,
   LinkAutonomousBatchJobBridgeParams,
   ListMessagesParams,
   ListNotificationsParams,
@@ -112,6 +117,228 @@ type AwaitedInput<T> = PromiseLike<T> | T;
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
 
+
+export const getGetIssue1947Phase0PreconsentStatusUrl = () => {
+
+
+
+
+  return `/api/auth/issue1947/phase0-preconsent/status`
+}
+
+/**
+ * Read-only status; password-backed or stale Google sessions may obtain readiness, but never send OTP. Existing signed Hub app JWT required.
+ * @summary DEV-only authenticated Super Admin readiness for new Google step-up
+ */
+export const getIssue1947Phase0PreconsentStatus = async ( options?: RequestInit): Promise<Issue1947Phase0PreconsentStatus> => {
+
+  return customFetch<Issue1947Phase0PreconsentStatus>(getGetIssue1947Phase0PreconsentStatusUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetIssue1947Phase0PreconsentStatusQueryKey = () => {
+    return [
+    `/api/auth/issue1947/phase0-preconsent/status`
+    ] as const;
+    }
+
+
+export const getGetIssue1947Phase0PreconsentStatusQueryOptions = <TData = Awaited<ReturnType<typeof getIssue1947Phase0PreconsentStatus>>, TError = ErrorType<void>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getIssue1947Phase0PreconsentStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetIssue1947Phase0PreconsentStatusQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getIssue1947Phase0PreconsentStatus>>> = ({ signal }) => getIssue1947Phase0PreconsentStatus({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getIssue1947Phase0PreconsentStatus>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetIssue1947Phase0PreconsentStatusQueryResult = NonNullable<Awaited<ReturnType<typeof getIssue1947Phase0PreconsentStatus>>>
+export type GetIssue1947Phase0PreconsentStatusQueryError = ErrorType<void>
+
+
+/**
+ * @summary DEV-only authenticated Super Admin readiness for new Google step-up
+ */
+
+export function useGetIssue1947Phase0PreconsentStatus<TData = Awaited<ReturnType<typeof getIssue1947Phase0PreconsentStatus>>, TError = ErrorType<void>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getIssue1947Phase0PreconsentStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetIssue1947Phase0PreconsentStatusQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getIssueIssue1947Phase0PreconsentOtpUrl = () => {
+
+
+
+
+  return `/api/auth/issue1947/phase0-preconsent/issue`
+}
+
+/**
+ * Requires fresh independent Google and canonical Hub Owner, current approved Core source, pinned bundle and separate HMAC keys. Intent only; no release.
+ * @summary Email a distinct short-lived Phase-0 preactivation Owner OTP
+ */
+export const issueIssue1947Phase0PreconsentOtp = async (issue1947Phase0PreconsentIssueRequest: Issue1947Phase0PreconsentIssueRequest, options?: RequestInit): Promise<Issue1947Phase0PreconsentIssued> => {
+
+  return customFetch<Issue1947Phase0PreconsentIssued>(getIssueIssue1947Phase0PreconsentOtpUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      issue1947Phase0PreconsentIssueRequest,)
+  }
+);}
+
+
+
+
+export const getIssueIssue1947Phase0PreconsentOtpMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof issueIssue1947Phase0PreconsentOtp>>, TError,{data: BodyType<Issue1947Phase0PreconsentIssueRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof issueIssue1947Phase0PreconsentOtp>>, TError,{data: BodyType<Issue1947Phase0PreconsentIssueRequest>}, TContext> => {
+
+const mutationKey = ['issueIssue1947Phase0PreconsentOtp'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof issueIssue1947Phase0PreconsentOtp>>, {data: BodyType<Issue1947Phase0PreconsentIssueRequest>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  issueIssue1947Phase0PreconsentOtp(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type IssueIssue1947Phase0PreconsentOtpMutationResult = NonNullable<Awaited<ReturnType<typeof issueIssue1947Phase0PreconsentOtp>>>
+    export type IssueIssue1947Phase0PreconsentOtpMutationBody = BodyType<Issue1947Phase0PreconsentIssueRequest>
+    export type IssueIssue1947Phase0PreconsentOtpMutationError = ErrorType<void>
+
+    /**
+ * @summary Email a distinct short-lived Phase-0 preactivation Owner OTP
+ */
+export const useIssueIssue1947Phase0PreconsentOtp = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof issueIssue1947Phase0PreconsentOtp>>, TError,{data: BodyType<Issue1947Phase0PreconsentIssueRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof issueIssue1947Phase0PreconsentOtp>>,
+        TError,
+        {data: BodyType<Issue1947Phase0PreconsentIssueRequest>},
+        TContext
+      > => {
+      return useMutation(getIssueIssue1947Phase0PreconsentOtpMutationOptions(options));
+    }
+
+export const getConfirmIssue1947Phase0PreconsentOtpUrl = () => {
+
+
+
+
+  return `/api/auth/issue1947/phase0-preconsent/confirm`
+}
+
+/**
+ * Produces a durable scoped receipt, but does not grant release, schema, worker, or PROD authority.
+ * @summary Verify one-shot Phase-0 Owner email OTP and record limited intent
+ */
+export const confirmIssue1947Phase0PreconsentOtp = async (issue1947Phase0PreconsentConfirmRequest: Issue1947Phase0PreconsentConfirmRequest, options?: RequestInit): Promise<Issue1947Phase0PreconsentConfirmed> => {
+
+  return customFetch<Issue1947Phase0PreconsentConfirmed>(getConfirmIssue1947Phase0PreconsentOtpUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      issue1947Phase0PreconsentConfirmRequest,)
+  }
+);}
+
+
+
+
+export const getConfirmIssue1947Phase0PreconsentOtpMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmIssue1947Phase0PreconsentOtp>>, TError,{data: BodyType<Issue1947Phase0PreconsentConfirmRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof confirmIssue1947Phase0PreconsentOtp>>, TError,{data: BodyType<Issue1947Phase0PreconsentConfirmRequest>}, TContext> => {
+
+const mutationKey = ['confirmIssue1947Phase0PreconsentOtp'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof confirmIssue1947Phase0PreconsentOtp>>, {data: BodyType<Issue1947Phase0PreconsentConfirmRequest>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  confirmIssue1947Phase0PreconsentOtp(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ConfirmIssue1947Phase0PreconsentOtpMutationResult = NonNullable<Awaited<ReturnType<typeof confirmIssue1947Phase0PreconsentOtp>>>
+    export type ConfirmIssue1947Phase0PreconsentOtpMutationBody = BodyType<Issue1947Phase0PreconsentConfirmRequest>
+    export type ConfirmIssue1947Phase0PreconsentOtpMutationError = ErrorType<void>
+
+    /**
+ * @summary Verify one-shot Phase-0 Owner email OTP and record limited intent
+ */
+export const useConfirmIssue1947Phase0PreconsentOtp = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmIssue1947Phase0PreconsentOtp>>, TError,{data: BodyType<Issue1947Phase0PreconsentConfirmRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof confirmIssue1947Phase0PreconsentOtp>>,
+        TError,
+        {data: BodyType<Issue1947Phase0PreconsentConfirmRequest>},
+        TContext
+      > => {
+      return useMutation(getConfirmIssue1947Phase0PreconsentOtpMutationOptions(options));
+    }
 
 export const getGetB00106OwnerIdentityOtpStatusUrl = () => {
 

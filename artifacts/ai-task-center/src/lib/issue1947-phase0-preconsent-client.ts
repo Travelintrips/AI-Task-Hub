@@ -1,21 +1,25 @@
 /**
- * CST DEV Phase-0 PRE-CUTOVER client, independent of B001-06 consent.
- * Provider token, signed app token, OTP challenge live in module memory only.
- * No token/OTP in URL, sessionStorage, localStorage, analytics or logs.
+ * CST DEV Phase-0 PRE-CUTOVER client. The three HTTP operations MUST be
+ * generated from lib/api-spec/openapi.yaml, never hand-written fetch paths.
+ * Provider token, signed app token and OTP challenge live in memory only.
  */
 import {
   ISSUE1947_DEV_HOST,ISSUE1947_GOOGLE_MEMORY_MS,ISSUE1947_ACTION,
   assertIssue1947Status,assertIssue1947Issued,assertIssue1947Confirmed
 } from "./issue1947-phase0-preconsent-flow";
+
+type GeneratedOps=Pick<typeof import("@workspace/api-client-react"),
+  "getIssue1947Phase0PreconsentStatus"|
+  "issueIssue1947Phase0PreconsentOtp"|
+  "confirmIssue1947Phase0PreconsentOtp">;
 interface Stepup {
   providerToken:string;appToken:string;ownerEmail:string;
   proofUntilMs:number;challengeId?:string;expiresAtMs?:number;csrf?:string;
 }
-type Fetcher=typeof fetch;
 let proof:Stepup|null=null;
 let inFlight=false;
 let clearTimer:ReturnType<typeof setTimeout>|null=null;
-function discard(){
+function discard():void {
   proof=null;inFlight=false;
   if(clearTimer!==null)clearTimeout(clearTimer);
   clearTimer=null;
@@ -24,7 +28,7 @@ export function clearIssue1947PreconsentMemory():void{discard()}
 export function bindIssue1947FreshGoogleMemory(input:{
   providerToken:string;signedAppToken:string;
   ownerEmail:string;ownerRole:string;nowMs?:number
-}):boolean{
+}):boolean {
   discard();
   const now=input.nowMs??Date.now();
   if(typeof window!=="undefined"&&window.location.hostname!==ISSUE1947_DEV_HOST)
@@ -57,69 +61,73 @@ export function issue1947PreconsentMemoryState(nowMs=Date.now()):{
     {phase:"issued",expiresAtMs:proof.expiresAtMs??null}:
     {phase:"google_ready",expiresAtMs:proof.proofUntilMs};
 }
-function current(appToken:string,now:number,minRemaining=0):Stepup{
+function current(appToken:string,now:number,minRemaining=0):Stepup {
   if(!proof||proof.appToken!==appToken||
     now>=proof.proofUntilMs-minRemaining){
     discard();throw Error("ISSUE1947_GOOGLE_PROOF_EXPIRED");
   }
   return proof;
 }
-const API="/api/auth/issue1947/phase0-preconsent";
-async function exchange(path:string,p:Stepup,csrf?:string,
-  body?:object,transport:Fetcher=fetch):Promise<unknown>{
+async function operations(injected?:GeneratedOps):Promise<GeneratedOps>{
+  if(injected)return injected;
+  const generated=await import("@workspace/api-client-react");
+  return {
+    getIssue1947Phase0PreconsentStatus:generated.getIssue1947Phase0PreconsentStatus,
+    issueIssue1947Phase0PreconsentOtp:generated.issueIssue1947Phase0PreconsentOtp,
+    confirmIssue1947Phase0PreconsentOtp:generated.confirmIssue1947Phase0PreconsentOtp
+  };
+}
+function options(
+  appToken:string,csrf?:string
+):RequestInit {
   const headers:Record<string,string>={
-    Authorization:"Bearer "+p.appToken,
+    Authorization:"Bearer "+appToken,
     Accept:"application/json"
   };
-  if(body){
-    headers["Content-Type"]="application/json";
-    if(csrf)headers["X-Issue1947-Phase0-Csrf"]=csrf;
-  }
-  const result=await transport(API+path,{
-    method:body?"POST":"GET",headers,
-    body:body?JSON.stringify(body):undefined,
-    credentials:"omit",cache:"no-store",
-    signal:AbortSignal.timeout(15000)
-  });
-  if(!result.ok)throw Error("ISSUE1947_API_DENIED_"+result.status);
-  if(!(result.headers.get("content-type")??"").includes("application/json"))
-    throw Error("ISSUE1947_RESPONSE_CONTENT_TYPE_INVALID");
-  return await result.json();
+  if(csrf)headers["X-Issue1947-Phase0-Csrf"]=csrf;
+  return {
+    headers,credentials:"omit",cache:"no-store",
+    signal:AbortSignal.timeout(15_000)
+  };
 }
 export async function getIssue1947PreconsentStatus({
-  appToken,transport=fetch
-}:{appToken:string;transport?:Fetcher}):Promise<{csrf:string}>{
+  appToken,transport
+}:{appToken:string;transport?:GeneratedOps}):Promise<{csrf:string}>{
   if(typeof appToken!=="string"||appToken.length<48)
     throw Error("ISSUE1947_APP_SESSION_REQUIRED");
-  const ephemeral={appToken} as Stepup;
-  return assertIssue1947Status(await exchange("/status",ephemeral,undefined,
-    undefined,transport));
+  const ops=await operations(transport);
+  return assertIssue1947Status(
+    await ops.getIssue1947Phase0PreconsentStatus(options(appToken))
+  );
 }
 export async function issueIssue1947Phase0Preconsent({
-  appToken,transport=fetch,nowMs=Date.now()
-}:{appToken:string;transport?:Fetcher;nowMs?:number}):Promise<number>{
+  appToken,transport,nowMs=Date.now()
+}:{appToken:string;transport?:GeneratedOps;nowMs?:number}):Promise<number>{
   if(inFlight)throw Error("ISSUE1947_OTP_REQUEST_ALREADY_RUNNING");
   const p=current(appToken,nowMs,90_000);
   if(p.challengeId)throw Error("ISSUE1947_OTP_ALREADY_ISSUED");
   inFlight=true;
   try{
-    const {csrf}=await getIssue1947PreconsentStatus({appToken,transport});
+    const ops=await operations(transport);
+    const {csrf}=await getIssue1947PreconsentStatus({appToken,transport:ops});
     p.csrf=csrf;
-    const issued=assertIssue1947Issued(await exchange("/issue",p,csrf,{
-      explicitAction:ISSUE1947_ACTION,
-      googleAccessToken:p.providerToken
-    },transport));
+    const issued=assertIssue1947Issued(
+      await ops.issueIssue1947Phase0PreconsentOtp({
+        explicitAction:ISSUE1947_ACTION,
+        googleAccessToken:p.providerToken
+      },options(appToken,csrf))
+    );
     p.challengeId=issued.challengeId;
     p.expiresAtMs=issued.expiresAtMs;
     return issued.expiresAtMs;
   }catch{
-    // Network timeout may happen AFTER email send. Do not auto-retry.
+    // SMTP may have accepted an OTP before a network timeout. No reissue.
     discard();throw Error("ISSUE1947_OTP_ISSUE_UNCONFIRMED");
   }finally{inFlight=false}
 }
 export async function confirmIssue1947Phase0Preconsent({
-  appToken,otp,transport=fetch,nowMs=Date.now()
-}:{appToken:string;otp:string;transport?:Fetcher;nowMs?:number}):Promise<{
+  appToken,otp,transport,nowMs=Date.now()
+}:{appToken:string;otp:string;transport?:GeneratedOps;nowMs?:number}):Promise<{
   receiptId:string;receiptSha256:string
 }>{
   if(inFlight)throw Error("ISSUE1947_OTP_CONFIRM_ALREADY_RUNNING");
@@ -128,13 +136,16 @@ export async function confirmIssue1947Phase0Preconsent({
     throw Error("ISSUE1947_OTP_INVALID");
   inFlight=true;
   const ticket=p.challengeId;
-  p.challengeId=undefined; // no client-side retry even after uncertain result
+  p.challengeId=undefined; // one-shot: never retry uncertain consumption
   try{
-    const {csrf}=await getIssue1947PreconsentStatus({appToken,transport});
-    const result=assertIssue1947Confirmed(await exchange("/confirm",p,csrf,{
-      explicitAction:ISSUE1947_ACTION,
-      googleAccessToken:p.providerToken,challengeId:ticket,otp
-    },transport));
+    const ops=await operations(transport);
+    const {csrf}=await getIssue1947PreconsentStatus({appToken,transport:ops});
+    const result=assertIssue1947Confirmed(
+      await ops.confirmIssue1947Phase0PreconsentOtp({
+        explicitAction:ISSUE1947_ACTION,
+        googleAccessToken:p.providerToken,challengeId:ticket,otp
+      },options(appToken,csrf))
+    );
     discard();
     return result;
   }catch{

@@ -42,17 +42,24 @@ const deny=(res,status,reason)=>res.status(status)
     releaseAuthorized:false,devRuntimeActivated:false,
     schemaAuthorized:false,workerDispatchAuthorized:false,
     prodAuthorized:false});
-const authorized=(req,env)=>{
+// STATUS is a read-only *feature readiness* check, not a proof of
+// recent Google login. A signed Super Admin app session may request Google
+// step-up even when its prior Google evidence is stale or password-based.
+const configured=(req,env)=>{
   const u=req.user;
   return env?.NODE_ENV==="development"&&env?.APP_ENV==="development"&&
     env.ISSUE1947_PHASE0_PRECONSENT_ENABLED==="true"&&
     u?.role==="super_admin"&&
-    u?.authSource==="supabase_google_identity"&&
+    (u.companyId===null||u.companyId==="default")&&
     (typeof u.id==="string"||typeof u.id==="number")&&
-    typeof u.email==="string"&&EMAIL.test(u.email)&&
-    Number.isSafeInteger(u.authVerifiedAt)&&
-    Date.now()-u.authVerifiedAt>=-30_000&&
-    Date.now()-u.authVerifiedAt<=600_000;
+    typeof u.email==="string"&&EMAIL.test(u.email);
+};
+const authorized=(req,env)=>{
+  const u=req.user;
+  const age=Date.now()-u?.authVerifiedAt;
+  return configured(req,env)&&
+    u.authSource==="supabase_google_identity"&&
+    Number.isSafeInteger(u.authVerifiedAt)&&age>=-30_000&&age<=600_000;
 };
 const tokenOf=req=>{
   const value=req.headers?.authorization;
@@ -82,12 +89,13 @@ const transport=(req,token,csrf)=>{
     req.headers?.["x-forwarded-proto"]==="https"&&
     req.secure===true;
 };
-const ownerProof=(v,req,expectedId,expectedEmail,token)=>{
+const ownerProof=(v,req,expectedId,expectedHubOwnerId,expectedEmail,token)=>{
   const user=v?.user,proof=v?.googleIdentityProof;
   if(v?.verifiedGoogleOwner!==true||proof?.verifiedGoogleOwner!==true||
      typeof proof.googleSubjectId!=="string"||!proof.googleSubjectId||
      !Number.isSafeInteger(proof.googleVerifiedAtMs)||
      !user||String(user.id)!==String(req.user.id)||
+     String(user.id)!==expectedHubOwnerId||
      user.role!=="super_admin"||
      user.authSource!=="supabase_google_identity"||
      user.email!==req.user.email||
@@ -124,7 +132,7 @@ export function createIssue1947Phase0PreconsentHandlers({
   };
   const status=(req,res)=>{
     res.set("Cache-Control","private, no-store");
-    if(!authorized(req,env))return deny(res,404,"ISSUE1947_PRECONSENT_DEFAULT_OFF");
+    if(!configured(req,env))return deny(res,404,"ISSUE1947_PRECONSENT_DEFAULT_OFF");
     const token=tokenOf(req);
     if(!token)return deny(res,403,"ISSUE1947_SIGNED_GOOGLE_APP_SESSION_REQUIRED");
     // Safe status only. It never records intent or sends mail.
@@ -157,8 +165,11 @@ export function createIssue1947Phase0PreconsentHandlers({
       return deny(res,503,"ISSUE1947_PRECONSENT_PORTS_UNAVAILABLE");
     }
     const expectedId=Number(ports?.expectedOwnerId);
+    const expectedHubOwnerId=ports?.expectedHubOwnerId;
     const expectedEmail=ports?.expectedOwnerEmail;
-    if(!Number.isSafeInteger(expectedId)||expectedId<=0||
+    if(!Number.isSafeInteger(expectedId)||expectedId!==27||
+       typeof expectedHubOwnerId!=="string"||
+       !/^[A-Za-z0-9_-]{1,128}$/.test(expectedHubOwnerId)||
        typeof expectedEmail!=="string"||!EMAIL.test(expectedEmail)||
        expectedEmail!==expectedEmail.trim().toLowerCase()||
        !HEX.test(ports?.bundleDigestSha256??"")||
@@ -171,7 +182,7 @@ export function createIssue1947Phase0PreconsentHandlers({
     let proof;
     try{proof=ownerProof(await verifyOwner({
       req,googleAccessToken:body.googleAccessToken
-    }),req,expectedId,expectedEmail,token)}catch{}
+    }),req,expectedId,expectedHubOwnerId,expectedEmail,token)}catch{}
     if(!proof)return deny(res,403,"ISSUE1947_FRESH_GOOGLE_OWNER_REQUIRED");
     if(phase==="issue"&&!mayIssue(expectedId))
       return deny(res,429,"ISSUE1947_OTP_ISSUE_RATE_LIMITED");

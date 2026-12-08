@@ -35,7 +35,11 @@ export async function createIssue1947Phase0PreconsentRuntimePorts({
        "https://dev-ai-task.cstlogistic.co.id"||
      env.ISSUE1947_PHASE0_SOURCE_HEAD!==CUTOVER_SOURCE_SHA||
      env.ISSUE1947_PHASE0_PROJECT!==CUTOVER_PROJECT||
-     !/^[1-9][0-9]{0,8}$/.test(env.ISSUE1947_PHASE0_OWNER_ID??"")||
+     // The Core legacy OTP Owner identifier is pinned separately from the
+     // current Hub TEXT user identifier. Never relabel a Hub account as 27.
+     env.ISSUE1947_PHASE0_OWNER_ID!=="27"||
+     !/^[A-Za-z0-9_-]{1,128}$/.test(
+       env.ISSUE1947_PHASE0_HUB_OWNER_ID??"")||
      !EMAIL.test(env.ISSUE1947_PHASE0_OWNER_EMAIL??"")||
      env.ISSUE1947_PHASE0_OWNER_EMAIL!==
        env.ISSUE1947_PHASE0_OWNER_EMAIL.toLowerCase().trim()||
@@ -58,6 +62,7 @@ export async function createIssue1947Phase0PreconsentRuntimePorts({
        process.env.APP_ENV==="development"))deny();
 
   const expectedOwnerId=Number(env.ISSUE1947_PHASE0_OWNER_ID);
+  const expectedHubOwnerId=env.ISSUE1947_PHASE0_HUB_OWNER_ID;
   const expectedOwnerEmail=env.ISSUE1947_PHASE0_OWNER_EMAIL;
   const bundleDigestSha256=env.ISSUE1947_PHASE0_BUNDLE_DIGEST_SHA256;
   // Requires already-provisioned owner-private storage directory (0700).
@@ -129,7 +134,7 @@ export async function createIssue1947Phase0PreconsentRuntimePorts({
     }catch{return {ok:false}}
   };
   return Object.freeze({
-    expectedOwnerId,expectedOwnerEmail,bundleDigestSha256,
+    expectedOwnerId,expectedHubOwnerId,expectedOwnerEmail,bundleDigestSha256,
     secretBase64url:env.ISSUE1947_PHASE0_INTENT_KEY,
     store,sendOtp,verifyCurrentGithubReview
   });
