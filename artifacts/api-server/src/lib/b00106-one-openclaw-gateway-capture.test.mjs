@@ -54,6 +54,9 @@ test('single gateway launches one pinned OpenClaw reviewer, no witness',async()=
      'cst-engineering-reviewer','--session-id']);
    assert.ok(args.includes('off'));
    assert.ok(args.includes('--json'));
+   const prompt=args[args.indexOf('--message')+1];
+   assert.match(prompt,/STRICT OUTPUT CONTRACT: no introductory sentence/);
+   assert.match(prompt,/the FIRST characters of your answer MUST be/);
    const sessionIdx=args.indexOf('--session-id');
    assert.ok(sessionIdx>0);
    assert.match(args[sessionIdx+1],/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i);
@@ -108,6 +111,7 @@ test('no PIN or PROD feature gate can invoke reviewer',async()=>{
 test('wrong CLI result, wrong model, no read, or aborted agent are blocked',async()=>{
  for(const change of [
   raw=>{raw.payloads[0].text='BLOCKED'},
+  raw=>{raw.payloads[0].text='The code review passes.\n'+raw.payloads[0].text},
   raw=>{raw.meta.agentMeta.model='openai'},
   raw=>{raw.meta.aborted=true},
   raw=>{raw.meta.toolSummary.tools=['write']},
