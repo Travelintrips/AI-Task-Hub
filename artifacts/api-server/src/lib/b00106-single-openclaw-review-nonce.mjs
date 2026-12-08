@@ -9,12 +9,7 @@ const deny=x=>{throw Error('B00106_SINGLE_REVIEW_NONCE_'+x)};
 const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(x);
 const TABLE='ai_task_bridge.b00106_openclaw_review_consumptions';
-const ROLE='ai_task_b00106_openclaw_review_writer_dev';
 const LOGIN='ai_task_b00106_openclaw_review_login_dev';
-export const B00106_SINGLE_REVIEW_NONCE_BEGIN_SQL='BEGIN';
-export const B00106_SINGLE_REVIEW_NONCE_SET_ROLE_SQL='SET LOCAL ROLE ai_task_b00106_openclaw_review_writer_dev';
-export const B00106_SINGLE_REVIEW_NONCE_COMMIT_SQL='COMMIT';
-export const B00106_SINGLE_REVIEW_NONCE_ROLLBACK_SQL='ROLLBACK';
 export const B00106_SINGLE_REVIEW_NONCE_INSERT_SQL=
  'INSERT INTO '+TABLE+
  ' (job_id,nonce_sha256,source_sha256,review_run_id,issued_at,expires_at)'+
@@ -22,8 +17,6 @@ export const B00106_SINGLE_REVIEW_NONCE_INSERT_SQL=
  ' to_timestamp($6::double precision/1000)) ON CONFLICT DO NOTHING';
 export const B00106_SINGLE_REVIEW_NONCE_ROLE_SQL=[
  'SELECT current_user AS actor,session_user AS login,r.rolcanlogin AS can_login,',
- 'login_role.rolcanlogin AS login_can_login,login_role.rolsuper AS login_superuser,',
- 'login_role.rolbypassrls AS login_bypassrls,',
  'r.rolsuper AS superuser,r.rolbypassrls AS bypassrls,',
  's.ssl AS tls_active,s.version AS tls_version,',
  'c.relrowsecurity AS rls,c.relforcerowsecurity AS force_rls,',
@@ -42,8 +35,7 @@ export const B00106_SINGLE_REVIEW_NONCE_ROLE_SQL=[
  ' AND p.polcmd=\'a\' AND p.polroles=ARRAY[r.oid]) AS insert_policy_count,',
  '(SELECT count(*)::int FROM pg_policy p WHERE p.polrelid=c.oid',
  ' AND p.polcmd<>\'a\') AS other_policy_count',
- 'FROM pg_roles r JOIN pg_roles login_role ON login_role.rolname=session_user',
- 'JOIN pg_class c ON c.oid=\''+TABLE+'\'::regclass',
+ 'FROM pg_roles r JOIN pg_class c ON c.oid=\''+TABLE+'\'::regclass',
  'LEFT JOIN pg_stat_ssl s ON s.pid=pg_backend_pid()',
  'WHERE r.rolname=current_user'
 ].join(' ');
@@ -61,18 +53,15 @@ function input(v){
   v.issuedAtMs,v.expiresAtMs];
 }
 function role(record){
- const keys=['actor','login','can_login','login_can_login',
-  'login_superuser','login_bypassrls','superuser','bypassrls',
+ const keys=['actor','login','can_login','superuser','bypassrls',
   'tls_active','tls_version','rls','force_rls','can_insert','broad_insert',
   'insert_job_id','insert_nonce_sha256','insert_source_sha256',
   'insert_review_run_id','insert_issued_at','insert_expires_at',
   'insert_consumed_at','can_select','can_update','can_delete',
   'can_truncate','can_create','insert_policy_count','other_policy_count'];
  if(!record||Object.keys(record).sort().join('|')!==keys.sort().join('|')||
-    record.actor!==ROLE||record.login!==LOGIN||
-    record.can_login!==false||record.login_can_login!==true||
-    record.login_superuser!==false||record.login_bypassrls!==false||
-    record.superuser!==false||
+    record.actor!==LOGIN||record.login!==LOGIN||
+    record.can_login!==true||record.superuser!==false||
     record.bypassrls!==false||record.tls_active!==true||
     !['TLSv1.2','TLSv1.3'].includes(record.tls_version)||
     record.rls!==true||record.force_rls!==true||
@@ -118,24 +107,16 @@ export function createB00106SingleReviewNoncePort({
        settings.ssl.servername!==settings.host)
       deny('AUTHENTICATED_CST_DEV_TLS_REQUIRED');
    }
-   // One transaction: dedicated LOGIN authenticates TLS; SET LOCAL ROLE
-   // limits the INSERT to the pre-existing NOLOGIN/RLS writer.
-   await client.query(B00106_SINGLE_REVIEW_NONCE_BEGIN_SQL);
-   try{
-    await client.query(B00106_SINGLE_REVIEW_NONCE_SET_ROLE_SQL);
-    const checked=await client.query(B00106_SINGLE_REVIEW_NONCE_ROLE_SQL);
-    if(checked?.rowCount!==1||checked.rows?.length!==1)
-     deny('AUTHENTICATED_DB_ROLE_UNAVAILABLE');
-    role(checked.rows[0]);
-    const result=await client.query(B00106_SINGLE_REVIEW_NONCE_INSERT_SQL,values);
-    if(result?.command!=='INSERT'||![0,1].includes(result.rowCount))
-     deny('UNTRUSTED_ATOMIC_RESULT');
-    await client.query(B00106_SINGLE_REVIEW_NONCE_COMMIT_SQL);
-    return result.rowCount===1;
-   }catch(error){
-    await client.query(B00106_SINGLE_REVIEW_NONCE_ROLLBACK_SQL).catch(()=>{});
-    throw error;
-   }
+   // This single INSERT is atomic under PostgreSQL unique constraints.
+   // Authenticated LOGIN is the current/session user; never SET ROLE.
+   const checked=await client.query(B00106_SINGLE_REVIEW_NONCE_ROLE_SQL);
+   if(checked?.rowCount!==1||checked.rows?.length!==1)
+    deny('AUTHENTICATED_DB_ROLE_UNAVAILABLE');
+   role(checked.rows[0]);
+   const result=await client.query(B00106_SINGLE_REVIEW_NONCE_INSERT_SQL,values);
+   if(result?.command!=='INSERT'||![0,1].includes(result.rowCount))
+    deny('UNTRUSTED_ATOMIC_RESULT');
+   return result.rowCount===1;
   }catch(error){
    if(String(error?.message??'').startsWith('B00106_SINGLE_REVIEW_NONCE_'))
     throw error;

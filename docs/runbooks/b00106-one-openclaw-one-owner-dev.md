@@ -53,17 +53,17 @@ not delete legacy source-only code and does not issue a live release.
   authenticated scoped Supabase PostgreSQL connector with TLS peer/CA, RLS
   and column-level permission preflight. It does not create a new runtime
   connector or start a connection when imported.
-- PostgreSQL `NOLOGIN` roles cannot authenticate directly. The writer remains
-  `NOLOGIN`; a separately approved LOGIN authenticates with pinned TLS,
-  starts a transaction, uses `SET LOCAL ROLE`, checks current/session user,
-  then inserts a nonce atomically and commits; failures roll back.
-- `b00106-single-openclaw-review-login-proposal.sql` stages a dedicated LOGIN
-  role with a NULL password and only SET ROLE membership (no inheritance).
-  Runtime credentials and gateway binding require a separate approved DEV
-  cutover. Do not store passwords in source, SQL, logs, or browser state.
-- Production binding must be done through a separately reviewed gateway
-  identity and dedicated secure DB credential provisioning. The role is
-  **NOLOGIN and cannot be used live** until an approved cutover.
+- PostgreSQL `NOLOGIN` roles cannot authenticate directly. Keep the original
+  NOLOGIN writer unchanged. The proposed dedicated LOGIN authenticates via
+  pinned TLS and receives only six column-level INSERT grants plus its own
+  exact-job FORCE RLS policy. `current_user=session_user`; **no SET ROLE**.
+- `b00106-single-openclaw-review-login-proposal.sql` creates this isolated
+  LOGIN with a NULL password, NOINHERIT and a connection limit. A real password
+  and gateway binding still require a separately approved DEV cutover.
+  Do not store passwords in source, SQL, logs, or browser state.
+- Runtime binding must use separately reviewed gateway identity and dedicated
+  secure DB credentials. The existing legacy writer stays NOLOGIN; the new
+  proposed LOGIN remains unusable over password authentication until cutover.
 
 ## LOCAL FIRST and actual release barriers
 

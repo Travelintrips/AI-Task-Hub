@@ -83,7 +83,7 @@ try:
     security = sql(f"""SELECT c.relrowsecurity::int,c.relforcerowsecurity::int,
         (SELECT count(*) FROM pg_policy WHERE polrelid=c.oid)
         FROM pg_class c WHERE c.oid='{TABLE}'::regclass""", tuples=True).stdout.strip()
-    assert security == "1|1|1", security
+    assert security == "1|1|2", security
     permission = sql(f"""SELECT
        has_table_privilege('{ROLE}','{TABLE}','INSERT')::int,
        has_any_column_privilege('{ROLE}','{TABLE}','INSERT')::int,
@@ -137,35 +137,36 @@ try:
     assert insert(nonce="x"*64, review=REVIEW2).returncode != 0
     count = sql(f"SELECT count(*) FROM {TABLE}", tuples=True).stdout.strip()
     assert count == "1", count
-    membership = sql(f"""SELECT (pg_has_role('{LOGIN}','{ROLE}','SET')
+    # Exactly one authenticated LOGIN principal, no SET ROLE or role inheritance.
+    membership = sql(f"""SELECT (NOT pg_has_role('{LOGIN}','{ROLE}','SET')
       AND NOT pg_has_role('{LOGIN}','{ROLE}','USAGE'))::int""", tuples=True).stdout.strip()
     assert membership == "1", membership
-    # The transport session can SET LOCAL ROLE, while the NOLOGIN writer
-    # remains non-authenticatable and the LOGIN session cannot INSERT directly.
     direct = sql(f"""SET SESSION AUTHORIZATION {LOGIN};
-      INSERT INTO {TABLE} (job_id,nonce_sha256,source_sha256,
-        review_run_id,issued_at,expires_at)
-      VALUES ('{JOB}','{'8'*64}','{HEX}',
-        '7b311293-aef8-432e-827a-a74813b2f18b',
-        clock_timestamp(),clock_timestamp()+interval '90 seconds');""",
-      check=False)
-    assert direct.returncode != 0, direct.stdout
-    scoped = sql(f"""SET SESSION AUTHORIZATION {LOGIN};
-      BEGIN; SET LOCAL ROLE {ROLE};
       SELECT row_to_json(q) FROM ({role_sql}) q;
       INSERT INTO {TABLE} (job_id,nonce_sha256,source_sha256,
         review_run_id,issued_at,expires_at)
       VALUES ('{JOB}','{'9'*64}','{HEX}',
         '8b311293-aef8-432e-827a-a74813b2f18b',
-        clock_timestamp(),clock_timestamp()+interval '90 seconds');
-      COMMIT;""", check=False)
-    assert scoped.returncode == 0 and 'INSERT 0 1' in scoped.stdout, scoped.stderr
-    assert f'"actor":"{ROLE}"' in scoped.stdout, scoped.stdout
-    assert f'"login":"{LOGIN}"' in scoped.stdout, scoped.stdout
+        transaction_timestamp(),transaction_timestamp()+interval '90 seconds');""",
+      check=False)
+    assert direct.returncode == 0 and 'INSERT 0 1' in direct.stdout, direct.stderr
+    assert f'"actor":"{LOGIN}"' in direct.stdout, direct.stdout
+    assert f'"login":"{LOGIN}"' in direct.stdout, direct.stdout
+    denied = sql(f"""SET SESSION AUTHORIZATION {LOGIN};
+      SELECT * FROM {TABLE}""", check=False)
+    assert denied.returncode != 0
+    replay = sql(f"""SET SESSION AUTHORIZATION {LOGIN};
+      INSERT INTO {TABLE} (job_id,nonce_sha256,source_sha256,
+        review_run_id,issued_at,expires_at)
+      VALUES ('{JOB}','{'9'*64}','{HEX}',
+        '8b311293-aef8-432e-827a-a74813b2f18b',
+        transaction_timestamp(),transaction_timestamp()+interval '90 seconds')
+      ON CONFLICT DO NOTHING""", check=False)
+    assert replay.returncode == 0 and 'INSERT 0 0' in replay.stdout, replay.stderr
     final_count = sql(f"SELECT count(*) FROM {TABLE}", tuples=True).stdout.strip()
     assert final_count == "2", final_count
-    print("B00106_NOLOGIN_WRITER_SCOPED_LOGIN_TRANSACTION=PASS")
-    print("DIRECT_LOGIN_INSERT=DENY; SET_LOCAL_ROLE_INSERT=PASS")
+    print("B00106_DEDICATED_LOGIN_CURRENT_EQUALS_SESSION=PASS")
+    print("SET_ROLE=ABSENT; DIRECT_COLUMN_SCOPED_INSERT=PASS; REPLAY=DENY")
     print("B00106_SINGLE_OPENCLAW_PG17=PASS")
     print("ONE_SHOT_NONCE=PASS; REPLAY=DENY; SAME_RUN_DUPLICATE=DENY")
     print("EXPIRED_FUTURE_WRONG_JOB_WRONG_ROLE=DENY")
