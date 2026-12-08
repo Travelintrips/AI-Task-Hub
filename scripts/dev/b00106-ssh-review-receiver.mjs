@@ -6,6 +6,8 @@ import {createHash,X509Certificate} from 'node:crypto';
 import {resolve} from 'node:path';
 import {admitB00106SignedReviewFromSsh}
  from '../../artifacts/api-server/src/lib/b00106-ssh-review-transfer.mjs';
+import {publishB00106OwnerReviewManifest}
+ from '../../artifacts/api-server/src/lib/b00106-owner-review-host-manifest.mjs';
 
 const fail=s=>{throw Error('B00106_SSH_RECEIVER_'+s)};
 const REPO='/root/apps/ai-task/development';
@@ -87,6 +89,12 @@ async function main(){
    sourceCommitSha:sha,recordedUtc:new Date().toISOString(),
    releaseDecision:'NO_GO',grantsWorker:false,ownerApprovalRecorded:false};
  fs.writeFileSync(receiptPath,JSON.stringify(record)+'\n',{flag:'wx',mode:0o600});
+ if(process.env.B00106_PUBLISH_OWNER_REVIEW_ENABLED==='true'){
+  publishB00106OwnerReviewManifest({recorded,
+   expectedSourceSha256:createHash('sha256').update(sourceBytes).digest('hex'),
+   serverReviewSecretBase64url});
+  console.log('B00106_DEV_OWNER_REVIEW_FILE=PASS');
+ }
  console.log('B00106_DEV_SIGNED_SOURCE_REVIEW_NONCE=PASS');
  console.log('B00106_RELEASE_DECISION=NO_GO');
 }

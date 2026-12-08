@@ -7,6 +7,8 @@ import {TLSSocket} from 'node:tls';
 import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
+import {preflightB00106OwnerReviewManifestPublication}
+ from '../../artifacts/api-server/src/lib/b00106-owner-review-host-manifest.mjs';
 const REPO='/root/apps/ai-task/development';
 const TRUST='/etc/ai-task/b00106-openclaw-review';
 const CUSTODY='/etc/ai-task/b00106-owner-db-credentials';
@@ -54,6 +56,11 @@ async function main(){
   Buffer.from(s,'base64url').toString('base64url')===s;
  if(gateway===server||!validKey(gateway)||!validKey(server))
   deny('INDEPENDENT_SIGNING_KEYS_REQUIRED');
+ // Explicit active-review publication must have correct root custody and
+ // matching server/OTP HMAC BEFORE the one OpenClaw model invocation.
+ if(process.env.B00106_PUBLISH_OWNER_REVIEW_ENABLED==='true')
+  preflightB00106OwnerReviewManifestPublication({
+   serverReviewSecretBase64url:server});
  const cfg=JSON.parse(privateFile(CUSTODY+'/b00106-nonce-login.json'));
  if(cfg.project!=='xssrfshdrtdfupgqwfdw'||cfg.role!==ROLE||
     cfg.host!==HOST||cfg.port!==5432||cfg.database!=='postgres'||

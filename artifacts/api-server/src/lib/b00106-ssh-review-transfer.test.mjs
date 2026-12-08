@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import './b00106-owner-review-host-manifest.test.mjs';
 import {packB00106SignedReviewForSsh as pack,
  admitB00106SignedReviewFromSsh as accept} from './b00106-ssh-review-transfer.mjs';
 process.env.NODE_ENV='test';
@@ -28,6 +29,7 @@ const ok={kind:'B00106_ONE_OPENCLAW_REVIEW_HMAC_SOURCE_CANDIDATE',
  atomicSupabaseNonceConsumed:true,ownerApprovalRecorded:false,
  grantsClaim:false,grantsWorker:false,grantsAck:false,
  releaseDecision:'NO_GO_OWNER_GOOGLE_OTP_AND_EXECUTION_SEPARATE',
+ review:{reviewer:'cst-engineering-reviewer',scope:'SOURCE_ONLY'},
  reviewReceipt:{test:'source-only'}};
 const payload=pack(capture);
 const opts={payload,sourceBytes,gatewayKeyBase64url:keyA,
@@ -86,6 +88,7 @@ test('source-only review is passed to admission and cannot authorize worker',asy
  }});
  assert.equal(calls,1);
  assert.equal(admitted.kind,'B00106_SSH_REVIEW_NONCE_CONSUMED_SOURCE_ONLY');
+ assert.deepEqual(admitted.review,ok.review);
  assert.equal(admitted.releaseDecision,'NO_GO');
  assert.equal(admitted.ownerApprovalRecorded,false);
  assert.equal(admitted.grantsClaim,false);

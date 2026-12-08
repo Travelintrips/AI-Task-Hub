@@ -80,7 +80,9 @@ export async function admitB00106SignedReviewFromSsh({
     result?.releaseDecision!=='NO_GO_OWNER_GOOGLE_OTP_AND_EXECUTION_SEPARATE')
   deny('SOURCE_ONLY_DURABLE_ADMISSION_REQUIRED');
  return Object.freeze({kind:'B00106_SSH_REVIEW_NONCE_CONSUMED_SOURCE_ONLY',
-  reviewReceipt:result.reviewReceipt,
+  // The authenticated advisory review is needed only for a separate, explicit
+  // DEV host publication. It never constitutes Owner approval or execution.
+  review:result.review,reviewReceipt:result.reviewReceipt,
   nonceSha256:payload.nonceSha256,
   reviewRunId:payload.envelope.claims.reviewRunId,
   releaseDecision:'NO_GO',ownerApprovalRecorded:false,

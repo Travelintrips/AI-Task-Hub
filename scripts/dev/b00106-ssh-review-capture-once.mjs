@@ -32,11 +32,18 @@ function pinFile(p,max){
 }
 async function deliver(payload,gitSha,preflight=false){
  const remote=preflight?
+  'env NODE_ENV=development APP_ENV=development '+
+  'B00106_SINGLE_OPENCLAW_REVIEW_ENABLED=true '+
+  'B00106_CONFIRMED_CONSENT_STAGE_ENABLED=false '+
+  'B00106_PUBLISH_OWNER_REVIEW_ENABLED='+
+  (process.env.B00106_PUBLISH_OWNER_REVIEW_ENABLED==='true'?'true':'false')+' '+
   'node /root/apps/ai-task/development/scripts/dev/'+
   'b00106-ssh-review-host-preflight.mjs '+gitSha:
   'env NODE_ENV=development APP_ENV=development '+
   'B00106_SINGLE_OPENCLAW_REVIEW_ENABLED=true '+
   'B00106_CONFIRMED_CONSENT_STAGE_ENABLED=false '+
+  'B00106_PUBLISH_OWNER_REVIEW_ENABLED='+
+  (process.env.B00106_PUBLISH_OWNER_REVIEW_ENABLED==='true'?'true':'false')+' '+
   'node /root/apps/ai-task/development/scripts/dev/'+
   'b00106-ssh-review-receiver.mjs '+gitSha;
  const args=['-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
@@ -103,8 +110,10 @@ async function main(){
  const payload=packB00106SignedReviewForSsh(captured);
  stage='SSH_NONCE_TRANSFER';
  const first=await deliver(payload,expectedGitSha);
- if(first.code!==0||first.stdout!==
-  'B00106_DEV_SIGNED_SOURCE_REVIEW_NONCE=PASS\nB00106_RELEASE_DECISION=NO_GO')
+ const published=process.env.B00106_PUBLISH_OWNER_REVIEW_ENABLED==='true';
+ const expectedOutput=(published?'B00106_DEV_OWNER_REVIEW_FILE=PASS\n':'')+
+  'B00106_DEV_SIGNED_SOURCE_REVIEW_NONCE=PASS\nB00106_RELEASE_DECISION=NO_GO';
+ if(first.code!==0||first.stdout!==expectedOutput)
   deny('VPS_DURABLE_NONCE_NOT_CONFIRMED');
  console.log('B00106_DELL_VPS_SOURCE_ONLY_DURABLE_NONCE=PASS');
  // One same-envelope replay test, no second OpenClaw/model call.
