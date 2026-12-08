@@ -31,14 +31,12 @@ function pinFile(p,max){
  return sha(readFileSync(p));
 }
 async function deliver(payload,gitSha,preflight=false){
- const remote=preflight?
-  'node /root/apps/ai-task/development/scripts/dev/'+
-  'b00106-ssh-review-host-preflight.mjs '+gitSha:
-  'env NODE_ENV=development APP_ENV=development '+
-  'B00106_SINGLE_OPENCLAW_REVIEW_ENABLED=true '+
-  'B00106_CONFIRMED_CONSENT_STAGE_ENABLED=false '+
-  'node /root/apps/ai-task/development/scripts/dev/'+
-  'b00106-ssh-review-receiver.mjs '+gitSha;
+ // Both preflight and the durable one-shot nonce receiver must reach the
+ // existing CST-DEV PostgreSQL TLS endpoint through the private Docker v6
+ // network. Keep the SAME root-held secrets and pinned source checkout.
+ const remote='bash /root/apps/ai-task/development/scripts/dev/'+
+  'b00106-ssh-review-private-v6.sh '+
+  (preflight?'preflight ':'receive ')+gitSha;
  const args=['-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
   '-o','ConnectTimeout=7','-o','IdentitiesOnly=yes',
   '-i',SSH_KEY,'root@'+HOST,remote];
