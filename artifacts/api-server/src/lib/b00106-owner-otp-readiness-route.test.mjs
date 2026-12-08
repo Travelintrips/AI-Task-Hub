@@ -255,31 +255,49 @@ test('OpenAPI-generated client remains contract-first and source-only',()=>{
   assert.equal(spec.includes('  '+route),true,'OPENAPI_ROUTE_MISSING_'+route);
   assert.equal(spec.includes('operationId: '+operation),true,'OPENAPI_OPERATION_MISSING_'+operation);
   assert.equal(generated.includes('export const '+operation+' ='),true,'ORVAL_CLIENT_MISSING_'+operation);
-  // Retain the old review-dependent API as an independent, non-UI approval
-  // workflow. The identity screen MUST use only the distinct operations.
+  // Both explicit UI modes use only their corresponding generated operations.
+  // Identity verification must never be treated as durable consent.
   if(operation!=='getB00106OwnerOtpStatus')
    assert.equal(client.includes(operation)||page.includes(operation),true,
     'UI_NOT_USING_GENERATED_'+operation);
  }
  assert.match(client,/import\("@workspace\/api-client-react"\)/);
- assert.match(page,/import \{ getB00106OwnerIdentityOtpStatus \} from "@workspace\/api-client-react"/);
- assert.doesNotMatch(page,/getB00106OwnerOtpStatus|approveB00106/);
+ assert.match(page,/import \{ getB00106OwnerIdentityOtpStatus, getB00106OwnerOtpStatus \} from "@workspace\/api-client-react"/);
+ assert.match(page,/mode === "identity" \? getB00106OwnerIdentityOtpStatus : getB00106OwnerOtpStatus/);
+ assert.match(page,/issueB00106IdentityOnlyOtpFromFreshGoogle/);
+ assert.match(page,/confirmB00106IdentityOnlyOtpFromFreshGoogle/);
+ assert.match(page,/issueB00106OwnerOtpFromFreshGoogle/);
+ assert.match(page,/confirmB00106OwnerOtpFromFreshGoogle/);
+ assert.doesNotMatch(page,/approveB00106NoEffectReclaim|approveB00106Retry1/);
  assert.doesNotMatch(client,/localStorage\.setItem|sessionStorage\.setItem|window\.location\.hash/);
  const guard=readFileSync(new URL('./b00106-owner-otp-status.mjs',import.meta.url),'utf8');
  assert.match(guard,/consentMode==='false'\|\|consentMode==='true'/);
  assert.match(guard,/ports\.preflightConfirmedConsent\(\)/);
 });
 
-test('browser rechecks identity-only readiness while legacy approval still needs HMAC',()=>{
+test('browser rechecks selected OTP readiness; identity and consent remain distinct',()=>{
  const page=readFileSync(new URL('../../../ai-task-center/src/pages/b00106-owner-otp.tsx',import.meta.url),'utf8');
+ const client=readFileSync(new URL('../../../ai-task-center/src/lib/b00106-owner-otp-client.ts',import.meta.url),'utf8');
  assert.match(page,/const assertIdentityReadyNow = async/);
- assert.match(page,/await assertIdentityReadyNow\(token\);\s*await issueB00106IdentityOnlyOtpFromFreshGoogle/);
- assert.match(page,/await assertIdentityReadyNow\(token\);\s*await confirmB00106IdentityOnlyOtpFromFreshGoogle/);
- assert.match(page,/if \(!assertB00106IdentityOtpStatus\(reply\)\.configured\)/);
- assert.match(page,/clearB00106OwnerOtpMemory\(\);\s*setStatus\("disabled"\)/);
- const legacy=readFileSync(new URL('./b00106-owner-otp-status.mjs',import.meta.url),'utf8');
- assert.match(legacy,/verifyB00106OpenClawReviewReceipt/);
- assert.doesNotMatch(page,/issueB00106OwnerOtpFromFreshGoogle|confirmB00106OwnerOtpFromFreshGoogle/);
+ assert.match(page,/await assertIdentityReadyNow\(token\)/);
+ assert.match(page,/mode === "identity" \? getB00106OwnerIdentityOtpStatus : getB00106OwnerOtpStatus/);
+ assert.match(page,/mode === "identity"\s*\? assertB00106IdentityOtpStatus\(reply\)\.configured\s*:\s*assertB00106OtpStatus\(reply\)\.configured/);
+ assert.match(page,/if \(!ready\)/);
+ assert.match(page,/mode === "identity"\)\s*await issueB00106IdentityOnlyOtpFromFreshGoogle/);
+ assert.match(page,/else\s*await issueB00106OwnerOtpFromFreshGoogle/);
+ assert.match(page,/if \(mode === "identity"\) \{\s*await confirmB00106IdentityOnlyOtpFromFreshGoogle/);
+ assert.match(page,/const approval = await confirmB00106OwnerOtpFromFreshGoogle/);
+ assert.match(page,/if \(!approval\) throw new Error/);
+ assert.match(page,/status !== "configured" \|\| secondsRemaining < 100/);
+ assert.match(page,/claim, worker, dan ACK tetap tidak diizinkan/);
+ assert.match(page,/Claim, worker, ACK, event13 dan PROD tetap NO_GO/);
+ assert.match(client,/consent: B00106_OTP_ACTION/);
+ assert.match(client,/assertB00106OtpConfirmed\(confirmed\)\.ownerApprovalRecorded/);
+ assert.match(client,/purpose: B00106_IDENTITY_OTP_PURPOSE/);
+ assert.doesNotMatch(page,/localStorage\.setItem|window\.location\.hash/);
+ const guard=readFileSync(new URL('./b00106-owner-otp-status.mjs',import.meta.url),'utf8');
+ assert.match(guard,/verifyB00106OpenClawReviewReceipt/);
+ assert.match(guard,/ports\.preflightConfirmedConsent\(\)/);
 });
 
 test('actual global NULL-company Super Admin may inspect SOURCE_ONLY OTP readiness',async()=>{
