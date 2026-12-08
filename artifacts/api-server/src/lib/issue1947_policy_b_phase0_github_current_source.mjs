@@ -38,14 +38,17 @@ export const PHASE0_REVIEW_REQUIRED_FILES=Object.freeze([
 const record=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
 const fail=()=>false;
 async function boundedJson(fetcher,token,suffix,allowFilesLink=false){
+  // Root-socket mode never exposes a GitHub token to the container;
+  // its fixed-path Unix transport returns complete authenticated metadata.
+  const headers={
+    Accept:"application/vnd.github+json",
+    "X-GitHub-Api-Version":"2022-11-28",
+    "User-Agent":"CST-DEV-PolicyB-Phase0-ReadOnly",
+    ...(token===undefined?{}:{Authorization:"Bearer "+token})
+  };
   const response=await fetcher(API+suffix,{
     method:"GET",redirect:"error",cache:"no-store",
-    headers:{
-      Accept:"application/vnd.github+json",
-      Authorization:"Bearer "+token,
-      "X-GitHub-Api-Version":"2022-11-28",
-      "User-Agent":"CST-DEV-PolicyB-Phase0-ReadOnly"
-    },
+    headers,
     signal:AbortSignal.timeout(5000)
   });
   const hasNext=/\brel\s*=\s*"?next\b/i.test(response?.headers?.get("link")??"");
@@ -205,13 +208,15 @@ function goodPacket(body,files,sha){
 }
 export function createPhase0CurrentGithubReview({
   enabled=false,reviewedHeadSha,builtSourceSha,prNumber,
-  readonlyToken,fetcher=fetch
+  readonlyToken,trustedRootSocket=false,fetcher=fetch
 }={}){
+  const fixedSocketMode=trustedRootSocket===true&&readonlyToken===undefined;
+  const scopedTokenMode=trustedRootSocket===false&&TOKEN.test(readonlyToken??"");
   if(enabled!==true||!HEAD.test(reviewedHeadSha??"")||
      reviewedHeadSha!==builtSourceSha||
      reviewedHeadSha===PHASE0_SOURCE_SHA||
      !Number.isSafeInteger(prNumber)||prNumber<1||prNumber>999999999||
-     !TOKEN.test(readonlyToken??"")||typeof fetcher!=="function")
+     !(fixedSocketMode||scopedTokenMode)||typeof fetcher!=="function")
     throw Error("PHASE0_CURRENT_SOURCE_VERIFIER_DEFAULT_OFF");
   return Object.freeze({
     verifyCurrentGithubReview:async(input)=>{

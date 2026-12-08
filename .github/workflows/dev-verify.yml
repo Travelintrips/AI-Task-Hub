@@ -35,10 +35,12 @@ jobs:
       - name: Verify Issue1947 receipt Compose staging stays DEV-only and OFF (isolated)
         run: |
           python3 -B scripts/dev/issue1947-preconsent-staging-preflight.test.py
+          python3 -B scripts/dev/issue1947-preconsent-activation-preflight.test.py
+          python3 -B scripts/dev/issue1947-root-github-readonly-proxy.test.py
           bash -n deploy/hostinger/deploy.sh
       - name: Verify Issue1947 pre-activation Owner OTP remains isolated (source-only, no deploy)
         run: |
-          node --test artifacts/api-server/src/lib/issue1947_phase0_preconsent_http.test.mjs artifacts/api-server/src/lib/issue1947_phase0_preconsent_runtime_ports.test.mjs
+          node --test artifacts/api-server/src/lib/issue1947_phase0_preconsent_http.test.mjs artifacts/api-server/src/lib/issue1947_phase0_preconsent_runtime_ports.test.mjs artifacts/api-server/src/lib/issue1947_phase0_root_github_readonly_fetch.test.mjs
           node --experimental-strip-types --test artifacts/ai-task-center/src/lib/issue1947-phase0-preconsent-flow.test.mjs
       - name: Verify Hostinger DEV exact-SHA release gate (isolated, no deploy)
         run: |
