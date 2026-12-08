@@ -9,6 +9,7 @@ import {resolve,isAbsolute,dirname} from 'node:path';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {B00106_SINGLE_OPENCLAW_TRANSPORT_FIELDS as fields,
  B00106_SINGLE_OPENCLAW_TRANSPORT_DOMAIN as domain,
+ hasB00106SafeGatewayDeliveryResult,
  hasB00106ExactDeliveryProjection,
  verifyB00106SingleOpenClawGatewayReview} from './b00106-single-openclaw-review.mjs';
 const execFile=promisify(execFileCallback);
@@ -136,15 +137,11 @@ export async function captureB00106OneOpenClawGatewayReview({
  // successful user-turn processing. It is not Owner consent or an ACK.
  const gatewayFields=new Set(['runId','status','summary','result',
   'deliveryStatus','inputProcessingCompleted']);
- const resultFields=new Set(['meta','payloads','deliveryStatus']);
  if(Object.keys(raw).some(k=>!gatewayFields.has(k))||
     (Object.prototype.hasOwnProperty.call(raw,'inputProcessingCompleted')&&
      raw.inputProcessingCompleted!==true)||
     (raw.summary!==undefined&&typeof raw.summary!=='string')||
-    !raw.result||typeof raw.result!=='object'||Array.isArray(raw.result)||
-    !Object.prototype.hasOwnProperty.call(raw.result,'meta')||
-    !Object.prototype.hasOwnProperty.call(raw.result,'payloads')||
-    Object.keys(raw.result).some(k=>!resultFields.has(k)))
+    !hasB00106SafeGatewayDeliveryResult(raw.result))
   deny('GATEWAY_FRAME_SCHEMA_UNSUPPORTED');
  if(!hasB00106ExactDeliveryProjection(raw))
   deny('GATEWAY_DELIVERY_PROJECTION_MISMATCH');

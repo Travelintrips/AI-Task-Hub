@@ -26,6 +26,29 @@ const exact=(object,keys)=>object!==null&&typeof object==='object'&&!Array.isArr
  Object.keys(object).sort().join('|')===keys.slice().sort().join('|');
 const owns=(obj,k)=>obj!==null&&typeof obj==='object'&&
  Object.prototype.hasOwnProperty.call(obj,k);
+// Observed on the real OpenClaw 2026.11.13 Gateway: source-only CLI
+// success can add result.sourceReplyDeliveryState. Accept only this
+// readback field plus the previously verified optional delivery projection.
+// Any messaging, spawn, cron, worker or unknown side-effect field is rejected.
+export function hasB00106SafeGatewayDeliveryResult(result){
+ const allowed=new Set(['meta','payloads','deliveryStatus','sourceReplyDeliveryState']);
+ if(!result||typeof result!=='object'||Array.isArray(result)||
+    !owns(result,'meta')||!result.meta||typeof result.meta!=='object'||
+    Array.isArray(result.meta)||!Array.isArray(result.payloads)||
+    Object.keys(result).some(k=>!allowed.has(k)))return false;
+ if(owns(result,'sourceReplyDeliveryState')&&
+    !['delivered','pending','missing'].includes(result.sourceReplyDeliveryState))
+  return false;
+ // Delivery is disabled for this reviewer. A claimed send or an attempted
+ // outbound delivery must never be treated as a source-only review.
+ if(owns(result,'deliveryStatus')){
+  const d=result.deliveryStatus;
+  if(!d||typeof d!=='object'||Array.isArray(d)||
+     d.requested===true||d.attempted===true||d.succeeded===true||
+     ['sent','partial_failed','failed'].includes(d.status))return false;
+ }
+ return true;
+}
 // OpenClaw 2026.11 CLI `--json` may project result.deliveryStatus onto the
 // top level. The projection is informational only, never authorization.
 // Require the CLI's exact mirrored value, or reject the whole signed frame.
@@ -104,8 +127,7 @@ export function verifyB00106SingleOpenClawGatewayReview({
     raw.inputProcessingCompleted===true)&&
    raw.status==='ok'&&raw.runId===c.reviewRunId&&
    (raw.summary===undefined||typeof raw.summary==='string')&&
-   (exact(raw.result,['meta','payloads'])||
-    exact(raw.result,['meta','payloads','deliveryStatus']))&&
+   hasB00106SafeGatewayDeliveryResult(raw.result)&&
    hasB00106ExactDeliveryProjection(raw);
  const reply=gatewayValid?raw.result:null;
  const meta=reply?.meta,agent=meta?.agentMeta,terminal=agent?.terminalReceipt;
