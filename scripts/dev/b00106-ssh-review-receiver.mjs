@@ -66,7 +66,8 @@ async function main(){
  const cert=new X509Certificate(caPem);
  if(createHash('sha256').update(cert.raw).digest('hex')!==ROOT_SHA)
   fail('INDEPENDENT_CA_PIN_REQUIRED');
- const sourcePath=resolve(REPO,'artifacts/api-server/src/lib/b00106-single-review-source-only-bridge.mjs');
+ // Receiver independently reads the same Owner OTP source as the DELL capture.
+ const sourcePath=resolve(REPO,'artifacts/api-server/src/lib/b00106-owner-otp-http-router.mjs');
  const sourceBytes=fs.readFileSync(sourcePath);
  if(sourceBytes.length<16||sourceBytes.length>262144)
   fail('SOURCE_NOT_BOUNDED');
