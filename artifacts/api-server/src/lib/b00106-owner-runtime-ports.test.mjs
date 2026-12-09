@@ -108,3 +108,21 @@ test('unrecognized consent stage values do not open a consent port',()=>{
   assert.equal(Object.hasOwn(ports,'preflightConfirmedConsent'),false);
  }
 });
+
+
+test('DEV renewal flag reuses the same scoped roles and exposes no new connector',()=>{
+ const env={...cfg(),B00106_REVIEW_RENEWAL_ENABLED:'true',
+  AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED:'false'};
+ const ports=compose({env});
+ assert.equal(typeof ports.loadTrustedReview,'function');
+ assert.equal(typeof ports.preflightReviewRenewal,'function');
+ assert.equal(Object.isFrozen(ports),true);
+ assert.equal(Object.hasOwn(ports,'withRenewalWriter'),false);
+ assert.equal(Object.hasOwn(ports,'withRenewalReader'),false);
+ for(const changes of [{B00106_REVIEW_RENEWAL_ENABLED:'false'},
+  {AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED:'true'},
+  {APP_ENV:'production'}]){
+  const denied=compose({env:{...env,...changes}});
+  assert.equal(Object.hasOwn(denied,'preflightReviewRenewal'),false);
+ }
+});
