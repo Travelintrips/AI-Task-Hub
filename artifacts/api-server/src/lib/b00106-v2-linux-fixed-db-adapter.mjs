@@ -1,5 +1,5 @@
 // B001-06 SOURCE package: fixed DB protocol, no connector or credential loader.
-// A live OS admission adapter is NOT installed. Nonfixture writes always fail.
+// Default-OFF OS execution and DB clients remain separate from application routes.
 // A bounded context constrains time; it is not Owner/host/credential authority.
 import {TLSSocket,checkServerIdentity} from 'node:tls';
 import {createHash,X509Certificate} from 'node:crypto';
@@ -24,6 +24,7 @@ import {B00106_LINUX_CUSTODY_NONCE_COLUMNS as COLUMNS,
  from './b00106-v2-linux-custody-nonce-plan.mjs';
 import {B00106_LINUX_ENROLLED_ATTESTATION_PURPOSE as PURPOSE}
  from './b00106-v2-linux-custody-attestation.mjs';
+import {runB00106LinuxOsProcess} from './b00106-v2-linux-os-process.mjs';
 
 const HOST='db.xssrfshdrtdfupgqwfdw.supabase.co';
 // Same independent public root pin as approved connector #6; no pg import.
@@ -35,6 +36,9 @@ const sha=x=>createHash('sha256').update(x).digest('hex');
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(x);
 const iso=x=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString()===x;
 const snapshots=new WeakMap(),attempts=new WeakMap(),usedClients=new WeakSet();
+const admissions=new WeakMap(),osRequestedSnapshots=new WeakSet();
+const PROOF_FIELDS=['signedEvent','attestation','signature','enrollmentRoot',
+ 'enrollmentOwnerUid','trustRoot','trustOwnerUid'];
 const scope="((job_id = '"+JOB+"'::uuid) AND (event_id = '"+EVENT+"'::text) AND (purpose = '"+PURPOSE+"'::text))";
 const readerPolicies=Object.freeze({
  'public.autonomous_batches':['b00106_observer_batch',"((id = '"+BATCH+"'::uuid) AND (company_id = 'default'::text))"],
@@ -148,6 +152,48 @@ function contextOf(input){
 function sameContext(a,b){
  return ['operationId','notBefore','expiresAt','credentialDeadline'].every(k=>a[k]===b[k]);
 }
+function publicContext(c){
+ return Object.freeze(Object.fromEntries(['operationId','notBefore','expiresAt','credentialDeadline']
+  .map(k=>[k,c[k]])));
+}
+function snapshotFor(snapshot,c,fixture){
+ const prior=snapshots.get(snapshot);
+ if(!prior||prior.fixture!==fixture)fail('INDEPENDENT_SOURCE_SNAPSHOT_REQUIRED');
+ if(!sameContext(prior.context,c))fail('BOUND_OPERATION_CONTEXT_CHANGED');
+ return prior;
+}
+function estimatedSnapshotNow(prior,c){
+ const elapsed=Number((process.hrtime.bigint()-prior.clockAnchorNs)/1000000n);
+ if(!Number.isSafeInteger(elapsed)||elapsed<0)fail('MONOTONIC_SNAPSHOT_CLOCK_REQUIRED');
+ return dbNow(String(prior.nowMs+elapsed),c);
+}
+function sourceFingerprint(source){
+ const b=requireB00106V2LinuxCustodyNonceCandidate(source.nonceCandidate);
+ return sha(canonicalJson({record:b.record,eventValues:b.eventValues}));
+}
+function checkOsSource(source,evidence,fixture){
+ const r=requireB00106V2LinuxCustodyNonceCandidate(source.nonceCandidate).record;
+ const enrolled=JSON.parse(r.enrollmentJson);
+ options(evidence,['hostIdentitySha256','enrollmentSha256','trustManifestSha256',
+  'custodian','verifier','observedAt','sourceManifestSha256']);
+ if(Object.keys(evidence).length!==7||source.fixtureMode!==fixture||
+  evidence.hostIdentitySha256!==r.hostIdentitySha256||
+  evidence.enrollmentSha256!==source.enrollmentSha256||
+  evidence.trustManifestSha256!==source.trustManifestSha256||evidence.observedAt!==r.observedAt||
+  !/^[a-f0-9]{64}$/.test(evidence.sourceManifestSha256))fail('OS_SOURCE_BINDING_MISMATCH');
+ for(const [role,uid] of [['custodian',r.uid],['verifier',enrolled.verifierUid]]){
+  const actor=options(evidence[role],['pid','uid','gid']);
+  if(Object.keys(actor).length!==3||!Number.isSafeInteger(actor.pid)||actor.pid<=0||
+   actor.uid!==uid||actor.gid!==uid)fail('OS_ENROLLED_PRINCIPAL_MISMATCH');
+ }
+ if(evidence.custodian.pid===evidence.verifier.pid)fail('SEPARATE_OS_PROCESSES_REQUIRED');
+}
+async function disposeOsAssets(bound){
+ if(bound.disposeStarted)return;
+ bound.disposeStarted=true;
+ try{await bound.dispose();bound.cleanupComplete=true}
+ catch{bound.cleanupComplete=false;fail('OS_PUBLIC_FIXTURE_CLEANUP_FAILED')}
+}
 function mode(){
  if(process.env.B00106_LINUX_FIXED_DB_FIXTURE_ENABLED!==undefined){
   if(process.env.NODE_ENV!=='test'||process.env.APP_ENV!=='development'||
@@ -158,6 +204,8 @@ function mode(){
  }
  if(process.env.APP_ENV!=='development'||process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED!=='true')
   fail('INERT_DEFAULT_OFF');
+ if(process.env.NODE_ENV==='test'||process.env.NODE_TEST_CONTEXT!==undefined||
+  process.env.B00106_LINUX_OS_FIXTURE_ENABLED!==undefined)fail('LIVE_FIXTURE_CONTEXT_FORBIDDEN');
  return false;
 }
 function pinnedChain(peer){
@@ -306,6 +354,7 @@ export async function readB00106V2LinuxFixedPreflight(input={}){
  const c=contextOf(context),fixture=mode();let began=false;
  try{
   await begin(client,READER,fixture,true);began=true;await limits(client);
+  const clockAnchorNs=process.hrtime.bigint();
   const a=await identity(client,READER,fixture,c,true);await readerCatalog(client);
   const data=await history(client,a.nowMs,12);
   await identity(client,READER,fixture,c,true);
@@ -315,9 +364,70 @@ export async function readB00106V2LinuxFixedPreflight(input={}){
    operationId:c.operationId,fixtureOnly:fixture,databaseSnapshotAuthenticated:true,
    hostIdentityAuthenticated:false,privateKeyCustodyAuthenticated:false,liveEvent13Authorized:false,
    grantsClaim:false,grantsWorker:false,grantsAck:false,releaseDecision:'NO_GO_HOST_ADMISSION_NOT_BOUND'});
-  snapshots.set(result,{...data,nowMs:a.nowMs,client,backendPid:a.backendPid,fixture,context:c});
+  snapshots.set(result,{...data,nowMs:a.nowMs,clockAnchorNs,client,backendPid:a.backendPid,fixture,context:c});
   return result;
  }catch(error){if(began)await rollback(client,error);throw error}
+}
+/** Only this function can mint an OS admission. It authenticates an existing
+ * in-process snapshot before invoking the fixed OS process boundary. A copied
+ * snapshot, JSON witness, callback or caller authentication flag cannot mint one.
+ * One snapshot gets one OS request, including failures and explicit discard.
+ */
+export async function runB00106V2LinuxFixedOsAdmission(input={}){
+ const {snapshot,context}=options(input,['snapshot','context']);
+ const c=contextOf(context),fixture=mode(),prior=snapshotFor(snapshot,c,fixture);
+ const before=estimatedSnapshotNow(prior,c);
+ if(c.end-before<90000)fail('FULL_OS_PROOF_WINDOW_REQUIRED');
+ if(osRequestedSnapshots.has(snapshot))fail('SNAPSHOT_OS_REQUEST_ALREADY_STARTED');
+ // Reserve synchronously before the boundary's first asynchronous operation.
+ osRequestedSnapshots.add(snapshot);
+ const data=Object.freeze({row:prior.row,previousEvents:prior.previousEvents,nowMs:prior.nowMs});
+ const scopedContext=publicContext(c);
+ const request={kind:'B00106_LINUX_OS_BOUND_REQUEST',version:1,context:scopedContext,snapshot:data};
+ let assets;
+ try{
+  const envelope=await runB00106LinuxOsProcess({snapshot:data,context:scopedContext});
+  if(typeof envelope?.dispose==='function')assets={dispose:envelope.dispose,disposeStarted:false};
+  options(envelope,['kind','version','requestSha256','contextSha256','snapshotSha256',
+   'proof','osEvidence','fixtureOnly','writesPerformed','dispose']);
+  if(Object.keys(envelope).length!==10||envelope.kind!=='B00106_LINUX_OS_BOUND_RESULT'||
+   envelope.version!==1||envelope.fixtureOnly!==fixture||mode()!==fixture||
+   envelope.writesPerformed!==0||!assets||
+   envelope.requestSha256!==sha(canonicalJson(request)+'\n')||
+   envelope.contextSha256!==sha(canonicalJson(scopedContext))||
+   envelope.snapshotSha256!==sha(canonicalJson(data)))fail('EXACT_OS_PROCESS_RESULT_REQUIRED');
+  options(envelope.proof,PROOF_FIELDS);
+  if(Object.keys(envelope.proof).length!==(fixture?7:3)||
+   (!fixture&&Object.keys(envelope.proof).some(k=>!PROOF_FIELDS.slice(0,3).includes(k))))
+   fail('EXACT_OS_PROOF_OPTIONS_REQUIRED');
+  const proof=freezeData(JSON.parse(canonicalJson(envelope.proof)));
+  const osEvidence=freezeData(JSON.parse(canonicalJson(envelope.osEvidence)));
+  const now=estimatedSnapshotNow(prior,c);
+  const source=prepareB00106V2LinuxEnrolledEvent13Source({...proof,row:prior.row,
+   previousEvents:prior.previousEvents,nowMs:now});
+  const b=freshProof(source.nonceCandidate,now,c);checkOsSource(source,osEvidence,fixture);
+  const admission=Object.freeze({kind:'B00106_FIXED_DB_OS_ADMISSION_HANDLE',
+   operationId:c.operationId,fixtureOnly:fixture,requestSha256:envelope.requestSha256,
+   nonceSha256:b.record.nonceSha256,eventPayloadSha256:b.record.eventPayloadSha256,
+   osProcessBindingVerified:true,liveEvent13Authorized:false,ownerApprovalRecorded:false,
+   grantsClaim:false,grantsWorker:false,grantsAck:false});
+  admissions.set(admission,{...assets,snapshot,context:c,fixture,proof,osEvidence,
+   proofSha256:sha(canonicalJson(proof)),sourceFingerprint:sourceFingerprint(source),state:'AVAILABLE'});
+  return admission;
+ }catch(error){
+  if(assets)try{await disposeOsAssets(assets)}catch{error.osFixtureCleanupFailed=true}
+  throw error;
+ }
+}
+/** Release an unused handle and its public fixture configuration. This burns
+ * the handle and does not make its snapshot eligible for another OS request.
+ */
+export async function discardB00106V2LinuxFixedOsAdmission(input={}){
+ const {hostAdmission}=options(input,['hostAdmission']),bound=admissions.get(hostAdmission);
+ if(!bound||bound.state!=='AVAILABLE')fail('UNUSED_OS_ADMISSION_REQUIRED');
+ bound.state='DISCARDED';await disposeOsAssets(bound);
+ return Object.freeze({kind:'B00106_FIXED_DB_OS_ADMISSION_DISCARDED',fixtureOnly:bound.fixture,
+  writesPerformed:0,osFixtureCleanupComplete:bound.cleanupComplete,retryAllowed:false});
 }
 function freshProof(candidate,now,context){
  const b=requireB00106V2LinuxCustodyNonceCandidate(candidate),r=b.record;
@@ -330,21 +440,30 @@ function freshProof(candidate,now,context){
   fail('DATABASE_PROOF_FRESHNESS_REQUIRED');
  return b;
 }
-/** Live admission is deliberately unavailable. Fixture opt-in only admits the
- * exact loopback test target, never a caller-declared host-authentication flag.
- * The supplied proof is verified again inside this function against its branded
- * independent snapshot; a prebuilt nonce candidate is not an admission token.
+/** Live execution requires the retained result of the actual OS process.
+ * Raw source proofs remain restricted to the exact disposable fixture path.
+ * Both paths reverify source against their authenticated snapshot and DB clock.
+ * The admission is consumed synchronously before BEGIN, including failures.
  */
 export async function executeB00106V2LinuxFixedTransaction(input={}){
- const {client,snapshot,proof,context}=options(input,['client','snapshot','proof','context','hostAdmission']);
+ const {client,snapshot,proof:suppliedProof,context,hostAdmission}=
+  options(input,['client','snapshot','proof','context','hostAdmission']);
  const c=contextOf(context),fixture=mode();
- if(!fixture)fail('LIVE_OS_ADMISSION_ADAPTER_NOT_BOUND');
- const prior=snapshots.get(snapshot);
- if(!prior||!prior.fixture||prior.client===client)
-  fail('INDEPENDENT_SOURCE_SNAPSHOT_REQUIRED');
- if(!sameContext(prior.context,c))fail('BOUND_OPERATION_CONTEXT_CHANGED');
- options(proof,['signedEvent','attestation','signature','enrollmentRoot','enrollmentOwnerUid','trustRoot','trustOwnerUid']);
- let began=false,commitSent=false,attempt;
+ let osBinding,proof=suppliedProof;
+ if(hostAdmission!==undefined||!fixture){
+  osBinding=admissions.get(hostAdmission);
+  if(!osBinding||osBinding.fixture!==fixture||osBinding.state!=='AVAILABLE')
+   fail('TRUSTED_UNUSED_OS_PROCESS_ADMISSION_REQUIRED');
+  if(suppliedProof!==undefined)fail('CALLER_PROOF_WITH_OS_ADMISSION_DENIED');
+  if(osBinding.snapshot!==snapshot)fail('OS_ADMISSION_SNAPSHOT_MISMATCH');
+  if(!sameContext(osBinding.context,c))fail('BOUND_OPERATION_CONTEXT_CHANGED');
+  proof=osBinding.proof;
+ }
+ const prior=snapshotFor(snapshot,c,fixture);
+ if(prior.client===client)fail('INDEPENDENT_SOURCE_SNAPSHOT_REQUIRED');
+ options(proof,PROOF_FIELDS);
+ if(osBinding){osBinding.state='CONSUMED';osBinding.writer=client}
+ let began=false,commitSent=false,commitConfirmed=false,attempt,failure;
  try{
   await begin(client,WRITER,fixture,false);began=true;await limits(client);
   const a=await identity(client,WRITER,fixture,c,false);await nonceCatalog(client);
@@ -353,10 +472,16 @@ export async function executeB00106V2LinuxFixedTransaction(input={}){
   const source=prepareB00106V2LinuxEnrolledEvent13Source({...proof,row:prior.row,
    previousEvents:prior.previousEvents,nowMs:a.nowMs});
   const candidate=source.nonceCandidate,bound=freshProof(candidate,a.nowMs,c);
-  if(source.fixtureMode!==true)fail('DISPOSABLE_ENROLLMENT_REQUIRED');
+  if(source.fixtureMode!==fixture)fail('MATCHING_ENROLLMENT_MODE_REQUIRED');
+  if(osBinding){
+   if(sha(canonicalJson(proof))!==osBinding.proofSha256||
+    sourceFingerprint(source)!==osBinding.sourceFingerprint)fail('OS_ADMITTED_SOURCE_CHANGED');
+   checkOsSource(source,osBinding.osEvidence,fixture);
+  }
   attempt=Object.freeze({kind:'B00106_FIXED_DB_ATTEMPT_HANDLE',operationId:c.operationId,
-   fixtureOnly:true,nonceSha256:bound.record.nonceSha256,eventPayloadSha256:bound.record.eventPayloadSha256});
-  attempts.set(attempt,{candidate,source,writer:client,writerPid:a.backendPid,context:c,
+   fixtureOnly:fixture,osProcessBindingVerified:!!osBinding,
+   nonceSha256:bound.record.nonceSha256,eventPayloadSha256:bound.record.eventPayloadSha256});
+  attempts.set(attempt,{candidate,source,writer:client,writerPid:a.backendPid,context:c,fixture,osBinding,
    historicalSnapshotSha256:sha(canonicalJson({row:prior.row,events:prior.previousEvents}))});
   const n=await client.query(NONCE_SQL,bound.nonceValues);
   if(n?.command!=='INSERT'||n.rowCount!==1)fail('EXACT_ONE_NONCE_INSERT_REQUIRED');
@@ -365,19 +490,32 @@ export async function executeB00106V2LinuxFixedTransaction(input={}){
   const beforeCommit=await identity(client,WRITER,fixture,c,false);freshProof(candidate,beforeCommit.nowMs,c);
   commitSent=true;
   if((await client.query('COMMIT'))?.command!=='COMMIT')fail('COMMIT_NOT_CONFIRMED');
-  began=false;
-  return Object.freeze({kind:'B00106_FIXED_DISPOSABLE_NONCE_EVENT_TRANSACTION_COMMITTED',attempt,
-   fixtureOnly:true,syntheticNonceRowsInserted:1,syntheticEventRowsInserted:1,
-   independentReadbackVerified:false,hostIdentityAuthenticated:false,privateKeyCustodyAuthenticated:false,
+  began=false;commitConfirmed=true;
+  return Object.freeze({kind:fixture?'B00106_FIXED_DISPOSABLE_NONCE_EVENT_TRANSACTION_COMMITTED':
+   'B00106_FIXED_LINUX_OS_NONCE_EVENT_TRANSACTION_COMMITTED',attempt,
+   fixtureOnly:fixture,...(fixture?{syntheticNonceRowsInserted:1,syntheticEventRowsInserted:1}:
+    {nonceRowsInserted:1,eventRowsInserted:1}),osProcessBindingVerified:!!osBinding,
+   independentReadbackVerified:false,hostIdentityAuthenticated:!fixture&&!!osBinding,
+   privateKeyCustodyAuthenticated:!fixture&&!!osBinding,actualEvent13Recorded:!fixture,
    liveEvent13Authorized:false,ownerApprovalRecorded:false,grantsClaim:false,grantsWorker:false,grantsAck:false,
-   releaseDecision:'NO_GO_LIVE_OS_ADMISSION_ADAPTER_NOT_BOUND'});
+   releaseDecision:fixture?'NO_GO_DISPOSABLE_DB_FIXTURE_ONLY':'NO_GO_INDEPENDENT_POSTCOMMIT_READBACK_REQUIRED'});
  }catch(cause){
   if(commitSent){
    const error=Error('B00106_LINUX_FIXED_DB_COMMIT_OUTCOME_UNKNOWN_NO_RETRY',{cause});
    error.commitOutcomeUnknown=true;error.retryAllowed=false;error.independentReconciliationRequired=true;
-   error.reconciliation=attempt;if(began)await rollback(client,error);throw error;
+   error.reconciliation=attempt;failure=error;if(began)await rollback(client,error);throw error;
   }
-  if(began)await rollback(client,cause);throw cause;
+  failure=cause;if(began)await rollback(client,cause);throw cause;
+ }finally{
+  if(osBinding)try{await disposeOsAssets(osBinding)}catch{
+   if(failure)failure.osFixtureCleanupFailed=true;
+   else{
+    const error=Error('B00106_LINUX_FIXED_DB_OS_PUBLIC_FIXTURE_CLEANUP_FAILED');
+    error.transactionCommitted=commitConfirmed;error.retryAllowed=false;
+    error.osFixtureCleanupFailed=true;error.independentReconciliationRequired=!!attempt;
+    error.reconciliation=attempt;throw error;
+   }
+  }
  }
 }
 /** Reconciles the retained proof on a separate authenticated reader. A copied
@@ -388,8 +526,9 @@ export async function executeB00106V2LinuxFixedTransaction(input={}){
 export async function readB00106V2LinuxFixedPostCommit(input={}){
  const {client,attempt,context}=options(input,['client','attempt','context']);
  const c=contextOf(context),fixture=mode(),bound=attempts.get(attempt);
- if(!fixture)fail('LIVE_OS_ADMISSION_ADAPTER_NOT_BOUND');
- if(!bound||bound.writer===client)fail('INDEPENDENT_RECONCILIATION_HANDLE_REQUIRED');
+ if(!bound||bound.fixture!==fixture||bound.writer===client)
+  fail('INDEPENDENT_RECONCILIATION_HANDLE_REQUIRED');
+ if(!fixture&&!bound.osBinding)fail('TRUSTED_OS_PROCESS_ADMISSION_REQUIRED');
  if(!sameContext(bound.context,c))fail('BOUND_OPERATION_CONTEXT_CHANGED');
  let began=false;
  try{
@@ -412,11 +551,15 @@ export async function readB00106V2LinuxFixedPostCommit(input={}){
   }
   if((await client.query('COMMIT'))?.command!=='COMMIT')fail('READ_TRANSACTION_END_NOT_CONFIRMED');
   began=false;
-  return Object.freeze({kind:'B00106_FIXED_DB_INDEPENDENT_DUAL_READBACK',fixtureOnly:true,
+  return Object.freeze({kind:'B00106_FIXED_DB_INDEPENDENT_DUAL_READBACK',fixtureOnly:fixture,
    databaseReaderAuthenticated:true,rowContentsMatch:comparison.rowContentsMatch,
    freshAtReadback:comparison.freshAtReadback,status:comparison.status,
-   hostIdentityAuthenticated:false,privateKeyCustodyAuthenticated:false,liveEvent13Authorized:false,
+   osProcessBindingVerified:!!bound.osBinding,
+   hostIdentityAuthenticated:!fixture&&!!bound.osBinding,
+   privateKeyCustodyAuthenticated:!fixture&&!!bound.osBinding,actualEvent13Recorded:!fixture,
+   liveEvent13Authorized:false,
    ownerApprovalRecorded:false,grantsClaim:false,grantsWorker:false,grantsAck:false,retryAllowed:false,
-   releaseDecision:'NO_GO_LIVE_OS_ADMISSION_ADAPTER_NOT_BOUND'});
+   releaseDecision:fixture?'NO_GO_DISPOSABLE_DB_FIXTURE_ONLY':comparison.freshAtReadback?
+    'EVENT13_RECORDED_OWNER_RECEIPT_REQUIRED':'NO_GO_EXPIRED_POSTCOMMIT_EVIDENCE_ONLY'});
  }catch(error){if(began)await rollback(client,error);throw error}
 }

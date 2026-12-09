@@ -33,6 +33,8 @@ import {B00106_LINUX_CUSTODY_NONCE_COLUMNS as COLUMNS,
 import {B00106_V2_EVENT13_ONESHOT_INSERT_SQL as EVENT_SQL}
  from './b00106-v2-event13-insert-plan.mjs';
 import {readB00106V2LinuxFixedPreflight as preflight,
+ runB00106V2LinuxFixedOsAdmission as osAdmission,
+ discardB00106V2LinuxFixedOsAdmission as discardAdmission,
  executeB00106V2LinuxFixedTransaction as execute,readB00106V2LinuxFixedPostCommit as readback,
  B00106_FIXED_DB_FIXTURE_DATABASE as DB,B00106_FIXED_DB_FIXTURE_OPTIN as OPTIN,
  B00106_FIXED_DB_IDLE_SQL as IDLE_SQL,B00106_FIXED_DB_IDENTITY_SQL as IDENTITY_SQL,
@@ -169,7 +171,7 @@ function fake(role,state,change={}){
     readonly:readonly?'on':'off',tls:true,rolcanlogin:true,rolconnlimit:1,rolsuper:false,rolbypassrls:false,
     rolinherit:false,rolcreatedb:false,rolcreaterole:false,rolreplication:false,has_membership:false,
     finite_credential_deadline:true,credential_deadline_ms:String(NOW+600000),
-    now_ms:String(change.lateClock&&identityCalls>1?NOW+120000:change.now??NOW),...change.identity})}
+    now_ms:String(change.lateClock&&identityCalls>1?NOW+120000:change.dynamicClock?Date.now():change.now??NOW),...change.identity})}
    if(sql===READER_SQL)return row({...readerPrincipal(),...change.principal});
    if(sql===WRITER_SQL)return row({...writerPrincipal(),...change.principal});
    if(sql===READER_CATALOG_SQL){const rows=readerCatalog();change.catalog?.(rows);return {rows,rowCount:rows.length}}
@@ -178,13 +180,14 @@ function fake(role,state,change={}){
    if(sql===EVENTS_SQL)return {rows:clone(state.events),rowCount:state.events.length};
    if(sql===NONCE_SQL){
     if(change.failNonce||state.nonce)throw Error('23505_SYNTHETIC_DUPLICATE_NONCE');
-    pendingNonce={...Object.fromEntries(COLUMNS.map((k,i)=>[k,values[i]])),consumed_at:stamp(NOW)};
+    pendingNonce={...Object.fromEntries(COLUMNS.map((k,i)=>[k,values[i]])),
+     consumed_at:stamp(change.dynamicClock?Date.now():NOW)};
     return {command:'INSERT',rowCount:1};
    }
    if(sql===EVENT_SQL){
     if(change.failEvent)throw Error('23505_SYNTHETIC_DUPLICATE_EVENT');
     pendingEvent={id:id(13),job_id:values[0],event_id:values[1],kind:values[2],sender:values[3],
-     payload:JSON.parse(values[4]),received_at:stamp(NOW)};
+     payload:JSON.parse(values[4]),received_at:stamp(change.dynamicClock?Date.now():NOW)};
     return {command:'INSERT',rowCount:change.zeroEvent?0:1};
    }
    if(sql===NONCE_READ_SQL)return state.nonce?row({...clone(state.nonce),...change.nonceRow}):{rows:[],rowCount:0};
@@ -205,6 +208,13 @@ if(process.env.B00106_FIXED_DB_EXPORT_FIXTURE==='PUBLIC_DISPOSABLE_ROWS_ONLY'){
  if(process.env.NODE_ENV!=='test'||process.env.APP_ENV!=='development')throw Error('DISPOSABLE_EXPORT_CONTEXT_REQUIRED');
  process.stdout.write(JSON.stringify(legacy())+'\n');
 }else{
+ const composedOptin=process.env.B00106_FIXED_DB_OS_COMPOSED_FIXTURE;
+ const composed=composedOptin!==undefined;
+ if(composed){
+  assert.equal(composedOptin,'ACTUAL_LINUX_OS_AND_PG17_ONLY');
+  assert.equal(process.platform,'linux');assert.equal(process.getuid(),0);
+  assert.ok(process.env.B00106_FIXED_DB_INTEGRATION_JSON,'composed proof requires the actual PG17 fixture');
+ }
  const keys=['NODE_ENV','APP_ENV','B00106_LINUX_FIXED_DB_FIXTURE_ENABLED','B00106_LINUX_FIXED_DB_ADAPTER_ENABLED'];
  const previous=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
  Object.assign(process.env,{NODE_ENV:'test',APP_ENV:'development',B00106_LINUX_FIXED_DB_FIXTURE_ENABLED:OPTIN});
@@ -214,15 +224,52 @@ if(process.env.B00106_FIXED_DB_EXPORT_FIXTURE==='PUBLIC_DISPOSABLE_ROWS_ONLY'){
   const snapshot=await preflight({client:reader,context:context()});
   const f=fixtureProof(snapshot);return {state,snapshot,reader,...f};
  }
+ async function withLiveMode(fn){
+  const names=['NODE_ENV','NODE_TEST_CONTEXT','B00106_LINUX_FIXED_DB_FIXTURE_ENABLED',
+   'B00106_LINUX_FIXED_DB_ADAPTER_ENABLED','B00106_LINUX_OS_FIXTURE_ENABLED'];
+  const saved=Object.fromEntries(names.map(k=>[k,process.env[k]]));
+  delete process.env.B00106_LINUX_FIXED_DB_FIXTURE_ENABLED;
+  delete process.env.B00106_LINUX_OS_FIXTURE_ENABLED;delete process.env.NODE_TEST_CONTEXT;
+  process.env.NODE_ENV='development';process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED='true';
+  try{return await fn()}finally{
+   for(const [k,v]of Object.entries(saved))if(v===undefined)delete process.env[k];else process.env[k]=v;
+  }
+ }
  test('default off, host admission booleans and fabricated live clients cannot authorize writes',async()=>{
   delete process.env.B00106_LINUX_FIXED_DB_FIXTURE_ENABLED;
   const c=fake(WRITER,legacy());
   await assert.rejects(execute({client:c,context:context(),hostAdmission:{authenticated:true}}),/INERT_DEFAULT_OFF/);
   process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED='true';
-  await assert.rejects(execute({client:c,context:context(),hostAdmission:{authenticated:true}}),/LIVE_OS_ADMISSION_ADAPTER_NOT_BOUND/);
+  await assert.rejects(execute({client:c,context:context(),hostAdmission:{authenticated:true}}),/LIVE_FIXTURE_CONTEXT_FORBIDDEN/);
+  await withLiveMode(async()=>{
+   await assert.rejects(execute({client:c,context:context(),hostAdmission:{authenticated:true}}),/TRUSTED_UNUSED_OS_PROCESS_ADMISSION/);
+   await assert.rejects(osAdmission({snapshot:{databaseSnapshotAuthenticated:true},context:context()}),/INDEPENDENT_SOURCE_SNAPSHOT/);
+  });
   assert.equal(c.calls.length,0);
   delete process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED;
   process.env.B00106_LINUX_FIXED_DB_FIXTURE_ENABLED=OPTIN;
+ });
+ test('OS admission rejects copied snapshots, caller process hooks and changed context before spawning',async()=>{
+  const f=await setup();try{
+   for(const snapshot of [clone(f.snapshot),{...f.snapshot},Object.freeze({databaseSnapshotAuthenticated:true})])
+    await assert.rejects(osAdmission({snapshot,context:context()}),/INDEPENDENT_SOURCE_SNAPSHOT/);
+   for(const extra of [{runProcess:()=>{throw Error('CALLER_PROCESS_MUST_NOT_RUN')}},
+    {osEvidence:{authenticated:true}},{proof:f.proof}])
+    await assert.rejects(osAdmission({snapshot:f.snapshot,context:context(),...extra}),/EXACT_OPTIONS_REQUIRED/);
+   for(const delta of [{expiresAt:stamp(NOW+118000)},{notBefore:stamp(NOW)},
+    {credentialDeadline:stamp(NOW+700000)},{operationId:id(901)}])
+    await assert.rejects(osAdmission({snapshot:f.snapshot,context:{...context(),...delta}}),/BOUND_OPERATION_CONTEXT_CHANGED/);
+   const shortContext={...context(),expiresAt:stamp(NOW+50000)};
+   const shortSnapshot=await preflight({client:fake(READER,f.state),context:shortContext});
+   await assert.rejects(osAdmission({snapshot:shortSnapshot,context:shortContext}),/FULL_OS_PROOF_WINDOW_REQUIRED/);
+   for(const hostAdmission of [{authenticated:true},Object.freeze({kind:'B00106_FIXED_DB_OS_ADMISSION_HANDLE'}),null]){
+    const writer=fake(WRITER,f.state);
+    await assert.rejects(execute({client:writer,snapshot:f.snapshot,context:context(),proof:f.proof,hostAdmission}),
+     /TRUSTED_UNUSED_OS_PROCESS_ADMISSION/);
+    assert.equal(writer.calls.length,0);
+    await assert.rejects(discardAdmission({hostAdmission}),/UNUSED_OS_ADMISSION_REQUIRED/);
+   }
+  }finally{f.cleanup()}
  });
  test('fixture target, real TLS object, bounded context and exact finite credential deadline fail closed',async()=>{
   for(const patch of [{host:'db.xssrfshdrtdfupgqwfdw.supabase.co'},{database:'postgres'},{user:WRITER}]){
@@ -360,15 +407,113 @@ if(process.env.B00106_FIXED_DB_EXPORT_FIXTURE==='PUBLIC_DISPOSABLE_ROWS_ONLY'){
  test('no new connector, route, caller SQL, automatic retry, or weakened isolated executor is introduced',()=>{
   const source=readFileSync(new URL('./b00106-v2-linux-fixed-db-adapter.mjs',import.meta.url),'utf8');
   assert.doesNotMatch(source,/from ['"]pg['"]|require\(['"]pg['"]\)|new (?:pg\.)?Client|\.connect\(/);
-  assert.match(source,/LIVE_OS_ADMISSION_ADAPTER_NOT_BOUND/);
+  assert.match(source,/TRUSTED_UNUSED_OS_PROCESS_ADMISSION_REQUIRED/);
   assert.match(source,/FROM pg_roles r WHERE r\.rolname=current_user/);
   assert.match(source,/isfinite\(r\.rolvaliduntil\)/);
  });
 
+ // These tests mint through the real Linux process boundary. Their DB sessions
+ // remain explicit protocol mocks; the actual PostgreSQL composition is below.
+ async function discardUnused(hostAdmission){
+  if(!hostAdmission)return;
+  try{await discardAdmission({hostAdmission})}
+  catch(error){if(!/UNUSED_OS_ADMISSION_REQUIRED/.test(error.message))throw error}
+ }
+ if(composed){
+  async function osSetup(){
+   const state=legacy(),ctx=context(Date.now());
+   const snapshot=await preflight({client:fake(READER,state,{dynamicClock:true}),context:ctx});
+   return {state,ctx,snapshot};
+  }
+  test('REAL LINUX OS + protocol mocks: admission copies, changed scope and fixture crossing fail before SQL',async()=>{
+   const f=await osSetup();let token;
+   try{
+    token=await osAdmission({snapshot:f.snapshot,context:f.ctx});
+    assert.equal(Object.isFrozen(token),true);assert.equal(token.osProcessBindingVerified,true);
+    assert.equal(token.fixtureOnly,true);assert.equal(token.liveEvent13Authorized,false);
+    for(const copied of [clone(token),{...token},Object.freeze({...token})]){
+     const writer=fake(WRITER,f.state,{dynamicClock:true});
+     await assert.rejects(execute({client:writer,snapshot:f.snapshot,context:f.ctx,hostAdmission:copied}),
+      /TRUSTED_UNUSED_OS_PROCESS_ADMISSION/);assert.equal(writer.calls.length,0);
+    }
+    for(const delta of [{expiresAt:stamp(Date.parse(f.ctx.expiresAt)-1000)},
+     {notBefore:stamp(Date.parse(f.ctx.notBefore)+1000)},
+     {credentialDeadline:stamp(Date.parse(f.ctx.credentialDeadline)+1000)},{operationId:id(901)}]){
+     const writer=fake(WRITER,f.state,{dynamicClock:true});
+     await assert.rejects(execute({client:writer,snapshot:f.snapshot,context:{...f.ctx,...delta},hostAdmission:token}),
+      /BOUND_OPERATION_CONTEXT_CHANGED/);assert.equal(writer.calls.length,0);
+    }
+    const other=await preflight({client:fake(READER,f.state,{dynamicClock:true}),context:f.ctx});
+    const wrong=fake(WRITER,f.state,{dynamicClock:true});
+    await assert.rejects(execute({client:wrong,snapshot:other,context:f.ctx,hostAdmission:token}),/OS_ADMISSION_SNAPSHOT_MISMATCH/);
+    await assert.rejects(execute({client:wrong,snapshot:f.snapshot,context:f.ctx,hostAdmission:token,proof:{}}),
+     /CALLER_PROOF_WITH_OS_ADMISSION_DENIED/);assert.equal(wrong.calls.length,0);
+    await withLiveMode(async()=>{
+     await assert.rejects(execute({client:wrong,snapshot:f.snapshot,context:f.ctx,hostAdmission:token}),
+      /TRUSTED_UNUSED_OS_PROCESS_ADMISSION/);assert.equal(wrong.calls.length,0);
+    });
+    const discarded=await discardAdmission({hostAdmission:token});
+    assert.equal(discarded.osFixtureCleanupComplete,true);assert.equal(discarded.writesPerformed,0);
+    await assert.rejects(execute({client:wrong,snapshot:f.snapshot,context:f.ctx,hostAdmission:token}),
+     /TRUSTED_UNUSED_OS_PROCESS_ADMISSION/);assert.equal(wrong.calls.length,0);
+    await assert.rejects(osAdmission({snapshot:f.snapshot,context:f.ctx}),/SNAPSHOT_OS_REQUEST_ALREADY_STARTED/);
+   }finally{await discardUnused(token)}
+  });
+  test('REAL LINUX OS + protocol mocks: concurrent issuance and consumption permit only one attempt',async()=>{
+   const f=await osSetup();let token;
+   try{
+    const firstIssuance=osAdmission({snapshot:f.snapshot,context:f.ctx});
+    await assert.rejects(osAdmission({snapshot:f.snapshot,context:f.ctx}),/SNAPSHOT_OS_REQUEST_ALREADY_STARTED/);
+    token=await firstIssuance;
+    const first=fake(WRITER,f.state,{dynamicClock:true}),second=fake(WRITER,f.state,{dynamicClock:true});
+    const transaction=execute({client:first,snapshot:f.snapshot,context:f.ctx,hostAdmission:token});
+    await assert.rejects(execute({client:second,snapshot:f.snapshot,context:f.ctx,hostAdmission:token}),
+     /TRUSTED_UNUSED_OS_PROCESS_ADMISSION/);assert.equal(second.calls.length,0);
+    const out=await transaction;assert.equal(out.osProcessBindingVerified,true);
+    assert.equal(out.fixtureOnly,true);assert.equal(out.liveEvent13Authorized,false);
+    assert.equal(out.hostIdentityAuthenticated,false);assert.equal(f.state.events.length,13);
+    const checked=await readback({client:fake(READER,f.state,{dynamicClock:true}),attempt:out.attempt,context:f.ctx});
+    assert.equal(checked.rowContentsMatch,true);assert.equal(checked.freshAtReadback,true);
+    assert.equal(checked.osProcessBindingVerified,true);assert.equal(checked.liveEvent13Authorized,false);
+    await assert.rejects(execute({client:second,snapshot:f.snapshot,context:f.ctx,hostAdmission:token}),
+     /TRUSTED_UNUSED_OS_PROCESS_ADMISSION/);assert.equal(second.calls.length,0);
+    await withLiveMode(async()=>{
+     const live=fake(READER,f.state,{dynamicClock:true});
+     await assert.rejects(readback({client:live,attempt:out.attempt,context:f.ctx}),/INDEPENDENT_RECONCILIATION_HANDLE/);
+     assert.equal(live.calls.length,0);
+    });
+   }finally{await discardUnused(token)}
+  });
+  test('REAL LINUX OS + protocol mocks: errors burn admission and unknown COMMIT retains independent reconciliation',async()=>{
+   for(const change of [{failBegin:true},{failEvent:true},{failCommit:true}]){
+    const f=await osSetup();let token;
+    try{
+     token=await osAdmission({snapshot:f.snapshot,context:f.ctx});
+     const writer=fake(WRITER,f.state,{dynamicClock:true,...change});let outcome;
+     await assert.rejects(execute({client:writer,snapshot:f.snapshot,context:f.ctx,hostAdmission:token}),error=>{
+      outcome=error;return /BEGIN_OUTCOME_UNKNOWN|DUPLICATE_EVENT|COMMIT_OUTCOME_UNKNOWN/.test(error.message);
+     });
+     const retry=fake(WRITER,f.state,{dynamicClock:true});
+     await assert.rejects(execute({client:retry,snapshot:f.snapshot,context:f.ctx,hostAdmission:token}),
+      /TRUSTED_UNUSED_OS_PROCESS_ADMISSION/);assert.equal(retry.calls.length,0);
+     await assert.rejects(osAdmission({snapshot:f.snapshot,context:f.ctx}),/SNAPSHOT_OS_REQUEST_ALREADY_STARTED/);
+     if(change.failCommit){
+      assert.equal(outcome.commitOutcomeUnknown,true);assert.equal(outcome.retryAllowed,false);
+      const checked=await readback({client:fake(READER,f.state,{dynamicClock:true}),
+       attempt:outcome.reconciliation,context:f.ctx});
+      assert.equal(checked.rowContentsMatch,true);assert.equal(checked.osProcessBindingVerified,true);
+      assert.equal(checked.liveEvent13Authorized,false);assert.equal(checked.retryAllowed,false);
+     }else{assert.equal(f.state.events.length,12);assert.equal(f.state.nonce,undefined)}
+    }finally{await discardUnused(token)}
+   }
+  });
+ }
+
  // Explicit local integration mode. No live host/URL is accepted, and neither
  // the admin password nor a privilege-impersonation path is passed to this test.
  if(process.env.B00106_FIXED_DB_INTEGRATION_JSON!==undefined){
-  test('ACTUAL NODE PG17: verified TLS/SCRAM, fixed transaction and independent dual-row readback',async()=>{
+  test(composed?'ACTUAL NODE PG17 + LINUX OS: bound admission, TLS/SCRAM transaction and independent readback':
+   'ACTUAL NODE PG17: verified TLS/SCRAM, fixed transaction and independent dual-row readback',async()=>{
    const config=JSON.parse(process.env.B00106_FIXED_DB_INTEGRATION_JSON);
    delete process.env.B00106_FIXED_DB_INTEGRATION_JSON;
    assert.deepEqual(Object.keys(config).sort(),['caPem','credentialDeadline','port','readerPassword','writerPassword'].sort());
@@ -386,19 +531,23 @@ if(process.env.B00106_FIXED_DB_EXPORT_FIXTURE==='PUBLIC_DISPOSABLE_ROWS_ONLY'){
     clients.push(c);await c.connect();assert.ok(c.connection.stream instanceof TLSSocket);
     assert.equal(c.connection.stream.authorized,true);return c;
    }
-   let f;
+   let f,hostAdmission;
    try{
     const reader=await connect(READER,config.readerPassword),ctx=context(Date.now(),Date.parse(config.credentialDeadline));
     const snapshot=await preflight({client:reader,context:ctx});await reader.end();
-    f=fixtureProof(snapshot,Date.now());
+    if(composed)hostAdmission=await osAdmission({snapshot,context:ctx});
+    else f=fixtureProof(snapshot,Date.now());
     const writer=await connect(WRITER,config.writerPassword);
-    const out=await execute({client:writer,snapshot,proof:f.proof,context:ctx});await writer.end();
+    const out=await execute({client:writer,snapshot,context:ctx,
+     ...(composed?{hostAdmission}:{proof:f.proof})});await writer.end();
     const verifier=await connect(READER,config.readerPassword);
     const observed=await readback({client:verifier,attempt:out.attempt,context:ctx});
     assert.equal(observed.rowContentsMatch,true);assert.equal(observed.freshAtReadback,true);
+    assert.equal(out.osProcessBindingVerified,composed);assert.equal(observed.osProcessBindingVerified,composed);
     assert.equal(observed.liveEvent13Authorized,false);await verifier.end();
    }finally{
     for(const c of clients)await c.end().catch(()=>{});f?.cleanup();
+    if(composed)await discardUnused(hostAdmission);
    }
   });
  }
