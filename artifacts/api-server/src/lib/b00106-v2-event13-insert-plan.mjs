@@ -62,6 +62,8 @@ export function prepareB00106V2Event13InsertPlan({
   bridgeJobId:B006_RECLAIM_BRIDGE,
   eventId:V2_CUSTODIAN_EVENT_ID,
   signedPayloadSha256:verified.custodianSigningPayloadSha256,
+  trustManifestSha256:verified.trustManifestSha256,
+  pinnedCustodianKeySha256:verified.pinnedCustodianKeySha256,
   canonicalPayloadSha256:digest(payloadJson),
   signatureCheckedAgainstPinnedPublicKey:true,
   historicalTwelveChecked:true,

@@ -137,6 +137,9 @@ jobs:
         run: node --test artifacts/api-server/src/lib/b00106-v2-linux-trust-rotation-preview.test.mjs
       - name: Verify B001-06 Linux custodian independent attestations stay source-only and fail closed
         run: node --test artifacts/api-server/src/lib/b00106-v2-linux-custody-attestation.test.mjs
+      - name: Verify B001-06 Linux replacement-pin enrollment and custody nonce proposals stay nonauthorizing
+        run: |
+          node --test artifacts/api-server/src/lib/b00106-v2-linux-enrollment.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-trust-migration.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-enrolled-source.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-custody-nonce-plan.test.mjs
       - name: Verify B001-06 direct TLS SCRAM event13 writer simulation remains disposable and nonauthorizing
         run: node --test scripts/dev/b00106-v2-linux-event13-direct-tls-contract.test.mjs
       - name: Verify B001-06 dormant V2 OTP source bridge and one-shot issuer reject unsourced email

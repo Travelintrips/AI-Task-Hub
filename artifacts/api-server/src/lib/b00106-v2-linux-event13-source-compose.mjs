@@ -21,7 +21,7 @@ const reject=x=>{throw Error('B00106_LINUX_EVENT13_SOURCE_COMPOSITION_'+x)};
 export function inspectB00106V2LinuxEvent13SourceComposition({
  row,previousEvents,signedEvent,nowMs,trustRoot,trustOwnerUid,
  attestation,signature,verifierPublicPem,expectedVerifierKeySha256,
- expectedPrincipal,expectedUid
+ expectedPrincipal,expectedUid,expectedHostIdentitySha256,expectedEnrollmentSha256
 }={}){
  const trust=loadB00106V2ConsentTrust({
   ...(trustRoot===undefined?{}:{root:trustRoot}),
@@ -46,13 +46,16 @@ export function inspectB00106V2LinuxEvent13SourceComposition({
   trust.publicKeys.custodian.export({format:'der',type:'spki'}));
  // Bind Linux attestation to the exact signed event13 bytes and the source
  // commit already pinned by root-owned trust, never caller-supplied hashes.
+ if(candidate.trustManifestSha256!==trust.manifestSha256||
+    candidate.pinnedCustodianKeySha256!==custodianKeySha256)
+  reject('MIXED_TRUST_SNAPSHOT');
  const pinnedSourceCommitDigest=sha(trust.sourceCommit);
  const independent=inspectB00106LinuxCustodyAttestation({
   attestation,signature,verifierPublicPem,expectedVerifierKeySha256,
   expectedCustodianKeySha256:custodianKeySha256,
   expectedPayloadSha256:candidate.signedPayloadSha256,
   expectedSourceSha256:pinnedSourceCommitDigest,
-  expectedPrincipal,expectedUid,nowMs
+  expectedPrincipal,expectedUid,expectedHostIdentitySha256,expectedEnrollmentSha256,nowMs
  });
  if(independent.independentVerifierSignatureValid!==true||
     independent.principalAuthenticatedByHost!==false||
@@ -65,6 +68,7 @@ export function inspectB00106V2LinuxEvent13SourceComposition({
   eventId:candidate.eventId,
   event13SignedPayloadSha256:candidate.signedPayloadSha256,
   pinnedCustodianKeySha256:custodianKeySha256,
+  trustManifestSha256:trust.manifestSha256,
   sourceCommitSha256:pinnedSourceCommitDigest,
   linuxAttestationSha256:independent.attestationSha256,
   separateEd25519ProofsChecked:true,

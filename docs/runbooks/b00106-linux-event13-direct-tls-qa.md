@@ -2,6 +2,10 @@
 
 **LOCAL FIRST / SOURCE ONLY / DEFAULT OFF.** This proves *synthetic* credentials and Postgres permissions are sufficient to write exactly one event13 without `SET ROLE`. It does **not** provision a CST-DEV login, private key, systemd unit, nonce ledger, approval, OTP email, or worker.
 
+## Approved replacement direction — 9 December 2026
+
+After tracing the old public pin to the protected DELL/Windows candidate, the Owner approved **source preparation for a new Linux custodian pin**. The reviewed candidate, independent enrollment, V2 host/configuration signature binding, and separate custody nonce proposal are described in [the Linux migration runbook](b00106-linux-custodian-migration-source.md). This decision does not generate live keys, install trust, create database credentials, or authorize event13. The direct TLS/SCRAM fixture below remains valid for its isolated scope.
+
 ## Previously verified live read-only facts (9 December 2026)
 
 - CST-DEV reference `xssrfshdrtdfupgqwfdw`; B001-06 has 12 events, V2 OTP issue/consumption ledgers 0/0, and the V2 issue CHECK is already 300 seconds (Supabase migration `20261209113400`). Do not reapply the migration.

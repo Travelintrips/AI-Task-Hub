@@ -76,3 +76,83 @@ test('invalid signature, noncanonical nonce and extra claims fail closed',()=>{
  const g=fixture();g.args.attestation.authenticated=true;g.args.signature=g.resign();
  assert.throws(()=>inspect(g.args),/SCOPE/);
 });
+
+test('a future observation cannot have a reversed or empty validity interval',()=>{
+ for(const delta of [1000,5000]){
+  const f=fixture();
+  f.args.attestation.observedAt=new Date(f.args.nowMs+5000).toISOString();
+  f.args.attestation.expiresAt=new Date(f.args.nowMs+delta).toISOString();
+  f.args.signature=f.resign();
+  assert.throws(()=>inspect(f.args),/FRESHNESS/);
+ }
+});
+test('private verifier PEM is rejected even if it derives the pinned public key',()=>{
+ const f=fixture();
+ f.args.verifierPublicPem=f.kp.privateKey.export({type:'pkcs8',format:'pem'});
+ assert.throws(()=>inspect(f.args),/VERIFIER_KEY/);
+});
+
+function enrolledFixture(){
+ const f=fixture();
+ f.args.attestation.version=2;
+ f.args.attestation.purpose='CST_DEV_B00106_EVENT13_LINUX_ENROLLED_CUSTODY_ONLY_V2';
+ f.args.expectedHostIdentitySha256='c'.repeat(64);
+ f.args.expectedEnrollmentSha256='d'.repeat(64);
+ f.args.attestation.hostIdentitySha256=f.args.expectedHostIdentitySha256;
+ f.args.attestation.enrollmentSha256=f.args.expectedEnrollmentSha256;
+ f.resignV2=()=>sign(null,Buffer.from(
+  'CST_DEV_B00106_LINUX_ENROLLED_OS_ATTESTATION_V2\n'+
+  canonicalJson(f.args.attestation)+'\n'),f.kp.privateKey).toString('base64url');
+ f.args.signature=f.resignV2();
+ return f;
+}
+test('V2 binds host and enrollment configuration without claiming host authentication',()=>{
+ const f=enrolledFixture(),out=inspect(f.args);
+ assert.equal(out.hostAndEnrollmentClaimsCryptographicallyBound,true);
+ assert.equal(out.hostIdentitySha256,f.args.expectedHostIdentitySha256);
+ assert.equal(out.enrollmentSha256,f.args.expectedEnrollmentSha256);
+ for(const k of ['principalAuthenticatedByHost','noncePersisted',
+  'custodianPrivateKeyPossessionAuthenticated','event13Written','ownerApproved'])
+  assert.equal(out[k],false,k);
+});
+test('V2 rejects a valid signature presented against a different enrolled host or configuration',()=>{
+ for(const field of ['expectedHostIdentitySha256','expectedEnrollmentSha256']){
+  const f=enrolledFixture();f.args[field]='f'.repeat(64);
+  assert.throws(()=>inspect(f.args),/ENROLLMENT_BINDING/);
+ }
+});
+test('changing both a V2 claim and its expected hash still invalidates the original signature',()=>{
+ for(const field of ['hostIdentitySha256','enrollmentSha256']){
+  const f=enrolledFixture();
+  f.args.attestation[field]='f'.repeat(64);
+  f.args[field==='hostIdentitySha256'?'expectedHostIdentitySha256':'expectedEnrollmentSha256']='f'.repeat(64);
+  assert.throws(()=>inspect(f.args),/SIGNATURE/);
+ }
+});
+test('V2 requires exact enrollment inputs and signed fields',()=>{
+ for(const field of ['expectedHostIdentitySha256','expectedEnrollmentSha256']){
+  const f=enrolledFixture();delete f.args[field];
+  assert.throws(()=>inspect(f.args),/ENROLLMENT_BINDING/);
+ }
+ for(const field of ['hostIdentitySha256','enrollmentSha256']){
+  const f=enrolledFixture();delete f.args.attestation[field];f.args.signature=f.resignV2();
+  assert.throws(()=>inspect(f.args),/SCOPE/);
+ }
+});
+test('V2 cannot reuse a V1 signing domain or be downgraded to V1',()=>{
+ const f=enrolledFixture();f.args.signature=f.resign();
+ assert.throws(()=>inspect(f.args),/SIGNATURE/);
+ const g=enrolledFixture();g.args.attestation.version=1;
+ assert.throws(()=>inspect(g.args),/SCOPE/);
+ const h=enrolledFixture();h.args.attestation.version=3;h.args.signature=h.resignV2();
+ assert.throws(()=>inspect(h.args),/SCOPE/);
+});
+test('V2 rejects signed reversed validity and overlong windows',()=>{
+ for(const [start,end] of [[5000,1000],[-1000,90000]]){
+  const f=enrolledFixture();
+  f.args.attestation.observedAt=new Date(f.args.nowMs+start).toISOString();
+  f.args.attestation.expiresAt=new Date(f.args.nowMs+end).toISOString();
+  f.args.signature=f.resignV2();
+  assert.throws(()=>inspect(f.args),/FRESHNESS/);
+ }
+});
