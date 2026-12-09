@@ -502,6 +502,119 @@ catalog:a.B00106_LINUX_NONCE_FIXTURE_CATALOG_SQL,writer:b.B00106_EVENT13_WRITER_
           "(SELECT count(*) FROM ai_task_bridge.b00106_v2_action_otp_consumptions)").stdout.strip()=="0|0"
         assert counts()=="0|12"
         assert sql(f"SELECT rolconnlimit FROM pg_roles WHERE rolname='{WRITER}'").stdout.strip()=="1"
+        # The original eleven SQL checks above keep their existing fixture.
+        # This separate Node phase exercises the actual fixed adapter, not a
+        # privileged substitute or a change to any hosted database.
+        adapter_test=ROOT/"artifacts/api-server/src/lib/b00106-v2-linux-fixed-db-adapter.test.mjs"
+        node_env={k:v for k,v in os.environ.items() if not k.startswith("PG") and
+                  k not in ("NODE_TEST_CONTEXT","B00106_FIXED_DB_INTEGRATION_JSON",
+                            "B00106_FIXED_DB_EXPORT_FIXTURE")}
+        node_env.update({"NODE_ENV":"test","APP_ENV":"development",
+                         "B00106_FIXED_DB_EXPORT_FIXTURE":"PUBLIC_DISPOSABLE_ROWS_ONLY"})
+        exported=run(NODE,adapter_test,env=node_env,timeout=20,check=False)
+        if exported.returncode:
+            raise RuntimeError("PUBLIC_NODE_FIXTURE_EXPORT_FAILED")
+        seed=json.loads(exported.stdout)
+        assert isinstance(seed,dict) and set(seed)=={"row","events"},"EXACT_PUBLIC_SEED_REQUIRED"
+        row=seed["row"];events=seed["events"]
+        batch="cca69bba-0582-474b-aec8-1c478afbf09e"
+        assert row["batch_id"]==batch and row["id"]==JOB and row["job_key"]=="B001-06"
+        assert row["source"]=="OPENCLAW" and row["external_id"]=="batch:"+batch+":job:B001-06"
+        assert len(events)==12 and len({e["event_id"] for e in events})==12
+        assert all(isinstance(e.get("received_at"),str) and e.get("event_id")!=EVENT for e in events)
+        credential_deadline=iso(datetime.now(timezone.utc)+timedelta(minutes=10))
+        node_seed=f"""
+BEGIN;
+SET LOCAL search_path=pg_catalog;
+CREATE TABLE public.autonomous_batches(id uuid PRIMARY KEY,company_id text NOT NULL);
+CREATE TABLE public.autonomous_batch_jobs(
+ batch_id uuid NOT NULL,job_key text NOT NULL,status text NOT NULL,evidence jsonb NOT NULL,
+ bridge_callback_id text NOT NULL,bridge_job_id uuid NOT NULL);
+CREATE TABLE ai_task_bridge.jobs(
+ id uuid PRIMARY KEY,source text NOT NULL,external_id text NOT NULL,status text NOT NULL,
+ owner text,lease_token uuid,lease_until timestamptz,callback_id text,
+ callback_received_at timestamptz,result_verified_at timestamptz);
+INSERT INTO public.autonomous_batches VALUES({lit(batch)}::uuid,'default');
+INSERT INTO public.autonomous_batch_jobs VALUES(
+ {lit(batch)}::uuid,'B001-06',{lit(row['batch_status'])},{lit(canon(row['evidence']))}::jsonb,
+ {lit(row['expected_callback_id'])}::text,{lit(JOB)}::uuid);
+INSERT INTO ai_task_bridge.jobs VALUES(
+ {lit(JOB)}::uuid,{lit(row['source'])},{lit(row['external_id'])},{lit(row['bridge_status'])},
+ {lit(row['owner'])},{lit(row['lease_token'])}::uuid,{lit(row['lease_until'])}::timestamptz,
+ {lit(row['callback_id'])},{lit(row['callback_received_at'])}::timestamptz,
+ {lit(row['result_verified_at'])}::timestamptz);
+ALTER TABLE public.autonomous_batches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.autonomous_batch_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_task_bridge.jobs ENABLE ROW LEVEL SECURITY;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC,{READER},{WRITER};
+GRANT USAGE ON SCHEMA public TO {READER};
+GRANT SELECT ON public.autonomous_batches,public.autonomous_batch_jobs,ai_task_bridge.jobs TO {READER};
+CREATE POLICY b00106_observer_batch ON public.autonomous_batches FOR SELECT TO {READER}
+ USING(id='{batch}'::uuid AND company_id='default');
+CREATE POLICY b00106_observer_batch_job ON public.autonomous_batch_jobs FOR SELECT TO {READER}
+ USING(batch_id='{batch}'::uuid AND job_key='B001-06');
+CREATE POLICY b00106_observer_bridge ON ai_task_bridge.jobs FOR SELECT TO {READER}
+ USING(id='{JOB}'::uuid AND source='OPENCLAW'
+ AND external_id='batch:{batch}:job:B001-06');
+ALTER POLICY b00106_linux_custody_nonce_fixture_insert ON {NONCES}
+ RENAME TO b00106_linux_custody_nonce_insert_dev;
+ALTER POLICY b00106_linux_custody_nonce_fixture_read ON {NONCES}
+ RENAME TO b00106_linux_custody_nonce_read_dev;
+ALTER POLICY b00106_linux_custody_nonce_read_dev ON {NONCES}
+ USING(job_id='{JOB}'::uuid AND event_id='{EVENT}' AND purpose='{PURPOSE}');
+ALTER FUNCTION ai_task_bridge.b00106_linux_nonce_fixture_commit_freshness()
+ RENAME TO b00106_linux_nonce_commit_freshness_dev;
+ALTER TRIGGER b00106_linux_nonce_fixture_commit_freshness ON {NONCES}
+ RENAME TO b00106_linux_nonce_commit_freshness_dev;
+ALTER ROLE {READER} NOINHERIT CONNECTION LIMIT 1 VALID UNTIL {lit(credential_deadline)};
+ALTER ROLE {READER} SET default_transaction_read_only=on;
+ALTER ROLE {WRITER} NOINHERIT CONNECTION LIMIT 1 VALID UNTIL {lit(credential_deadline)};
+DELETE FROM {EVENTS} WHERE job_id='{JOB}'::uuid;
+"""
+        for event in events:
+            node_seed+=(f"INSERT INTO {EVENTS}(id,job_id,event_id,kind,sender,payload,received_at) VALUES("+
+              ",".join([lit(event["id"])+"::uuid",lit(JOB)+"::uuid",lit(event["event_id"]),
+                        lit(event["kind"]),lit(event["sender"]),lit(canon(event["payload"]))+"::jsonb",
+                        lit(event["received_at"])+"::timestamptz"])+");\n")
+        seeded=sql(node_seed+"COMMIT;",check=False)
+        if seeded.returncode:
+            # This seed contains public fixture rows only, never passwords.
+            primary=next((line for line in seeded.stderr.splitlines() if "ERROR:" in line),"UNKNOWN")
+            primary=re.sub(r'\'[^\']*\'|"[^"]*"',"[quoted value]",primary)
+            raise RuntimeError("PUBLIC_NODE_FIXTURE_SQL_FAILED:"+primary[:500])
+        assert counts()=="0|12"
+        node_env.pop("B00106_FIXED_DB_EXPORT_FIXTURE")
+        node_env.update({
+          "B00106_LINUX_FIXED_DB_FIXTURE_ENABLED":"DISPOSABLE_LOCAL_PG17_FIXED_ADAPTER_ONLY",
+          "B00106_FIXED_DB_INTEGRATION_JSON":canon({
+            "port":port,"caPem":cert.read_text(encoding="ascii"),
+            "readerPassword":passwords[READER],"writerPassword":passwords[WRITER],
+            "credentialDeadline":credential_deadline})})
+        node_result=run(NODE,"--test","--test-reporter=tap",adapter_test,
+                        env=node_env,timeout=50,check=False)
+        node_env.pop("B00106_FIXED_DB_INTEGRATION_JSON")
+        if node_result.returncode:
+            # Emit only fixed application error identifiers, never raw test
+            # output, environment JSON, passwords, key material or SQL data.
+            identifiers=sorted(set(re.findall(r"\bB00106_[A-Z0-9_]{3,100}\b",
+                                             node_result.stdout+"\n"+node_result.stderr)))
+            raise RuntimeError("NODE_FIXED_DB_ADAPTER_E2E_FAILED:"+str(node_result.returncode)+
+                               ":"+",".join(identifiers[-8:]))
+        assert re.search(r"(?m)^ok \d+ - ACTUAL NODE PG17:",node_result.stdout),"ACTUAL_NODE_TEST_MISSING"
+        metrics={k:int(re.search(r"(?m)^# "+k+r" (\d+)$",node_result.stdout).group(1))
+                 for k in ("tests","pass","fail","skipped")}
+        assert metrics["tests"]==metrics["pass"] and metrics["fail"]==0 and metrics["skipped"]==0
+        assert counts()=="1|13","ACTUAL_NODE_PAIR_NOT_COMMITTED"
+        print("ACTUAL_NODE_FIXED_ADAPTER_TLS_SCRAM_TRANSACTION_AND_READBACK=PASS",flush=True)
+        reset()
+        assert counts()=="0|12"
+        assert sql("SELECT (SELECT count(*) FROM ai_task_bridge.b00106_v2_action_otp_issues),"
+          "(SELECT count(*) FROM ai_task_bridge.b00106_v2_action_otp_consumptions)").stdout.strip()=="0|0"
+        print(json.dumps({"kind":"B00106_DISPOSABLE_FIXED_NODE_ADAPTER_EVIDENCE",
+          "actualIntegrationTests":1,"nodeTestSuite":metrics,"directScramTls":True,
+          "independentRoles":True,"finalFixtureNonceAndEventCounts":"0/12",
+          "liveChanges":0,"hostCustodyProven":False,"liveAuthorityGranted":False},
+          sort_keys=True),flush=True)
         print(json.dumps({"kind":"B00106_DISPOSABLE_LINUX_MIGRATION_PG17_EVIDENCE",
           "checksPassed":len(checks),"checks":checks,"directScramTls":True,
           "observedAtUtc":iso(datetime.now(timezone.utc)),
@@ -512,7 +625,7 @@ catalog:a.B00106_LINUX_NONCE_FIXTURE_CATALOG_SQL,writer:b.B00106_EVENT13_WRITER_
           "finalFixtureNonceAndEventCounts":"0/12",
           "limitations":["raw SET CONSTRAINTS may check freshness early",
                          "FK does not authenticate payload or host",
-                         "Node executor error paths use mocked protocol; SQL uses real psql sessions"],
+                         "Original isolated executor errors are mocked; fixed Node adapter uses separate local TLS integration"],
           "releaseDecision":"NO_GO_LIVE_ENROLLMENT_AND_AUTHORITY_REQUIRED"},sort_keys=True),flush=True)
     finally:
         if started:
