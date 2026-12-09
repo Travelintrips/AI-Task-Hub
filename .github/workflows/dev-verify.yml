@@ -161,7 +161,7 @@ jobs:
         run: |
           node --test artifacts/api-server/src/lib/b00106-single-owner-otp.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-http-router.test.mjs artifacts/api-server/src/lib/b00106-owner-runtime-ports.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-reader-tls-client.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-writer-tls-client.test.mjs
       - name: Verify Owner-approved B001-06 pg exception and unsigned event13 handoff stay inert
-        run: node --test scripts/dev/b00106-owner-pg-exception-contract.test.mjs artifacts/api-server/src/lib/b00106-v2-event13-source-prep.test.mjs
+        run: node --test scripts/dev/b00106-owner-pg-exception-contract.test.mjs artifacts/api-server/src/lib/b00106-v2-event13-source-prep.test.mjs artifacts/api-server/src/lib/b00106-v2-event13-insert-plan.test.mjs
       - name: Verify B001-06 host-key-pinned SSH signed source review and nonce fail closed
         run: |
           node --test scripts/dev/b00106-safe-review-diagnostics.test.mjs artifacts/api-server/src/lib/b00106-one-openclaw-gateway-capture.test.mjs
