@@ -33,8 +33,16 @@ export const B00106_SINGLE_REVIEW_NONCE_ROLE_SQL=[
  "has_schema_privilege(current_user,'ai_task_bridge','CREATE') AS can_create,",
  '(SELECT count(*)::int FROM pg_policy p WHERE p.polrelid=c.oid',
  ' AND p.polcmd=\'a\' AND p.polroles=ARRAY[r.oid]) AS insert_policy_count,',
+ // Only non-INSERT policies actually applicable to this LOGIN principal
+ // are unsafe. A separate Owner reader's SELECT policy does not grant this
+ // dedicated reviewer any rights and must not block its nonce INSERT.
+ // PUBLIC and any effectively inherited role remain fail-closed.
  '(SELECT count(*)::int FROM pg_policy p WHERE p.polrelid=c.oid',
- ' AND p.polcmd<>\'a\') AS other_policy_count',
+ ' AND p.polcmd<>\'a\' AND EXISTS (',
+ ' SELECT 1 FROM unnest(p.polroles) AS policy_actor(role_oid)',
+ ' WHERE CASE WHEN policy_actor.role_oid=0 THEN TRUE',
+ " ELSE pg_has_role(r.oid,policy_actor.role_oid,'USAGE') END",
+ ' )) AS other_policy_count',
  'FROM pg_roles r JOIN pg_class c ON c.oid=\''+TABLE+'\'::regclass',
  'LEFT JOIN pg_stat_ssl s ON s.pid=pg_backend_pid()',
  'WHERE r.rolname=current_user'
