@@ -4,6 +4,8 @@
 // review HMAC validates NOW and has enough remaining life for Google step-up.
 import {verifyB00106OpenClawReviewReceipt}
  from './b00106-openclaw-review-receipt.mjs';
+import {B00106_DURABLE_REVIEW_KIND,B00106_DURABLE_REVIEW_LIFETIME_MS}
+ from './b00106-durable-review-receipt.mjs';
 
 const deny = reason => { throw Error('B00106_OTP_STATUS_'+reason); };
 const needed = [
@@ -79,11 +81,16 @@ export function createB00106OwnerOtpStatusHandler({
         receipt?.sourceCommit===env.B00106_REVIEW_SOURCE_SHA256&&
         Number.isSafeInteger(receipt?.issuedAtMs)&&
         Number.isSafeInteger(receipt?.expiresAtMs)&&
-        receipt.expiresAtMs-receipt.issuedAtMs===90_000&&
-        receipt.expiresAtMs-timestamp>=minRemainingReviewMs){
+        ((receipt.kind==='B00106_OPENCLAW_REVIEW_HMAC_RECEIPT_V1'&&
+          receipt.expiresAtMs-receipt.issuedAtMs===90_000&&
+          receipt.expiresAtMs-timestamp>=minRemainingReviewMs)||
+         (receipt.kind===B00106_DURABLE_REVIEW_KIND&&
+          receipt.expiresAtMs-receipt.issuedAtMs===B00106_DURABLE_REVIEW_LIFETIME_MS&&
+          receipt.expiresAtMs>timestamp))){
       const verified=verifyB00106OpenClawReviewReceipt({
        review,receipt,nowMs:timestamp,
-       serverReviewSecretBase64url:ports.serverReviewSecretBase64url
+       serverReviewSecretBase64url:ports.serverReviewSecretBase64url,
+       runtimeGitSha:process.env.NODE_ENV==='test'?env.__testRuntimeGitSha:undefined
       });
       const reviewReady=verified.cryptographicReceiptMacMatched===true&&
        verified.ownerApprovalRecorded===false&&

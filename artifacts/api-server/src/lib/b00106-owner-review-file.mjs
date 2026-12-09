@@ -28,7 +28,8 @@ export function inspectB00106ReviewPosixCustody({
  return exclusiveRoot||serviceGroup||testOwned;
 }
 export function loadB00106TrustedReviewFile({filePath=ROOT,
- expectedSourceSha256,serverReviewSecretBase64url,nowMs=Date.now()}={}){
+ expectedSourceSha256,serverReviewSecretBase64url,nowMs=Date.now(),
+ runtimeGitSha}={}){
  if(filePath!==ROOT&&process.env.NODE_ENV!=='test')deny('FIXED_ROOT_REQUIRED');
  if(typeof expectedSourceSha256!=='string'||
   !/^[a-f0-9]{64}$/.test(expectedSourceSha256)||
@@ -72,7 +73,8 @@ export function loadB00106TrustedReviewFile({filePath=ROOT,
    deny('SOURCE_PIN_OR_REVIEW_FORMAT_MISMATCH');
   const proven=verifyB00106OpenClawReviewReceipt({
    review:document.review,receipt:document.reviewReceipt,
-   nowMs,serverReviewSecretBase64url
+   nowMs,serverReviewSecretBase64url,
+   runtimeGitSha:process.env.NODE_ENV==='test'?runtimeGitSha:undefined
   });
   if(proven.cryptographicReceiptMacMatched!==true||
     proven.grantsClaim!==false)deny('REVIEW_RECEIPT_NOT_AUTHENTICATED');

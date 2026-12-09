@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {randomBytes,createHmac,createHash} from 'node:crypto';
 import {canonicalJson} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
+import {issueB00106DurableOwnerReviewReceipt}
+ from './b00106-durable-review-receipt.mjs';
+process.env.NODE_ENV='test';
 import {issueB00106SingleOwnerOtp as issue,
  inspectB00106SingleOwnerOtpOnce as confirm} from './b00106-single-owner-otp.mjs';
 const now=1800000000000;
@@ -14,11 +17,11 @@ const user={id:'cst-owner',role:'super_admin',email:'owner@example.invalid',comp
 const review={reviewer:'cst-engineering-reviewer',reviewRunId:'reviewRun_123456',
  sourceCommit:'a'.repeat(64),scope:'SOURCE_ONLY',verdict:'PASS_SCOPED_SOURCE_ONLY'};
 const serverReviewSecretBase64url=randomBytes(32).toString('base64url');
-const makeReceipt=(r=review)=>{
+const makeReceipt=(r=review,expiresAtMs=now+120000)=>{
  const claims={kind:'B00106_OPENCLAW_REVIEW_HMAC_RECEIPT_V1',version:1,
   jobId:B006_RECLAIM_BRIDGE,reviewRunId:r.reviewRunId,sourceCommit:r.sourceCommit,
   reviewSha256:createHash('sha256').update(JSON.stringify(r)).digest('hex'),
-  issuedAtMs:now-1000,expiresAtMs:now+120000};
+  issuedAtMs:now-1000,expiresAtMs};
  return {...claims,macBase64url:createHmac('sha256',Buffer.from(serverReviewSecretBase64url,'base64url'))
    .update('CST_DEV_B00106_OPENCLAW_ADVISORY_REVIEW_RECEIPT_V1\n'+canonicalJson(claims))
    .digest('base64url')};
@@ -44,6 +47,31 @@ test('purpose-bound one-owner OTP issue and one-shot check remain NO_GO',async()
  assert.equal(proof.otpPortReportedConsumed,true);
  assert.equal(proof.otpIndependentlyDbVerified,false);
  assert.equal(proof.grantsClaim,false);
+});
+test('five-minute Owner OTP uses one durable SHA-bound review days after the original 90s receipt',async()=>{
+ const gitSha='b'.repeat(40);
+ const durable=issueB00106DurableOwnerReviewReceipt({
+  review,originReceipt:makeReceipt(review,now+89000),sourceGitSha:gitSha,
+  nonceSha256:'c'.repeat(64),nowMs:now+1000,
+  serverReviewSecretBase64url
+ });
+ const later=now+2*86400000;
+ const owner={...user,authVerifiedAt:later-1000};
+ const envDurable={...env,__testRuntimeGitSha:gitSha};
+ const props={...auth(),reviewReceipt:durable,user:owner,
+  env:envDurable,nowMs:later};
+ let code;
+ const issued=await issue({...props,reserveIssueOnce:reserve,
+  deliverOtp:({text})=>{code=text.match(/[0-9]{8}/)?.[0];return {ok:true}}});
+ assert.equal(issued.expiresAt-later,5*60*1000);
+ const valid=await confirm({...props,nowMs:later+240000,
+  ticket:issued.ticket,otp:code,reserveAttemptOnce:reserve});
+ assert.equal(valid.otpPortReportedConsumed,true);
+ assert.equal(valid.ownerApprovalRecorded,false);
+ await assert.rejects(confirm({...props,nowMs:later+300001,
+  ticket:issued.ticket,otp:code,
+  reserveAttemptOnce:()=>{throw Error('OTP_ALREADY_EXPIRED')}}),
+  /PURPOSE_OR_EXPIRY_INVALID/);
 });
 test('wrong OTP consumes exactly one attempt before denial; second request rejected',async()=>{
  const {result,code}=await issued();const seen=new Set();
@@ -76,7 +104,8 @@ test('invalid review and unavailable durable issue port fail before email',async
 test('wrong time and purpose refuse tickets before attempt',async()=>{
  const {result,code}=await issued();
  let called=false;
- await assert.rejects(confirm({...auth(),nowMs:now+90000,ticket:result.ticket,otp:code,
+ await assert.rejects(confirm({...auth(),reviewReceipt:makeReceipt(review,now+590000),
+  nowMs:now+300001,ticket:result.ticket,otp:code,
  reserveAttemptOnce:()=>{called=true}}),/PURPOSE_OR_EXPIRY_INVALID/);
  const altered=result.ticket.replace('b00106-one-owner-v1.','b00106-otp-v1.');
  await assert.rejects(confirm({...auth(),ticket:altered,otp:code,

@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {verifyB00106OpenClawReviewReceipt} from './b00106-openclaw-review-receipt.mjs';
+import {issueB00106DurableOwnerReviewReceipt,B00106_DURABLE_REVIEW_KIND}
+ from './b00106-durable-review-receipt.mjs';
 
 const DIR='/etc/ai-task/b00106-owner-otp';
 const FILE=join(DIR,'review.json');
@@ -12,9 +14,13 @@ const deny=x=>{throw Error('B00106_OWNER_REVIEW_MANIFEST_'+x)};
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const fixedScope='B00106_SSH_REVIEW_NONCE_CONSUMED_SOURCE_ONLY';
 export function prepareB00106OwnerReviewManifest({
- recorded,sourceSha256,serverReviewSecretBase64url,nowMs=Date.now()
+ recorded,sourceSha256,sourceGitSha,serverReviewSecretBase64url,
+ nowMs=Date.now()
 }={}){
- if(recorded?.kind!==fixedScope||recorded.releaseDecision!=='NO_GO'||
+ if(typeof sourceGitSha!=='string'||!/^[a-f0-9]{40}$/.test(sourceGitSha)||
+   typeof recorded?.nonceSha256!=='string'||
+   !sha(recorded.nonceSha256)||
+   recorded?.kind!==fixedScope||recorded.releaseDecision!=='NO_GO'||
    recorded.ownerApprovalRecorded!==false||
    recorded.grantsClaim!==false||recorded.grantsWorker!==false||
    recorded.grantsAck!==false||!sha(sourceSha256)||
@@ -36,7 +42,14 @@ export function prepareB00106OwnerReviewManifest({
  if(proof.cryptographicReceiptMacMatched!==true||
    proof.ownerApprovalRecorded!==false||proof.grantsClaim!==false||
    proof.grantsAck!==false)deny('SERVER_HMAC_VERIFICATION_REQUIRED');
- return Object.freeze({review:Object.freeze(review),reviewReceipt:receipt});
+ // Short-lived receipt is still verified at transfer time. Only after
+ // the root SSH receiver consumed its atomic DB nonce do we issue a
+ // separate, bounded, commit-pinned Owner review evidence receipt.
+ const durable=issueB00106DurableOwnerReviewReceipt({
+  review,originReceipt:receipt,nonceSha256:recorded.nonceSha256,
+  sourceGitSha,nowMs,serverReviewSecretBase64url
+ });
+ return Object.freeze({review:Object.freeze(review),reviewReceipt:durable});
 }
 function rootDirReady(){
  if(process.platform!=='linux'||process.getuid?.()!==0)
@@ -74,7 +87,7 @@ export function isB00106ActiveReviewReplayCandidate({
   current.reviewReceipt.expiresAtMs>nowMs;
 }
 export function preflightB00106OwnerReviewRoot({
- nowMs=Date.now(),reviewRunId,sourceSha256
+ nowMs=Date.now(),reviewRunId,sourceSha256,sourceGitSha
 }={}){
  const existing=rootDirReady();
  if(existing){
@@ -85,6 +98,8 @@ export function preflightB00106OwnerReviewRoot({
   // Permit only the matching active review to reach the independent
   // PostgreSQL replay rejection (never permission to publish a new file).
   if(Number(prior?.reviewReceipt?.expiresAtMs)>nowMs&&
+    (prior.reviewReceipt.kind!==B00106_DURABLE_REVIEW_KIND||
+     prior.reviewReceipt.sourceGitSha===sourceGitSha)&&
     !isB00106ActiveReviewReplayCandidate({
      current:prior,reviewRunId,sourceSha256,nowMs}))
    deny('EXISTING_REVIEW_STILL_ACTIVE');
@@ -106,10 +121,11 @@ export function withB00106ExclusiveReviewPublicationLock({
  finally{fs.rmdirSync(lockPath)}
 }
 export function publishB00106OwnerReviewManifest({
- recorded,sourceSha256,serverReviewSecretBase64url,nowMs=Date.now()
+ recorded,sourceSha256,sourceGitSha,serverReviewSecretBase64url,
+ nowMs=Date.now()
 }={}){
  const document=prepareB00106OwnerReviewManifest({
-  recorded,sourceSha256,serverReviewSecretBase64url,nowMs});
+  recorded,sourceSha256,sourceGitSha,serverReviewSecretBase64url,nowMs});
  return withB00106ExclusiveReviewPublicationLock({operation:()=>{
  // Recheck the active manifest AFTER obtaining the cross-process lock.
  const old=rootDirReady();
@@ -117,7 +133,9 @@ export function publishB00106OwnerReviewManifest({
   let prior;
   try{prior=JSON.parse(fs.readFileSync(FILE,'utf8'))}
   catch{deny('PREEXISTING_REVIEW_UNREADABLE')}
-  if(Number(prior?.reviewReceipt?.expiresAtMs)>nowMs)
+  if(Number(prior?.reviewReceipt?.expiresAtMs)>nowMs&&
+     (prior.reviewReceipt.kind!==B00106_DURABLE_REVIEW_KIND||
+      prior.reviewReceipt.sourceGitSha===sourceGitSha))
    deny('EXISTING_REVIEW_STILL_ACTIVE');
  }
  const content=JSON.stringify(document)+'\n';

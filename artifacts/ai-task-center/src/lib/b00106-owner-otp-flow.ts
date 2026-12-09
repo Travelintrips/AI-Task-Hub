@@ -74,7 +74,7 @@ export function assertB00106OtpIssued(input: unknown, nowMs = Date.now()): {
       v.ticket.length > 4096 || typeof v.expiresAt !== "number" ||
       !Number.isSafeInteger(nowMs) ||
       !Number.isSafeInteger(v.expiresAt) || v.expiresAt <= nowMs ||
-      v.expiresAt - nowMs > 90000 ||
+      v.expiresAt - nowMs > 5 * 60 * 1000 + 60000 ||
       v.ownerApprovalRecorded !== false || v.grantsClaim !== false ||
       v.grantsAck !== false || v.releaseDecision !== "NO_GO_OWNER_OTP_SOURCE_ONLY")
     throw new Error("B00106_OWNER_OTP_ISSUE_RESPONSE_INVALID");

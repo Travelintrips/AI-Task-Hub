@@ -7,6 +7,9 @@ import {createServer,request} from 'node:http';
 import {createB00106OwnerOtpStatusHandler} from './b00106-owner-otp-status.mjs';
 import {issueB00106ReviewReceiptFromCliSource}
  from './b00106-openclaw-review-origin.mjs';
+import {issueB00106DurableOwnerReviewReceipt}
+ from './b00106-durable-review-receipt.mjs';
+process.env.NODE_ENV='test';
 
 const SRC='52704cec6d658f827c00793805bd12d60e06060cc14804d3ae607c04c7a5b76c';
 const KEY=Buffer.alloc(32,9).toString('base64url');
@@ -148,6 +151,26 @@ test('expired, almost expired, tampered MAC and wrong source are all denied',asy
  assert.equal((await status({env:envOn,p:wrong})).ok.body.configured,false);
  const wrongKey={...full,serverReviewSecretBase64url:Buffer.alloc(32,21).toString('base64url')};
  assert.equal((await status({env:envOn,p:wrongKey})).ok.body.configured,false);
+});
+test('commit-pinned durable review remains ready after 90 seconds, without another OpenClaw call',async()=>{
+ const origin=hmacProof();
+ const gitSha='b'.repeat(40);
+ const durable=issueB00106DurableOwnerReviewReceipt({
+  review:origin.review,originReceipt:origin.reviewReceipt,
+  nonceSha256:'c'.repeat(64),sourceGitSha:gitSha,
+  nowMs:nowMs+1000,serverReviewSecretBase64url:KEY
+ });
+ const env={...envOn,__testRuntimeGitSha:gitSha};
+ const valid=await status({env,p:ports({review:origin.review,reviewReceipt:durable}),
+  timestamp:nowMs+3*86400000});
+ assert.equal(valid.ok.body.configured,true);
+ assert.equal(valid.ok.body.ownerApprovalRecorded,false);
+ const wrongSha=await status({env:{...env,__testRuntimeGitSha:'d'.repeat(40)},
+  p:ports({review:origin.review,reviewReceipt:durable}),timestamp:nowMs+86400000});
+ assert.equal(wrongSha.ok.body.configured,false);
+ const expired=await status({env,p:ports({review:origin.review,reviewReceipt:durable}),
+  timestamp:durable.expiresAtMs+1});
+ assert.equal(expired.ok.body.configured,false);
 });
 test('consent ON requires real dedicated reader/writer ports before any action',async()=>{
  const env={...envOn,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true'};

@@ -104,7 +104,7 @@ test('OTP issue port rejects expired, out-of-scope and extra fields before SQL',
  const valid={bridgeJobId:B006_RECLAIM_BRIDGE,ownerId:'cst-owner',
   reviewDigestSha256:'c'.repeat(64),ownerSessionSha256:'b'.repeat(64),
   ticketId:'1'.repeat(32),nonceSha256:'e'.repeat(64),expiresAt:nowMs+60000};
- for(const extra of [{expiresAt:nowMs-1},{expiresAt:nowMs+90001},
+ for(const extra of [{expiresAt:nowMs-1},{expiresAt:nowMs+300001},
   {ownerId:' '},{ticketId:'short'},{extra:true},
   {bridgeJobId:'00000000-0000-4000-8000-000000000000'}]){
   await assert.rejects(port({...valid,...extra}),/EXACT_OTP_ISSUE_PORT_RECORD_REQUIRED/);
