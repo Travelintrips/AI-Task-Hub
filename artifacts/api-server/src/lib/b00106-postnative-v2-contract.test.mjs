@@ -1057,9 +1057,13 @@ test('same signed custodian Owner OTP delivery scope can be issued only once wit
    assert.equal(fields.jobId,B006_RECLAIM_BRIDGE);
    assert.deepEqual(Object.keys(fields).sort(),
     ['jobId','ownerIdSha256','ownerSessionSha256','reviewSha256',
-     'ticketIdSha256','nonceSha256','expiresAt'].sort());
+     'custodianReceiptSha256','ticketIdSha256','nonceSha256','issuedAt',
+     'expiresAt'].sort());
    for(const k of ['ownerIdSha256','ownerSessionSha256','reviewSha256',
-    'ticketIdSha256','nonceSha256'])assert.match(fields[k],/^[a-f0-9]{64}$/);
+    'custodianReceiptSha256','ticketIdSha256','nonceSha256'])
+    assert.match(fields[k],/^[a-f0-9]{64}$/);
+   assert.equal(Date.parse(fields.expiresAt)>Date.parse(fields.issuedAt),true);
+   assert.equal(Date.parse(fields.expiresAt)-Date.parse(fields.issuedAt)<=90000,true);
    // Actual scoped issue ledger consumes the B001-06 job once, even if an
    // attacker requests a second ticket ID or reuses a custodian receipt.
    const unique=fields.jobId;

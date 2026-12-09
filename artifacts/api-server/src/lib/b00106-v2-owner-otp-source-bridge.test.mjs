@@ -81,3 +81,16 @@ test('13 untrusted events without signed evidence cannot reach issuer or email',
  assert.equal(f.log.at(-1),'ROLLBACK');
  assert.deepEqual(f.issuerLog,[]);assert.deepEqual(f.emails,[]);
 });
+
+import {readFileSync} from 'node:fs';
+test('source bridge reserves only the new exact-action V2 issue ledger',()=>{
+ const bridge=readFileSync(new URL('./b00106-v2-owner-otp-source-bridge.mjs',import.meta.url),'utf8');
+ const command=readFileSync(new URL('./b00106-v2-owner-command-otp.mjs',import.meta.url),'utf8');
+ assert.match(bridge,/reserveB00106V2ActionIssueOnce/);
+ assert.doesNotMatch(bridge,/reserveB00106V2OwnerOtpIssueOnce|reserveB00106V2OwnerNonceOnce/);
+ for(const field of ['jobId','action','custodianReceiptSha256','ownerSessionSha256',
+  'ticketSha256','issueNonceSha256','issuedAt','expiresAt'])
+  assert.ok(bridge.includes(field+':'),field);
+ assert.ok(command.includes('custodianReceiptSha256:custody.custodianReceiptSha256'));
+ assert.ok(command.includes('issuedAt:new Date(at).toISOString()'));
+});
