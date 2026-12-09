@@ -56,7 +56,7 @@ test('wrong action, bridge, hashes and issue TTL fail BEFORE SQL',async()=>{
  for(const [fn,record] of [
   [issue,{...issueRecord(),jobId:'11111111-1111-4111-8111-111111111111'}],
   [issue,{...issueRecord(),action:'DESIGN_ONLY'}],
-  [issue,{...issueRecord(),issuedAt:'2026-12-09T08:00:00.000Z',expiresAt:'2026-12-09T08:02:00.000Z'}],
+  [issue,{...issueRecord(),issuedAt:'2026-12-09T08:00:00.000Z',expiresAt:'2026-12-09T08:05:01.000Z'}],
   [issue,{...issueRecord(),custodianReceiptSha256:'abc'}],
   [consume,{...consumeRecord(),action:'DESIGN_ONLY'}],
   [consume,{...consumeRecord(),otpAttemptSha256:'bad'}],
@@ -91,4 +91,16 @@ test('unexpected database error cannot leak details; COMMIT ambiguity prevents r
   });
   assert.equal(c.queries.at(-1).sql,'ROLLBACK');
  }
+});
+
+test('Issue #413: 299-second Owner OTP issue is accepted, 301-second issue is rejected before SQL',async()=>{
+ const a={...issueRecord(),expiresAt:'2026-12-09T08:04:59.000Z'};
+ const accepted=mock(),result=await issue({client:accepted,record:a});
+ assert.equal(result.accepted,true);
+ assert.equal(result.grantsOwnerApproval,false);
+ assert.equal(accepted.queries.at(-1).sql,'COMMIT');
+ const rejected=mock();
+ await assert.rejects(issue({client:rejected,record:{...a,
+  expiresAt:'2026-12-09T08:05:01.000Z'}}),/BOUNDED_TICKET_TIME_REQUIRED/);
+ assert.equal(rejected.queries.length,0);
 });

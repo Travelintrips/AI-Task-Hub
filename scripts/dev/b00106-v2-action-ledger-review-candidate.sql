@@ -51,7 +51,7 @@ CREATE TABLE ai_task_bridge.b00106_v2_action_otp_issues (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(job_id,action),
  UNIQUE(job_id,action,issue_nonce_sha256,custodian_receipt_sha256),
- CHECK (expires_at>issued_at AND expires_at<=issued_at+interval '90 seconds'),
+ CHECK (expires_at>issued_at AND expires_at<=issued_at+interval '300 seconds'),
  CHECK (created_at>=issued_at-interval '5 seconds'),
  CHECK (created_at<expires_at)
 );
