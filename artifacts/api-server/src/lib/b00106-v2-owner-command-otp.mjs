@@ -107,23 +107,25 @@ export async function issueB00106V2OwnerCommandOtp({
   Date.parse(custody.custodianReceiptReceivedAt)+120000,
   Date.parse(custody.custodianSignatureExpiresAt));
  if(expires-at<MIN_LIFETIME_MS)deny('CUSTODIAN_WINDOW_TOO_SHORT');
- // No email is issued unless the future trusted endpoint has a shared,
- // durable rate-limit reservation. A fake callback cannot grant consent.
+ // The shared SQL issue-reservation table requires the ticket and nonce
+ // digests BEFORE sending OTP; mint their IDs once, then atomically reserve.
+ // This is only an issue permit, never Owner consent or a signer grant.
+ const ticketId=randomUUID(),nonce=custody.custodianNonce;
  let issueAdmission;
  try{
   issueAdmission=await reserveIssuePermit(Object.freeze({
    jobId:B006_RECLAIM_BRIDGE,
-   ownerEmailHmac:owner.ownerEmailHmac,
-   signedAppSessionHmac:owner.ownerSessionHmac,
-   custodianReceiptSha256:custody.custodianReceiptSha256,
-   custodianReceiptId:custody.custodianReceiptId,
+   ownerIdSha256:sha(owner.ownerId),
+   ownerSessionSha256:sha(owner.ownerSessionHmac),
+   reviewSha256:custody.custodianSigningPayloadSha256,
+   ticketIdSha256:sha(ticketId),
+   nonceSha256:sha(nonce),
    expiresAt:new Date(expires).toISOString()
   }));
  }catch{deny('OTP_ISSUE_RATE_LIMIT_UNAVAILABLE')}
  if(!issueAdmission||issueAdmission.accepted!==true)
   deny('OTP_ISSUE_RATE_LIMIT_NOT_RESERVED');
- const ticketId=randomUUID(),otp=randomInt(0,10**LENGTH).toString().padStart(LENGTH,'0');
- const nonce=custody.custodianNonce;
+ const otp=randomInt(0,10**LENGTH).toString().padStart(LENGTH,'0');
  const body={
   kind:'B00106_V2_OWNER_OTP_COMMAND_TICKET',version:1,environment:'CST-DEV',
   action:B00106_V2_OWNER_OTP_ACTION,bridgeJobId:B006_RECLAIM_BRIDGE,

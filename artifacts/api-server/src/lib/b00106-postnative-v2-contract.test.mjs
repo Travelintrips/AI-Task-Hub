@@ -1056,12 +1056,12 @@ test('same signed custodian Owner OTP delivery scope can be issued only once wit
   const reserveIssuePermit=async fields=>{
    assert.equal(fields.jobId,B006_RECLAIM_BRIDGE);
    assert.deepEqual(Object.keys(fields).sort(),
-    ['jobId','ownerEmailHmac','signedAppSessionHmac','custodianReceiptSha256',
-     'custodianReceiptId','expiresAt'].sort());
-   assert.match(fields.ownerEmailHmac,/^[a-f0-9]{64}$/);
-   assert.match(fields.signedAppSessionHmac,/^[a-f0-9]{64}$/);
-   assert.match(fields.custodianReceiptSha256,/^[a-f0-9]{64}$/);
-   const unique=fields.jobId+'/'+fields.custodianReceiptSha256;
+    ['jobId','ownerIdSha256','ownerSessionSha256','reviewSha256',
+     'ticketIdSha256','nonceSha256','expiresAt'].sort());
+   for(const k of ['ownerIdSha256','ownerSessionSha256','reviewSha256',
+                   'ticketIdSha256','nonceSha256'])
+    assert.match(fields[k],/^[a-f0-9]{64}$/);
+   const unique=fields.jobId;
    if(seen.has(unique))return {accepted:false};
    seen.add(unique);return {accepted:true};
   };
