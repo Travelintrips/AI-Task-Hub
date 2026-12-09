@@ -13,6 +13,8 @@ import {prepareB00106OwnerReviewManifest as prepare,
 
 const secret=Buffer.alloc(32,11).toString('base64url');
 const sourceSha256='a'.repeat(64);
+const sourceGitSha='b'.repeat(40);
+const nonceSha256='c'.repeat(64);
 const nowMs=1796750000000;
 const reviewRunId='4b311293-aef8-432e-827a-a74813b2f18b';
 function make(){
@@ -28,19 +30,22 @@ function make(){
   .update('CST_DEV_B00106_OPENCLAW_ADVISORY_REVIEW_RECEIPT_V1\n'+canonicalJson(claims))
   .digest('base64url');
  const recorded={kind:'B00106_SSH_REVIEW_NONCE_CONSUMED_SOURCE_ONLY',
-  reviewRunId,reviewReceipt:{...claims,macBase64url},
+  reviewRunId,nonceSha256,reviewReceipt:{...claims,macBase64url},
   releaseDecision:'NO_GO',ownerApprovalRecorded:false,
   grantsClaim:false,grantsWorker:false,grantsAck:false};
  return recorded;
 }
 const call=(recorded,more={})=>prepare({
- recorded,sourceSha256,serverReviewSecretBase64url:secret,nowMs,...more});
+ recorded,sourceSha256,sourceGitSha,serverReviewSecretBase64url:secret,nowMs,...more});
 test('real server review MAC and nonce-consumed lineage produce only exact loader JSON',()=>{
  const x=call(make());
  assert.deepEqual(Object.keys(x).sort(),['review','reviewReceipt']);
  assert.equal(x.review.sourceCommit,sourceSha256);
  assert.equal(x.review.scope,'SOURCE_ONLY');
- assert.equal(x.reviewReceipt.expiresAtMs-x.reviewReceipt.issuedAtMs,90000);
+ assert.equal(x.reviewReceipt.expiresAtMs-x.reviewReceipt.issuedAtMs,7*24*60*60*1000);
+ assert.equal(x.reviewReceipt.kind,'B00106_OWNER_SOURCE_REVIEW_DURABLE_V2');
+ assert.equal(x.reviewReceipt.sourceGitSha,sourceGitSha);
+ assert.equal(x.reviewReceipt.nonceSha256,nonceSha256);
  assert.equal(x.ownerApprovalRecorded,undefined);
  assert.equal(x.grantsClaim,undefined);
 });
@@ -91,7 +96,7 @@ test('matching active review can reach PostgreSQL replay check, never republish'
  for(const invalid of [
   {reviewRunId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'},
   {sourceSha256:'b'.repeat(64)},
-  {nowMs:nowMs+90001},
+  {nowMs:nowMs+7*24*60*60*1000+1},
   {current:{...current,review:{...current.review,scope:'EXECUTION'}}},
   {current:{...current,reviewReceipt:{...current.reviewReceipt,reviewRunId:'mismatched'}}}
  ]){
@@ -103,11 +108,12 @@ test('matching active review can reach PostgreSQL replay check, never republish'
  // This exception is ONLY in preflight. The publication check still blocks
  // any unexpired review, including the exact same one.
  const after=src.slice(src.indexOf('export function publishB00106OwnerReviewManifest'));
- assert.match(after,/if\(Number\(prior\?\.reviewReceipt\?\.expiresAtMs\)>nowMs\)\s*deny\('EXISTING_REVIEW_STILL_ACTIVE'\)/);
+ assert.match(after,/prior.reviewReceipt.sourceGitSha===sourceGitSha/);
+ assert.match(after,/deny\('EXISTING_REVIEW_STILL_ACTIVE'\)/);
 });
 test('receiver sends server-side run and source pin to preflight, then nonce guard',()=>{
  const source=readFileSync(new URL('../../../../scripts/dev/b00106-ssh-review-receiver.mjs',import.meta.url),'utf8');
- assert.match(source,/preflightB00106OwnerReviewRoot\(\{\s*reviewRunId:payload\?\.envelope\?\.claims\?\.reviewRunId,\s*sourceSha256:payload\?\.sourceSha256/);
+ assert.match(source,/sourceSha256:payload\?\.sourceSha256,sourceGitSha:sha/);
  assert.match(source,/admitB00106SignedReviewFromSsh/);
 });
 

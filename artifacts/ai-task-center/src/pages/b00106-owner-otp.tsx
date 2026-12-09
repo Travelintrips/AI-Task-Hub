@@ -227,7 +227,7 @@ export default function B00106OwnerOtpPage() {
           </Button>}
         {status === "disabled" && <Alert><ShieldAlert className="h-4 w-4" /><AlertTitle>OTP belum siap</AlertTitle><AlertDescription>{mode === "identity"
           ? "OTP identitas DEV belum siap. Tidak ada OTP dikirim."
-          : "Persetujuan masih terkunci sampai review baru dan seluruh kesiapan server PASS. Google dapat diverifikasi terlebih dahulu; OTP persetujuan belum dapat dikirim."}</AlertDescription></Alert>}
+          : "Persetujuan terkunci sampai bukti review OpenClaw untuk commit aktif dan kesiapan server PASS. Review tidak perlu diulang hanya karena menunggu OTP."}</AlertDescription></Alert>}
         {status === "denied" && <Alert variant="destructive"><ShieldAlert className="h-4 w-4" /><AlertTitle>Kesiapan belum dapat diverifikasi</AlertTitle><AlertDescription>Periksa sesi Super Admin dan backend DEV. Tidak ada OTP dikirim.</AlertDescription></Alert>}
         {(status === "configured" || (mode === "consent" && status === "disabled")) && !verified && <>
           <Button type="button" onClick={beginGoogleStepup} disabled={busy || flow.phase !== "idle"} variant="outline">
@@ -245,7 +245,7 @@ export default function B00106OwnerOtpPage() {
           )}
           {flow.phase === "issued" && (
             <div className="space-y-3">
-              <p className="text-sm">Periksa email Owner. Kode berlaku singkat dan hanya boleh digunakan sekali.</p>
+              <p className="text-sm">Periksa email Owner. OTP persetujuan berlaku 5 menit dan hanya boleh digunakan sekali; OTP identitas memiliki masa berlaku terpisah.</p>
               <p className="text-sm flex gap-2 items-center"><Clock3 className="h-4 w-4" />Sisa {secondsRemaining} detik</p>
               <Input type="text" inputMode="numeric" autoComplete="one-time-code"
                 pattern="[0-9]{8}" maxLength={8} placeholder="8 digit OTP"
