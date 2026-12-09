@@ -140,6 +140,17 @@ jobs:
       - name: Verify B001-06 Linux replacement-pin enrollment and custody nonce proposals stay nonauthorizing
         run: |
           node --test artifacts/api-server/src/lib/b00106-v2-linux-enrollment.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-trust-migration.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-enrolled-source.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-custody-nonce-plan.test.mjs
+      - name: Verify B001-06 fixed database transaction keeps live OS admission closed
+        run: node --test artifacts/api-server/src/lib/b00106-v2-linux-fixed-db-adapter.test.mjs
+      - name: Verify B001-06 Linux peer identity and separate custody on disposable UIDs
+        run: |
+          set -euo pipefail
+          b001_node_dir="$(sudo mktemp -d /tmp/b00106-ci-node.XXXXXXXX)"
+          trap 'sudo rm -rf -- "$b001_node_dir"' EXIT
+          sudo install -o root -g root -m 0755 "$(command -v node)" "$b001_node_dir/node"
+          sudo chmod 0755 "$b001_node_dir"
+          sudo python3 -B scripts/dev/b00106-linux-os-custody.test.py \
+            --run DISPOSABLE_LOCAL_LINUX_OS_ONLY --node "$b001_node_dir/node"
       - name: Verify B001-06 direct TLS SCRAM event13 writer simulation remains disposable and nonauthorizing
         run: node --test scripts/dev/b00106-v2-linux-event13-direct-tls-contract.test.mjs
       - name: Verify B001-06 dormant V2 OTP source bridge and one-shot issuer reject unsourced email
