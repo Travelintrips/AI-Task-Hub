@@ -27,6 +27,19 @@ test('gateway identity and terminal evidence have distinct safe fail-closed code
  assert.equal(safeB00106ReviewFailure({stage,cause:'B00106_OPENCLAW_REVIEW_ORIGIN_EXACT_SOURCE_REVIEW_STATEMENT_REQUIRED'}).code,'OPENCLAW_REVIEW_NOT_APPROVED_OR_FORMAT_INVALID');
  assert.equal(safeB00106ReviewFailure({stage,cause:'B00106_OPENCLAW_REVIEW_ORIGIN_TRUSTED_CLI_RESULT_NOT_PROVEN'}).code,'OPENCLAW_REVIEW_PROVENANCE_INVALID');
 });
+test('reviewer refusal and malformed reply have distinct bounded safe codes',()=>{
+ const stage='OPENCLAW_REVIEW';
+ for(const reason of ['READ_FAILED','SOURCE_INCOMPLETE','SECURITY_FINDING',
+  'SHA_MISMATCH','OTHER']){
+  const d=safeB00106ReviewFailure({stage,
+   cause:'B00106_ONE_OPENCLAW_CAPTURE_REVIEWER_DECLINED_'+reason});
+  assert.deepEqual(d,{stage,code:'REVIEWER_DECLINED_'+reason,releaseDecision:'NO_GO'});
+ }
+ const d=safeB00106ReviewFailure({stage,
+  cause:'B00106_ONE_OPENCLAW_CAPTURE_REVIEWER_FORMAT_INVALID'});
+ assert.equal(d.code,'REVIEWER_FORMAT_INVALID');
+ assert.equal(d.releaseDecision,'NO_GO');
+});
 test('nonce transfer and replay never share the same diagnostic',()=>{
  assert.equal(safeB00106ReviewFailure({stage:'SSH_NONCE_TRANSFER',cause:'B00106_DELL_SSH_CAPTURE_VPS_DURABLE_NONCE_NOT_CONFIRMED'}).code,'SSH_NONCE_RECEIVER_DENIED');
  assert.equal(safeB00106ReviewFailure({stage:'SSH_REPLAY_TEST',cause:'B00106_DELL_SSH_CAPTURE_REPLAY_BLOCK_NOT_INDEPENDENTLY_PROVEN'}).code,'SSH_REPLAY_EVIDENCE_MISSING');
