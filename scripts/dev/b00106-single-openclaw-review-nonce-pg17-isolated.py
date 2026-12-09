@@ -73,9 +73,21 @@ try:
         CREATE ROLE anon NOLOGIN;
         CREATE ROLE authenticated NOLOGIN;
         CREATE ROLE service_role NOLOGIN;
-        CREATE ROLE aicore_dev_runtime NOLOGIN;""")
+        CREATE ROLE aicore_dev_runtime NOLOGIN;
+        CREATE ROLE ai_task_b00106_owner_approval_reader_dev
+          NOLOGIN NOINHERIT NOBYPASSRLS;""")
     sql(file=MIGRATION)
     sql(file=LOGIN_MIGRATION)
+    # Reproduce CST-DEV: a distinct Owner reader legitimately has a SELECT
+    # RLS policy, but its privileges must never be attributed to the
+    # dedicated OpenClaw LOGIN nonce writer.
+    sql(f"""CREATE POLICY qa_owner_separate_reader ON {TABLE}
+       FOR SELECT TO ai_task_b00106_owner_approval_reader_dev
+       USING(job_id='{JOB}'::uuid);
+       GRANT USAGE ON SCHEMA ai_task_bridge
+         TO ai_task_b00106_owner_approval_reader_dev;
+       GRANT SELECT ON {TABLE}
+         TO ai_task_b00106_owner_approval_reader_dev;""")
     role = sql(f"""SELECT (NOT rolcanlogin AND NOT rolinherit AND
         NOT rolsuper AND NOT rolbypassrls AND rolconnlimit=0)::int
         FROM pg_roles WHERE rolname='{ROLE}'""", tuples=True).stdout.strip()
@@ -83,7 +95,7 @@ try:
     security = sql(f"""SELECT c.relrowsecurity::int,c.relforcerowsecurity::int,
         (SELECT count(*) FROM pg_policy WHERE polrelid=c.oid)
         FROM pg_class c WHERE c.oid='{TABLE}'::regclass""", tuples=True).stdout.strip()
-    assert security == "1|1|2", security
+    assert security == "1|1|3", security
     permission = sql(f"""SELECT
        has_table_privilege('{ROLE}','{TABLE}','INSERT')::int,
        has_any_column_privilege('{ROLE}','{TABLE}','INSERT')::int,
@@ -108,6 +120,14 @@ try:
     assert not info["can_login"] and info["force_rls"], info
     assert info["insert_nonce_sha256"] and not info["insert_consumed_at"], info
     assert info["insert_policy_count"] == 1 and info["other_policy_count"] == 0, info
+    # A PUBLIC read policy is in scope (even if a separate grant is missing).
+    # Conservatively reject it before any nonce insert.
+    sql(f"CREATE POLICY qa_public_read_denied ON {TABLE} "
+        "FOR SELECT TO PUBLIC USING (true)")
+    public_probe=sql(f"SELECT row_to_json(q) FROM ({role_sql}) q",
+        role=ROLE,tuples=True).stdout.strip()
+    assert json.loads(public_probe.splitlines()[-1])["other_policy_count"]==1
+    sql(f"DROP POLICY qa_public_read_denied ON {TABLE}")
     denied_login = run(BIN / "psql.exe", "-X", "-w", "-h", "127.0.0.1",
                        "-p", str(port), "-U", ROLE, "-d", "postgres",
                        "-c", "SELECT 1", check=False)

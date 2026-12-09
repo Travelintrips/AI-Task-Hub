@@ -58,6 +58,13 @@ test('single DEV writer uses fixed table, returns true once and closes connectio
  assert.doesNotMatch(insertSql,/RETURNING|SET ROLE|UPDATE |DELETE /);
  assert.doesNotMatch(roleSql,/SET ROLE|SET LOCAL ROLE/);
 });
+test('other policy audit rejects PUBLIC or inherited access, not another role reader',()=>{
+ assert.match(roleSql,/p\.polcmd<>/);
+ assert.match(roleSql,/unnest\(p\.polroles\)/);
+ assert.match(roleSql,/policy_actor\.role_oid=0 THEN TRUE/);
+ assert.match(roleSql,/pg_has_role\(r\.oid,policy_actor\.role_oid,'USAGE'\)/);
+ assert.doesNotMatch(roleSql,/p\.polcmd<>\\?'a'\\?\) AS other_policy_count/);
+});
 test('durable conflict returns false, never treated as consumed',async()=>{
  const c=client({inserted:false});
  assert.equal(await port({withWriter:async()=>c,env})(input),false);
