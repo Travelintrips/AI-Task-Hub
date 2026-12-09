@@ -13,7 +13,7 @@ import {
 const POLICY=String.raw`((job_id = '978fd789-c82f-487a-8a6c-ba5039f0bf5c'::uuid) AND (event_id = 'b00106-postnative-v2-custodian:978fd789-c82f-487a-8a6c-ba5039f0bf5c'::text) AND (kind = 'B00106_POSTNATIVE_V2_CUSTODIAN_VERIFIED'::text) AND (sender = 'cst-dev-independent-source-verifier'::text) AND (jsonb_typeof(payload) = 'object'::text) AND ((payload ->> 'scope'::text) = 'CST-DEV-B00106-POSTNATIVE-V2'::text) AND (jsonb_typeof((payload -> 'authProof'::text)) = 'object'::text) AND ((payload #>> '{authProof,version}'::text[]) = '1'::text) AND (COALESCE((payload #>> '{authProof,signature}'::text[]), ''::text) ~ '^[A-Za-z0-9_-]{86}$'::text))`;
 const valid=()=>({
  current_role:ROLE,login_role:ROLE,transaction_read_only:'off',
- ssl_active:true,rolcanlogin:true,events_rls_enabled:true,
+ ssl_active:true,rolcanlogin:true,events_rls_enabled:true,events_force_rls:true,
  schema_bridge_usage:true,event13_actual_with_check:POLICY,
  applicable_insert_policy_count:1,
  password_not_expired:true,rolconnlimit:1,
@@ -51,6 +51,14 @@ test('TLS, login, RLS and policy must all be valid',async()=>{
   const x=valid();x[f]=false;
   await assert.rejects(verify(client(x)),/TLS_OR_MINIMUM_DB_RLS_NOT_AUTHENTICATED/);
  }
+});
+test('ordinary RLS cannot substitute for required FORCE RLS catalog evidence',async()=>{
+ for(const value of [false,null,undefined,0,1,'true']){
+  const row={...valid(),events_force_rls:value};
+  await assert.rejects(verify(client(row)),/FORCE_RLS_REQUIRED/);
+ }
+ const missing=valid();delete missing.events_force_rls;
+ await assert.rejects(verify(client(missing)),/FORCE_RLS_REQUIRED/);
 });
 test('expiring direct-login is mandatory; dormant NOLOGIN state must fail',async()=>{
  for(const change of [{transaction_read_only:'on'},{rolconnlimit:0},
@@ -136,6 +144,7 @@ test('catalog query explicitly counts ALL and PUBLIC INSERT policies',()=>{
  assert.match(SQL,/r\.oid=ANY\(p\.polroles\)/);
  assert.match(SQL,/count\(\*\)::int/);
  assert.match(SQL,/relowner=r\.oid/);
+ assert.match(SQL,/SELECT relforcerowsecurity FROM pg_catalog\.pg_class\s+WHERE oid='ai_task_bridge\.job_events'::regclass\) AS events_force_rls/);
  assert.match(SQL,/AS applicable_insert_policy_count/);
  assert.match(SQL,/AS event13_actual_with_check/);
 });

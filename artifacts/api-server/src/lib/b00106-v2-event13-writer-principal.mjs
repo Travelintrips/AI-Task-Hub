@@ -48,6 +48,8 @@ SELECT current_user AS current_role,session_user AS login_role,
    AND attnum>0 AND NOT attisdropped) AS actual_insert_columns,
  (SELECT relrowsecurity FROM pg_catalog.pg_class
   WHERE oid='ai_task_bridge.job_events'::regclass) AS events_rls_enabled,
+ (SELECT relforcerowsecurity FROM pg_catalog.pg_class
+  WHERE oid='ai_task_bridge.job_events'::regclass) AS events_force_rls,
  (SELECT relowner=r.oid FROM pg_catalog.pg_class
   WHERE oid='ai_task_bridge.job_events'::regclass) AS role_owns_event_table,
  (SELECT pg_get_expr(p.polwithcheck,p.polrelid) FROM pg_catalog.pg_policy p
@@ -72,6 +74,9 @@ export async function requireB00106Event13DedicatedWriterPrincipal(client){
     role.rolconnlimit!==1)deny('ACTIVE_SCOPED_TTL_LOGIN_REQUIRED');
  for(const name of BOOL_POS)if(role[name]!==true)
   deny('TLS_OR_MINIMUM_DB_RLS_NOT_AUTHENTICATED');
+ // FORCE RLS is an existing connector requirement, independent of the
+ // non-owner/NOBYPASSRLS checks below. Missing catalog evidence fails closed.
+ if(role.events_force_rls!==true)deny('FORCE_RLS_REQUIRED');
  for(const name of BOOL_NEG)if(role[name]!==false)
   deny('EXCESS_PRIVILEGE_OR_ROLE_MEMBERSHIP');
  // Pin the FULL PostgreSQL17 deparsed predicate (not merely its non-null

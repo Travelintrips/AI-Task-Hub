@@ -29,7 +29,8 @@ const settings=()=>({
 });
 const row=()=>({
  current_role:settings().user,login_role:settings().user,transaction_read_only:'off',
- ssl_active:true,rolcanlogin:true,events_rls_enabled:true,schema_bridge_usage:true,
+ ssl_active:true,rolcanlogin:true,events_rls_enabled:true,events_force_rls:true,
+ schema_bridge_usage:true,
  event13_actual_with_check:canonical,applicable_insert_policy_count:1,
  password_not_expired:true,rolconnlimit:1,rolsuper:false,rolbypassrls:false,
  rolcreatedb:false,rolcreaterole:false,rolreplication:false,rolinherit:false,
@@ -70,6 +71,7 @@ test('exact synthetic direct-TLS client and principal check, without event13 DML
 test('wrong NOLOGIN, TLS, RLS, policy, membership, impersonation fail closed and cleanup',async()=>{
  for(const change of [
   {rolcanlogin:false},{password_not_expired:false},{ssl_active:false},
+  {events_force_rls:false},{events_force_rls:null},{events_force_rls:undefined},
   {event13_actual_with_check:'true'},{applicable_insert_policy_count:2},
   {login_role:'postgres'},{role_owns_event_table:true},{has_role_membership:true}
  ]){
