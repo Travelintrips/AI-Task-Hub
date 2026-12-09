@@ -1,6 +1,7 @@
 // CST-DEV B001-06: one narrowly scoped event13 INSERT *candidate*.
-// A real caller MUST separately authenticate the Windows signer OS principal,
-// an expiring direct-TLS LOGIN writer, and a distinct read-only post-COMMIT reader.
+// A real caller MUST separately authenticate an independent signer OS principal
+// (Linux is permitted; Windows is not mandatory), an expiring direct-TLS LOGIN
+// writer, and a distinct read-only post-COMMIT reader.
 // This module does no IO, accepts no browser data and never issues a claim,
 // owner consent, worker, result, ACK, or PROD release.
 import {createHash} from 'node:crypto';
