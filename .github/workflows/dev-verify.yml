@@ -217,6 +217,10 @@ jobs:
         run: node --test scripts/dev/b00106-postnative-ack-host-once.test.mjs
       - name: Verify B001-06 two-party signed ACK, server-owned receiver pins, and default-disabled atomic writer
         run: node --test artifacts/api-server/src/lib/b00106-postnative-signed-receiver.test.mjs artifacts/api-server/src/lib/b00106-postnative-receiver-trust.test.mjs artifacts/api-server/src/lib/b00106-postnative-ack-once.test.mjs
+      - name: Verify B001-06 v2 synthetic one-shot CAS and concurrent replay rejection on disposable PostgreSQL 16
+        run: |
+          docker pull --quiet postgres:16-alpine
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-v2-cas-disposable-pg16.sh
       - name: Verify B001-06 signed ACK writer row lock works without batch-job UPDATE on disposable PostgreSQL 16
         run: |
           docker pull --quiet postgres:16-alpine
