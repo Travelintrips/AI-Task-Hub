@@ -142,6 +142,8 @@ jobs:
           node --test artifacts/api-server/src/lib/b00106-v2-linux-enrollment.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-trust-migration.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-enrolled-source.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-custody-nonce-plan.test.mjs
       - name: Verify B001-06 fixed database and owned OS admission reject forged authority
         run: node --test artifacts/api-server/src/lib/b00106-v2-linux-fixed-db-adapter.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-os-process.test.mjs
+      - name: Verify B001-06 one-shot lifecycle preserves uncertain outcomes without retry
+        run: node --test scripts/dev/b00106-linux-event13-one-shot.test.mjs
       - name: Verify B001-06 Linux peer identity and separate custody on disposable UIDs
         run: |
           set -euo pipefail
@@ -545,4 +547,10 @@ jobs:
           subprocess.run([sys.executable, "-I", "-B",
               str(source / "scripts/dev/b00106-linux-os-pg17-composed-local.py")],
               env=env, check=True)
+          migration_env = {key: value for key, value in env.items()
+                           if key != "B00106_FIXED_DB_OS_COMPOSED_FIXTURE"}
+          migration_env["B00106_LINUX_NONCE_PREPARATION_FIXTURE"] = "DISPOSABLE_LOCAL_PG17_NONCE_PREPARATION_ONLY"
+          subprocess.run([sys.executable, "-I", "-B",
+              str(source / "scripts/dev/b00106-linux-nonce-preparation-pg17-local.py")],
+              env=migration_env, check=True)
           PY

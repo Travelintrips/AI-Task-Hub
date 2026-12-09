@@ -34,6 +34,7 @@ EVENTS = 'ai_task_bridge.job_events'
 NONCES = 'ai_task_bridge.b00106_linux_custody_nonce_consumptions'
 POLICY_SHA = '9d410b49697885adbeef1a1ddc081cfa9113c55e7c478ea117e42be1b4d82c6c'
 OPTIN = 'ACTUAL_LINUX_OS_AND_PG17_ONLY'
+CASE_ENV = 'B00106_EVENT13_ONESHOT_PG17_CASE'
 
 def sha(data):
     return hashlib.sha256(data.encode() if isinstance(data, str) else data).hexdigest()
@@ -69,7 +70,7 @@ def main():
     accounts = {p:sha(Path(p).read_bytes()) for p in ['/etc/passwd','/etc/group']}
     clean_env = {k:v for k,v in os.environ.items() if not k.startswith(('PG','LD_'))
                  and k not in ['NODE_OPTIONS','NODE_PATH','NODE_TEST_CONTEXT','PYTHONPATH','PYTHONHOME',
-                               'B00106_FIXED_DB_INTEGRATION_JSON','B00106_FIXED_DB_EXPORT_FIXTURE']}
+                               'B00106_FIXED_DB_INTEGRATION_JSON','B00106_FIXED_DB_EXPORT_FIXTURE',CASE_ENV]}
     clean_env['PATH'] = '/usr/bin:/bin'
     pg_env = dict(clean_env)
     if pg_libraries:
@@ -250,49 +251,84 @@ ALTER ROLE {WRITER} LOGIN CONNECTION LIMIT 1 PASSWORD {lit(passwords[WRITER])} V
             raise RuntimeError('NON_TLS_ACCEPTED')
         node_env.pop('B00106_FIXED_DB_EXPORT_FIXTURE')
         node_env.update({'B00106_LINUX_FIXED_DB_FIXTURE_ENABLED':'DISPOSABLE_LOCAL_PG17_FIXED_ADAPTER_ONLY',
-          'B00106_FIXED_DB_OS_COMPOSED_FIXTURE':OPTIN,
-          'B00106_FIXED_DB_INTEGRATION_JSON':canon({'port':port,'caPem':cert.read_text(encoding='ascii'),
-            'readerPassword':passwords[READER],'writerPassword':passwords[WRITER],'credentialDeadline':deadline})})
-        child = subprocess.Popen([str(node),'--test','--test-reporter=tap',str(test_path)],
-          env=node_env,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
-        try:
-            stdout, stderr = child.communicate(timeout=180)
-        except subprocess.TimeoutExpired:
-            os.killpg(child.pid,signal.SIGTERM)
+          'B00106_FIXED_DB_OS_COMPOSED_FIXTURE':OPTIN})
+        # The same exact five-field fixture input is passed to all Node cases.
+        # qa_admin remains only in this Python process and never reaches Node.
+        integration_json = canon({'port':port,'caPem':cert.read_text(encoding='ascii'),
+          'readerPassword':passwords[READER],'writerPassword':passwords[WRITER],'credentialDeadline':deadline})
+
+        def node_suite(path, name, expected_tests, title_prefix, case=None):
+            nonlocal node_output
+            env = {**node_env,'B00106_FIXED_DB_INTEGRATION_JSON':integration_json}
+            if case is not None:
+                if case not in ['confirmed','application-ack-loss']:
+                    raise RuntimeError('EXACT_ONESHOT_COMPOSED_CASE_REQUIRED')
+                env[CASE_ENV] = case
+            child = subprocess.Popen([str(node),'--test','--test-reporter=tap',str(path)],
+              env=env,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
             try:
-                stdout, stderr = child.communicate(timeout=8)
+                stdout, stderr = child.communicate(timeout=180)
             except subprocess.TimeoutExpired:
-                os.killpg(child.pid,signal.SIGKILL)
-                stdout, stderr = child.communicate(timeout=5)
-            raise RuntimeError('COMPOSED_NODE_TEST_TIMEOUT_NO_RETRY')
-        finally:
-            node_env.pop('B00106_FIXED_DB_INTEGRATION_JSON',None)
-        node_output = stdout+'\n'+stderr
-        for password in passwords.values():
-            node_output = node_output.replace(password,'[REDACTED_SYNTHETIC_CREDENTIAL]')
-        if child.returncode:
-            codes = sorted(set(re.findall(r'\bB00106_[A-Z0-9_]{3,100}\b',node_output)))
-            # Fixed errors only. No raw diagnostic environment/credentials.
-            print(json.dumps({'kind':'B00106_COMPOSED_TEST_FAILURE','exitCode':child.returncode,
-                              'applicationErrors':codes[-12:]}),flush=True)
-            raise RuntimeError('COMPOSED_NODE_TEST_FAILED')
-        if not re.search(r'(?m)^ok \d+ - ACTUAL NODE PG17 \+ LINUX OS:',stdout):
-            raise RuntimeError('ACTUAL_COMPOSED_NODE_TEST_NOT_EXECUTED')
-        metrics = {k:int(re.search(r'(?m)^# '+k+r' (\d+)$',stdout).group(1))
-                   for k in ['tests','pass','fail','skipped']}
-        if metrics['tests'] != metrics['pass'] or metrics['fail'] != 0 or metrics['skipped'] != 0:
-            raise RuntimeError('COMPOSED_TEST_PASS_WITHOUT_SKIP_REQUIRED')
-        if counts() != '1|13':
-            raise RuntimeError('ACTUAL_COMPOSED_PAIR_NOT_COMMITTED')
-        sql(f"TRUNCATE {NONCES}; DELETE FROM {EVENTS} WHERE event_id={lit(EVENT)};")
-        if counts() != '0|12':
-            raise RuntimeError('COMPOSED_FIXTURE_RESET_FAILED')
-        otp = sql('SELECT (SELECT count(*) FROM ai_task_bridge.b00106_v2_action_otp_issues),'
-                  '(SELECT count(*) FROM ai_task_bridge.b00106_v2_action_otp_consumptions)').stdout.strip()
-        if otp != '0|0':
-            raise RuntimeError('FIXTURE_OTP_ROWS_CHANGED')
+                os.killpg(child.pid,signal.SIGTERM)
+                try:
+                    stdout, stderr = child.communicate(timeout=8)
+                except subprocess.TimeoutExpired:
+                    os.killpg(child.pid,signal.SIGKILL)
+                    stdout, stderr = child.communicate(timeout=5)
+                raise RuntimeError('COMPOSED_NODE_TEST_TIMEOUT_NO_RETRY')
+            finally:
+                env.pop('B00106_FIXED_DB_INTEGRATION_JSON',None)
+            output = stdout+'\n'+stderr
+            for password in passwords.values():
+                output = output.replace(password,'[REDACTED_SYNTHETIC_CREDENTIAL]')
+            node_output += '# suite '+name+'\n'+output+'\n'
+            if child.returncode:
+                codes = sorted(set(re.findall(r'\bB00106_[A-Z0-9_]{3,100}\b',output)))
+                # Fixed errors only. No raw diagnostic environment/credentials.
+                print(json.dumps({'kind':'B00106_COMPOSED_TEST_FAILURE','suite':name,
+                  'exitCode':child.returncode,'applicationErrors':codes[-12:]}),flush=True)
+                raise RuntimeError('COMPOSED_NODE_TEST_FAILED')
+            if not re.search(r'(?m)^ok \d+ - '+re.escape(title_prefix),stdout):
+                raise RuntimeError('ACTUAL_COMPOSED_NODE_TEST_NOT_EXECUTED')
+            metrics = {}
+            for metric in ['tests','pass','fail','skipped']:
+                found = re.search(r'(?m)^# '+metric+r' (\d+)$',stdout)
+                if not found:
+                    raise RuntimeError('EXACT_COMPOSED_TEST_METRICS_REQUIRED')
+                metrics[metric] = int(found.group(1))
+            if metrics['tests'] != expected_tests or metrics['pass'] != expected_tests or metrics['fail'] or metrics['skipped']:
+                raise RuntimeError('COMPOSED_TEST_PASS_WITHOUT_SKIP_REQUIRED')
+            return metrics
+
+        one_shot_path = ROOT/'scripts/dev/b00106-linux-event13-one-shot.pg17.test.mjs'
+        suites = []
+        # Preserve the original 18 tests. Each extra case uses a fresh Node
+        # process and begins only after Python resets its owned fixture pair.
+        for name, path, number, title, case in [
+          ('original-adapter-18',test_path,18,'ACTUAL NODE PG17 + LINUX OS:',None),
+          ('one-shot-confirmed',one_shot_path,1,'ACTUAL ONE-SHOT PG17 + LINUX OS: confirmed','confirmed'),
+          ('one-shot-application-ack-loss',one_shot_path,1,
+           'ACTUAL ONE-SHOT PG17 + LINUX OS: application-ack-loss','application-ack-loss')]:
+            if counts() != '0|12':
+                raise RuntimeError('EXACT_PRECOMPOSED_COUNTS_REQUIRED')
+            metrics = node_suite(path,name,number,title,case)
+            if counts() != '1|13':
+                raise RuntimeError('ACTUAL_COMPOSED_PAIR_NOT_COMMITTED')
+            sql(f"TRUNCATE {NONCES}; DELETE FROM {EVENTS} WHERE event_id={lit(EVENT)};")
+            if counts() != '0|12':
+                raise RuntimeError('COMPOSED_FIXTURE_RESET_FAILED')
+            otp = sql('SELECT (SELECT count(*) FROM ai_task_bridge.b00106_v2_action_otp_issues),'
+                      '(SELECT count(*) FROM ai_task_bridge.b00106_v2_action_otp_consumptions)').stdout.strip()
+            if otp != '0|0':
+                raise RuntimeError('FIXTURE_OTP_ROWS_CHANGED')
+            suites.append({'name':name,'metrics':metrics,'committedNonceAndEventCounts':'1/13',
+              'resetNonceAndEventCounts':'0/12','ownerOtpRows':'0/0'})
+        aggregate = {metric:sum(s['metrics'][metric] for s in suites)
+                     for metric in ['tests','pass','fail','skipped']}
         evidence = {'kind':'B00106_ACTUAL_LINUX_OS_PG17_COMPOSED_QA','nodeVersion':node_version,
-          'postgresVersion':pg_version,'nodeTestSuite':metrics,'actualComposedIntegrationTests':1,
+          'postgresVersion':pg_version,'nodeTestSuite':aggregate,'actualComposedIntegrationTests':3,
+          'originalAdapterNodeTestSuite':suites[0],'oneShotNodeTestSuites':suites[1:],
+          'acknowledgmentFaultScope':'application boundary after successful real adapter COMMIT; no network fault simulated',
           'sameNodeProcessOpaqueAdmission':True,'directScramTls':True,'independentDatabaseRoles':True,
           'fixtureOnly':True,'liveHostAdmissionProven':False,'liveDatabaseChanges':0,
           'liveAuthorityGranted':False,'finalFixtureNonceAndEventCounts':'0/12','ownerOtpRows':'0/0',

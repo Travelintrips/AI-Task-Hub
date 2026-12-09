@@ -2,10 +2,12 @@
 
 ## Tujuan dan status izin
 
-Paket ini melanjutkan PR #423 pada base `932bcfc5727e39b0200ccdb9a4f198e6c163245a`.
-Owner sudah menyetujui arah kunci baru khusus Linux dan penyiapan source/migrasi.
-Paket ini menutup dua kekurangan bukti: proses OS Linux yang benar-benar terpisah,
-serta eksekusi adapter Node melalui sesi PostgreSQL TLS yang benar-benar terpisah.
+Paket ini mempertahankan pekerjaan PR #423, #424, dan #425. Lapisan berikutnya
+berangkat dari merge PR #425 `74e192a88cf220acfbc42e0a132af16b7e64a07f`.
+Owner sudah menyetujui arah kunci khusus Linux dan penyiapan source/migrasi;
+akun dan key pending sudah tersedia. Lapisan OS dan adapter dipakai kembali
+untuk menyiapkan lifecycle observer, caller sekali jalan, dan delta database
+beserta rollback saat belum ada consumption.
 
 Source, LOCAL FIRST dan CI tidak memasang enrollment atau mengotorisasi tindakan
 live. Tidak ada connector PostgreSQL kedelapan, route, startup hook, daemon signer,
@@ -15,6 +17,103 @@ SOP yang diperiksa: Global SOP v1.0.0 dan SOP komunikasi v1.1 pada Core develop
 `ae8866bb57029c7990b0bba74ce490fc914ebbda`. AGENTS aplikasi tetap berlaku.
 Pointer `docs/ai-kernel-v2.md` dalam AGENTS tidak ada pada base ini; tidak dibuat
 pengganti aturan atau asumsi izin darinya.
+
+## Caller sekali jalan dan pembaca yang dikelola caller
+
+`scripts/dev/b00106-postnative-direct-reader.mjs` tetap merupakan connector
+observer existing. Export `connectAuthenticatedB00106ObserverClient()` memberikan
+client baru yang idle dan eksklusif. Ia memakai hostname/role/credential ID/CA
+yang sama, memverifikasi CA pin dan peer TLS secara independen, menjalankan guard
+principal dalam transaksi read-only singkat, lalu meminta ROLLBACK terkonfirmasi
+dan status protokol I sebelum handoff. Pembacaan credential baru memeriksa
+ancestor, ownership, canonical path, no-follow FD serta metadata sebelum/sesudah
+read. Caller harus mengamati error koneksi dan menutup client. Cleanup ketika
+koneksi gagal dibatasi waktunya. Fungsi pembaca lama tetap mengembalikan bytes
+kanonis melalui transaksi dan lifecycle lamanya.
+
+`scripts/dev/b00106-linux-event13-one-shot.mjs` adalah caller manual tetap. Ia
+tidak menerima DSN, query, payload, proof, path key atau fungsi pengganti dari CLI.
+Command hanya berbentuk:
+
+```text
+node scripts/dev/b00106-linux-event13-one-shot.mjs --run-one-event13 --credential-deadline <canonical UTC ISO>
+```
+
+Contoh bentuk command tersebut bukan perintah aktivasi. Nilai deadline harus
+berasal dari credential finite yang disetujui dan cocok dengan role database.
+Caller membuat operationId baru dan satu context maksimal120detik; context itu
+dipertahankan sampai readback. Deadline ini tidak mengubah OTP Owner lima menit.
+
+Produksi memerlukan root Linux pada srv1792369, Node24, APP_ENV=development,
+NODE_ENV=development, launcher tepercaya tanpa loader override, dan ketiga
+opt-in existing: B00106_EVENT13_WRITER_CONNECT_ENABLED,
+B00106_LINUX_FIXED_DB_ADAPTER_ENABLED, serta B00106_LINUX_OS_ADMISSION_ENABLED.
+Source closure dan graph dependency diverifikasi root-controlled sebelum import
+aplikasi/pembacaan secret. Pemeriksaan ownership/hash bukan autentikasi review
+commit; installer tepercaya tetap harus memasang source yang disetujui.
+
+Credential observer menggunakan ID existing `ai-task-b00106-observer-dev-dsn`.
+ID writer yang diusulkan adalah `ai-task-b00106-v2-event13-writer-settings`, berisi
+tepat delapan field existing factory: host,port,database,user,password,caPem,
+caSha256,tlsServerName. Keduanya hanya dibaca dari mount credential systemd
+root-owned. Launcher tepercaya memakai LoadCredentialEncrypted; metadata mount
+decrypted saja tidak membuktikan directive enkripsi yang dipakai launcher.
+Paket source ini tidak membuat credential atau unit.
+
+Urutan operasional dalam satu proses:
+
+1. Observer baru membaca snapshot12event, lalu ditutup sebelum OS admission.
+2. Adapter menerbitkan admission melalui coordinator Linux existing.
+3. Writer baru menjalankan satu transaksi fixed nonce/event, lalu ditutup.
+4. Observer baru membaca ulang kedua baris melalui handle attempt asli.
+5. Admission yang belum digunakan dibuang; handle consumed tidak dibuka ulang.
+
+Jika respons COMMIT tidak diketahui, caller tidak mengulang execute maupun
+admission. Ia memakai handle rekonsiliasi asli selama proses/context masih ada.
+Hasil executor yang malformed sesudah percobaan transaksi juga tetap UNKNOWN.
+Output hanya field publik yang dipilih; credential, raw error dan handle privat
+tidak diserialisasi.
+
+| Exit/status | Makna |
+| --- | --- |
+| 0 / EVENT13_RECORDED_OWNER_RECEIPT_REQUIRED | Readback cocok dan fresh, cleanup selesai; Owner/claim/worker tetap belum diberi izin |
+| 1 / REJECTED_BEFORE_TRANSACTION atau penolakan transaksi yang diketahui | Tidak ada hasil sukses; tidak ada retry otomatis |
+| 2 / COMMIT_ACK_UNKNOWN_RECONCILED | Baris cocok ditemukan, tetapi ketidakpastian acknowledgment awal tetap dicatat |
+| 2 / unknown, expired, atau cleanup/readback incomplete | Jangan menyimpulkan rollback atau mengulang operasi; simpan receipt dan lakukan rekonsiliasi |
+
+Fixture-only export memakai natural Node test child serta opt-in disposable
+existing. Ports protokol hanya tersedia pada fungsi fixture; CLI produksi tidak
+dapat memilihnya. Semua hasil fixture tetap synthetic/no live authority.
+
+## Migration dan rollback ledger yang disiapkan
+
+SQL tetap tersedia dalam `scripts/dev/b00106-linux-nonce-preparation/`.
+Entrypoint live adalah `b00106-linux-nonce-prepare-dev.sql` dan
+`b00106-linux-nonce-rollback-dev.sql`; entrypoint disposable memakai suffix
+`-fixture.sql`. Keduanya memakai fragmen common/prepare-body/rollback-body yang
+tetap melalui psql `\ir`, bukan SQL yang diganti melalui input caller. Hostname/project tidak dibuktikan
+oleh GUC buatan atau nama database postgres. Operator migration tetap harus
+memakai koneksi admin CST-DEV langsung dengan DNS dan TLS CA yang dipin,
+sslmode=verify-full, tanpa impersonasi role.
+
+Forward memeriksa baseline tabel/role/policy/row count, keadaan dormant writer,
+ledger yang belum ada, serta default privileges. Ia mengambil lock terbatas,
+membuat ledger/policy/constraint/trigger tetap, lalu mengaktifkan FORCE RLS untuk
+ledger dan job_events. Tidak ada LOGIN, password, perpanjangan credential,
+event INSERT atau OTP dalam migration ini.
+
+Rollback hanya untuk katalog poststate yang cocok, ledger kosong dan event13
+belum ada. Ia mengembalikan flag FORCE sebelumnya serta menghapus objek baru
+dengan dependensi yang dibatasi. Drift, consumption atau event13 menolak rollback;
+tidak ada penghapusan bukti yang sudah committed. Lock tabel bukan lock seluruh
+role/OTP global; pengelolaan deployment tetap memakai operator DB tepercaya.
+
+`scripts/dev/b00106-linux-nonce-preparation-pg17-local.py` menjalankan entrypoint
+fixture di cluster PostgreSQL17 baru, melalui TLS/SCRAM, dengan opt-in
+B00106_LINUX_NONCE_PREPARATION_FIXTURE=
+DISPOSABLE_LOCAL_PG17_NONCE_PREPARATION_ONLY. Harness menguji penerapan, kondisi
+penolakan dan rollback tanpa memuat credential hosted. Keberhasilan fixture
+tidak menyatakan migration live sudah diterapkan.
 
 ## Bukti OS dalam fixture
 
@@ -193,9 +292,10 @@ SPKI `26a3890cca73280882486eb8ec59cbc86acb338de465235ecc70a1b2df4046b3`.
 Candidate harus menolak drift manifest lama `7ab133ca…19722f6` dan pin lama
 `c2cac271…bac59b48`. Jangan mengganti nilai tersebut dengan SHA aplikasi terbaru.
 
-Installer live, binding provider OS operasional, DDL/grant/credential scope, single
-event13 commit/readback dan Owner OTP/event14 tetap memerlukan gate serta bukti
-masing-masing. Worker/ACK/PROD tidak termasuk paket ini.
+Pemasangan source/public trust/enrollment, penerapan DDL/grant, credential scope,
+single event13 commit/readback, dan Owner OTP/event14 tetap memerlukan ruang
+lingkup operasional serta bukti masing-masing. Caller dan migration yang kini
+tersedia sebagai source tidak memasangnya otomatis. Worker/ACK/PROD tidak termasuk paket ini.
 
 ## Menjalankan pengujian
 
@@ -326,8 +426,11 @@ Opt-in khususnya adalah
 Tes kegagalan admission memakai proses OS nyata dengan protokol database
 terkendali; tes integrasi positif memakai PostgreSQL 17 nyata melalui
 TLS/SCRAM. Keduanya dibedakan dalam keluaran pengujian. Hilangnya pengakuan
-COMMIT diuji pada protokol terkendali, bukan sebagai simulasi gangguan jaringan
-PostgreSQL nyata. Seluruh fixture tetap tidak memberi kewenangan live.
+COMMIT diuji pada protokol terkendali. Dua kasus caller tambahan menjalankan
+lifecycle yang sama dengan OS dan PostgreSQL17 nyata: hasil normal serta COMMIT
+nyata yang acknowledgment-nya disembunyikan pada boundary aplikasi pengujian.
+Kasus kedua memakai handle attempt asli dan fresh reader untuk rekonsiliasi;
+ia tidak diklaim sebagai fault injection jaringan PostgreSQL. Seluruh fixture tetap tidak memberi kewenangan live.
 Jika penghapusan direktori public fixture ditolak filesystem, error cleanup
 tetap dilaporkan, admission tetap habis terpakai, dan pembersihan manual mungkin
 diperlukan; direktori tersebut tidak menyimpan private key.
