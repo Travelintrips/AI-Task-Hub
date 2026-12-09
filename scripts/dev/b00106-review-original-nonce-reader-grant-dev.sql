@@ -14,7 +14,11 @@ BEGIN
     AND relrowsecurity AND relforcerowsecurity) THEN
   RAISE EXCEPTION 'EXISTING_NONCE_RLS_NOT_FORCED';
  END IF;
- IF has_table_privilege('ai_task_b00106_owner_approval_reader_dev',
+ IF has_any_column_privilege('ai_task_b00106_owner_approval_reader_dev',
+   'ai_task_bridge.b00106_openclaw_review_consumptions','INSERT')
+ OR has_any_column_privilege('ai_task_b00106_owner_approval_reader_dev',
+   'ai_task_bridge.b00106_openclaw_review_consumptions','UPDATE')
+ OR has_table_privilege('ai_task_b00106_owner_approval_reader_dev',
    'ai_task_bridge.b00106_openclaw_review_consumptions','INSERT')
  OR has_table_privilege('ai_task_b00106_owner_approval_reader_dev',
    'ai_task_bridge.b00106_openclaw_review_consumptions','UPDATE')

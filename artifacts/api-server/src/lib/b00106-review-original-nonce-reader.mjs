@@ -33,6 +33,8 @@ export async function readB00106OriginalReviewNonce({
   "has_column_privilege(current_user,$1,'job_id','SELECT') AS job_select,"+
   "has_column_privilege(current_user,$1,'source_sha256','SELECT') AS source_select,"+
   "has_column_privilege(current_user,$1,'review_run_id','SELECT') AS run_select,"+
+  "has_any_column_privilege(current_user,$1,'INSERT') AS any_insert,"+
+  "has_any_column_privilege(current_user,$1,'UPDATE') AS any_update,"+
   "has_table_privilege(current_user,$1,'INSERT') AS can_insert,"+
   "has_table_privilege(current_user,$1,'UPDATE') AS can_update,"+
   "has_table_privilege(current_user,$1,'DELETE') AS can_delete,"+
@@ -42,6 +44,7 @@ export async function readB00106OriginalReviewNonce({
  if(role?.rowCount!==1||role.rows.length!==1||r.actor!==ROLE||r.login!==ROLE||
   r.readonly!=='on'||r.job_select!==true||r.source_select!==true||
   r.run_select!==true||
+  r.any_insert!==false||r.any_update!==false||
   r.can_insert!==false||r.can_update!==false||r.can_delete!==false||
   r.rls!==true||r.force_rls!==true)
   deny('EXISTING_READER_PRIVILEGES_NOT_PROVEN');
