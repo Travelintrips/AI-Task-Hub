@@ -46,6 +46,25 @@ const INSERT='INSERT INTO '+TABLE+
  ' (nonce_sha256,job_id,review_run_id,source_sha256,review_sha256,issued_at,expires_at)'+
  ' VALUES($1,$2::uuid,$3::uuid,$4,$5,to_timestamp($6::double precision/1000),'+
  'to_timestamp(($6::double precision+90000)/1000)) ON CONFLICT DO NOTHING';
+// Read-only preflight; checks existing roles/ledger before exposing Owner OTP readiness.
+export async function preflightB00106RenewalNonceRoles({withWriter,withReader,env=process.env}={}){
+ if(env.NODE_ENV!=='development'||env.APP_ENV!=='development'||
+  env.B00106_REVIEW_RENEWAL_ENABLED!=='true'||
+  env.AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED!=='false'||
+  typeof withWriter!=='function'||typeof withReader!=='function')
+  deny('PREFLIGHT_DEFAULT_OFF');
+ let writer,reader;
+ try{
+  writer=await withWriter();await writer.query('BEGIN READ ONLY');
+  await check(writer,'writer');
+  reader=await withReader();await reader.query('BEGIN READ ONLY');
+  await check(reader,'reader');
+  return Object.freeze({ready:true,grantsClaim:false});
+ }finally{
+  if(reader){await reader.query('ROLLBACK').catch(()=>{});await reader.end().catch(()=>{})}
+  if(writer){await writer.query('ROLLBACK').catch(()=>{});await writer.end().catch(()=>{})}
+ }
+}
 const SELECT='SELECT nonce_sha256,job_id::text AS job_id,review_run_id::text AS review_run_id,'+
  'source_sha256,review_sha256 FROM '+TABLE+' WHERE nonce_sha256=$1 AND job_id=$2::uuid LIMIT 2';
 export function createB00106RenewalNoncePort({withWriter,withReader,env=process.env}={}){

@@ -149,6 +149,31 @@ test('expired, almost expired, tampered MAC and wrong source are all denied',asy
  const wrongKey={...full,serverReviewSecretBase64url:Buffer.alloc(32,21).toString('base64url')};
  assert.equal((await status({env:envOn,p:wrongKey})).ok.body.configured,false);
 });
+test('expired historical review is actionable only with DEV renewal read-only preflight',async()=>{
+ const env={...envOn,B00106_REVIEW_RENEWAL_ENABLED:'true',
+  AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED:'false',
+  B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true'};
+ const archive=hmacProof(nowMs-120_000);
+ let checks=0;
+ const p=consentPorts({...ports(archive),preflightReviewRenewal:async()=>{
+  checks++;return {ready:true,grantsClaim:false};}});
+ const r=await status({env,p});
+ assert.equal(r.ok.body.configured,true);
+ assert.equal(checks,1);
+ assert.equal(r.ok.body.grantsClaim,false);
+ for(const invalid of [null,{ready:true},{ready:true,grantsClaim:true},
+  {ready:true,grantsClaim:false,releaseAuthorized:true},
+  {ready:false,grantsClaim:false}]){
+  const x=await status({env,p:{...p,preflightReviewRenewal:async()=>invalid}});
+  assert.equal(x.ok.body.configured,false);
+ }
+ const flagOff=await status({env:{...env,B00106_REVIEW_RENEWAL_ENABLED:'false'},p});
+ assert.equal(flagOff.ok.body.configured,false);
+ const tampered={...archive,reviewReceipt:{...archive.reviewReceipt,macBase64url:'A'.repeat(43)}};
+ const bad=await status({env,p:{...p,loadTrustedReview:async()=>tampered}});
+ assert.equal(bad.ok.body.configured,false);
+});
+
 test('consent ON requires real dedicated reader/writer ports before any action',async()=>{
  const env={...envOn,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true'};
  const missing=await status({env,p:ports()});

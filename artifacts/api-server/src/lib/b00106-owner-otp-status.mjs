@@ -1,9 +1,11 @@
 // B001-06 DEV read-only Owner OTP status. Separate from the SHA-pinned
 // OTP issue/confirm router; never mints HMAC, OTP, Owner consent or release.
-// A configured transport is NOT ready unless its existing root-held source
-// review HMAC validates NOW and has enough remaining life for Google step-up.
+// Active review HMAC or independently authenticated historical review plus
+// read-only nonce/role preflight is required; status never mints a new receipt.
 import {verifyB00106OpenClawReviewReceipt}
  from './b00106-openclaw-review-receipt.mjs';
+import {verifyB00106HistoricalReviewEvidence}
+ from './b00106-historical-review-evidence.mjs';
 
 const deny = reason => { throw Error('B00106_OTP_STATUS_'+reason); };
 const needed = [
@@ -80,12 +82,24 @@ export function createB00106OwnerOtpStatusHandler({
         Number.isSafeInteger(receipt?.issuedAtMs)&&
         Number.isSafeInteger(receipt?.expiresAtMs)&&
         receipt.expiresAtMs-receipt.issuedAtMs===90_000&&
-        receipt.expiresAtMs-timestamp>=minRemainingReviewMs){
-      const verified=verifyB00106OpenClawReviewReceipt({
+        (receipt.expiresAtMs-timestamp>=minRemainingReviewMs||
+         (env.B00106_REVIEW_RENEWAL_ENABLED==='true'&&
+          env.AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED==='false'&&
+          receipt.expiresAtMs<=timestamp))){
+      const stale=receipt.expiresAtMs<=timestamp;
+      const verified=stale?verifyB00106HistoricalReviewEvidence({
+       review,receipt,expectedSourceSha256:env.B00106_REVIEW_SOURCE_SHA256,
+       nowMs:timestamp,serverReviewSecretBase64url:ports.serverReviewSecretBase64url
+      }):verifyB00106OpenClawReviewReceipt({
        review,receipt,nowMs:timestamp,
        serverReviewSecretBase64url:ports.serverReviewSecretBase64url
       });
-      const reviewReady=verified.cryptographicReceiptMacMatched===true&&
+      const renewedPreflight=stale&&typeof ports.preflightReviewRenewal==='function'
+       ?await ports.preflightReviewRenewal():null;
+      const renewalReady=!stale||(
+       exact(renewedPreflight,['ready','grantsClaim'])&&
+       renewedPreflight.ready===true&&renewedPreflight.grantsClaim===false);
+      const reviewReady=renewalReady&&verified.cryptographicReceiptMacMatched===true&&
        verified.ownerApprovalRecorded===false&&
        verified.grantsClaim===false&&verified.grantsAck===false;
       if(reviewReady&&consentMode==='true'){

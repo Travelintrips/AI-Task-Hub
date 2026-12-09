@@ -6,7 +6,8 @@ import {connectB00106RateWriter} from './b00106-owner-rate-tls-client.mjs';
 import {connectB00106ApprovalReader} from './b00106-owner-approval-reader-tls-client.mjs';
 import {connectB00106ApprovalWriter} from './b00106-owner-approval-writer-tls-client.mjs';
 import {makeB00106HttpRateReservationPort} from './b00106-owner-otp-http-rate-db.mjs';
-import {loadB00106TrustedReviewFile} from './b00106-owner-review-file.mjs';
+import {loadB00106TrustedReviewFile,loadB00106HistoricalReviewFile} from './b00106-owner-review-file.mjs';
+import {createB00106OwnerReviewRenewalPort} from './b00106-owner-review-renewal-port.mjs';
 import {createB00106OwnerMailPort} from './b00106-owner-smtp-mail.mjs';
 import {connectB00106ConsentClient,makeB00106ConfirmedConsentPort,
  makeB00106ConsentPreflightPort} from './b00106-owner-confirmed-consent-db.mjs';
@@ -79,6 +80,19 @@ export function createB00106OwnerRuntimePorts({env=process.env}={}){
   consentReader.user!=='ai_task_b00106_consent_reader_dev'||
   consentWriter.password.length<16||consentReader.password.length<16))
   return Object.freeze({});
+ // The feature is absent by default. The historical read is root-custodied;
+ // renewal reuses ONLY existing scoped writer/reader TLS credentials.
+ const renewalEnabled=env.B00106_REVIEW_RENEWAL_ENABLED==='true'&&
+  env.AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED==='false';
+ const renewal=renewalEnabled?createB00106OwnerReviewRenewalPort({
+  env,serverReviewSecretBase64url:env.B00106_REVIEW_SECRET_BASE64URL,
+  expectedSourceSha256:env.B00106_REVIEW_SOURCE_SHA256,
+  loadHistoricalReview:()=>loadB00106HistoricalReviewFile({
+   expectedSourceSha256:env.B00106_REVIEW_SOURCE_SHA256,
+   serverReviewSecretBase64url:env.B00106_REVIEW_SECRET_BASE64URL}),
+  withReader:()=>connectB00106ApprovalReader({settings:approvalReader}),
+  withWriter:()=>connectB00106ApprovalWriter({settings:approvalWriter})
+ }):null;
  return Object.freeze({
   serverReviewSecretBase64url:env.B00106_REVIEW_SECRET_BASE64URL,
   secretBase64url:env.B00106_OTP_SECRET_BASE64URL,
@@ -88,10 +102,11 @@ export function createB00106OwnerRuntimePorts({env=process.env}={}){
   reserveHttpAttemptOnce:makeB00106HttpRateReservationPort({
    withRateWriter:()=>connectB00106RateWriter({settings:rate})
   }),
-  loadTrustedReview:async()=>loadB00106TrustedReviewFile({
+  loadTrustedReview:renewal?renewal.loadTrustedReview:async()=>loadB00106TrustedReviewFile({
    expectedSourceSha256:env.B00106_REVIEW_SOURCE_SHA256,
    serverReviewSecretBase64url:env.B00106_REVIEW_SECRET_BASE64URL
   }),
+  ...(renewal?{preflightReviewRenewal:renewal.preflightReviewRenewal}:{}),
   deliverOwnerOtp:async({owner}={})=>
    createB00106OwnerMailPort({
     env,verifiedOwnerEmail:owner?.verifiedOwnerEmail
