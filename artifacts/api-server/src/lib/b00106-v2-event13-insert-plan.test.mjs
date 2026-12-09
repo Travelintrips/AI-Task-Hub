@@ -125,3 +125,73 @@ test('SQL never requires SELECT, changes lease, or returns a receipt to the writ
  const code=readFileSync(new URL('./b00106-v2-event13-insert-plan.mjs',import.meta.url),'utf8');
  assert.doesNotMatch(code,/from ['"]pg['"]|fetch\(|execFile\(|process\.exit\(/);
 });
+import {inspectB00106V2LinuxEvent13SourceComposition as linuxCompose}
+ from './b00106-v2-linux-event13-source-compose.mjs';
+import {loadB00106V2ConsentTrust} from './b00106-postnative-v2-signed-consent.mjs';
+import {canonicalJson} from './b00106-openai-solution.mjs';
+
+const LINUX_DOMAIN='CST_DEV_B00106_LINUX_INDEPENDENT_OS_ATTESTATION_V1\n';
+function linuxFixture(f){
+ const verified=prepare(f.args());
+ const trust=loadB00106V2ConsentTrust({root:f.dir,ownerUid:process.getuid?.()??0});
+ const verifier=generateKeyPairSync('ed25519');
+ const observedAt=stamp(nowMs-1000);
+ const attestation={
+  version:1,environment:'CST-DEV',platform:'linux',
+  principal:'cst-b00106-custodian',uid:1406,
+  jobId:B006_RECLAIM_BRIDGE,eventId:'B00106_V2_CUSTODIAN_EVENT13',
+  purpose:'CST_DEV_B00106_EVENT13_LINUX_CUSTODY_ONLY_V1',
+  sourceSha256:sha(trust.sourceCommit),
+  payloadSha256:verified.signedPayloadSha256,
+  custodianKeySha256:sha(trust.publicKeys.custodian.export({format:'der',type:'spki'})),
+  nonce:randomBytes(32).toString('base64url'),
+  observedAt,expiresAt:stamp(nowMs+45000)
+ };
+ const resign=()=>sign(null,Buffer.from(LINUX_DOMAIN+canonicalJson(attestation)+'\n'),verifier.privateKey)
+    .toString('base64url');
+ return {attestation,resign,verifier,
+  args:()=>({...f.args(),attestation,signature:resign(),
+   verifierPublicPem:verifier.publicKey.export({format:'pem',type:'spki'}),
+   expectedVerifierKeySha256:sha(verifier.publicKey.export({format:'der',type:'spki'})),
+   expectedPrincipal:'cst-b00106-custodian',expectedUid:1406})};
+}
+test('Linux verifier binds exact signed event13 and already pinned source without Windows, still NO_GO',()=>withFixture(f=>{
+ const witness=linuxFixture(f),proof=linuxCompose(witness.args());
+ assert.equal(proof.kind,'B00106_LINUX_EVENT13_DUAL_SOURCE_PRECHECK_ONLY');
+ assert.equal(proof.separateEd25519ProofsChecked,true);
+ assert.equal(proof.bridgeJobId,B006_RECLAIM_BRIDGE);
+ assert.equal(proof.sourceCommitSha256,sha(POSTNATIVE_SOURCE));
+ assert.equal(proof.event13SignedPayloadSha256,prepare(f.args()).signedPayloadSha256);
+ for(const key of ['hostIdentityIndependentlyAuthenticated',
+  'pinnedLinuxVerifierEnrollmentAuthenticated','noncePersisted',
+  'custodianPrivateKeyPossessionAuthenticatedByOs',
+  'independentTlsDbWriterAuthenticated',
+  'independentPostCommitReaderAuthenticated','actualEvent13Recorded',
+  'ownerApprovalRecorded','grantsClaim','grantsWorker','grantsAck'])
+  assert.equal(proof[key],false,key);
+ assert.equal(proof.writesPerformed,0);
+ assert.match(proof.releaseDecision,/^NO_GO_/);
+}));
+test('Linux-event13 composition rejects wrong principal, wrong source hash, wrong payload and replay domain',()=>withFixture(f=>{
+ const witness=linuxFixture(f),args=witness.args();
+ assert.throws(()=>linuxCompose({...args,expectedUid:1407}),/PRINCIPAL/);
+ witness.attestation.sourceSha256='c'.repeat(64);
+ assert.throws(()=>linuxCompose(witness.args()),/HASH_BINDING/);
+ witness.attestation.sourceSha256=sha(POSTNATIVE_SOURCE);
+ witness.attestation.payloadSha256='f'.repeat(64);
+ assert.throws(()=>linuxCompose(witness.args()),/HASH_BINDING/);
+ witness.attestation.payloadSha256=prepare(f.args()).signedPayloadSha256;
+ witness.attestation.nonce=f.event.payload.authProof.nonce;
+ assert.throws(()=>linuxCompose(witness.args()),/INDEPENDENT_NONCE_DOMAIN_REQUIRED/);
+}));
+test('Linux-event13 composition rejects forged independent key and stale attestation',()=>withFixture(f=>{
+ const witness=linuxFixture(f);
+ const wrong=generateKeyPairSync('ed25519').publicKey;
+ assert.throws(()=>linuxCompose({...witness.args(),
+  verifierPublicPem:wrong.export({format:'pem',type:'spki'})}),/INDEPENDENT_KEY_PIN/);
+ witness.attestation.observedAt=stamp(nowMs-120000);
+ assert.throws(()=>linuxCompose(witness.args()),/FRESHNESS/);
+ witness.attestation.observedAt=stamp(nowMs-1000);
+ witness.attestation.platform='windows';
+ assert.throws(()=>linuxCompose(witness.args()),/SCOPE/);
+}));

@@ -1,7 +1,8 @@
 // CST-DEV B001-06: PURE, NO-EFFECT signed custodian event13 admission.
 // Reuses existing 12-event lineage, pinned V2 Ed25519 public trust, and exact
 // signing-byte contract. Neither a filesystem report nor a model statement
-// authenticates the signer's Windows token. Never writes to the database.
+// authenticates the signer's host OS principal (Linux or Windows).
+// Never writes to the database.
 import {createHash,verify as verifyEd25519} from 'node:crypto';
 import {inspectPostnativeV2,V2_CUSTODIAN_KIND,V2_CUSTODIAN_EVENT_ID}
  from './b00106-postnative-v2-contract.mjs';
