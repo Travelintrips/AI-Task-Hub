@@ -6,6 +6,8 @@ import {verifyB00106OpenClawReviewReceipt}
  from './b00106-openclaw-review-receipt.mjs';
 import {verifyB00106HistoricalReviewEvidence}
  from './b00106-historical-review-evidence.mjs';
+import {B00106_DURABLE_REVIEW_KIND,B00106_DURABLE_REVIEW_LIFETIME_MS}
+ from './b00106-durable-review-receipt.mjs';
 
 const deny = reason => { throw Error('B00106_OTP_STATUS_'+reason); };
 const needed = [
@@ -81,22 +83,28 @@ export function createB00106OwnerOtpStatusHandler({
         receipt?.sourceCommit===env.B00106_REVIEW_SOURCE_SHA256&&
         Number.isSafeInteger(receipt?.issuedAtMs)&&
         Number.isSafeInteger(receipt?.expiresAtMs)&&
-        receipt.expiresAtMs-receipt.issuedAtMs===90_000&&
-        (receipt.expiresAtMs-timestamp>=minRemainingReviewMs||
-         (env.B00106_REVIEW_RENEWAL_ENABLED==='true'&&
-          env.AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED==='false'&&
-          receipt.expiresAtMs<=timestamp))){
-      const stale=receipt.expiresAtMs<=timestamp;
-      const verified=stale?verifyB00106HistoricalReviewEvidence({
+        ((receipt.kind==='B00106_OPENCLAW_REVIEW_HMAC_RECEIPT_V1'&&
+          receipt.expiresAtMs-receipt.issuedAtMs===90_000&&
+          (receipt.expiresAtMs-timestamp>=minRemainingReviewMs||
+           (env.B00106_REVIEW_RENEWAL_ENABLED==='true'&&
+            env.AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED==='false'&&
+            receipt.expiresAtMs<=timestamp)))||
+         (receipt.kind===B00106_DURABLE_REVIEW_KIND&&
+          receipt.expiresAtMs-receipt.issuedAtMs===B00106_DURABLE_REVIEW_LIFETIME_MS&&
+          receipt.expiresAtMs>timestamp))){
+      const staleLegacy=receipt.kind==='B00106_OPENCLAW_REVIEW_HMAC_RECEIPT_V1'&&
+       receipt.expiresAtMs<=timestamp;
+      const verified=staleLegacy?verifyB00106HistoricalReviewEvidence({
        review,receipt,expectedSourceSha256:env.B00106_REVIEW_SOURCE_SHA256,
        nowMs:timestamp,serverReviewSecretBase64url:ports.serverReviewSecretBase64url
       }):verifyB00106OpenClawReviewReceipt({
        review,receipt,nowMs:timestamp,
-       serverReviewSecretBase64url:ports.serverReviewSecretBase64url
+       serverReviewSecretBase64url:ports.serverReviewSecretBase64url,
+       runtimeGitSha:process.env.NODE_ENV==='test'?env.__testRuntimeGitSha:undefined
       });
-      const renewedPreflight=stale&&typeof ports.preflightReviewRenewal==='function'
+      const renewedPreflight=staleLegacy&&typeof ports.preflightReviewRenewal==='function'
        ?await ports.preflightReviewRenewal():null;
-      const renewalReady=!stale||(
+      const renewalReady=!staleLegacy||(
        exact(renewedPreflight,['ready','grantsClaim'])&&
        renewedPreflight.ready===true&&renewedPreflight.grantsClaim===false);
       const reviewReady=renewalReady&&verified.cryptographicReceiptMacMatched===true&&

@@ -87,6 +87,9 @@ export function createB00106OwnerRuntimePorts({env=process.env}={}){
  const renewal=renewalEnabled?createB00106OwnerReviewRenewalPort({
   env,serverReviewSecretBase64url:env.B00106_REVIEW_SECRET_BASE64URL,
   expectedSourceSha256:env.B00106_REVIEW_SOURCE_SHA256,
+  loadCurrentReview:()=>loadB00106TrustedReviewFile({
+   expectedSourceSha256:env.B00106_REVIEW_SOURCE_SHA256,
+   serverReviewSecretBase64url:env.B00106_REVIEW_SECRET_BASE64URL}),
   loadHistoricalReview:()=>loadB00106HistoricalReviewFile({
    expectedSourceSha256:env.B00106_REVIEW_SOURCE_SHA256,
    serverReviewSecretBase64url:env.B00106_REVIEW_SECRET_BASE64URL}),

@@ -78,7 +78,7 @@ async function main(){
  // cannot be safely published under the existing root/service-group mount.
  preflightB00106OwnerReviewRoot({
   reviewRunId:payload?.envelope?.claims?.reviewRunId,
-  sourceSha256:payload?.sourceSha256
+  sourceSha256:payload?.sourceSha256,sourceGitSha:sha
  });
  const settings={host:HOST,port:5432,database:'postgres',user:ROLE,
    password:creds.password,caPem,caSha256:createHash('sha256').update(caPem).digest('hex'),
@@ -99,7 +99,8 @@ async function main(){
  // read-only-mounted Owner OTP directory. The manifest is valid for 90s;
  // this does NOT enable the OTP or authorize any subsequent execution.
  publishB00106OwnerReviewManifest({recorded,
-  sourceSha256:payload.sourceSha256,serverReviewSecretBase64url});
+  sourceSha256:payload.sourceSha256,sourceGitSha:sha,
+  serverReviewSecretBase64url});
  console.log('B00106_DEV_SIGNED_SOURCE_REVIEW_NONCE=PASS');
  console.log('B00106_RELEASE_DECISION=NO_GO');
 }

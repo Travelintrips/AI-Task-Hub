@@ -67,7 +67,8 @@ function fixture(){
    throw Error('UNEXPECTED_WRITER_QUERY');
   },end:async()=>{}};
  }
- const opts={loadHistoricalReview:()=>archive,withReader:async()=>reader(),
+ const opts={loadHistoricalReview:()=>archive,
+ loadCurrentReview:()=>{throw Error('EXPIRED_REVIEW')},withReader:async()=>reader(),
  withWriter:async()=>writer(),serverReviewSecretBase64url:secret,
  expectedSourceSha256:source,env,now:()=>time};
  return {archive,stats,opts};
@@ -102,4 +103,22 @@ test('tampered archival HMAC and default-off never access PostgreSQL',async()=>{
   env:{...env,B00106_REVIEW_RENEWAL_ENABLED:'false'}});
  await assert.rejects(off.loadTrustedReview({phase:'issue'}));
  assert.equal(f.stats.inserts,0);assert.equal(f.stats.readerOpens,0);
+});
+
+test('active trusted durable V2 receipt is preserved without database or OpenClaw replay',async()=>{
+ const f=fixture();
+ const live={review:f.archive.review,reviewReceipt:{...f.archive.reviewReceipt,
+  kind:'B00106_OWNER_SOURCE_REVIEW_DURABLE_V2'}};
+ const p=createB00106OwnerReviewRenewalPort({
+  ...f.opts,loadCurrentReview:()=>live,
+  loadHistoricalReview:()=>{throw Error('ARCHIVE_SHOULD_NOT_BE_READ')}});
+ assert.equal((await p.preflightReviewRenewal()).ready,true);
+ assert.equal((await p.loadTrustedReview({phase:'status'})).reviewReceipt.kind,
+  'B00106_OWNER_SOURCE_REVIEW_DURABLE_V2');
+ assert.equal((await p.loadTrustedReview({phase:'issue'})).reviewReceipt.kind,
+  'B00106_OWNER_SOURCE_REVIEW_DURABLE_V2');
+ assert.equal((await p.loadTrustedReview({phase:'confirm'})).reviewReceipt.kind,
+  'B00106_OWNER_SOURCE_REVIEW_DURABLE_V2');
+ assert.equal(f.stats.inserts,0);
+ assert.equal(f.stats.readerOpens,0);
 });

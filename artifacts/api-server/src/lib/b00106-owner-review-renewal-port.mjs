@@ -8,12 +8,24 @@ import {createB00106RenewalNoncePort,
  preflightB00106RenewalNonceRoles} from './b00106-review-renewal-db.mjs';
 const deny=s=>{throw Error('B00106_OWNER_RENEWAL_PORT_'+s)};
 export function createB00106OwnerReviewRenewalPort({
- loadHistoricalReview,withReader,withWriter,serverReviewSecretBase64url,
+ loadHistoricalReview,loadCurrentReview,withReader,withWriter,serverReviewSecretBase64url,
  expectedSourceSha256,env=process.env,now=Date.now
 }={}){
- if(typeof loadHistoricalReview!=='function'||typeof withReader!=='function'||
+ if(typeof loadHistoricalReview!=='function'||typeof loadCurrentReview!=='function'||
+  typeof withReader!=='function'||
   typeof withWriter!=='function'||typeof now!=='function')
   deny('TRUSTED_SERVER_PORTS_REQUIRED');
+ const activeReview=()=>{
+  // Only the existing root-owned strict reader may return an active V1 or V2.
+  // A stale V1 falls through to the independently audited renewal path.
+  try {
+   const proof=loadCurrentReview();
+   if(proof?.review?.sourceCommit!==expectedSourceSha256||
+      proof?.reviewReceipt?.sourceCommit!==expectedSourceSha256)
+     return null;
+   return Object.freeze({review:proof.review,reviewReceipt:proof.reviewReceipt});
+  }catch{return null}
+ };
  const enabled=()=>env.NODE_ENV==='development'&&env.APP_ENV==='development'&&
   env.B00106_REVIEW_RENEWAL_ENABLED==='true'&&
   env.AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED==='false';
@@ -48,6 +60,8 @@ export function createB00106OwnerReviewRenewalPort({
  return Object.freeze({
   // Readiness must NEVER mint a nonce, sign a receipt, send mail or approve.
   preflightReviewRenewal:async()=>{
+   if(!enabled())deny('DEFAULT_OFF');
+   if(activeReview())return Object.freeze({ready:true,grantsClaim:false});
    const {review,proof}=archived();
    if(proof.originalReceiptExpired!==true)
     return Object.freeze({ready:true,grantsClaim:false});
@@ -57,6 +71,9 @@ export function createB00106OwnerReviewRenewalPort({
   },
   loadTrustedReview:async({phase}={})=>{
    if(!['issue','confirm','status'].includes(phase))deny('KNOWN_PHASE_REQUIRED');
+   if(!enabled())deny('DEFAULT_OFF');
+   const current=activeReview();
+   if(current)return current;
    const {review,reviewReceipt,timestamp,proof}=archived();
    if(phase==='status')return Object.freeze({review,reviewReceipt});
    if(proof.originalReceiptExpired!==true){
