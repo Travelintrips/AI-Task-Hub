@@ -57,7 +57,7 @@ try {
   $privileges=Invoke-Sql $roles
   if($privileges -notmatch '2\|t\|f\|t\|f'){throw 'RLS_ROLE_PRIVILEGE_DRIFT'}
   Write-Output 'PG17_FORCE_RLS_AND_SCOPED_EXISTING_ROLES=PASS'
-  $issueInsert="INSERT INTO $issues(job_id,action,custodian_receipt_sha256,owner_session_sha256,ticket_sha256,issue_nonce_sha256,issued_at,expires_at) VALUES ('$job','$action',repeat('a',64),repeat('b',64),repeat('c',64),repeat('d',64),clock_timestamp(),clock_timestamp()+interval '90 seconds')"
+  $issueInsert="INSERT INTO $issues(job_id,action,custodian_receipt_sha256,owner_session_sha256,ticket_sha256,issue_nonce_sha256,issued_at,expires_at) VALUES ('$job','$action',repeat('a',64),repeat('b',64),repeat('c',64),repeat('d',64),statement_timestamp(),statement_timestamp()+interval '90 seconds')"
   Invoke-Sql $issueInsert 'ai_task_b00106_v2_owner_issuer_dev' | Out-Null
   Expect-Rejected $issueInsert 'ai_task_b00106_v2_owner_issuer_dev'
   Expect-Rejected ($issueInsert.Replace($action,'APPROVE_DESIGN_ONLY').Replace("repeat('d',64)","repeat('e',64)")) 'ai_task_b00106_v2_owner_issuer_dev'
