@@ -1,5 +1,5 @@
 // CST-DEV B001-06: source-only bridge from the existing dedicated read-only
-// RLS reader to the existing one-shot issuer ledger and Owner email OTP code.
+// RLS reader to the new purpose-scoped V2 action issue ledger and Owner email OTP.
 // No route, DB credentials, public API, signer, claim, worker, result or ACK.
 // The caller MUST use an independently authenticated requireAuth + Google getUser
 // identity and two EXCLUSIVE direct-TLS connections with distinct DB principals.
@@ -7,10 +7,10 @@ import {requireB00106DedicatedReaderPrincipal}
  from './b00106-postnative-reader-principal.mjs';
 import {inspectB00106V2SignedCustodianForOwnerOtp}
  from './b00106-postnative-v2-signed-consent.mjs';
-import {issueB00106V2OwnerCommandOtp}
+import {issueB00106V2OwnerCommandOtp,B00106_V2_OWNER_OTP_ACTION}
  from './b00106-v2-owner-command-otp.mjs';
-import {reserveB00106V2OwnerOtpIssueOnce}
- from './b00106-v2-owner-nonce-ledger.mjs';
+import {reserveB00106V2ActionIssueOnce}
+ from './b00106-v2-action-ledger-port.mjs';
 import {B006_RECLAIM_BATCH,B006_RECLAIM_BRIDGE,B006_RECLAIM_CALLBACK}
  from './b00106-noeffect-reclaim.mjs';
 
@@ -107,8 +107,17 @@ export async function issueB00106V2OwnerOtpFromDedicatedReaders({
  const result=await issueB00106V2OwnerCommandOtp({
    user,sessionToken,row:snapshot.row,events:snapshot.events,
    secretBase64url,deliverOtp,env,nowMs,trustRoot,trustOwnerUid,
-   reserveIssuePermit:record=>reserveB00106V2OwnerOtpIssueOnce({
-     client:issuerClient,record
+   // Only the new exact-action table may be used here. The historical
+   // one-shot issue table is already consumed and MUST NOT be retried.
+   reserveIssuePermit:record=>reserveB00106V2ActionIssueOnce({
+     client:issuerClient,record:{
+       jobId:record.jobId,action:B00106_V2_OWNER_OTP_ACTION,
+       custodianReceiptSha256:record.custodianReceiptSha256,
+       ownerSessionSha256:record.ownerSessionSha256,
+       ticketSha256:record.ticketIdSha256,
+       issueNonceSha256:record.nonceSha256,
+       issuedAt:record.issuedAt,expiresAt:record.expiresAt
+     }
    })
  });
  if(result?.ownerApprovalRecorded!==false||result?.grantsClaim!==false||

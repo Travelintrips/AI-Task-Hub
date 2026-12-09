@@ -118,8 +118,10 @@ export async function issueB00106V2OwnerCommandOtp({
    ownerIdSha256:sha(owner.ownerId),
    ownerSessionSha256:sha(owner.ownerSessionHmac),
    reviewSha256:custody.custodianSigningPayloadSha256,
+   custodianReceiptSha256:custody.custodianReceiptSha256,
    ticketIdSha256:sha(ticketId),
    nonceSha256:sha(nonce),
+   issuedAt:new Date(at).toISOString(),
    expiresAt:new Date(expires).toISOString()
   }));
  }catch{deny('OTP_ISSUE_RATE_LIMIT_UNAVAILABLE')}
