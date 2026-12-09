@@ -61,12 +61,14 @@ independen diperlukan. Window yang sudah kedaluwarsa tidak dapat diperpanjang
 melalui context dengan operationId yang sama; recovery setelah restart/window
 kedaluwarsa belum disediakan oleh paket ini.
 
-**Writer nonfixture tetap ditolak dengan LIVE_OS_ADMISSION_ADAPTER_NOT_BOUND.**
-Paket ini belum menyediakan provider custody host operasional yang di-enroll.
-JSON caller, boolean, signature fixture atau WeakMap saja tidak mengatasi batas itu.
-Reader preflight juga default OFF. Jalur fixture harus memakai database loopback
-disposable, sesi SCRAM/TLS nyata dan credential sintetis; CST-DEV hosted tidak menjadi
-target pengujian.
+**Penghubung OS sekarang tersedia sebagai source default OFF.** Adapter memerlukan
+handle yang diterbitkan sendiri setelah snapshot database terautentikasi, satu
+coordinator Linux tetap, observasi kernel nyata dan verifikasi ulang dua signature.
+Literal LIVE_OS_ADMISSION_ADAPTER_NOT_BOUND telah diganti oleh pemeriksaan bukti
+proses yang sebenarnya; JSON caller, boolean atau salinan handle tetap ditolak.
+Jalur ini belum dipasang atau dijalankan pada key/database live. Reader preflight
+juga default OFF. Fixture tetap hanya loopback PostgreSQL disposable dengan
+SCRAM/TLS dan key/kredensial sintetis; CST-DEV hosted bukan target pengujian.
 
 ## Delta database yang perlu direview sebelum penerapan
 
@@ -111,7 +113,27 @@ jawab fixed executor. Credential writer tidak boleh diberikan kepada SQL caller
 umum. Keberadaan driver observer lama juga tidak memperluas allowlist tujuh pg
 connector; binding baru membutuhkan dasar izin scope yang eksplisit.
 
-## Paket staging key berikutnya — keputusan operasional yang konkret
+## Staging yang sudah diselesaikan dan riwayat ruang lingkup
+
+**Checkpoint 10 Desember 2026, 00:54 WIB:** Owner telah memberi persetujuan
+bersyarat “setuju kaluau belum ada”. Akun custodian UID/GID974 digunakan kembali;
+verifier UID/GID973 dibuat locked/nologin tanpa home. Dua key Ed25519 khusus Linux
+dibuat oleh UID masing-masing di lokasi pending. Dua diagnostic signature dan
+penolakan akses silang PASS; repeated COMPLETE tidak menimpa file.
+
+Public pin custodian pending:
+`b377ae5fa02382b33472b9afc62573ae4c3942899d2de77ce839fcb6224558fc`.
+Public pin verifier pending:
+`e6f2453f7affdbf3fd24fdbaa4495a4bd41b35027e704ef9f637bbc53d3011fe`.
+Active trust dan Owner issuer tetap. Tidak ada enrollment aktif, DDL/grant/password
+DB, event13/event14 atau OTP yang diterapkan oleh staging. Private bytes tetap
+di VPS. Persetujuan staging ini tidak perlu diminta ulang.
+
+Uraian berikut menyimpan proposal sebelum staging sebagai riwayat; keberadaan
+akun/key tidak boleh ditafsirkan dari snapshot lama, dan perintahnya jangan
+dijalankan ulang tanpa pemeriksaan create-only yang sama.
+
+### Riwayat proposal staging sebelum persetujuan
 
 Inventaris VPS pada **9 Desember 2026, 23:46 WIB**:
 
@@ -154,8 +176,9 @@ passwd -l cst-b00106-verifier
 id cst-b00106-verifier
 ```
 
-Perintah tersebut belum dijalankan. Sebelum eksekusi, keberadaan user dan group harus
-diperiksa kembali. Numeric UID tidak boleh diasumsikan sebelum useradd berhasil.
+Perintah akun tersebut telah dijalankan sekali setelah persetujuan dan pemeriksaan
+ketiadaan user/group. UID/GID yang dialokasikan OS adalah973. Akun maupun dua key
+pending yang sekarang tersedia harus digunakan kembali; jangan membuat ulang.
 
 Gate ini berasal dari batas source-only yang tercatat pada AGENTS dan runbook PR #423:
 pembuatan key/enrollment/credential live merupakan tindakan operasional terpisah.
@@ -199,5 +222,112 @@ CI menyalin binary Node dari actions/setup-node ke direktori temporary milik roo
 menjalankan fixture, lalu menghapus salinan itu. Harness menolak executable atau
 ancestor yang dapat diganti user biasa. Ia tidak membuat akun Linux persisten.
 
-Pengujian OS dan pengujian PostgreSQL adalah dua bukti fixture terpisah. Keduanya
-belum menjadi satu eksekusi end-to-end pada VPS/CST-DEV dengan key live.
+Dua fixture paket awal tetap disimpan sebagai bukti masing-masing. Pengujian
+gabungan source baru menambahkan satu proses Linux Node24 yang memakai snapshot
+PostgreSQL17, menjalankan coordinator/dua role Linux, memperoleh handle internal,
+menulis nonce+event sintetis dan melakukan dual readback melalui reader terpisah.
+Hasilnya tidak menjadi bukti eksekusi VPS/CST-DEV dengan key live.
+
+## Penghubung proses OS dan lifecycle admission
+
+Source ini melanjutkan merge PR424 `e42fb6fe1d5a8ef33de298d4b8ff519c79802e2a`.
+Tidak ada perubahan allowlist tujuh connector, import pg baru pada server,
+route/startup binding, service signer, atau aturan Owner/worker.
+
+Urutan API yang disiapkan adalah readB00106V2LinuxFixedPreflight,
+runB00106V2LinuxFixedOsAdmission, executeB00106V2LinuxFixedTransaction, lalu
+readB00106V2LinuxFixedPostCommit. Semua menerima context yang sama, dengan empat
+field operationId/notBefore/expiresAt/credentialDeadline. Client reader/writer
+baru, eksklusif, dan berbeda wajib ditutup caller dalam finally.
+
+Snapshot terikat WeakMap adapter. Snapshot palsu, JSON copy, callback executor,
+path key, atau authenticated:true ditolak sebelum coordinator dipanggil.
+Satu snapshot hanya memperoleh satu permintaan OS, termasuk bila proses gagal.
+Handle admission mengikat exact snapshot identity, context, mode, payload event,
+attestation, trust/enrollment/host digest. Consume berlangsung synchronously sebelum
+await/BEGIN pertama. Kegagalan, race atau unknown COMMIT tidak membuka ulang handle.
+discardB00106V2LinuxFixedOsAdmission membuang handle yang belum digunakan dan
+membersihkan konfigurasi publik fixture; ia tidak mengizinkan penerbitan ulang.
+
+Boundary menjalankan Python tetap dengan shell=false dan environment terbatas.
+Node berasal dari process.execPath yang diverifikasi root-owned dan Node24.
+Coordinator, role contract dan closure relative import diverifikasi root-owned,
+regular/no-follow, serta seluruh ancestor aman sebelum eksekusi. Source disalin
+ke snapshot root0444/direktori0555 untuk child. sourceManifestSha256 mencatat
+bytes yang dipakai; hash itu bukan autentikasi commit review atau trust root baru.
+
+Coordinator live hanya menerima host srv1792369, akun custodian974/verifier973,
+active trust/enrollment yang sudah tervalidasi, serta key existing di
+/var/lib/cst-b00106-linux-custody-pending. Tidak ada fallback ke ONEJOB, Windows,
+key baru, public proof lama, atau caller-provided UID. Root run directory
+/run/ai-task-b00106 harus sudah disediakan oleh langkah instalasi yang disetujui.
+Operasi memakai subdirektori create-exclusive dan menghapus temporary
+public/socket/source sendiri setelah selesai; private key existing tidak dihapus.
+
+Signer membuka koneksi Unix sesudah privilege drop. Verifier mengamati
+SO_PEERCRED dan /proc, lalu membuat challenge acak. deviceObservedAt merujuk
+waktu observasi kernel/host itu. Kedua role membentuk kembali event dari sealed
+snapshot/context; signer tidak menerima byte signing bebas. Verifier menghasilkan
+attestation V2 menggunakan encoder existing setelah kedua bukti diverifikasi.
+
+Source prep menetapkan expiry signature issued+90detik. Adapter memeriksa sisa
+window berdasarkan clock DB dan monotonic elapsed sebelum request OS, lalu
+memverifikasi ulang proof pada clock DB sebelum INSERT/COMMIT. Window operasi
+maksimal120detik tidak mengubah OTP Owner lima menit.
+
+Pemanggilan operasional tetap membutuhkan APP_ENV=development serta dua opt-in
+default OFF: B00106_LINUX_FIXED_DB_ADAPTER_ENABLED=true dan
+B00106_LINUX_OS_ADMISSION_ENABLED=true. Root/Linux/host/Node24 checks, active
+enrollment, finite credentials, direct TLS/CA, role/catalog/FORCE RLS dan five-column
+event INSERT semuanya wajib lulus. Opt-in environment bukan persetujuan Owner.
+
+Mode fixture memakai NODE_ENV=test, natural Node-test child context dan exact
+B00106_LINUX_FIXED_DB_FIXTURE_ENABLED=DISPOSABLE_LOCAL_PG17_FIXED_ADAPTER_ONLY.
+Ia memakai executable fixture tetap, numeric UIDs/key/roots disposable dan output
+fixtureOnly=true. Coordinator mengekspor konfigurasi publik saja, lalu menghapus
+private fixtures. Boundary membuat public roots sendiri untuk revalidation DB
+dan membersihkannya setelah execute/discard. Tidak ada fixture override pada live.
+
+Semua child berada dalam owned process group. Timeout/signal menghentikan group,
+coordinator melakukan reap dan cleanup. BEGIN/COMMIT dengan hasil tidak pasti
+tetap hanya boleh direkonsiliasi melalui retained attempt dan reader independen.
+Recovery setelah kehilangan proses atau kedaluwarsa context belum disediakan.
+
+Trusted root host, installer dan kode dalam proses privileged berada dalam trust
+boundary. WeakMap bukan sandbox terhadap arbitrary JavaScript di proses tersebut;
+key bukan HSM/nonexportable. Credential writer tetap hanya boleh dipegang fixed
+executor karena raw SQL dapat mengabaikan pairing/freshness yang menjadi kewajiban
+executor. Owner/event14/claim/worker/ACK tidak diotorisasi oleh proof/event13 ini.
+
+### Gate operasional yang masih terpisah
+
+Source baru belum menginstal enrollment/trust, menyiapkan nonce ledger/grants/FORCE
+RLS, membuat/merotasi credential, membaca private key VPS, menulis event13/event14,
+mengirim OTP, atau mengaktifkan worker/PROD. Paket publik actual key yang sudah
+disiapkan digunakan kembali saat migrasi aktif mendapat ruang lingkup yang
+disetujui. Merge source dan CI tidak boleh dilaporkan sebagai aktivasi live.
+
+## Uji gabungan Linux dan PostgreSQL 17
+
+Workflow `AI Task DEV Verify` memiliki job terpisah pada Ubuntu 24.04,
+`B00106 actual Linux OS and PostgreSQL 17 composition`. Helper
+`scripts/dev/b00106-linux-bound-qa-deps.py` memverifikasi signature PGDG dan
+mengekstrak tiga paket PostgreSQL 17 ke direktori sementara; mode
+`--stage-source` menyalin source serta hanya graph dependensi `pg` pengujian
+ke direktori milik root. Tidak ada instalasi paket sistem atau perubahan akun.
+
+`scripts/dev/b00106-linux-os-pg17-composed-local.py` menggunakan akun
+`postgres` yang sudah ada untuk cluster loopback terisolasi, sementara Node 24
+milik root menjalankan snapshot pembaca, coordinator OS, admission internal,
+transaksi nonce/event, dan readback independen dalam satu proses Node.
+Opt-in khususnya adalah
+`B00106_FIXED_DB_OS_COMPOSED_FIXTURE=ACTUAL_LINUX_OS_AND_PG17_ONLY`.
+
+Tes kegagalan admission memakai proses OS nyata dengan protokol database
+terkendali; tes integrasi positif memakai PostgreSQL 17 nyata melalui
+TLS/SCRAM. Keduanya dibedakan dalam keluaran pengujian. Hilangnya pengakuan
+COMMIT diuji pada protokol terkendali, bukan sebagai simulasi gangguan jaringan
+PostgreSQL nyata. Seluruh fixture tetap tidak memberi kewenangan live.
+Jika penghapusan direktori public fixture ditolak filesystem, error cleanup
+tetap dilaporkan, admission tetap habis terpakai, dan pembersihan manual mungkin
+diperlukan; direktori tersebut tidak menyimpan private key.

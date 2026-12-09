@@ -140,8 +140,8 @@ jobs:
       - name: Verify B001-06 Linux replacement-pin enrollment and custody nonce proposals stay nonauthorizing
         run: |
           node --test artifacts/api-server/src/lib/b00106-v2-linux-enrollment.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-trust-migration.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-enrolled-source.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-custody-nonce-plan.test.mjs
-      - name: Verify B001-06 fixed database transaction keeps live OS admission closed
-        run: node --test artifacts/api-server/src/lib/b00106-v2-linux-fixed-db-adapter.test.mjs
+      - name: Verify B001-06 fixed database and owned OS admission reject forged authority
+        run: node --test artifacts/api-server/src/lib/b00106-v2-linux-fixed-db-adapter.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-os-process.test.mjs
       - name: Verify B001-06 Linux peer identity and separate custody on disposable UIDs
         run: |
           set -euo pipefail
@@ -151,6 +151,8 @@ jobs:
           sudo chmod 0755 "$b001_node_dir"
           sudo python3 -B scripts/dev/b00106-linux-os-custody.test.py \
             --run DISPOSABLE_LOCAL_LINUX_OS_ONLY --node "$b001_node_dir/node"
+          sudo python3 -I -S -B scripts/dev/b00106-linux-os-bound.test.py \
+            --run DISPOSABLE_LOCAL_OS_BOUNDARY_ONLY
       - name: Verify B001-06 direct TLS SCRAM event13 writer simulation remains disposable and nonauthorizing
         run: node --test scripts/dev/b00106-v2-linux-event13-direct-tls-contract.test.mjs
       - name: Verify B001-06 dormant V2 OTP source bridge and one-shot issuer reject unsourced email
@@ -498,3 +500,49 @@ jobs:
         run: node --test scripts/dev/ai-task-pr196-synthetic-runtime-smoke.test.mjs
       - name: Verify Pino worker image portability
         run: pnpm --filter @workspace/api-server run test:build-portability
+
+  b00106-linux-os-pg17:
+    name: B00106 actual Linux OS and PostgreSQL 17 composition
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Install locked test dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Bind actual Linux role processes to one disposable PostgreSQL transaction
+        shell: bash
+        run: |
+          set -euo pipefail
+          b00106_deps="$(sudo mktemp -d /var/tmp/b00106-linux-bound-deps-XXXXXXXX)"
+          b00106_source=""
+          trap 'sudo rm -rf -- "$b00106_deps" ${b00106_source:+"$b00106_source"}' EXIT
+          b00106_source="$(sudo mktemp -d /var/tmp/b00106-linux-bound-source-XXXXXXXX)"
+          sudo chmod 0755 "$b00106_deps" "$b00106_source"
+          sudo install -o root -g root -m 0755 "$(command -v node)" "$b00106_deps/node"
+          sudo python3 -I -B scripts/dev/b00106-linux-bound-qa-deps.py \
+            --node "$b00106_deps/node" --output "$b00106_deps"
+          sudo python3 -I -B scripts/dev/b00106-linux-bound-qa-deps.py \
+            --node "$b00106_deps/node" --output "$b00106_source" --stage-source "$GITHUB_WORKSPACE"
+          sudo python3 -I -B - "$b00106_deps/pg17-dependency-manifest.json" "$b00106_source" <<'PY'
+          import json, os, pathlib, subprocess, sys
+          manifest = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          source = pathlib.Path(sys.argv[2])
+          env = {
+              "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+              "B00106_FIXED_DB_OS_COMPOSED_FIXTURE": "ACTUAL_LINUX_OS_AND_PG17_ONLY",
+              "B00106_QA_NODE": manifest["node"]["path"],
+              "B00106_QA_PG_BIN": manifest["postgresBin"],
+              "B00106_QA_PG_LIB": manifest["postgresLibraryPath"],
+              "B00106_QA_PG_SHARE": manifest["postgresSharePath"],
+          }
+          subprocess.run([sys.executable, "-I", "-B",
+              str(source / "scripts/dev/b00106-linux-os-pg17-composed-local.py")],
+              env=env, check=True)
+          PY
