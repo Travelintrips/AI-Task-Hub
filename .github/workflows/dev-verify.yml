@@ -135,6 +135,8 @@ jobs:
         run: node --test artifacts/api-server/src/lib/b00106-postnative-v2-contract.test.mjs artifacts/api-server/src/lib/b00106-postnative-v2-reader.test.mjs artifacts/api-server/src/lib/b00106-v2-public-trust-candidate.test.mjs artifacts/api-server/src/lib/b00106-v2-public-key-possession.test.mjs
       - name: Verify B001-06 Linux custodian independent attestations stay source-only and fail closed
         run: node --test artifacts/api-server/src/lib/b00106-v2-linux-custody-attestation.test.mjs
+      - name: Verify B001-06 direct TLS SCRAM event13 writer simulation remains disposable and nonauthorizing
+        run: node --test scripts/dev/b00106-v2-linux-event13-direct-tls-contract.test.mjs
       - name: Verify B001-06 dormant V2 OTP source bridge and one-shot issuer reject unsourced email
         run: node --test artifacts/api-server/src/lib/b00106-v2-owner-otp-source-bridge.test.mjs artifacts/api-server/src/lib/b00106-v2-owner-nonce-ledger.test.mjs
       - name: Verify B001-06 purpose-scoped V2 ledger candidate is dormant and leaves historical one-shot records intact
