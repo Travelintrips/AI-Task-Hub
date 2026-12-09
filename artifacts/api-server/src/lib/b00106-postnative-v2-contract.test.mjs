@@ -1164,3 +1164,128 @@ test('Issue #413: forged receipt / wrong event count / invalid database time are
    /SIGNATURE_INVALID/);
  });
 });
+
+test('Issue #413: recorded V2 OTP uses five-minute ticket and separate action-ledger fields',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),issuedAt=v2Now+120000,dbIssued=stamped(issuedAt);
+  let issueRows=0;
+  const reserveIssuePermit=async record=>{
+   issueRows++;
+   assert.deepEqual(Object.keys(record).sort(),[
+    'jobId','action','custodianReceiptSha256','ownerSessionSha256',
+    'ticketSha256','issueNonceSha256','issuedAt','expiresAt'].sort());
+   assert.equal(record.action,B00106_V2_OWNER_OTP_ACTION);
+   assert.equal(record.issuedAt,dbIssued);
+   assert.equal(Date.parse(record.expiresAt)-Date.parse(record.issuedAt),300000);
+   return {accepted:true,rowCount:1};
+  };
+  const args=ticketArgs(f,input,{nowMs:issuedAt,recordedV2Ticket:true,
+   recordedReceiptDbObservedAt:dbIssued,reserveIssuePermit,
+   deliverOtp:box.deliverOtp});
+  const issued=await issueB00106V2OwnerCommandOtp(args);
+  assert.equal(issueRows,1);assert.equal(box.delivered,1);
+  assert.equal(issued.ownerOtpMaxAgeMs,300000);
+  assert.match(issued.ticket,/^b00106-otp-v2\./);
+  assert.equal(issued.ownerApprovalRecorded,false);
+  const now=issuedAt+299000;
+  const checked=inspectB00106V2OwnerCommandOtp({...args,
+   ticket:issued.ticket,otp:box.code,
+   explicitAction:B00106_V2_OWNER_OTP_ACTION,nowMs:now,
+   recordedReceiptDbObservedAt:stamped(now)});
+  assert.equal(checked.ownerOtpCodeMatched,true);
+  assert.equal(checked.grantsClaim,false);
+  const recorded=[];
+  const once=await inspectB00106V2OwnerCommandOtpOnce({...args,
+   ticket:issued.ticket,otp:box.code,
+   explicitAction:B00106_V2_OWNER_OTP_ACTION,nowMs:now,
+   recordedReceiptDbObservedAt:stamped(now),
+   reserveAttemptOnce:async rec=>{
+    recorded.push(rec);return {accepted:true,rowCount:1};
+   }});
+  assert.equal(recorded.length,1);
+  assert.deepEqual(Object.keys(recorded[0]).sort(),[
+   'jobId','action','issueNonceSha256','consentSha256',
+   'otpAttemptSha256','custodianReceiptSha256'].sort());
+  assert.equal(once.ownerApprovalRecorded,false);
+  assert.equal(once.grantsClaim,false);
+  assert.equal(once.grantsAck,false);
+ });
+});
+test('Issue #413: recorded OTP after 300sec and malformed source are rejected without attempt',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),at=v2Now+120000;
+  const issued=await issueB00106V2OwnerCommandOtp(ticketArgs(f,input,{
+   nowMs:at,recordedV2Ticket:true,recordedReceiptDbObservedAt:stamped(at),
+   reserveIssuePermit:async()=>({accepted:true,rowCount:1}),
+   deliverOtp:box.deliverOtp}));
+  let called=0;
+  const bad={...ticketArgs(f,input),ticket:issued.ticket,otp:box.code,
+   explicitAction:B00106_V2_OWNER_OTP_ACTION,nowMs:at+300000,
+   recordedReceiptDbObservedAt:stamped(at+300000),
+   reserveAttemptOnce:async()=>{called++;return {accepted:true,rowCount:1}}};
+  await assert.rejects(inspectB00106V2OwnerCommandOtpOnce(bad),/OTP_TICKET_EXPIRED_OR_FUTURE/);
+  assert.equal(called,0);
+  await assert.rejects(inspectB00106V2OwnerCommandOtpOnce({...bad,
+   nowMs:at+299000,recordedReceiptDbObservedAt:stamped(at+299000),
+   events:input.events.slice(0,12)}),/EXACT_THIRTEENTH_EVENT_REQUIRED/);
+  assert.equal(called,0);
+  await assert.rejects(inspectB00106V2OwnerCommandOtpOnce({...bad,
+   nowMs:at+299000,recordedReceiptDbObservedAt:stamped(at-10000)}),
+   /RECORDED_DB_CLOCK_NOT_BOUND_TO_SERVER/);
+  assert.equal(called,0);
+ });
+});
+
+test('Issue #413: first wrong recorded OTP consumes attempt and replay is denied',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),at=v2Now+120000;
+  const issued=await issueB00106V2OwnerCommandOtp(ticketArgs(f,input,{
+   nowMs:at,recordedV2Ticket:true,recordedReceiptDbObservedAt:stamped(at),
+   reserveIssuePermit:async()=>({accepted:true,rowCount:1}),
+   deliverOtp:box.deliverOtp}));
+  const attempts=new Map();
+  const reserveAttemptOnce=async rec=>{
+   if(attempts.has(rec.jobId+'|'+rec.action))return {accepted:false,rowCount:0};
+   attempts.set(rec.jobId+'|'+rec.action,rec);return {accepted:true,rowCount:1};
+  };
+  const confirm={...ticketArgs(f,input),ticket:issued.ticket,
+   explicitAction:B00106_V2_OWNER_OTP_ACTION,nowMs:at+120000,
+   recordedReceiptDbObservedAt:stamped(at+120000),reserveAttemptOnce};
+  const wrong=box.code==='00000000'?'00000001':'00000000';
+  await assert.rejects(inspectB00106V2OwnerCommandOtpOnce({...confirm,otp:wrong}),
+   /OTP_INVALID_ONE_SHOT_BURNED/);
+  await assert.rejects(inspectB00106V2OwnerCommandOtpOnce({...confirm,otp:box.code}),
+   /ATOMIC_ATTEMPT_NOT_UNIQUELY_RECORDED/);
+  assert.equal(attempts.size,1);assert.equal(box.delivered,1);
+ });
+});
+test('Issue #413: recorded OTP refuses forged source and alternate session before issue/consumption',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const box=testMailBox(),at=v2Now+120000;
+  let reservations=0;
+  const args=ticketArgs(f,input,{nowMs:at,recordedV2Ticket:true,
+   recordedReceiptDbObservedAt:stamped(at),
+   reserveIssuePermit:async()=>{reservations++;return {accepted:true,rowCount:1}},
+   deliverOtp:box.deliverOtp});
+  const broken=input.events.map(e=>({...e,payload:{...e.payload}}));
+  broken[12].payload.authProof={...broken[12].payload.authProof,
+   signature:'A'.repeat(86)};
+  await assert.rejects(issueB00106V2OwnerCommandOtp({...args,events:broken}),
+   /SIGNATURE_INVALID/);
+  assert.equal(reservations,0);assert.equal(box.delivered,0);
+  const issued=await issueB00106V2OwnerCommandOtp(args);
+  let attempts=0;
+  await assert.rejects(inspectB00106V2OwnerCommandOtpOnce({
+   ...args,ticket:issued.ticket,otp:box.code,
+   explicitAction:B00106_V2_OWNER_OTP_ACTION,nowMs:at+120000,
+   recordedReceiptDbObservedAt:stamped(at+120000),
+   sessionToken:args.sessionToken+'tampered',
+   reserveAttemptOnce:async()=>{attempts++;return {accepted:true,rowCount:1}}
+  }),/OWNER_SESSION_TICKET_CHANGED/);
+  assert.equal(attempts,0);
+ });
+});

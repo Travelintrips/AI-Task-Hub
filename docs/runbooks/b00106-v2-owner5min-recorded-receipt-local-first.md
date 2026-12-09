@@ -1,0 +1,27 @@
+# B001-06 #413: recorded event13 vs 5-minute Owner OTP — LOCAL FIRST
+
+Status: **SOURCE ONLY / RUNTIME DEFAULT OFF**. The implementation is only a candidate for technical review. No CST-DEV DDL, runtime route, SMTP, signer, event13, Owner approval, claim, worker, ACK, or PROD mutation.
+
+## Separate clocks and authorities
+
+- Custodian Ed25519 proof remains unchanged and time-limited to its ORIGINAL signed window (up to 90 seconds in the existing signer-source preparer). Never renew or re-sign the original proof merely because Owner needs more time.
+- A later OTP issuance may rely on the genuine **database-assigned** event13 `received_at` from an independent direct-TLS, RLS, read-only, repeatable-read 13-event snapshot. `inspectB00106V2RecordedCustodianForOwnerOtp` replays the existing pinned Ed25519 verifier with `now=received_at`. The DB-clock issue observation must be at or after receipt, and no more than 300 seconds later.
+- The Owner OTP v2 ticket has a separate HMAC domain/prefix (`b00106-otp-v2`), exact job/action, Google session identity, source commit, trust-root digest, custodian receipt ID/SHA-256, original nonce and ticket ID. Its lifetime must be **at most 300 seconds after OTP issue**, not a grant to reuse an expired signer.
+- Confirmation can be up to 600 seconds after original event13 only because issuance can occur up to 300 seconds after event13, followed by at most 300 seconds to enter the code. Confirmation checks issue within 300 seconds of receipt, time now strictly before ticket expiry, and matching recorded signed receipt identity. No historic review or consent is reset or reused.
+- The new exact-action ledger source candidate and issuer port cap OTP issuance at 300 seconds. PostgreSQL's `BEFORE INSERT` expiry trigger uses database time to reject late consumption; a unique constraint rejects replay and concurrent duplicate consumption.
+
+## Local proof
+
+- Source contract: `node --test artifacts/api-server/src/lib/b00106-postnative-v2-contract.test.mjs artifacts/api-server/src/lib/b00106-v2-action-ledger-port.test.mjs scripts/dev/b00106-v2-action-ledger-contract.test.mjs`.
+- Disposable PostgreSQL 17: `powershell -NoProfile -File scripts/dev/b00106-v2-action-ledger-pg17-local-qa.ps1`. Tests default-OFF DDL, FORCE RLS, insert-only least privilege, 299-second accepted / 301-second rejected, single consumption, replay/wrong scope refusal, and expired consumption; the temporary cluster is removed.
+- Existing V1 OTP remains a strict 90-second source-only path. Recorded V2 is deliberately test-only (`NODE_TEST_CONTEXT=child-v8`, `NODE_ENV=test`, `APP_ENV=development`) and not mounted to the active DEV HTTP router.
+- OpenClaw source-review evidence or local CI success is **advisory** and is NOT authentication of a Windows custodian's private-key possession, Owner Google session, or an independently authenticated PostgreSQL transport.
+
+## Required before any DEV cutover
+
+1. Independently authenticate the custodian signer identity and the fresh, immutable event13 PostgreSQL commit. Re-read all 13 rows through an authenticated, isolated least-privilege reader; never treat browser-provided timestamps or rows as DB proof.
+2. Review the PostgreSQL `SECURITY DEFINER` trigger, database role custody, current binding between reader + issuer, and exact-commit CI. The proposed new action tables are not yet present on CST-DEV.
+3. Only after separate authorization should the exact-action migration be reviewed/applied to CST-DEV, the runtime V2 recorded option be considered for activation, and genuine Google session + email OTP evidence be checked from the existing app. A source-only ticket or accepted callback is **not** Owner approval.
+4. Event14/lease/worker/result/ACK require their **own** existing authorization and independent readback. PROD remains untouched.
+
+Release decision: **NO_GO** for live event13/event14, migration, Owner OTP runtime, claim, worker, ACK, and PROD.

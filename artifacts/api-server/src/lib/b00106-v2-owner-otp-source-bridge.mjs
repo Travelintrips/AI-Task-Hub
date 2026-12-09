@@ -7,6 +7,10 @@ import {requireB00106DedicatedReaderPrincipal}
  from './b00106-postnative-reader-principal.mjs';
 import {inspectB00106V2SignedCustodianForOwnerOtp}
  from './b00106-postnative-v2-signed-consent.mjs';
+import {inspectB00106V2RecordedCustodianForOwnerOtp}
+ from './b00106-v2-recorded-custodian-otp-window.mjs';
+import {reserveB00106V2ActionIssueOnce}
+ from './b00106-v2-action-ledger-port.mjs';
 import {issueB00106V2OwnerCommandOtp}
  from './b00106-v2-owner-command-otp.mjs';
 import {reserveB00106V2OwnerOtpIssueOnce}
@@ -43,9 +47,13 @@ const allowedRuntime=()=>{
  */
 export async function issueB00106V2OwnerOtpFromDedicatedReaders({
  readerClient,issuerClient,user,sessionToken,secretBase64url,deliverOtp,
- env=process.env,nowMs,trustRoot,trustOwnerUid
+ env=process.env,nowMs,trustRoot,trustOwnerUid,recordedV2Otp=false
 }={}){
  if(!allowedRuntime())deny('DEV_ONLY');
+ // This opt-in source path is still inaccessible to active DEV runtimes.
+ if(recordedV2Otp&&!(process.env.NODE_TEST_CONTEXT==='child-v8'&&
+    process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'))
+  deny('RECORDED_V2_RUNTIME_BINDING_NOT_REVIEWED');
  if(!readerClient||typeof readerClient.query!=='function'||
     !issuerClient||typeof issuerClient.query!=='function'||
     readerClient===issuerClient)deny('SEPARATE_DIRECT_DB_CLIENTS_REQUIRED');
@@ -87,15 +95,17 @@ export async function issueB00106V2OwnerOtpFromDedicatedReaders({
    const dbNow=Date.parse(iso(clock.rows[0].observed_at));
    const row={...job.rows[0],lease_until:iso(job.rows[0].lease_until)};
    const normalized=events.rows.map(e=>({...e,received_at:iso(e.received_at)}));
-   const checked=inspectB00106V2SignedCustodianForOwnerOtp({
-     row,events:normalized,now:dbNow,
+   const trust={row,events:normalized,
      ...(trustRoot===undefined?{}:{trustRoot}),
-     ...(trustOwnerUid===undefined?{}:{trustOwnerUid})
-   });
+     ...(trustOwnerUid===undefined?{}:{trustOwnerUid})};
+   const checked=recordedV2Otp?
+    inspectB00106V2RecordedCustodianForOwnerOtp({
+     ...trust,dbObservedAt:iso(clock.rows[0].observed_at)}):
+    inspectB00106V2SignedCustodianForOwnerOtp({...trust,now:dbNow});
    if(checked.signedCustodianSourceVerified!==true||
       checked.grantsClaim!==false||checked.grantsAck!==false)
      deny('INDEPENDENT_CUSTODIAN_PRECHECK_REQUIRED');
-   snapshot={row,events:normalized};
+   snapshot={row,events:normalized,dbObservedAt:iso(clock.rows[0].observed_at)};
    await readerClient.query('COMMIT');open=false;
  }catch(error){
    if(open)await readerClient.query('ROLLBACK').catch(()=>undefined);
@@ -107,9 +117,12 @@ export async function issueB00106V2OwnerOtpFromDedicatedReaders({
  const result=await issueB00106V2OwnerCommandOtp({
    user,sessionToken,row:snapshot.row,events:snapshot.events,
    secretBase64url,deliverOtp,env,nowMs,trustRoot,trustOwnerUid,
-   reserveIssuePermit:record=>reserveB00106V2OwnerOtpIssueOnce({
-     client:issuerClient,record
-   })
+   ...(recordedV2Otp?{
+    recordedV2Ticket:true,
+    recordedReceiptDbObservedAt:snapshot.dbObservedAt}:{}),
+   reserveIssuePermit:record=>recordedV2Otp?
+     reserveB00106V2ActionIssueOnce({client:issuerClient,record}):
+     reserveB00106V2OwnerOtpIssueOnce({client:issuerClient,record})
  });
  if(result?.ownerApprovalRecorded!==false||result?.grantsClaim!==false||
     result?.grantsAck!==false)deny('UNEXPECTED_AUTHORIZATION');

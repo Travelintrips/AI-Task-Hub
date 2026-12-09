@@ -49,7 +49,7 @@ function valid(record,kind){
   if(!Number.isFinite(issued)||!Number.isFinite(expires)||
     new Date(issued).toISOString()!==record.issuedAt||
     new Date(expires).toISOString()!==record.expiresAt||
-    expires<=issued||expires-issued>90000)
+    expires<=issued||expires-issued>300000)
    fail('BOUNDED_TICKET_TIME_REQUIRED');
  }
  return fields.map(k=>record[k]);
