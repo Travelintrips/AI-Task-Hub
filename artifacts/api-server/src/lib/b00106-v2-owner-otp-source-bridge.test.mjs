@@ -82,6 +82,22 @@ test('13 untrusted events without signed evidence cannot reach issuer or email',
  assert.deepEqual(f.issuerLog,[]);assert.deepEqual(f.emails,[]);
 });
 
+test('Issue #413: recorded V2 bridge remains OFF in real DEV runtime',async()=>{
+ const f=fixture({eventCount:13});
+ const old=process.env.NODE_ENV,oldApp=process.env.APP_ENV;
+ process.env.NODE_ENV='development';process.env.APP_ENV='development';
+ try{
+  await assert.rejects(issue({...baseline(f),recordedV2Otp:true}),
+   /RECORDED_V2_RUNTIME_BINDING_NOT_REVIEWED/);
+  assert.deepEqual(f.log,[]);assert.deepEqual(f.issuerLog,[]);
+  assert.deepEqual(f.emails,[]);
+ }finally{
+  if(old===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=old;
+  if(oldApp===undefined)delete process.env.APP_ENV;else process.env.APP_ENV=oldApp;
+ }
+
+});
+
 import {readFileSync} from 'node:fs';
 test('source bridge reserves only the new exact-action V2 issue ledger',()=>{
  const bridge=readFileSync(new URL('./b00106-v2-owner-otp-source-bridge.mjs',import.meta.url),'utf8');

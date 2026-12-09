@@ -15,16 +15,16 @@ test('migration fails closed before DDL without explicit project and review gate
  'ai_task_b00106_owner_approval_reader_dev','ONE_TIME_MIGRATION_ALREADY_APPLIED'])
   assert.ok(pre.includes(marker),marker);
 });
-test('disposable PostgreSQL fixture uses one stable timestamp for exact 90-second TTL',()=>{
+test('disposable PostgreSQL fixture enforces 299-second acceptance and 301-second refusal',()=>{
  const qa=readFileSync(new URL('./b00106-v2-action-ledger-pg17-local-qa.ps1',import.meta.url),'utf8');
- assert.match(qa,/statement_timestamp\(\),statement_timestamp\(\)\+interval '90 seconds'/);
- assert.doesNotMatch(qa,/clock_timestamp\(\),clock_timestamp\(\)\+interval '90 seconds'/);
+ assert.match(qa,/statement_timestamp\(\),statement_timestamp\(\)\+interval '299 seconds'/);
+ assert.doesNotMatch(qa,/clock_timestamp\(\),clock_timestamp\(\)\+interval '300 seconds'/);
 });
 test('issues and consumptions use distinct once-only keys with linked nonce and custody',()=>{
  assert.equal((sql.match(/PRIMARY KEY\(job_id,action\)/g)||[]).length,2);
  assert.match(sql,/UNIQUE\(job_id,action,issue_nonce_sha256,custodian_receipt_sha256\)/);
  assert.match(sql,/FOREIGN KEY\(job_id,action,issue_nonce_sha256,custodian_receipt_sha256\)/);
- assert.match(sql,/expires_at<=issued_at\+interval '90 seconds'/);
+ assert.match(sql,/expires_at<=issued_at\+interval '300 seconds'/);
 });
 test('both ledgers enforce FORCE RLS with existing scoped role only',()=>{
  for(const table of ['b00106_v2_action_otp_issues','b00106_v2_action_otp_consumptions']){

@@ -57,13 +57,15 @@ try {
   $privileges=Invoke-Sql $roles
   if($privileges -notmatch '2\|t\|f\|t\|f'){throw 'RLS_ROLE_PRIVILEGE_DRIFT'}
   Write-Output 'PG17_FORCE_RLS_AND_SCOPED_EXISTING_ROLES=PASS'
-  $issueInsert="INSERT INTO $issues(job_id,action,custodian_receipt_sha256,owner_session_sha256,ticket_sha256,issue_nonce_sha256,issued_at,expires_at) VALUES ('$job','$action',repeat('a',64),repeat('b',64),repeat('c',64),repeat('d',64),statement_timestamp(),statement_timestamp()+interval '90 seconds')"
+  $issueInsert="INSERT INTO $issues(job_id,action,custodian_receipt_sha256,owner_session_sha256,ticket_sha256,issue_nonce_sha256,issued_at,expires_at) VALUES ('$job','$action',repeat('a',64),repeat('b',64),repeat('c',64),repeat('d',64),statement_timestamp(),statement_timestamp()+interval '299 seconds')"
+  Expect-Rejected ($issueInsert.Replace("interval '299 seconds'","interval '301 seconds'")) 'ai_task_b00106_v2_owner_issuer_dev'
   Invoke-Sql $issueInsert 'ai_task_b00106_v2_owner_issuer_dev' | Out-Null
   Expect-Rejected $issueInsert 'ai_task_b00106_v2_owner_issuer_dev'
   Expect-Rejected ($issueInsert.Replace($action,'APPROVE_DESIGN_ONLY').Replace("repeat('d',64)","repeat('e',64)")) 'ai_task_b00106_v2_owner_issuer_dev'
   Expect-Rejected ($issueInsert.Replace($job,'11111111-1111-4111-8111-111111111111').Replace("repeat('d',64)","repeat('e',64)")) 'ai_task_b00106_v2_owner_issuer_dev'
   Expect-Rejected "SELECT * FROM $issues" 'ai_task_b00106_v2_owner_issuer_dev'
   Expect-Rejected $issueInsert 'ai_task_b00106_owner_approval_reader_dev'
+  Write-Output 'PG17_299_SECOND_ISSUE_ACCEPTED_301_DENIED=PASS'
   Write-Output 'PG17_ISSUE_ONCE_REPLAY_WRONG_ACTION_WRONG_JOB_DENIED=PASS'
   $consumeInsert="INSERT INTO $consumed(job_id,action,issue_nonce_sha256,consent_sha256,otp_attempt_sha256,custodian_receipt_sha256) VALUES ('$job','$action',repeat('d',64),repeat('e',64),repeat('f',64),repeat('a',64))"
   Expect-Rejected ($consumeInsert.Replace("repeat('a',64)","repeat('b',64)")) 'ai_task_b00106_v2_owner_issuer_dev'
@@ -78,8 +80,8 @@ try {
   # Disposable QA only: reset candidate rows, never any historical tables.
   Invoke-Sql "DELETE FROM $consumed;DELETE FROM $issues;" | Out-Null
   $nearExpiry=$issueInsert.Replace(
-    "statement_timestamp(),statement_timestamp()+interval '90 seconds'",
-    "statement_timestamp()-interval '89 seconds',statement_timestamp()+interval '1 second'")
+    "statement_timestamp(),statement_timestamp()+interval '299 seconds'",
+    "statement_timestamp()-interval '299 seconds',statement_timestamp()+interval '1 second'")
   Invoke-Sql $nearExpiry 'ai_task_b00106_v2_owner_issuer_dev' | Out-Null
   Start-Sleep -Seconds 2
   Expect-Rejected $consumeInsert 'ai_task_b00106_v2_owner_issuer_dev'
