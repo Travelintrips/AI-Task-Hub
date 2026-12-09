@@ -1,9 +1,11 @@
 // B001-06 DEV read-only Owner OTP status. Separate from the SHA-pinned
 // OTP issue/confirm router; never mints HMAC, OTP, Owner consent or release.
-// A configured transport is NOT ready unless its existing root-held source
-// review HMAC validates NOW and has enough remaining life for Google step-up.
+// Active review HMAC or independently authenticated historical review plus
+// read-only nonce/role preflight is required; status never mints a new receipt.
 import {verifyB00106OpenClawReviewReceipt}
  from './b00106-openclaw-review-receipt.mjs';
+import {verifyB00106HistoricalReviewEvidence}
+ from './b00106-historical-review-evidence.mjs';
 import {B00106_DURABLE_REVIEW_KIND,B00106_DURABLE_REVIEW_LIFETIME_MS}
  from './b00106-durable-review-receipt.mjs';
 
@@ -83,16 +85,29 @@ export function createB00106OwnerOtpStatusHandler({
         Number.isSafeInteger(receipt?.expiresAtMs)&&
         ((receipt.kind==='B00106_OPENCLAW_REVIEW_HMAC_RECEIPT_V1'&&
           receipt.expiresAtMs-receipt.issuedAtMs===90_000&&
-          receipt.expiresAtMs-timestamp>=minRemainingReviewMs)||
+          (receipt.expiresAtMs-timestamp>=minRemainingReviewMs||
+           (env.B00106_REVIEW_RENEWAL_ENABLED==='true'&&
+            env.AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED==='false'&&
+            receipt.expiresAtMs<=timestamp)))||
          (receipt.kind===B00106_DURABLE_REVIEW_KIND&&
           receipt.expiresAtMs-receipt.issuedAtMs===B00106_DURABLE_REVIEW_LIFETIME_MS&&
           receipt.expiresAtMs>timestamp))){
-      const verified=verifyB00106OpenClawReviewReceipt({
+      const staleLegacy=receipt.kind==='B00106_OPENCLAW_REVIEW_HMAC_RECEIPT_V1'&&
+       receipt.expiresAtMs<=timestamp;
+      const verified=staleLegacy?verifyB00106HistoricalReviewEvidence({
+       review,receipt,expectedSourceSha256:env.B00106_REVIEW_SOURCE_SHA256,
+       nowMs:timestamp,serverReviewSecretBase64url:ports.serverReviewSecretBase64url
+      }):verifyB00106OpenClawReviewReceipt({
        review,receipt,nowMs:timestamp,
        serverReviewSecretBase64url:ports.serverReviewSecretBase64url,
        runtimeGitSha:process.env.NODE_ENV==='test'?env.__testRuntimeGitSha:undefined
       });
-      const reviewReady=verified.cryptographicReceiptMacMatched===true&&
+      const renewedPreflight=staleLegacy&&typeof ports.preflightReviewRenewal==='function'
+       ?await ports.preflightReviewRenewal():null;
+      const renewalReady=!staleLegacy||(
+       exact(renewedPreflight,['ready','grantsClaim'])&&
+       renewedPreflight.ready===true&&renewedPreflight.grantsClaim===false);
+      const reviewReady=renewalReady&&verified.cryptographicReceiptMacMatched===true&&
        verified.ownerApprovalRecorded===false&&
        verified.grantsClaim===false&&verified.grantsAck===false;
       if(reviewReady&&consentMode==='true'){
