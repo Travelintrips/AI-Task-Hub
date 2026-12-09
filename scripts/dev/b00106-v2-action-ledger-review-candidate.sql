@@ -67,6 +67,38 @@ CREATE TABLE ai_task_bridge.b00106_v2_action_otp_consumptions (
  FOREIGN KEY(job_id,action,issue_nonce_sha256,custodian_receipt_sha256)
  REFERENCES ai_task_bridge.b00106_v2_action_otp_issues(job_id,action,issue_nonce_sha256,custodian_receipt_sha256)
 );
+-- A composite FK only binds the correct issue row; it does NOT enforce
+-- expiry at consumption time. This internal trigger refuses expired usage.
+-- SECURITY DEFINER is necessary because the writer has INSERT-only privileges
+-- and must not receive SELECT on the issue table. The function has no inputs
+-- outside the NEW row, runs with a fixed pg_catalog search path, and is
+-- REVOKED from PUBLIC before any role can access the relation.
+CREATE FUNCTION ai_task_bridge.b00106_v2_consumption_freshness_guard()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog AS $b00106_v2_freshness$
+DECLARE expiry timestamptz;
+BEGIN
+ IF NEW.job_id IS DISTINCT FROM '978fd789-c82f-487a-8a6c-ba5039f0bf5c'::uuid OR
+    NEW.action IS DISTINCT FROM 'APPROVE_EXACT_CST_DEV_B00106_V2_CUSTODIAN_RECEIPT'
+ THEN
+  RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='B00106_V2_WRONG_ACTION_OR_JOB';
+ END IF;
+ SELECT i.expires_at INTO expiry
+ FROM ai_task_bridge.b00106_v2_action_otp_issues i
+ WHERE i.job_id=NEW.job_id AND i.action=NEW.action
+   AND i.issue_nonce_sha256=NEW.issue_nonce_sha256
+   AND i.custodian_receipt_sha256=NEW.custodian_receipt_sha256;
+ IF NOT FOUND OR expiry<=clock_timestamp() THEN
+  RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='B00106_V2_ISSUE_EXPIRED_OR_UNBOUND';
+ END IF;
+ RETURN NEW;
+END
+$b00106_v2_freshness$;
+REVOKE ALL ON FUNCTION ai_task_bridge.b00106_v2_consumption_freshness_guard()
+ FROM PUBLIC;
+CREATE TRIGGER b00106_v2_consumption_freshness_before_insert
+BEFORE INSERT ON ai_task_bridge.b00106_v2_action_otp_consumptions
+FOR EACH ROW EXECUTE FUNCTION ai_task_bridge.b00106_v2_consumption_freshness_guard();
 ALTER TABLE ai_task_bridge.b00106_v2_action_otp_issues ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ai_task_bridge.b00106_v2_action_otp_issues FORCE ROW LEVEL SECURITY;
 ALTER TABLE ai_task_bridge.b00106_v2_action_otp_consumptions ENABLE ROW LEVEL SECURITY;

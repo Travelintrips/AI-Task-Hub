@@ -32,7 +32,11 @@ test('both ledgers enforce FORCE RLS with existing scoped role only',()=>{
   assert.match(sql,new RegExp('REVOKE ALL ON ai_task_bridge\\.'+table+' FROM PUBLIC'));
  }
  assert.equal((sql.match(/CREATE POLICY b00106_v2_action_/g)||[]).length,4);
- assert.doesNotMatch(sql,/\bCREATE ROLE\b|\bCREATE USER\b|\bSECURITY DEFINER\b/i);
+ assert.doesNotMatch(sql,/\bCREATE ROLE\b|\bCREATE USER\b/i);
+ assert.match(sql,/RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER\s+SET search_path=pg_catalog/);
+ assert.match(sql,/REVOKE ALL ON FUNCTION ai_task_bridge\.b00106_v2_consumption_freshness_guard\(\)\s+FROM PUBLIC;/);
+ assert.match(sql,/CREATE TRIGGER b00106_v2_consumption_freshness_before_insert[\s\S]*?BEFORE INSERT ON ai_task_bridge\.b00106_v2_action_otp_consumptions/);
+ assert.match(sql,/IF NOT FOUND OR expiry<=clock_timestamp\(\) THEN/);
 });
 test('runtime grants insert to issuer but not update/delete and read to existing reader',()=>{
  assert.match(sql,/TO ai_task_b00106_v2_owner_issuer_dev;/);

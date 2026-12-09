@@ -75,6 +75,17 @@ try {
   $counts=Invoke-Sql "SELECT (SELECT count(*) FROM $issues),(SELECT count(*) FROM $consumed)" 'ai_task_b00106_owner_approval_reader_dev'
   if($counts -notmatch '1\|1'){throw 'EXACT_ONE_ACTION_LEDGER_READBACK_FAILED'}
   Write-Output 'PG17_CONSUMPTION_ONCE_FK_BINDING_AND_READER=PASS'
+  # Disposable QA only: reset candidate rows, never any historical tables.
+  Invoke-Sql "DELETE FROM $consumed;DELETE FROM $issues;" | Out-Null
+  $nearExpiry=$issueInsert.Replace(
+    "statement_timestamp(),statement_timestamp()+interval '90 seconds'",
+    "statement_timestamp()-interval '89 seconds',statement_timestamp()+interval '1 second'")
+  Invoke-Sql $nearExpiry 'ai_task_b00106_v2_owner_issuer_dev' | Out-Null
+  Start-Sleep -Seconds 2
+  Expect-Rejected $consumeInsert 'ai_task_b00106_v2_owner_issuer_dev'
+  $expiredCount=Invoke-Sql "SELECT COUNT(*) FROM $consumed"
+  if($expiredCount -notmatch '(^|\n)0($|\n)'){throw 'EXPIRED_CONSUMPTION_NOT_REJECTED'}
+  Write-Output 'PG17_EXPIRED_OTP_CONSUMPTION_REJECTED=PASS'
   $prior=Invoke-Sql "SELECT (SELECT count(*) FROM ai_task_bridge.b00106_owner_otp_issue_reservations),(SELECT count(*) FROM ai_task_bridge.v2_owner_nonce_intents)"
   if($prior -notmatch '1\|1'){throw 'HISTORICAL_LEDGER_CHANGED'}
   Write-Output 'PG17_HISTORIC_ISSUE_AND_NONCE_UNCHANGED=PASS'
