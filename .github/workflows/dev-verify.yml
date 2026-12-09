@@ -133,6 +133,9 @@ jobs:
           B00106_RLS_PG_MAJOR=17 B00106_SYNTHETIC_PG17_TLS_TEST=true node scripts/dev/test-b00106-observer-rls-synthetic.mjs
       - name: Verify B001-06 v2 signed Owner-issuer and custodian source precheck fails closed
         run: node --test artifacts/api-server/src/lib/b00106-postnative-v2-contract.test.mjs artifacts/api-server/src/lib/b00106-postnative-v2-reader.test.mjs artifacts/api-server/src/lib/b00106-v2-public-trust-candidate.test.mjs artifacts/api-server/src/lib/b00106-v2-public-key-possession.test.mjs
+      - name: Verify B001-06 V2 Owner OTP issuer and independent reader remain one-shot and fail closed
+        run: |
+          node --test artifacts/api-server/src/lib/b00106-v2-owner-nonce-ledger.test.mjs artifacts/api-server/src/lib/b00106-v2-owner-otp-source-bridge.test.mjs artifacts/api-server/src/lib/b00106-v2-owner-command-otp.test.mjs
       - name: Verify B001-06 additive Owner approval evidence is append-only, readback-only and NO-GO
         run: node --test artifacts/api-server/src/lib/b00106-owner-approval-evidence.test.mjs
       - name: Verify B001-06 root-owned review custody permits nonroot read only, no group write
