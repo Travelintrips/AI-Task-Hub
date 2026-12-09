@@ -1094,3 +1094,73 @@ test('if email delivery fails, issued rate-limit reservation is not automaticall
   assert.equal(send,1);
  });
 });
+
+import {inspectB00106V2RecordedCustodianForOwnerOtp as recordedIssue,
+ inspectB00106V2RecordedOwnerOtpConfirmationWindow as recordedConfirm}
+ from './b00106-v2-recorded-custodian-otp-window.mjs';
+
+test('Issue #413: recorded event13 is verified at database receipt time without renewing signer transport',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const at=Date.parse(args.events[12].received_at);
+  const issue=recordedIssue({...args,events:args.events.slice(0,13),
+   dbObservedAt:stamped(at+299000)});
+  assert.equal(issue.receiptVerifiedAtRecordedTime,true);
+  assert.equal(issue.signerSignatureExpiryExtended,false);
+  assert.equal(issue.signerTransportReopened,false);
+  assert.equal(issue.ownerOtpMaxAgeMs,300000);
+  assert.equal(issue.ownerOtpIssued,false);
+  assert.equal(issue.livePostgresReaderAuthenticatedByThisModule,false);
+  assert.equal(issue.grantsClaim,false);
+  assert.equal(issue.grantsWorker,false);
+  assert.equal(issue.grantsAck,false);
+  assert.throws(()=>recordedIssue({...args,events:args.events.slice(0,13),
+   dbObservedAt:stamped(at+301000)}),/RECORDED_CUSTODIAN_ISSUE_WINDOW_EXPIRED/);
+  assert.throws(()=>recordedIssue({...args,events:args.events.slice(0,13),
+   dbObservedAt:stamped(at-1)}),/RECORDED_CUSTODIAN_ISSUE_WINDOW_EXPIRED/);
+ });
+});
+test('Issue #413: owner can finish at 299 sec, but 300 sec and >300 sec are denied',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const at=Date.parse(args.events[12].received_at);
+  const events=args.events.slice(0,13);
+  const issue=stamped(at+299000),expires=stamped(at+599000);
+  const x=recordedConfirm({...args,events,dbObservedAt:stamped(at+598000),
+   ticketIssuedAt:issue,ticketExpiresAt:expires});
+  assert.equal(x.ticketTimeWindowOnlyVerified,true);
+  assert.equal(x.ticketMacVerified,false);
+  assert.equal(x.otpCodeVerified,false);
+  assert.equal(x.ownerApprovalRecorded,false);
+  assert.equal(x.grantsClaim,false);
+  assert.throws(()=>recordedConfirm({...args,events,
+   dbObservedAt:stamped(at+599000),ticketIssuedAt:issue,ticketExpiresAt:expires}),
+   /OWNER_OTP_WINDOW_EXPIRED_OR_UNBOUND/);
+  assert.throws(()=>recordedConfirm({...args,events,
+   dbObservedAt:stamped(at+599000),ticketIssuedAt:issue,
+   ticketExpiresAt:stamped(at+600001)}),/OWNER_OTP_WINDOW_EXPIRED_OR_UNBOUND/);
+  assert.throws(()=>recordedConfirm({...args,events,
+   dbObservedAt:stamped(at+599000),ticketIssuedAt:stamped(at+301000),
+   ticketExpiresAt:stamped(at+600000)}),/OWNER_OTP_WINDOW_EXPIRED_OR_UNBOUND/);
+ });
+});
+test('Issue #413: forged receipt / wrong event count / invalid database time are denied',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const events=args.events.slice(0,13);
+  const at=Date.parse(events[12].received_at);
+  const base={...args,events,dbObservedAt:stamped(at+1000)};
+  assert.throws(()=>recordedIssue({...base,events:events.slice(0,12)}),
+   /EXACT_THIRTEENTH_EVENT_REQUIRED/);
+  assert.throws(()=>recordedIssue({...base,dbObservedAt:'2026-12-09'}),
+   /DATABASE_CLOCK_REQUIRED/);
+  const changed=events.map(e=>({...e,payload:{...e.payload}}));
+  changed[12].payload={...changed[12].payload,authProof:{
+   ...changed[12].payload.authProof,signature:'A'.repeat(86)}};
+  assert.throws(()=>recordedIssue({...base,events:changed}),
+   /SIGNATURE_INVALID/);
+  assert.throws(()=>recordedConfirm({...base,events:changed,
+    ticketIssuedAt:stamped(at+1000),ticketExpiresAt:stamped(at+2000)}),
+   /SIGNATURE_INVALID/);
+ });
+});
