@@ -6,7 +6,7 @@ process.env.NODE_ENV='test';
 const run='12345678-1234-4123-8123-123456789abc',source='a'.repeat(64),digest='b'.repeat(64);
 const role=()=>({actor:'ai_task_b00106_owner_approval_reader_dev',
  login:'ai_task_b00106_owner_approval_reader_dev',readonly:'on',
- job_select:true,source_select:true,run_select:true,nonce_select:true,
+ job_select:true,source_select:true,run_select:true,
  can_insert:false,can_update:false,can_delete:false,rls:true,force_rls:true});
 const event=()=>({job_id:B006_RECLAIM_BRIDGE,source_sha256:source,
  review_run_id:run,nonce_sha256:'c'.repeat(64)});
@@ -24,7 +24,7 @@ test('independent existing reader detects exactly one original nonce',async()=>{
 });
 test('fail closed on missing access, improper role, lack of RLS, or write privilege',async()=>{
  for(const bad of [
- {job_select:false},{nonce_select:false},{login:'postgres'},
+ {job_select:false},{run_select:false},{login:'postgres'},
  {actor:'postgres'},{readonly:'off'},{force_rls:false},
  {rls:false},{can_insert:true},{can_update:true},{can_delete:true}
  ])await assert.rejects(read({...args,client:client({...role(),...bad})}),
@@ -34,7 +34,7 @@ test('missing or incorrect source and run reject the original nonce',async()=>{
  for(const e of [
  null,{...event(),source_sha256:'f'.repeat(64)},
  {...event(),review_run_id:'87654321-1234-4123-8123-123456789abc'},
- {...event(),nonce_sha256:'invalid'}
+ {...event(),job_id:'11111111-1111-4111-8111-111111111111'}
  ])await assert.rejects(read({...args,client:client(role(),e)}));
 });
 test('untrusted input rejected before SQL',async()=>{

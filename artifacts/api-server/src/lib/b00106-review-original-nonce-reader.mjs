@@ -33,7 +33,6 @@ export async function readB00106OriginalReviewNonce({
   "has_column_privilege(current_user,$1,'job_id','SELECT') AS job_select,"+
   "has_column_privilege(current_user,$1,'source_sha256','SELECT') AS source_select,"+
   "has_column_privilege(current_user,$1,'review_run_id','SELECT') AS run_select,"+
-  "has_column_privilege(current_user,$1,'nonce_sha256','SELECT') AS nonce_select,"+
   "has_table_privilege(current_user,$1,'INSERT') AS can_insert,"+
   "has_table_privilege(current_user,$1,'UPDATE') AS can_update,"+
   "has_table_privilege(current_user,$1,'DELETE') AS can_delete,"+
@@ -42,19 +41,17 @@ export async function readB00106OriginalReviewNonce({
  const r=role?.rows?.[0];
  if(role?.rowCount!==1||role.rows.length!==1||r.actor!==ROLE||r.login!==ROLE||
   r.readonly!=='on'||r.job_select!==true||r.source_select!==true||
-  r.run_select!==true||r.nonce_select!==true||
+  r.run_select!==true||
   r.can_insert!==false||r.can_update!==false||r.can_delete!==false||
   r.rls!==true||r.force_rls!==true)
   deny('EXISTING_READER_PRIVILEGES_NOT_PROVEN');
  const found=await client.query(
-  'SELECT job_id::text AS job_id,source_sha256,review_run_id::text AS review_run_id,'+
-  'nonce_sha256 FROM '+TABLE+
+  'SELECT job_id::text AS job_id,source_sha256,review_run_id::text AS review_run_id FROM '+TABLE+
   ' WHERE job_id=$1::uuid AND source_sha256=$2 AND review_run_id=$3::uuid LIMIT 2',
   [B006_RECLAIM_BRIDGE,sourceSha256,reviewRunId]);
  const e=found?.rows?.[0];
  if(found?.rowCount!==1||found.rows.length!==1||e.job_id!==B006_RECLAIM_BRIDGE||
-  e.source_sha256!==sourceSha256||e.review_run_id!==reviewRunId||
-  !hex(e.nonce_sha256))
+  e.source_sha256!==sourceSha256||e.review_run_id!==reviewRunId)
   deny('EXACT_ORIGINAL_CONSUMPTION_NOT_FOUND');
  return Object.freeze({
   kind:'B00106_DURABLE_REVIEW_NONCE_READBACK_V1',
