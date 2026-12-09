@@ -205,7 +205,7 @@ function publicFixtureRoots(config,evidence){
   for(const name of ['trust','enrollment'])chmodSync(join(root,name),0o555);
   return {options:{trustRoot:join(root,'trust'),trustOwnerUid:0,
    enrollmentRoot:join(root,'enrollment'),enrollmentOwnerUid:0},dispose};
- }catch(error){try{dispose()}catch{}throw error}
+ }catch(error){try{dispose()}catch{error.osFixtureCleanupFailed=true}throw error}
 }
 function validateResult(output,request,fixture,sourceHash){
  exact(output,['kind','version','requestSha256','contextSha256','snapshotSha256','proof',
@@ -262,5 +262,5 @@ export async function runB00106LinuxOsProcess(input={}){
    contextSha256:output.contextSha256,snapshotSha256:output.snapshotSha256,proof,
    osEvidence:freeze(output.osEvidence),fixtureOnly:fixture,writesPerformed:0,
    dispose:roots?.dispose??(()=>{})});
- }catch(error){try{roots?.dispose()}catch{}throw error}
+ }catch(error){try{roots?.dispose()}catch{error.osFixtureCleanupFailed=true}throw error}
 }
