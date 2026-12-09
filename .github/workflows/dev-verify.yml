@@ -145,6 +145,10 @@ jobs:
         run: python3 -B -m unittest discover -s scripts/dev -p "test_b00106_existing_runtime_staging_preflight.py" -v
       - name: Verify B001-06 explicitly opted-in DEV consent HTTP activation retains staging and worker fences
         run: python3 -B scripts/dev/b00106-consent-activation-preflight.test.py
+      - name: Verify B001-06 renewal overlay is default OFF, root-owned and cannot authorize workers
+        run: |
+          python3 -B scripts/dev/test_b00106_review_renewal_activation_preflight.py
+          bash -n deploy/hostinger/deploy.sh
       - name: Verify B001-06 Owner OTP read-only status and transient Google OAuth UX
         run: |
           node --test artifacts/api-server/src/lib/b00106-owner-otp-readiness-route.test.mjs

@@ -157,6 +157,33 @@ if [ "$TARGET" = "development" ] &&
   fi
 fi
 
+# B001-06 historical review renewal is a SEPARATE DEV-only opt-in.
+# The exact, root-owned consent override above must stay byte-for-byte
+# unchanged; never add renewal flags to it or weaken its custody gate.
+# This overlay only makes existing DEV Owner OTP review evidence renewable:
+# it never sends OTP, records Owner approval, claims work, or touches PROD.
+if [ "$TARGET" = "development" ] &&
+   [ "${B00106_DEV_REVIEW_RENEWAL_ACTIVATION_ENABLED:-false}" = "true" ]; then
+  if [ "${B00106_OWNER_RUNTIME_STAGING_ENABLED:-false}" != "true" ] ||
+     [ "${B00106_DEV_CONSENT_HTTP_ACTIVATION_ENABLED:-false}" != "true" ]; then
+    echo "B00106_RENEWAL_REQUIRES_VERIFIED_CONSENT_STAGE" >&2
+    exit 1
+  fi
+  RENEWAL_OVERRIDE="/etc/ai-task/b00106-owner-otp/compose-review-renewal-dev.yml"
+  if [ ! -f "$RENEWAL_OVERRIDE" ] || [ -L "$RENEWAL_OVERRIDE" ]; then
+    echo "B00106_RENEWAL_ROOT_OVERLAY_MISSING" >&2
+    exit 1
+  fi
+  COMPOSE_FILES+=(-f "$RENEWAL_OVERRIDE")
+  # Only check the pre-Issue1947 Compose stage: Issue1947 has its own
+  # separately verified RW receipt mount that must not weaken this check.
+  if ! docker compose --env-file "$COMPOSE_ENV" "${COMPOSE_FILES[@]}" config --format json |
+     python3 -B scripts/dev/b00106-review-renewal-activation-preflight.py; then
+    echo "B00106_RENEWAL_DEV_ACTIVATION_DENIED_BEFORE_BUILD" >&2
+    exit 1
+  fi
+fi
+
 # B001-06 independent review mount remains a separate DEV-only choice.
 # An absent or unsafe host manifest must deny BEFORE docker build/up.
 if [ "$TARGET" = "development" ] &&
