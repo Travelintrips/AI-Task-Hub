@@ -137,6 +137,8 @@ jobs:
         run: node --test artifacts/api-server/src/lib/b00106-v2-owner-otp-source-bridge.test.mjs artifacts/api-server/src/lib/b00106-v2-owner-nonce-ledger.test.mjs
       - name: Verify B001-06 purpose-scoped V2 ledger candidate is dormant and leaves historical one-shot records intact
         run: node --test scripts/dev/b00106-v2-action-ledger-contract.test.mjs
+      - name: Verify B001-06 90-to-300-second OTP constraint and rollback are local-only and fail-closed
+        run: node --test scripts/dev/b00106-v2-otp300-constraint-local-contract.test.mjs
       - name: Verify B001-06 dormant exact-action V2 issuer port is TLS pinned, INSERT only and nonauthorizing
         run: node --test artifacts/api-server/src/lib/b00106-v2-action-ledger-port.test.mjs
       - name: Verify B001-06 additive Owner approval evidence is append-only, readback-only and NO-GO
