@@ -83,6 +83,8 @@ export function inspectB00106SignedCustodianEvent13Admission({
   kind:'B00106_SIGNED_CUSTODIAN_EVENT13_SOURCE_PRECHECK_ONLY',
   bridgeJobId:B006_RECLAIM_BRIDGE,sourceCommit:trust.sourceCommit,
   custodianSigningPayloadSha256:sha(bytes),
+  trustManifestSha256:trust.manifestSha256,
+  pinnedCustodianKeySha256:sha(trust.publicKeys.custodian.export({format:'der',type:'spki'})),
   signedCandidateEventId:signedEvent.event_id,
   previousEventCount:12,
   syntheticPreviewReceiptWasPersisted:false,
