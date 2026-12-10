@@ -1,4 +1,5 @@
 import net from 'node:net';
+import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {ISSUE1968_OWNER_OTP_SCOPE as S} from './issue1968-owner-otp-contract.mjs';
 
@@ -113,7 +114,7 @@ function exchange(socketPath,payload,timeoutMs){
 export function createIssue1968SignerSocketPort({socketPath,signerSpkiSha256,enabled=false,timeoutMs=5000}={}){
   if(enabled!==true)deny('CLIENT_DEFAULT_OFF');
   if(typeof socketPath!=='string'||socketPath.length<1||socketPath.length>200)deny('SOCKET_PATH_REQUIRED');
-  if(process.platform==='win32'?!socketPath.startsWith('\\\\.\\pipe\\') : !socketPath.startsWith('/run/'))
+  if(process.platform==='win32'?!socketPath.startsWith('\\\\.\\pipe\\') : !(socketPath.startsWith('/run/cst-issue1968-signer-dev/') || (process.env.NODE_ENV==='test' && path.isAbsolute(socketPath))))
     deny('AF_UNIX_SOCKET_PATH_REQUIRED');
   if(!HEX64.test(signerSpkiSha256||''))deny('PINNED_SIGNER_FINGERPRINT_REQUIRED');
   if(!Number.isSafeInteger(timeoutMs)||timeoutMs<250||timeoutMs>10000)deny('TIMEOUT_INVALID');
