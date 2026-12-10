@@ -24,9 +24,9 @@ CREATE TABLE issue1968_qa.otp_reservations (
  owner_google_uid uuid NOT NULL,
  owner_session_sha256 text NOT NULL CHECK(owner_session_sha256 ~ '^[a-f0-9]{64}$'),
  review_receipt_sha256 text NOT NULL CHECK(review_receipt_sha256 ~ '^[a-f0-9]{64}$'),
- rollback_plan_sha256 text NOT NULL CHECK(rollback_plan_sha256 ~ '^[a-f0-9]{64}$'),
- candidate_sha text NOT NULL CHECK(candidate_sha = 'bd179706aa2ee578f01d630145249db7e4c28549'),
- archive_sha256 text NOT NULL CHECK(archive_sha256 = '640ea0e7e1af6ca1ff10cd63c77ec3b1235c16521c439e14ba311ae60860673c'),
+ rollback_plan_sha256 text NOT NULL CHECK(rollback_plan_sha256 = 'c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2'),
+ candidate_sha text NOT NULL CHECK(candidate_sha = '823a17fcaa0edd047991dc327bfd39713ca8a649'),
+ archive_sha256 text NOT NULL CHECK(archive_sha256 = '9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5'),
  scope text NOT NULL DEFAULT 'ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV'
    CHECK(scope = 'ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV'),
  issued_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -103,14 +103,16 @@ CREATE TABLE issue1968_qa.signed_owner_decisions (
    AND receipt_json->'decision'->>'kind'='ISSUE1968_OWNER_DEV_DECISION_V1'
    AND receipt_json->'decision'->>'issue'='1968'
    AND receipt_json->'decision'->>'environment'='CST-DEV'
-   AND receipt_json->'decision'->>'action'='APPROVE_OPENAI_DEFAULT_OFF_7_FILE_CANDIDATE'
+   AND receipt_json->'decision'->>'action'='APPROVE_OPENAI_DEFAULT_OFF_ISOLATED_GATEWAY_CANDIDATE'
    AND receipt_json->'decision'->>'decision'='APPROVE_DEV_DEFAULT_OFF_CANDIDATE_ONLY'
    AND receipt_json->'decision'->>'baselineSha'=
-     '387c802f8b2d6e92d6653b88ccb72496fec16510'
-   AND receipt_json->'decision'->>'candidateSha'=
      'bd179706aa2ee578f01d630145249db7e4c28549'
+   AND receipt_json->'decision'->>'candidateSha'=
+     '823a17fcaa0edd047991dc327bfd39713ca8a649'
    AND receipt_json->'decision'->>'archiveSha256'=
-     '640ea0e7e1af6ca1ff10cd63c77ec3b1235c16521c439e14ba311ae60860673c'
+     '9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5'
+   AND receipt_json->'decision'->>'rollbackPlanSha256'=
+     'c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2'
    AND receipt_json->'decision'->>'otpAttemptSha256'=otp_attempt_sha256
    AND receipt_json->>'signerSpkiSha256' ~ '^[a-f0-9]{64}$'
    AND receipt_json->>'signatureBase64url' ~ '^[A-Za-z0-9_-]{86}$'

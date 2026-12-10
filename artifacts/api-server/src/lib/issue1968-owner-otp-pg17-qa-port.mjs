@@ -5,8 +5,10 @@ const DB = "issue1968_qa";
 const TABLE = "issue1968_qa.otp_reservations";
 const ISSUER = "issue1968_qa_issuer";
 const READER = "issue1968_qa_reader";
-const CANDIDATE = "bd179706aa2ee578f01d630145249db7e4c28549";
-const ARCHIVE = "640ea0e7e1af6ca1ff10cd63c77ec3b1235c16521c439e14ba311ae60860673c";
+const BASELINE = "bd179706aa2ee578f01d630145249db7e4c28549";
+const CANDIDATE = "823a17fcaa0edd047991dc327bfd39713ca8a649";
+const ARCHIVE = "9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5";
+const ROLLBACK_PLAN = "c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2";
 const HEX32=/^[a-f0-9]{32}$/;
 const HEX64=/^[a-f0-9]{64}$/;
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -18,8 +20,8 @@ function requireRecord(record,kind){
     !UUID.test(record.ownerGoogleUid)||
     !HEX64.test(record.ownerSessionSha256)||
     !HEX64.test(record.reviewReceiptSha256)||
-    record.candidateSha!==CANDIDATE||
-    record.archiveSha256!==ARCHIVE)fail("RECORD_SCOPE_MISMATCH");
+    record.baselineSha!==BASELINE||record.candidateSha!==CANDIDATE||
+    record.archiveSha256!==ARCHIVE||record.rollbackPlanSha256!==ROLLBACK_PLAN)fail("RECORD_SCOPE_MISMATCH");
  if(kind==="ISSUE1968_ATOMIC_ISSUE_RESERVATION_V1"){
    if(!HEX64.test(record.rollbackPlanSha256)||
       !Number.isSafeInteger(record.expiresAt))fail("ISSUE_METADATA_REQUIRED");

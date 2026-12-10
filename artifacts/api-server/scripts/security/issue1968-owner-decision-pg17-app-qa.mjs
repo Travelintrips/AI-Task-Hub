@@ -50,7 +50,7 @@ const review={
   reviewerDistinctFromExecutor:true,verifiedReviewSignature:true,
   reviewedCandidateSha:S.candidateSha,
   reviewedArchiveSha256:S.archiveSha256,
-  reviewReceiptSha256:'b'.repeat(64),rollbackPlanSha256:'c'.repeat(64)
+  reviewReceiptSha256:'b'.repeat(64),rollbackPlanSha256:S.rollbackPlanSha256
 };
 const base={owner,sessionToken:'PG17_FAKE_SIGNED_SESSION_ONLY_'.repeat(5),
   csrfVerified:true,env,review,nowMs:time,

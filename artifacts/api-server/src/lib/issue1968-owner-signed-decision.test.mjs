@@ -32,7 +32,7 @@ function review() {
     reviewedCandidateSha:S.candidateSha,
     reviewedArchiveSha256:S.archiveSha256,
     reviewReceiptSha256:'b'.repeat(64),
-    rollbackPlanSha256:'c'.repeat(64)
+    rollbackPlanSha256:S.rollbackPlanSha256
   };
 }
 async function fixture(){
@@ -123,7 +123,7 @@ test('signed one-shot decision source candidate is digest-bound and still NO_GO'
   assert.equal(receipt.decision.candidateSha,S.candidateSha);
   assert.equal(receipt.decision.archiveSha256,S.archiveSha256);
   assert.equal(receipt.decision.reviewReceiptSha256,'b'.repeat(64));
-  assert.equal(receipt.decision.rollbackPlanSha256,'c'.repeat(64));
+  assert.equal(receipt.decision.rollbackPlanSha256,S.rollbackPlanSha256);
   const verified=verify({
     receipt,signerPublicKeyPem:f.publicPem,signerSpkiSha256:f.pin
   });

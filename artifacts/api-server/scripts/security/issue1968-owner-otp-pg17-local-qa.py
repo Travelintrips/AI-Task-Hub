@@ -24,8 +24,9 @@ ISSUER = "issue1968_qa_issuer"
 READER = "issue1968_qa_reader"
 TBL = "issue1968_qa.otp_reservations"
 UID = "11111111-1111-4111-8111-111111111111"
-CANDIDATE = "bd179706aa2ee578f01d630145249db7e4c28549"
-ARCHIVE = "640ea0e7e1af6ca1ff10cd63c77ec3b1235c16521c439e14ba311ae60860673c"
+CANDIDATE = "823a17fcaa0edd047991dc327bfd39713ca8a649"
+ARCHIVE = "9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5"
+ROLLBACK_PLAN = "c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2"
 case_count = 0
 
 
@@ -128,13 +129,13 @@ def main():
             check(permissions == "false|false|false",
                   "reader cannot write; issuer cannot delete")
 
-            def add(ticket, nonce, seconds=80, candidate=CANDIDATE, archive=ARCHIVE):
+            def add(ticket, nonce, seconds=80, candidate=CANDIDATE, archive=ARCHIVE, rollback=ROLLBACK_PLAN):
                 return f"""INSERT INTO {TBL}
                     (ticket_id,nonce_sha256,owner_google_uid,owner_session_sha256,
                      review_receipt_sha256,rollback_plan_sha256,
                      candidate_sha,archive_sha256,expires_at)
                     VALUES ({quote(ticket)},{quote(nonce)},'{UID}',
-                     '{'a'*64}','{'b'*64}','{'c'*64}','{candidate}','{archive}',
+                     '{'a'*64}','{'b'*64}','{rollback}','{candidate}','{archive}',
                      clock_timestamp()+interval '{seconds} seconds')
                     ON CONFLICT DO NOTHING RETURNING ticket_id;"""
 
@@ -184,6 +185,8 @@ def main():
 
             check(sql(add("e"*32,"3"*64,archive="f"*64),user=ISSUER).returncode != 0,
                   "wrong release checksum rejected by DB")
+            check(sql(add("7"*32,"5"*64,rollback="f"*64),user=ISSUER).returncode != 0,
+                  "wrong rollback plan digest rejected by DB")
             check(sql(f"SELECT owner_google_uid FROM {TBL};",
                       user=READER).returncode != 0,
                   "reader cannot access protected Owner UID")
@@ -259,9 +262,9 @@ def main():
             if app_run.returncode != 0:
                 print('PG17_APPLICATION_QA_ERROR='+(app_run.stderr or app_run.stdout)[-1600:],flush=True)
             check(app_run.returncode == 0 and
-                  'LOCAL_ISSUE1968_REAL_PG_APP_E2E=8/8_PASS' in app_run.stdout,
+                  'LOCAL_ISSUE1968_REAL_PG_APP_E2E=10/10_PASS' in app_run.stdout,
                   'real PostgreSQL17-backed OTP source module E2E')
-            print('NODE_REAL_PG_E2E=8/8_PASS',flush=True)
+            print('NODE_REAL_PG_E2E=10/10_PASS',flush=True)
             decision_app = Path(__file__).with_name('issue1968-owner-decision-pg17-app-qa.mjs')
             assert decision_app.is_file(), 'local decision Node integration missing'
             decision_run = subprocess.run([str(node_path),str(decision_app)],

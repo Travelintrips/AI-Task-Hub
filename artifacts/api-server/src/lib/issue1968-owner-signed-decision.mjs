@@ -62,6 +62,7 @@ function validateDecision(d) {
       !HEX64.test(d.otpTicketIdSha256||'') ||
       !HEX64.test(d.ownerSubjectSha256||'') ||
       !HEX64.test(d.reviewReceiptSha256||'') ||
+      d.rollbackPlanSha256 !== S.rollbackPlanSha256 ||
       !HEX64.test(d.rollbackPlanSha256||''))
     deny('DECISION_SCOPE_OR_DIGEST_INVALID');
 }

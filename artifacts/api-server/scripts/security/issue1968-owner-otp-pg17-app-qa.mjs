@@ -35,7 +35,7 @@ const review={
  verifiedReviewSignature:true,
  reviewedCandidateSha:ISSUE1968_OWNER_OTP_SCOPE.candidateSha,
  reviewedArchiveSha256:ISSUE1968_OWNER_OTP_SCOPE.archiveSha256,
- reviewReceiptSha256:'b'.repeat(64),rollbackPlanSha256:'c'.repeat(64)
+ reviewReceiptSha256:'b'.repeat(64),rollbackPlanSha256:ISSUE1968_OWNER_OTP_SCOPE.rollbackPlanSha256
 };
 const common={owner,sessionToken:session,csrfVerified:true,env,review,
  nowMs:fresh,secretBase64url};
@@ -106,12 +106,21 @@ try{
    ticketId:'a'.repeat(32),nonceSha256:'1'.repeat(64),
    ownerGoogleUid:fakeOwnerUid,ownerSessionSha256:'a'.repeat(64),
    reviewReceiptSha256:'b'.repeat(64),
-   rollbackPlanSha256:'c'.repeat(64),
+   rollbackPlanSha256:ISSUE1968_OWNER_OTP_SCOPE.rollbackPlanSha256,
+   baselineSha:ISSUE1968_OWNER_OTP_SCOPE.baselineSha,
    candidateSha:ISSUE1968_OWNER_OTP_SCOPE.candidateSha,
    archiveSha256:ISSUE1968_OWNER_OTP_SCOPE.archiveSha256};
  await rejected(ports.reserveAttemptOnce({...invalid,archiveSha256:'e'.repeat(64)}),
    'ISSUE1968_PG17_QA_RECORD_SCOPE_MISMATCH');
  pass(true,'incorrect candidate archive rejected before SQL');
+  await rejected(ports.reserveAttemptOnce({...invalid,
+    rollbackPlanSha256:'f'.repeat(64)}),
+    'ISSUE1968_PG17_QA_RECORD_SCOPE_MISMATCH');
+  pass(true,'incorrect rollback plan digest rejected before SQL');
+  await rejected(ports.reserveAttemptOnce({...invalid,
+    baselineSha:'f'.repeat(40)}),
+    'ISSUE1968_PG17_QA_RECORD_SCOPE_MISMATCH');
+  pass(true,'incorrect prior gateway baseline rejected before SQL');
 
  const swapped=createIssue1968LocalPg17QaPorts({issuer:reader,reader:issuer});
  await rejected(swapped.reserveAttemptOnce(invalid),

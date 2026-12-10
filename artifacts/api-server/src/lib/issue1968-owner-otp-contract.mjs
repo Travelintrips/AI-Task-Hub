@@ -8,10 +8,11 @@ export const ISSUE1968_OWNER_OTP_SCOPE = Object.freeze({
   kind:'CST_DEV_ISSUE1968_OWNER_OTP_TICKET_V1',
   issue:1968,
   environment:'CST-DEV',
-  action:'APPROVE_OPENAI_DEFAULT_OFF_7_FILE_CANDIDATE',
-  baselineSha:'387c802f8b2d6e92d6653b88ccb72496fec16510',
-  candidateSha:'bd179706aa2ee578f01d630145249db7e4c28549',
-  archiveSha256:'640ea0e7e1af6ca1ff10cd63c77ec3b1235c16521c439e14ba311ae60860673c',
+  action:'APPROVE_OPENAI_DEFAULT_OFF_ISOLATED_GATEWAY_CANDIDATE',
+  baselineSha:'bd179706aa2ee578f01d630145249db7e4c28549',
+  candidateSha:'823a17fcaa0edd047991dc327bfd39713ca8a649',
+  archiveSha256:'9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5',
+  rollbackPlanSha256:'c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2',
   origin:'https://dev-ai-task.cstlogistic.co.id',
   host:'dev-ai-task.cstlogistic.co.id',
 });
@@ -66,6 +67,7 @@ function cleanOwner({owner,sessionToken,csrfVerified,env,nowMs,review}){
      review?.reviewedCandidateSha!==ISSUE1968_OWNER_OTP_SCOPE.candidateSha||
      review?.reviewedArchiveSha256!==ISSUE1968_OWNER_OTP_SCOPE.archiveSha256||
      !HEX64.test(review.reviewReceiptSha256||'')||
+     review.rollbackPlanSha256!==ISSUE1968_OWNER_OTP_SCOPE.rollbackPlanSha256||
      !HEX64.test(review.rollbackPlanSha256||''))
     deny('SIGNED_REVIEW_AND_ROLLBACK_REQUIRED');
   return {uid,email,sessionSha256:hash(sessionToken),
@@ -94,7 +96,8 @@ function parseTicket(ticket,key,nowMs){
      obj.candidateSha!==ISSUE1968_OWNER_OTP_SCOPE.candidateSha||
      obj.archiveSha256!==ISSUE1968_OWNER_OTP_SCOPE.archiveSha256||
      !UUID.test(obj.ownerGoogleUid)||!HEX64.test(obj.ownerSessionSha256)||
-     !HEX64.test(obj.reviewReceiptSha256)||!HEX64.test(obj.rollbackPlanSha256)||
+     !HEX64.test(obj.reviewReceiptSha256)||obj.rollbackPlanSha256!==ISSUE1968_OWNER_OTP_SCOPE.rollbackPlanSha256||
+     !HEX64.test(obj.rollbackPlanSha256)||
      !HEX64.test(obj.otpMac)||
      typeof obj.ticketId!=='string'||!/^[a-f0-9]{32}$/.test(obj.ticketId)||
      typeof obj.nonce!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(obj.nonce)||
@@ -131,7 +134,8 @@ export async function issueIssue1968OwnerOtp({
     kind:'ISSUE1968_ATOMIC_ISSUE_RESERVATION_V1',ticketId,
     nonceSha256:hash(nonce),ownerGoogleUid:identity.uid,
     ownerSessionSha256:identity.sessionSha256,
-    candidateSha:envelope.candidateSha,archiveSha256:envelope.archiveSha256,
+    baselineSha:envelope.baselineSha,candidateSha:envelope.candidateSha,
+    archiveSha256:envelope.archiveSha256,
     reviewReceiptSha256:envelope.reviewReceiptSha256,
     rollbackPlanSha256:envelope.rollbackPlanSha256,expiresAt
   }));
@@ -171,6 +175,7 @@ export async function inspectIssue1968OwnerOtpOnce({
     ownerGoogleUid:identity.uid,ownerSessionSha256:identity.sessionSha256,
     reviewReceiptSha256:identity.reviewReceiptSha256,
     rollbackPlanSha256:identity.rollbackPlanSha256,
+    baselineSha:ISSUE1968_OWNER_OTP_SCOPE.baselineSha,
     candidateSha:ISSUE1968_OWNER_OTP_SCOPE.candidateSha,
     archiveSha256:ISSUE1968_OWNER_OTP_SCOPE.archiveSha256
   });

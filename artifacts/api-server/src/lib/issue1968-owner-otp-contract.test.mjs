@@ -29,7 +29,7 @@ const review=()=>({
   reviewedCandidateSha:S.candidateSha,
   reviewedArchiveSha256:S.archiveSha256,
   reviewReceiptSha256:'b'.repeat(64),
-  rollbackPlanSha256:'c'.repeat(64),
+  rollbackPlanSha256:S.rollbackPlanSha256,
 });
 function fixture(){
   const state={issued:null,issuedCount:0,consumed:false,burnCount:0,
@@ -84,9 +84,11 @@ const blocked=async(p,code)=>{
 test('fixed immutable release scope binds one DEV baseline and archive',()=>{
   assert.equal(S.issue,1968);
   assert.equal(S.environment,'CST-DEV');
-  assert.equal(S.baselineSha,'387c802f8b2d6e92d6653b88ccb72496fec16510');
-  assert.equal(S.candidateSha,'bd179706aa2ee578f01d630145249db7e4c28549');
-  assert.equal(S.archiveSha256,'640ea0e7e1af6ca1ff10cd63c77ec3b1235c16521c439e14ba311ae60860673c');
+  assert.equal(S.action,'APPROVE_OPENAI_DEFAULT_OFF_ISOLATED_GATEWAY_CANDIDATE');
+  assert.equal(S.rollbackPlanSha256,'c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2');
+  assert.equal(S.baselineSha,'bd179706aa2ee578f01d630145249db7e4c28549');
+  assert.equal(S.candidateSha,'823a17fcaa0edd047991dc327bfd39713ca8a649');
+  assert.equal(S.archiveSha256,'9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5');
 });
 test('source-only issue reserves durable challenge before trusted mail, never approves',async()=>{
   const f=fixture();const issuedTicket=await issued(f);
@@ -149,7 +151,7 @@ test('changed signed reviewer evidence invalidates ticket',async()=>{
 });
 test('changed rollback plan digest invalidates ticket',async()=>{
   const f=fixture();const t=await issued(f);
-  await blocked(confirmed(f,t.ticket,undefined,{review:{...review(),rollbackPlanSha256:'e'.repeat(64)}}),'OWNER_SESSION_OR_REVIEW_CHANGED');
+  await blocked(confirmed(f,t.ticket,undefined,{review:{...review(),rollbackPlanSha256:'e'.repeat(64)}}),'SIGNED_REVIEW_AND_ROLLBACK_REQUIRED');
 });
 test('expired ticket denies before durable burn',async()=>{
   const f=fixture();const t=await issued(f);
