@@ -29,6 +29,7 @@ function review() {
     authenticatedIndependentReader:true,
     reviewerDistinctFromExecutor:true,
     verifiedReviewSignature:true,
+    reviewedBaselineSha:S.baselineSha,
     reviewedCandidateSha:S.candidateSha,
     reviewedArchiveSha256:S.archiveSha256,
     reviewReceiptSha256:'b'.repeat(64),

@@ -64,6 +64,7 @@ function cleanOwner({owner,sessionToken,csrfVerified,env,nowMs,review}){
   if(review?.authenticatedIndependentReader!==true||
      review?.reviewerDistinctFromExecutor!==true||
      review?.verifiedReviewSignature!==true||
+     review?.reviewedBaselineSha!==ISSUE1968_OWNER_OTP_SCOPE.baselineSha||
      review?.reviewedCandidateSha!==ISSUE1968_OWNER_OTP_SCOPE.candidateSha||
      review?.reviewedArchiveSha256!==ISSUE1968_OWNER_OTP_SCOPE.archiveSha256||
      !HEX64.test(review.reviewReceiptSha256||'')||

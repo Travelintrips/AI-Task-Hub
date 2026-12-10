@@ -48,7 +48,7 @@ const owner={
 const review={
   authenticatedIndependentReader:true,
   reviewerDistinctFromExecutor:true,verifiedReviewSignature:true,
-  reviewedCandidateSha:S.candidateSha,
+  reviewedBaselineSha:S.baselineSha,reviewedCandidateSha:S.candidateSha,
   reviewedArchiveSha256:S.archiveSha256,
   reviewReceiptSha256:'b'.repeat(64),rollbackPlanSha256:S.rollbackPlanSha256
 };

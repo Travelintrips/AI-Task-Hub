@@ -25,6 +25,7 @@ CREATE TABLE issue1968_qa.otp_reservations (
  owner_session_sha256 text NOT NULL CHECK(owner_session_sha256 ~ '^[a-f0-9]{64}$'),
  review_receipt_sha256 text NOT NULL CHECK(review_receipt_sha256 ~ '^[a-f0-9]{64}$'),
  rollback_plan_sha256 text NOT NULL CHECK(rollback_plan_sha256 = 'c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2'),
+ baseline_sha text NOT NULL CHECK(baseline_sha = 'bd179706aa2ee578f01d630145249db7e4c28549'),
  candidate_sha text NOT NULL CHECK(candidate_sha = '823a17fcaa0edd047991dc327bfd39713ca8a649'),
  archive_sha256 text NOT NULL CHECK(archive_sha256 = '9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5'),
  scope text NOT NULL DEFAULT 'ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV'
@@ -41,27 +42,35 @@ ALTER TABLE issue1968_qa.otp_reservations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE issue1968_qa.otp_reservations FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE issue1968_qa.otp_reservations FROM PUBLIC;
 GRANT INSERT(ticket_id,nonce_sha256,owner_google_uid,owner_session_sha256,
- review_receipt_sha256,rollback_plan_sha256,candidate_sha,archive_sha256,expires_at)
+ review_receipt_sha256,rollback_plan_sha256,baseline_sha,candidate_sha,archive_sha256,expires_at)
  ON issue1968_qa.otp_reservations TO issue1968_qa_issuer;
 GRANT UPDATE(attempt_used_at)
  ON issue1968_qa.otp_reservations TO issue1968_qa_issuer;
-GRANT SELECT(ticket_id,nonce_sha256,owner_google_uid,owner_session_sha256,review_receipt_sha256,rollback_plan_sha256,candidate_sha,archive_sha256,attempt_used_at,expires_at,scope)
+GRANT SELECT(ticket_id,nonce_sha256,owner_google_uid,owner_session_sha256,review_receipt_sha256,rollback_plan_sha256,baseline_sha,candidate_sha,archive_sha256,attempt_used_at,expires_at,scope)
  ON issue1968_qa.otp_reservations TO issue1968_qa_issuer;
-GRANT SELECT(ticket_id,nonce_sha256,attempt_used_at,expires_at,scope)
+GRANT SELECT(ticket_id,nonce_sha256,attempt_used_at,expires_at,scope,baseline_sha,candidate_sha,archive_sha256,rollback_plan_sha256)
  ON issue1968_qa.otp_reservations TO issue1968_qa_reader;
 CREATE POLICY issue1968_issuer_insert ON issue1968_qa.otp_reservations
  AS PERMISSIVE FOR INSERT TO issue1968_qa_issuer WITH CHECK(
  scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV'
  AND attempt_used_at IS NULL
  AND expires_at>clock_timestamp()
- AND expires_at<=clock_timestamp()+interval '90 seconds');
+ AND expires_at<=clock_timestamp()+interval '90 seconds'
+ AND rollback_plan_sha256='c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2'
+ AND baseline_sha='bd179706aa2ee578f01d630145249db7e4c28549'
+ AND candidate_sha='823a17fcaa0edd047991dc327bfd39713ca8a649'
+ AND archive_sha256='9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5');
 CREATE POLICY issue1968_issuer_select ON issue1968_qa.otp_reservations
  AS PERMISSIVE FOR SELECT TO issue1968_qa_issuer
  USING(scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV');
 CREATE POLICY issue1968_issuer_consume ON issue1968_qa.otp_reservations
  AS PERMISSIVE FOR UPDATE TO issue1968_qa_issuer
  USING(scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV'
- AND attempt_used_at IS NULL AND expires_at>clock_timestamp())
+ AND attempt_used_at IS NULL AND expires_at>clock_timestamp()
+ AND rollback_plan_sha256='c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2'
+ AND baseline_sha='bd179706aa2ee578f01d630145249db7e4c28549'
+ AND candidate_sha='823a17fcaa0edd047991dc327bfd39713ca8a649'
+ AND archive_sha256='9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5')
  WITH CHECK(scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV'
  AND attempt_used_at IS NOT NULL
  AND attempt_used_at<=clock_timestamp()+interval '1 second');

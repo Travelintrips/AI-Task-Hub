@@ -26,6 +26,7 @@ const env=()=>({
 const review=()=>({
   authenticatedIndependentReader:true,reviewerDistinctFromExecutor:true,
   verifiedReviewSignature:true,
+  reviewedBaselineSha:S.baselineSha,
   reviewedCandidateSha:S.candidateSha,
   reviewedArchiveSha256:S.archiveSha256,
   reviewReceiptSha256:'b'.repeat(64),
@@ -90,6 +91,12 @@ test('fixed immutable release scope binds one DEV baseline and archive',()=>{
   assert.equal(S.candidateSha,'823a17fcaa0edd047991dc327bfd39713ca8a649');
   assert.equal(S.archiveSha256,'9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5');
 });
+test('independent review must attest the exact active baseline',async()=>{
+  const f=fixture();
+  f.common.review={...review(),reviewedBaselineSha:'1'.repeat(40)};
+  await blocked(issued(f),'SIGNED_REVIEW_AND_ROLLBACK_REQUIRED');
+});
+
 test('source-only issue reserves durable challenge before trusted mail, never approves',async()=>{
   const f=fixture();const issuedTicket=await issued(f);
   assert.equal(f.state.issuedCount,1);

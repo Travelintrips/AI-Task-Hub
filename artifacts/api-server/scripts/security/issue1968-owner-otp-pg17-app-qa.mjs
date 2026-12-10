@@ -33,6 +33,7 @@ const env={NODE_ENV:'development',APP_ENV:'development',
 const review={
  authenticatedIndependentReader:true,reviewerDistinctFromExecutor:true,
  verifiedReviewSignature:true,
+ reviewedBaselineSha:ISSUE1968_OWNER_OTP_SCOPE.baselineSha,
  reviewedCandidateSha:ISSUE1968_OWNER_OTP_SCOPE.candidateSha,
  reviewedArchiveSha256:ISSUE1968_OWNER_OTP_SCOPE.archiveSha256,
  reviewReceiptSha256:'b'.repeat(64),rollbackPlanSha256:ISSUE1968_OWNER_OTP_SCOPE.rollbackPlanSha256
@@ -66,6 +67,16 @@ try{
      return {ok:true};
    }});
  const ticket=await makeIssue();
+ const encodedTicket=ticket.ticket.split('.')[1];
+ const ticketBody=JSON.parse(Buffer.from(encodedTicket,'base64url').toString('utf8'));
+ const persisted=await reader.query(
+   'SELECT baseline_sha,candidate_sha,archive_sha256,rollback_plan_sha256 '+
+   'FROM issue1968_qa.otp_reservations WHERE ticket_id=$1',[ticketBody.ticketId]);
+ pass(persisted.rowCount===1&&persisted.rows[0].baseline_sha===ISSUE1968_OWNER_OTP_SCOPE.baselineSha&&
+   persisted.rows[0].candidate_sha===ISSUE1968_OWNER_OTP_SCOPE.candidateSha&&
+   persisted.rows[0].archive_sha256===ISSUE1968_OWNER_OTP_SCOPE.archiveSha256&&
+   persisted.rows[0].rollback_plan_sha256===ISSUE1968_OWNER_OTP_SCOPE.rollbackPlanSha256,
+   'PostgreSQL independently persists exact baseline, candidate, artifact and rollback digests');
  pass(ticket.kind==='ISSUE1968_OWNER_OTP_ISSUED_SOURCE_ONLY'&&
    ticket.releaseAuthorized===false&&code.length===8,
    'real PG insertion precedes synthetic mail and never releases');

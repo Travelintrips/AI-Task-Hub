@@ -75,13 +75,13 @@ export function createIssue1968LocalPg17QaPorts({issuer,reader}={}){
    const result=await issuer.query(
      "INSERT INTO "+TABLE+" "+
      "(ticket_id,nonce_sha256,owner_google_uid,owner_session_sha256,"+
-     "review_receipt_sha256,rollback_plan_sha256,candidate_sha,archive_sha256,expires_at) "+
-     "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,to_timestamp($9::double precision/1000.0)) "+
+     "review_receipt_sha256,rollback_plan_sha256,baseline_sha,candidate_sha,archive_sha256,expires_at) "+
+     "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,to_timestamp($10::double precision/1000.0)) "+
      "ON CONFLICT DO NOTHING RETURNING ticket_id",
      [record.ticketId,record.nonceSha256,record.ownerGoogleUid,
       record.ownerSessionSha256,record.reviewReceiptSha256,
-      record.rollbackPlanSha256,record.candidateSha,record.archiveSha256,
-      record.expiresAt]);
+      record.rollbackPlanSha256,record.baselineSha,record.candidateSha,
+      record.archiveSha256,record.expiresAt]);
    return {accepted:result.rowCount===1,rowCount:result.rowCount,
       persistedInScopedDevDatabase:result.rowCount===1};
   },
@@ -92,11 +92,12 @@ export function createIssue1968LocalPg17QaPorts({issuer,reader}={}){
      "UPDATE "+TABLE+" SET attempt_used_at=clock_timestamp() "+
      "WHERE ticket_id=$1 AND nonce_sha256=$2 AND owner_google_uid=$3 "+
      "AND owner_session_sha256=$4 AND review_receipt_sha256=$5 "+
-     "AND rollback_plan_sha256=$6 AND candidate_sha=$7 AND archive_sha256=$8 "+
+     "AND rollback_plan_sha256=$6 AND baseline_sha=$7 AND candidate_sha=$8 AND archive_sha256=$9 "+
      "AND attempt_used_at IS NULL AND expires_at>clock_timestamp() RETURNING ticket_id",
      [record.ticketId,record.nonceSha256,record.ownerGoogleUid,
       record.ownerSessionSha256,record.reviewReceiptSha256,
-      record.rollbackPlanSha256,record.candidateSha,record.archiveSha256]);
+      record.rollbackPlanSha256,record.baselineSha,record.candidateSha,
+      record.archiveSha256]);
    return {accepted:result.rowCount===1,rowCount:result.rowCount,
      persistedInScopedDevDatabase:result.rowCount===1};
   },
@@ -104,14 +105,17 @@ export function createIssue1968LocalPg17QaPorts({issuer,reader}={}){
    requireRecord(record,"ISSUE1968_ONE_SHOT_ATTEMPT_V1");
    await roleCheck(reader,READER);
    const result=await reader.query(
-     "SELECT nonce_sha256,attempt_used_at,scope FROM "+TABLE+
+     "SELECT nonce_sha256,attempt_used_at,scope,baseline_sha,candidate_sha,"+
+     "archive_sha256,rollback_plan_sha256 FROM "+TABLE+
      " WHERE ticket_id=$1 AND nonce_sha256=$2",
      [record.ticketId,record.nonceSha256]);
    const row=result.rows?.[0];
    return {
      kind:"ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V1",
      matched:result.rowCount===1&&row?.attempt_used_at instanceof Date&&
-       row?.scope==="ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV",
+       row?.scope==="ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV"&&
+       row?.baseline_sha===BASELINE&&row?.candidate_sha===CANDIDATE&&
+       row?.archive_sha256===ARCHIVE&&row?.rollback_plan_sha256===ROLLBACK_PLAN,
      verifiedDistinctReader:true,
      persistedNonceSha256:result.rowCount===1?row?.nonce_sha256:null,
    };
