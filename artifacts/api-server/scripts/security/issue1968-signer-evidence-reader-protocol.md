@@ -1,0 +1,68 @@
+# Issue #1968 signer evidence-reader protocol (CST-DEV only)
+
+Status: protocol specification; no evidence-reader service, DB connection, migration, signer activation, or OTP is installed.
+
+## Trust boundaries
+
+- The signer holds only the Ed25519 private key and a local one-shot replay ledger.
+- The signer has no PostgreSQL, SMTP, HTTP, or worker-dispatch access.
+- The evidence reader is a separate process with a distinct PostgreSQL read-only login. It is the only authority that can attest persisted OTP and signed-review evidence.
+- The signer accepts the reader only over AF_UNIX. The socket parent must be root-owned, group-owned by cst-issue1968-evidence-readers, mode 0750; the socket must be owned by the configured reader UID, same group, mode 0660. Linux SO_PEERCRED UID/GID must match the socket owner/group.
+- The reader database role must be issue1968_signer_evidence_reader for both current_user and session_user, PostgreSQL 17+, CST-DEV, read-only, FORCE RLS, no BYPASSRLS/superuser, and no INSERT/UPDATE/DELETE/TRUNCATE privileges.
+- The reader must independently verify the reviewer receipt cryptographic signature using its own pinned reviewer trust root. A SHA-256 hash or an OpenClaw narrative alone is not a signed reviewer receipt.
+- The API caller is separately pinned by Unix peer UID/GID. No TCP listener is permitted.
+
+## Framing
+
+Both directions use one JSON object per connection with a 4-byte unsigned big-endian length prefix followed by UTF-8 canonical JSON. Signer request maximum is 16 KiB; evidence response maximum is 32 KiB. One request per connection; no retry.
+
+## Signer request
+
+Exact keys:
+- kind: ISSUE1968_SIGNER_INDEPENDENT_EVIDENCE_REQUEST_V1
+- decisionSha256
+- otpAttemptSha256
+- otpTicketIdSha256
+- ownerSubjectSha256
+- reviewReceiptSha256
+- baselineSha
+- candidateSha
+- archiveSha256
+- rollbackPlanSha256
+
+All digest fields are lowercase SHA-256 hex. The reader must locate a single consumed OTP reservation, reconstruct the canonical ISSUE1968_ONE_SHOT_ATTEMPT_V1 object from persisted values, and independently recompute otpAttemptSha256, otpTicketIdSha256, and ownerSubjectSha256.
+
+## Evidence response
+
+Exact top-level keys:
+- kind: ISSUE1968_SIGNER_INDEPENDENT_EVIDENCE_READBACK_V1
+- verifiedAtMs, decisionSha256, otpAttempt
+- otpAttemptPersisted, otpAttemptConsumed, otpIssuedAtMs, otpExpiresAtMs, otpConsumedAtMs
+- otpTicketIdSha256, ownerSubjectSha256, ownerRole, ownerIdentityVerified, ownerSessionMatched
+- reviewReceiptSha256, reviewReceiptPersisted, reviewReceiptSignatureVerified
+- reviewerAgent, executorAgent, reviewerDistinctFromExecutor
+- reviewedBaselineSha, reviewedCandidateSha, reviewedArchiveSha256, reviewedRollbackPlanSha256
+- database
+
+otpAttempt must have exactly:
+kind, ticketId, nonceSha256, ownerGoogleUid, ownerSessionSha256, reviewReceiptSha256, rollbackPlanSha256, baselineSha, candidateSha, archiveSha256.
+
+The reader must prove:
+- exactly one matching OTP reservation exists and its attempt was consumed before ticket expiry;
+- the owner Google UID is server-verified, the role is super_admin, and the stored owner session digest matches the consumed attempt;
+- the review receipt is persisted and its signature verifies; reviewer is cst-engineering-reviewer, executor is gpt02-dev, and they are distinct;
+- reviewed baseline, candidate, archive, and rollback digests match the pinned Issue #1968 tuple;
+- the DB facts match the least-privilege read-only reader role.
+
+No OTP code, bearer ticket, session token, email address, or private key may be returned to the signer or written to logs.
+
+## One-shot behavior
+
+- The activation permit is root-owned mode 0600, expires within five minutes, pins this signer SPKI fingerprint, contains a non-empty Owner approval receipt SHA-256, and sets maxSignatures=1.
+- The signer consumes an activation marker at startup and atomically creates both an OTP-attempt marker and a global one-signature.used marker before calling Ed25519. These survive restart in the systemd StateDirectory.
+- If evidence is absent, stale, mismatched, unsigned, or reader peer credentials fail, the signer returns a typed error and never signs.
+- The API must independently verify the returned Ed25519 signature and persist/read back the decision using distinct writer/reader roles. A signature is evidence only; it never authorizes release or worker dispatch.
+
+## Current blockers
+
+No Issue #1968 evidence-reader socket, reader account/group, DB role, receipt trust root, or runtime binding exists. The unit is a candidate only, CST_DEV_ISSUE1968_SIGNING_ENABLED=false, the activation directory is empty, and the private key remains unused. Do not install or enable the candidate until the evidence reader and its independent review are complete and a separate activation approval is recorded.

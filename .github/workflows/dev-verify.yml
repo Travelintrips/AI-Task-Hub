@@ -32,6 +32,15 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Verify Issue1968 signer stays default-off and requires independent readback (source-only)
+        run: |
+          python3 -m venv /tmp/issue1968-signer-venv
+          /tmp/issue1968-signer-venv/bin/python -m pip install --disable-pip-version-check --no-input cryptography==41.0.7
+          /tmp/issue1968-signer-venv/bin/python -B artifacts/api-server/scripts/security/issue1968-ed25519-signer-test.py
+          if /tmp/issue1968-signer-venv/bin/python -B artifacts/api-server/scripts/security/issue1968-ed25519-signer.py 2>/tmp/issue1968-signer-default-off.log; then status=0; else status=$?; fi
+          test "$status" -eq 78
+          grep -qx 'ISSUE1968_SIGNER_REFUSED=SIGNING_DEFAULT_OFF' /tmp/issue1968-signer-default-off.log
+          node --test artifacts/api-server/src/lib/issue1968-owner-signer-socket-port.test.mjs artifacts/api-server/src/lib/issue1968-owner-otp-contract.test.mjs artifacts/api-server/src/lib/issue1968-owner-smtp-mail.test.mjs artifacts/api-server/src/lib/issue1968-owner-signed-decision.test.mjs
       - name: Verify Issue1947 receipt Compose staging stays DEV-only and OFF (isolated)
         run: |
           python3 -B scripts/dev/issue1947-preconsent-staging-preflight.test.py
