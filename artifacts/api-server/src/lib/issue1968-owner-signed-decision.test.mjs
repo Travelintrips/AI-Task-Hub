@@ -12,6 +12,7 @@ import {
 } from './issue1968-owner-signed-decision.mjs';
 
 const hash=x=>createHash('sha256').update(x).digest('hex');
+const canonical=x=>JSON.stringify(Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])));
 const time=Date.parse('2026-12-07T12:30:00.000Z');
 const uid='11111111-1111-4111-8111-111111111111';
 const SESSION='SYNTHETIC_NOT_REAL_GOOGLE_SESSION_'.repeat(5);
@@ -21,13 +22,14 @@ function serverEnv(pin) {
     CST_DEV_ISSUE1968_OWNER_OTP_ENABLED:'true',
     CST_DEV_ISSUE1968_OWNER_DECISION_STAGE_ENABLED:'true',
     CST_DEV_ISSUE1968_OWNER_GOOGLE_UIDS:uid,
+    CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA:'a'.repeat(40),
     CST_DEV_ISSUE1968_OWNER_SIGNER_SPKI_SHA256:pin
   };
 }
 function review() {
   return {
     authenticatedIndependentReader:true,
-    reviewerDistinctFromExecutor:true,
+    reviewerDistinctFromExecutor:true,reviewedSignerSourceSha:'a'.repeat(40),
     verifiedReviewSignature:true,
     reviewedBaselineSha:S.baselineSha,
     reviewedCandidateSha:S.candidateSha,
@@ -44,7 +46,8 @@ async function fixture(){
   const owner={
     role:'super_admin',authSource:'supabase_google_identity',
     providerVerifiedByServer:true,emailVerifiedByServer:true,
-    authSupabaseId:uid,authVerifiedAt:time-1500,
+    authSupabaseId:uid,authSessionId:'44444444-4444-4444-8444-444444444444',
+    internalUserId:7,authVerifiedAt:time-1500,
     email:'owner@invalid.example'
   };
   const secretBase64url=randomBytes(32).toString('base64url');
@@ -73,7 +76,8 @@ async function fixture(){
     readAttemptOnce:async attempt => ({
       kind:'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V1',
       matched:true,verifiedDistinctReader:true,
-      persistedNonceSha256:attempt.nonceSha256
+      persistedNonceSha256:attempt.nonceSha256,
+      otpAttemptSha256:hash(canonical(attempt))
     }),
     signDecision:async request => {
       signed++;

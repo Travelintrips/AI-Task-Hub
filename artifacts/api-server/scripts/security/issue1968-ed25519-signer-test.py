@@ -29,6 +29,9 @@ def fixture():
         "ticketId":"a"*32,
         "nonceSha256":"b"*64,
         "ownerGoogleUid":UID,
+        "ownerAuthSessionId":"44444444-4444-4444-8444-444444444444",
+        "ownerInternalUserId":7,
+        "ownerEmailSha256":"e"*64,
         "ownerSessionSha256":"c"*64,
         "reviewReceiptSha256":"d"*64,
         "rollbackPlanSha256":SIGNER.ROLLBACK,
@@ -80,6 +83,7 @@ def fixture():
         "reviewerAgent":"cst-engineering-reviewer",
         "executorAgent":"gpt02-dev",
         "reviewerDistinctFromExecutor":True,
+        "reviewedSignerSourceSha":"a"*40,
         "reviewedBaselineSha":SIGNER.BASELINE,
         "reviewedCandidateSha":SIGNER.CANDIDATE,
         "reviewedArchiveSha256":SIGNER.ARCHIVE,
@@ -104,6 +108,7 @@ def fixture():
 
 class SignerTests(unittest.TestCase):
     def setUp(self):
+        os.environ["CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA"]="a"*40
         self.private,self.public,self.pin,self.request,self.evidence,self.decision,self.raw=fixture()
         self.temp=tempfile.TemporaryDirectory()
         self.state=Path(self.temp.name)
@@ -221,6 +226,7 @@ class SignerTests(unittest.TestCase):
     def test_systemd_unit_candidate_is_dormant_and_af_unix_only(self):
         unit=(HERE/"issue1968-ed25519-signer-dev.service.candidate").read_text(encoding="utf-8")
         self.assertIn("Environment=CST_DEV_ISSUE1968_SIGNING_ENABLED=false",unit)
+        self.assertIn("Environment=CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA=",unit)
         self.assertIn("PrivateNetwork=yes",unit)
         self.assertIn("RestrictAddressFamilies=AF_UNIX",unit)
         self.assertIn("DynamicUser=yes",unit)
@@ -233,6 +239,7 @@ class SignerTests(unittest.TestCase):
             "CST_DEV_ISSUE1968_SIGNING_ENABLED":"true",
             "CST_DEV_ISSUE1968_OWNER_SIGNER_SPKI_SHA256":self.pin,
             "CST_DEV_ISSUE1968_EXPECTED_SPKI_SHA256":self.pin,
+            "CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA":"a"*40,
         }
         with self.assertRaisesRegex(SIGNER.SignerError,"SIGNER_TRUST_BOUNDARY_CONFIGURATION_MISSING"):
             SIGNER.startup_config(env,NOW)

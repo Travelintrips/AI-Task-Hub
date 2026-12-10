@@ -1,0 +1,16 @@
+# CANDIDATE ONLY — NOT INSTALLED OR ENABLED.
+[Unit]
+Description=CST-DEV Issue #1968 evidence-reader AF_UNIX socket (dormant candidate)
+ConditionPathExists=/etc/cst-issue1968-dev/authorized/enable-evidence-reader
+
+[Socket]
+ListenStream=/run/cst-issue1968-evidence-reader/verify.sock
+SocketUser=cst-issue1968-evidence-reader
+SocketGroup=cst-issue1968-evidence-readers
+SocketMode=0660
+DirectoryMode=0750
+RemoveOnStop=yes
+Service=cst-issue1968-evidence-reader-dev.service
+
+[Install]
+WantedBy=sockets.target

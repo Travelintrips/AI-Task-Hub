@@ -31,12 +31,13 @@ MAX_FRAME=16*1024
 MAX_EVIDENCE=32*1024
 HEX32=re.compile(r"^[a-f0-9]{32}$")
 HEX64=re.compile(r"^[a-f0-9]{64}$")
+GIT40=re.compile(r"^[a-f0-9]{40}$")
 UUID=re.compile(r"^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")
 B64=re.compile(r"^[A-Za-z0-9_-]+$")
 DECISION_KEYS={"action","archiveSha256","baselineSha","candidateSha","decision","environment","issuedAtMs","issue","kind","otpAttemptSha256","otpTicketIdSha256","ownerSubjectSha256","reviewReceiptSha256","rollbackPlanSha256"}
 REQUEST_KEYS={"kind","signingBytes","decisionSha256","signerSpkiSha256"}
-ATTEMPT_KEYS={"kind","ticketId","nonceSha256","ownerGoogleUid","ownerSessionSha256","reviewReceiptSha256","rollbackPlanSha256","baselineSha","candidateSha","archiveSha256"}
-EVIDENCE_KEYS={"kind","verifiedAtMs","decisionSha256","otpAttempt","otpAttemptPersisted","otpAttemptConsumed","otpIssuedAtMs","otpExpiresAtMs","otpConsumedAtMs","otpTicketIdSha256","ownerSubjectSha256","ownerRole","ownerIdentityVerified","ownerSessionMatched","reviewReceiptSha256","reviewReceiptPersisted","reviewReceiptSignatureVerified","reviewerAgent","executorAgent","reviewerDistinctFromExecutor","reviewedBaselineSha","reviewedCandidateSha","reviewedArchiveSha256","reviewedRollbackPlanSha256","database"}
+ATTEMPT_KEYS={"kind","ticketId","nonceSha256","ownerGoogleUid","ownerAuthSessionId","ownerInternalUserId","ownerEmailSha256","ownerSessionSha256","reviewReceiptSha256","rollbackPlanSha256","baselineSha","candidateSha","archiveSha256"}
+EVIDENCE_KEYS={"kind","verifiedAtMs","decisionSha256","otpAttempt","otpAttemptPersisted","otpAttemptConsumed","otpIssuedAtMs","otpExpiresAtMs","otpConsumedAtMs","otpTicketIdSha256","ownerSubjectSha256","ownerRole","ownerIdentityVerified","ownerSessionMatched","reviewReceiptSha256","reviewReceiptPersisted","reviewReceiptSignatureVerified","reviewerAgent","executorAgent","reviewerDistinctFromExecutor","reviewedSignerSourceSha","reviewedBaselineSha","reviewedCandidateSha","reviewedArchiveSha256","reviewedRollbackPlanSha256","database"}
 DB_KEYS={"environment","serverVersionNum","currentUser","sessionUser","readOnly","rlsEnabled","forceRls","bypassRls","superuser","canInsert","canUpdate","canDelete","canTruncate"}
 
 class SignerError(Exception):
@@ -96,6 +97,9 @@ def validate_evidence(e:Any,d:dict,dsha:str,now:int)->None:
     if (not isinstance(a.get("ticketId"),str) or not HEX32.fullmatch(a["ticketId"]) or
         not isinstance(a.get("nonceSha256"),str) or not HEX64.fullmatch(a["nonceSha256"]) or
         not isinstance(a.get("ownerGoogleUid"),str) or not UUID.fullmatch(a["ownerGoogleUid"]) or
+        not isinstance(a.get("ownerAuthSessionId"),str) or not UUID.fullmatch(a["ownerAuthSessionId"]) or
+        type(a.get("ownerInternalUserId")) is not int or a["ownerInternalUserId"]<1 or
+        not isinstance(a.get("ownerEmailSha256"),str) or not HEX64.fullmatch(a["ownerEmailSha256"]) or
         not isinstance(a.get("ownerSessionSha256"),str) or not HEX64.fullmatch(a["ownerSessionSha256"])):
         deny("OTP_ATTEMPT_FIELDS_INVALID")
     for k,v in (("reviewReceiptSha256",d["reviewReceiptSha256"]),("rollbackPlanSha256",ROLLBACK),
@@ -120,6 +124,8 @@ def validate_evidence(e:Any,d:dict,dsha:str,now:int)->None:
         e.get("reviewerDistinctFromExecutor") is not True or
         e.get("reviewerAgent")!="cst-engineering-reviewer" or
         e.get("executorAgent")!="gpt02-dev" or
+        e.get("reviewedSignerSourceSha")!=os.environ.get("CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA") or
+        not GIT40.fullmatch(os.environ.get("CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA", "")) or
         e.get("reviewedBaselineSha")!=BASELINE or
         e.get("reviewedCandidateSha")!=CANDIDATE or
         e.get("reviewedArchiveSha256")!=ARCHIVE or
@@ -260,6 +266,8 @@ def startup_config(env:dict[str,str],now:int)->dict:
     if env.get("CST_DEV_ISSUE1968_SIGNING_ENABLED")!="true": deny("SIGNING_DEFAULT_OFF")
     pin=env.get("CST_DEV_ISSUE1968_OWNER_SIGNER_SPKI_SHA256","")
     if pin!=env.get("CST_DEV_ISSUE1968_EXPECTED_SPKI_SHA256") or not HEX64.fullmatch(pin): deny("SIGNER_PIN_CONFIGURATION_MISMATCH")
+    source_sha=env.get("CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA","")
+    if not GIT40.fullmatch(source_sha): deny("SIGNER_SOURCE_SHA_PIN_REQUIRED")
     nums={}
     for name in ("CST_DEV_ISSUE1968_ALLOWED_CLIENT_UID","CST_DEV_ISSUE1968_ALLOWED_CLIENT_GID","CST_DEV_ISSUE1968_EVIDENCE_READER_UID","CST_DEV_ISSUE1968_EVIDENCE_READER_GID"):
         v=env.get(name,"")

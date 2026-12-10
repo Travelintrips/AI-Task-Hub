@@ -37,17 +37,20 @@ const env={
   CST_DEV_ISSUE1968_OWNER_OTP_ENABLED:'true',
   CST_DEV_ISSUE1968_OWNER_DECISION_STAGE_ENABLED:'true',
   CST_DEV_ISSUE1968_OWNER_GOOGLE_UIDS:uid,
+    CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA:'a'.repeat(40),
   CST_DEV_ISSUE1968_OWNER_SIGNER_SPKI_SHA256:pin
 };
 const owner={
   role:'super_admin',authSource:'supabase_google_identity',
   providerVerifiedByServer:true,emailVerifiedByServer:true,
-  authSupabaseId:uid,authVerifiedAt:time-1000,
+  authSupabaseId:uid,authSessionId:'44444444-4444-4444-8444-444444444444',
+    internalUserId:7,authVerifiedAt:time-1000,
   email:'owner@invalid.example'
 };
 const review={
   authenticatedIndependentReader:true,
   reviewerDistinctFromExecutor:true,verifiedReviewSignature:true,
+    reviewedSignerSourceSha:'a'.repeat(40),
   reviewedBaselineSha:S.baselineSha,reviewedCandidateSha:S.candidateSha,
   reviewedArchiveSha256:S.archiveSha256,
   reviewReceiptSha256:'b'.repeat(64),rollbackPlanSha256:S.rollbackPlanSha256

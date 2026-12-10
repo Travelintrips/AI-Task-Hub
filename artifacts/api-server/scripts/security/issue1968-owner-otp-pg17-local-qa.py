@@ -130,23 +130,59 @@ def main():
             check(permissions == "false|false|false",
                   "reader cannot write; issuer cannot delete")
 
+            AUTH_SESSION_ID = "44444444-4444-4444-8444-444444444444"
+            OWNER_INTERNAL_ID = 7
+            OWNER_EMAIL_SHA = "c"*64
+            OWNER_SESSION_SHA = "a"*64
+            REVIEW_RECEIPT_SHA = "b"*64
+
+            def attempt_digest(ticket, nonce, baseline=BASELINE, candidate=CANDIDATE, archive=ARCHIVE, rollback=ROLLBACK_PLAN):
+                attempt = {
+                    "kind": "ISSUE1968_ONE_SHOT_ATTEMPT_V1",
+                    "ticketId": ticket,
+                    "nonceSha256": nonce,
+                    "ownerGoogleUid": UID,
+                    "ownerAuthSessionId": AUTH_SESSION_ID,
+                    "ownerInternalUserId": OWNER_INTERNAL_ID,
+                    "ownerEmailSha256": OWNER_EMAIL_SHA,
+                    "ownerSessionSha256": OWNER_SESSION_SHA,
+                    "reviewReceiptSha256": REVIEW_RECEIPT_SHA,
+                    "rollbackPlanSha256": rollback,
+                    "baselineSha": baseline,
+                    "candidateSha": candidate,
+                    "archiveSha256": archive,
+                }
+                raw = __import__("json").dumps(attempt,sort_keys=True,separators=(",",":")).encode()
+                return hashlib.sha256(raw).hexdigest()
+
             def add(ticket, nonce, seconds=80, baseline=BASELINE, candidate=CANDIDATE, archive=ARCHIVE, rollback=ROLLBACK_PLAN):
+                ticket_sha = hashlib.sha256(ticket.encode()).hexdigest()
+                owner_sha = hashlib.sha256(UID.encode()).hexdigest()
                 return f"""INSERT INTO {TBL}
-                    (ticket_id,nonce_sha256,owner_google_uid,owner_session_sha256,
-                     review_receipt_sha256,rollback_plan_sha256,baseline_sha,
-                     candidate_sha,archive_sha256,expires_at)
-                    VALUES ({quote(ticket)},{quote(nonce)},'{UID}',
-                     '{'a'*64}','{'b'*64}','{rollback}','{baseline}','{candidate}','{archive}',
+                    (ticket_id,ticket_id_sha256,nonce_sha256,owner_google_uid,
+                     owner_google_uid_sha256,owner_auth_session_id,owner_internal_user_id,
+                     owner_email_sha256,owner_session_sha256,review_receipt_sha256,
+                     rollback_plan_sha256,baseline_sha,candidate_sha,archive_sha256,expires_at)
+                    VALUES ({quote(ticket)},{quote(ticket_sha)},{quote(nonce)},'{UID}',
+                     {quote(owner_sha)},'{AUTH_SESSION_ID}',{OWNER_INTERNAL_ID},
+                     '{OWNER_EMAIL_SHA}','{OWNER_SESSION_SHA}','{REVIEW_RECEIPT_SHA}',
+                     '{rollback}','{baseline}','{candidate}','{archive}',
                      clock_timestamp()+interval '{seconds} seconds')
                     ON CONFLICT DO NOTHING RETURNING ticket_id;"""
 
             def consume(ticket, nonce):
-                return f"""UPDATE {TBL} SET attempt_used_at=clock_timestamp()
+                attempt_sha = attempt_digest(ticket, nonce)
+                return f"""UPDATE {TBL} SET attempt_used_at=clock_timestamp(),attempt_sha256='{attempt_sha}'
                     WHERE ticket_id={quote(ticket)} AND nonce_sha256={quote(nonce)}
+                    AND owner_google_uid='{UID}' AND owner_auth_session_id='{AUTH_SESSION_ID}'
+                    AND owner_internal_user_id={OWNER_INTERNAL_ID}
+                    AND owner_email_sha256='{OWNER_EMAIL_SHA}'
+                    AND owner_session_sha256='{OWNER_SESSION_SHA}'
+                    AND review_receipt_sha256='{REVIEW_RECEIPT_SHA}'
                     AND rollback_plan_sha256='{ROLLBACK_PLAN}'
                     AND baseline_sha='{BASELINE}' AND candidate_sha='{CANDIDATE}'
-                    AND archive_sha256='{ARCHIVE}'
-                    AND attempt_used_at IS NULL AND expires_at>clock_timestamp()
+                    AND archive_sha256='{ARCHIVE}' AND attempt_used_at IS NULL
+                    AND attempt_sha256 IS NULL AND expires_at>clock_timestamp()
                     RETURNING ticket_id;"""
 
             a, b = "a"*32, "1"*64
@@ -164,9 +200,10 @@ def main():
                   "issuer atomically burns OTP ticket once")
             check(require_success(consume(a,b), user=ISSUER) == "",
                   "attempt replay cannot consume twice")
-            check(require_success(f"""SELECT (attempt_used_at IS NOT NULL)::text
-                    FROM {TBL} WHERE ticket_id='{a}';""", user=READER) == "true",
-                  "independent reader verifies consumed evidence")
+            check(require_success(f"""SELECT (attempt_used_at IS NOT NULL)::text||'|'||
+                    (attempt_sha256 IS NOT NULL)::text
+                    FROM {TBL} WHERE ticket_id='{a}';""", user=READER) == "true|true",
+                  "independent reader verifies consumed timestamp and immutable attempt digest")
 
             x,y = "d"*32, "2"*64
             check(require_success(add(x,y),user=ISSUER)==x,
@@ -194,9 +231,9 @@ def main():
                   "wrong rollback plan digest rejected by DB")
             check(sql(add("8"*32,"6"*64,baseline="f"*40),user=ISSUER).returncode != 0,
                   "wrong prior gateway baseline rejected by DB")
-            check(sql(f"SELECT owner_google_uid FROM {TBL};",
+            check(sql(f"SELECT password_hash FROM ai_platform.internal_users;",
                       user=READER).returncode != 0,
-                  "reader cannot access protected Owner UID")
+                  "reader cannot access internal Owner password hashes")
             check(sql(f"UPDATE {TBL} SET attempt_used_at=clock_timestamp();",
                       user=READER).returncode != 0,
                   "reader cannot mutate OTP records")

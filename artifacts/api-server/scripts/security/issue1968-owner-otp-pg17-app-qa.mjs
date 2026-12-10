@@ -24,14 +24,16 @@ const session='SYNTHETIC_TEST_ONLY_FAKE_SIGNED_JWT_'.repeat(4);
 const owner={
  role:'super_admin',authSource:'supabase_google_identity',
  providerVerifiedByServer:true,emailVerifiedByServer:true,
- authSupabaseId:fakeOwnerUid,authVerifiedAt:fresh-1000,
+ authSupabaseId:fakeOwnerUid,authSessionId:'44444444-4444-4444-8444-444444444444',
+ internalUserId:7,authVerifiedAt:fresh-1000,
  email:'owner@invalid.example'
 };
 const env={NODE_ENV:'development',APP_ENV:'development',
  CST_DEV_ISSUE1968_OWNER_OTP_ENABLED:'true',
- CST_DEV_ISSUE1968_OWNER_GOOGLE_UIDS:fakeOwnerUid};
+ CST_DEV_ISSUE1968_OWNER_GOOGLE_UIDS:fakeOwnerUid,
+ CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA:'a'.repeat(40)};
 const review={
- authenticatedIndependentReader:true,reviewerDistinctFromExecutor:true,
+ authenticatedIndependentReader:true,reviewerDistinctFromExecutor:true,reviewedSignerSourceSha:'a'.repeat(40),
  verifiedReviewSignature:true,
  reviewedBaselineSha:ISSUE1968_OWNER_OTP_SCOPE.baselineSha,
  reviewedCandidateSha:ISSUE1968_OWNER_OTP_SCOPE.candidateSha,
@@ -115,8 +117,10 @@ try{
 
  const invalid={kind:'ISSUE1968_ONE_SHOT_ATTEMPT_V1',
    ticketId:'a'.repeat(32),nonceSha256:'1'.repeat(64),
-   ownerGoogleUid:fakeOwnerUid,ownerSessionSha256:'a'.repeat(64),
-   reviewReceiptSha256:'b'.repeat(64),
+   ownerGoogleUid:fakeOwnerUid,
+   ownerAuthSessionId:'44444444-4444-4444-8444-444444444444',
+   ownerInternalUserId:7,ownerEmailSha256:'c'.repeat(64),
+   ownerSessionSha256:'a'.repeat(64),reviewReceiptSha256:'b'.repeat(64),
    rollbackPlanSha256:ISSUE1968_OWNER_OTP_SCOPE.rollbackPlanSha256,
    baselineSha:ISSUE1968_OWNER_OTP_SCOPE.baselineSha,
    candidateSha:ISSUE1968_OWNER_OTP_SCOPE.candidateSha,

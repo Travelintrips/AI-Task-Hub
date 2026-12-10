@@ -1,0 +1,60 @@
+# CANDIDATE ONLY — NOT INSTALLED, NOT ENABLED, NOT RUNNING.
+# Requires a separately approved reviewer public-key pin, read-only CST-DEV
+# DB role/credential, dedicated OS identity, API UID/GID, and exact source SHA.
+[Unit]
+Description=CST-DEV Issue #1968 independent evidence reader (dormant candidate)
+ConditionPathExists=/etc/cst-issue1968-dev/authorized/enable-evidence-reader
+ConditionPathExists=/etc/cst-issue1968-dev/authorized/reviewer-key-pinned.json
+ConditionPathExists=/etc/cst-issue1968-dev/public/reviewer-public.pem
+ConditionPathExists=/etc/credstore.encrypted/cst-issue1968-evidence-reader-conninfo
+Requires=cst-issue1968-evidence-reader-dev.socket
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cst-issue1968-evidence-reader
+Group=cst-issue1968-evidence-readers
+Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_ENABLED=false
+Environment=CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA=
+Environment=CST_DEV_ISSUE1968_REVIEWER_SPKI_SHA256=
+Environment=CST_DEV_ISSUE1968_REVIEWER_PUBLIC_KEY=/etc/cst-issue1968-dev/public/reviewer-public.pem
+Environment=CST_DEV_ISSUE1968_ALLOWED_SIGNER_UID=dynamic
+Environment=CST_DEV_ISSUE1968_ALLOWED_SIGNER_GID=
+Environment=CST_DEV_ISSUE1968_ALLOWED_API_UID=
+Environment=CST_DEV_ISSUE1968_ALLOWED_API_GID=
+Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_UID=
+Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_GID=
+Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_SOCKET=/run/cst-issue1968-evidence-reader/verify.sock
+LoadCredentialEncrypted=issue1968-evidence-reader-conninfo:/etc/credstore.encrypted/cst-issue1968-evidence-reader-conninfo
+ExecStart=/usr/bin/python3 /opt/cst-issue1968-evidence-reader/evidence_reader.py
+UMask=0077
+Restart=no
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+ProcSubset=pid
+ReadOnlyPaths=/etc/ssl/certs/ca-certificates.crt
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+StandardOutput=journal
+StandardError=journal
+
+# Network is required only for verified TLS to the fixed CST-DEV PostgreSQL
+# endpoint. The service exposes no TCP listener and accepts requests only
+# from the pinned signer group or exact API process UID/GID over AF_UNIX.
+# The API container must be granted the socket group (GID 972) and its primary
+# UID/GID must be pinned before the unit can be enabled.

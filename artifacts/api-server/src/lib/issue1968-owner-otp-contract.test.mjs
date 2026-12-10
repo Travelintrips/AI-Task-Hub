@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {
   ISSUE1968_OWNER_OTP_SCOPE as S,
   issueIssue1968OwnerOtp as issue,
@@ -12,19 +12,23 @@ const uid='11111111-1111-4111-8111-111111111111';
 const otherUid='22222222-2222-4222-8222-222222222222';
 const secret=randomBytes(32).toString('base64url');
 const session='FAKE_LOCAL_TEST_JWT_ONLY_'.repeat(5);
+const canonical=value=>JSON.stringify(Object.fromEntries(Object.keys(value).sort().map(k=>[k,value[k]])));
+const sha=value=>createHash('sha256').update(value).digest('hex');
 const owner=()=>({
   role:'super_admin',authSource:'supabase_google_identity',
   providerVerifiedByServer:true,emailVerifiedByServer:true,
-  authSupabaseId:uid,authVerifiedAt:time-1500,
+  authSupabaseId:uid,authSessionId:'44444444-4444-4444-8444-444444444444',
+    internalUserId:7,authVerifiedAt:time-1500,
   email:'owner@invalid.example',
 });
 const env=()=>({
   APP_ENV:'development',NODE_ENV:'development',
   CST_DEV_ISSUE1968_OWNER_OTP_ENABLED:'true',
   CST_DEV_ISSUE1968_OWNER_GOOGLE_UIDS:uid,
+    CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA:'a'.repeat(40),
 });
 const review=()=>({
-  authenticatedIndependentReader:true,reviewerDistinctFromExecutor:true,
+  authenticatedIndependentReader:true,reviewerDistinctFromExecutor:true,reviewedSignerSourceSha:'a'.repeat(40),
   verifiedReviewSignature:true,
   reviewedBaselineSha:S.baselineSha,
   reviewedCandidateSha:S.candidateSha,
@@ -61,7 +65,8 @@ function fixture(){
       state.readCount++;
       return {kind:'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V1',
         matched:state.consumed,verifiedDistinctReader:true,
-        persistedNonceSha256:record.nonceSha256};
+        persistedNonceSha256:record.nonceSha256,
+        otpAttemptSha256:sha(canonical(record))};
     }
   };
   const common={owner:owner(),sessionToken:session,csrfVerified:true,
@@ -90,6 +95,18 @@ test('fixed immutable release scope binds one DEV baseline and archive',()=>{
   assert.equal(S.baselineSha,'bd179706aa2ee578f01d630145249db7e4c28549');
   assert.equal(S.candidateSha,'823a17fcaa0edd047991dc327bfd39713ca8a649');
   assert.equal(S.archiveSha256,'9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5');
+});
+test('verified Supabase Auth session ID is mandatory before OTP reservation',async()=>{
+  const f=fixture();delete f.common.owner.authSessionId;
+  await blocked(issued(f),'VERIFIED_SUPABASE_SESSION_ID_REQUIRED');
+  assert.equal(f.state.issuedCount,0);
+  assert.equal(f.state.to,null);
+});
+test('verified internal Owner row ID is mandatory before OTP reservation',async()=>{
+  const f=fixture();delete f.common.owner.internalUserId;
+  await blocked(issued(f),'VERIFIED_INTERNAL_OWNER_ID_REQUIRED');
+  assert.equal(f.state.issuedCount,0);
+  assert.equal(f.state.to,null);
 });
 test('independent review must attest the exact active baseline',async()=>{
   const f=fixture();

@@ -22,8 +22,8 @@ const HEX64=/^[a-f0-9]{64}$/;
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const keys=['action','archiveSha256','baselineSha','candidateSha','environment',
   'expiresAt','host','issue','issuedAt','kind','nonce','otpMac','origin',
-  'ownerGoogleUid','ownerSessionSha256','reviewReceiptSha256',
-  'rollbackPlanSha256','ticketId'];
+  'ownerAuthSessionId','ownerEmailSha256','ownerGoogleUid','ownerInternalUserId',
+  'ownerSessionSha256','reviewReceiptSha256','rollbackPlanSha256','ticketId'];
 const hash=s=>createHash('sha256').update(s,'utf8').digest('hex');
 const hmac=(key,purpose,payload)=>createHmac('sha256',key)
   .update('ISSUE1968_OWNER_OTP_V1\0'+purpose+'\0'+payload,'utf8').digest();
@@ -52,6 +52,11 @@ function cleanOwner({owner,sessionToken,csrfVerified,env,nowMs,review}){
   const ids=allow.split(',').map(x=>x.trim().toLowerCase());
   if(ids.length<1||ids.length>4||ids.some(x=>!UUID.test(x))||
      new Set(ids).size!==ids.length||!ids.includes(uid))deny('OWNER_UID_NOT_ALLOWED');
+  const authSessionId=typeof owner.authSessionId==='string'?owner.authSessionId.toLowerCase():'';
+  if(!UUID.test(authSessionId))deny('VERIFIED_SUPABASE_SESSION_ID_REQUIRED');
+  const internalUserId=owner.internalUserId;
+  if(!Number.isSafeInteger(internalUserId)||internalUserId<1)
+    deny('VERIFIED_INTERNAL_OWNER_ID_REQUIRED');
   const email=owner.email;
   if(typeof email!=='string'||email.length>254||
      email!==email.trim().toLowerCase()||
@@ -61,6 +66,10 @@ function cleanOwner({owner,sessionToken,csrfVerified,env,nowMs,review}){
     deny('SIGNED_SESSION_REQUIRED');
   // Review and rollback digest values MUST be returned by independently
   // authenticated server-side evidence readers, not by request JSON.
+  const expectedSignerSourceSha=env.CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA;
+  if(typeof expectedSignerSourceSha!=='string'||! /^[a-f0-9]{40}$/.test(expectedSignerSourceSha)||
+     review?.reviewedSignerSourceSha!==expectedSignerSourceSha)
+    deny('SIGNED_REVIEW_SOURCE_SHA_REQUIRED');
   if(review?.authenticatedIndependentReader!==true||
      review?.reviewerDistinctFromExecutor!==true||
      review?.verifiedReviewSignature!==true||
@@ -71,7 +80,8 @@ function cleanOwner({owner,sessionToken,csrfVerified,env,nowMs,review}){
      review.rollbackPlanSha256!==ISSUE1968_OWNER_OTP_SCOPE.rollbackPlanSha256||
      !HEX64.test(review.rollbackPlanSha256||''))
     deny('SIGNED_REVIEW_AND_ROLLBACK_REQUIRED');
-  return {uid,email,sessionSha256:hash(sessionToken),
+  return {uid,email,sessionSha256:hash(sessionToken),authSessionId,
+    internalUserId,emailSha256:hash(email),
     reviewReceiptSha256:review.reviewReceiptSha256,
     rollbackPlanSha256:review.rollbackPlanSha256};
 }
@@ -96,7 +106,9 @@ function parseTicket(ticket,key,nowMs){
      obj.baselineSha!==ISSUE1968_OWNER_OTP_SCOPE.baselineSha||
      obj.candidateSha!==ISSUE1968_OWNER_OTP_SCOPE.candidateSha||
      obj.archiveSha256!==ISSUE1968_OWNER_OTP_SCOPE.archiveSha256||
-     !UUID.test(obj.ownerGoogleUid)||!HEX64.test(obj.ownerSessionSha256)||
+     !UUID.test(obj.ownerGoogleUid)||!UUID.test(obj.ownerAuthSessionId)||
+     !Number.isSafeInteger(obj.ownerInternalUserId)||obj.ownerInternalUserId<1||
+     !HEX64.test(obj.ownerEmailSha256||'')||!HEX64.test(obj.ownerSessionSha256)||
      !HEX64.test(obj.reviewReceiptSha256)||obj.rollbackPlanSha256!==ISSUE1968_OWNER_OTP_SCOPE.rollbackPlanSha256||
      !HEX64.test(obj.rollbackPlanSha256)||
      !HEX64.test(obj.otpMac)||
@@ -127,13 +139,17 @@ export async function issueIssue1968OwnerOtp({
   const expiresAt=nowMs+TTL_MS;
   const otp=randomInt(100000000).toString().padStart(8,'0');
   const envelope={...ISSUE1968_OWNER_OTP_SCOPE,issuedAt:nowMs,expiresAt,
-    ownerGoogleUid:identity.uid,ownerSessionSha256:identity.sessionSha256,
+    ownerGoogleUid:identity.uid,ownerAuthSessionId:identity.authSessionId,
+    ownerInternalUserId:identity.internalUserId,ownerEmailSha256:identity.emailSha256,
+    ownerSessionSha256:identity.sessionSha256,
     reviewReceiptSha256:identity.reviewReceiptSha256,
     rollbackPlanSha256:identity.rollbackPlanSha256,
     nonce,ticketId,otpMac:hmac(key,'OTP',ticketId+'\0'+nonce+'\0'+otp).toString('hex')};
   const reserved=await reserveIssueOnce(Object.freeze({
     kind:'ISSUE1968_ATOMIC_ISSUE_RESERVATION_V1',ticketId,
     nonceSha256:hash(nonce),ownerGoogleUid:identity.uid,
+    ownerAuthSessionId:identity.authSessionId,
+    ownerInternalUserId:identity.internalUserId,ownerEmailSha256:identity.emailSha256,
     ownerSessionSha256:identity.sessionSha256,
     baselineSha:envelope.baselineSha,candidateSha:envelope.candidateSha,
     archiveSha256:envelope.archiveSha256,
@@ -164,6 +180,9 @@ export async function inspectIssue1968OwnerOtpOnce({
   const key=secret(secretBase64url);
   const body=parseTicket(ticket,key,nowMs);
   if(body.ownerGoogleUid!==identity.uid||
+     body.ownerAuthSessionId!==identity.authSessionId||
+     body.ownerInternalUserId!==identity.internalUserId||
+     body.ownerEmailSha256!==identity.emailSha256||
      body.ownerSessionSha256!==identity.sessionSha256||
      body.reviewReceiptSha256!==identity.reviewReceiptSha256||
      body.rollbackPlanSha256!==identity.rollbackPlanSha256)
@@ -173,7 +192,9 @@ export async function inspectIssue1968OwnerOtpOnce({
   const attempt=Object.freeze({
     kind:'ISSUE1968_ONE_SHOT_ATTEMPT_V1',
     ticketId:body.ticketId,nonceSha256:hash(body.nonce),
-    ownerGoogleUid:identity.uid,ownerSessionSha256:identity.sessionSha256,
+    ownerGoogleUid:identity.uid,ownerAuthSessionId:identity.authSessionId,
+    ownerInternalUserId:identity.internalUserId,ownerEmailSha256:identity.emailSha256,
+    ownerSessionSha256:identity.sessionSha256,
     reviewReceiptSha256:identity.reviewReceiptSha256,
     rollbackPlanSha256:identity.rollbackPlanSha256,
     baselineSha:ISSUE1968_OWNER_OTP_SCOPE.baselineSha,
@@ -190,7 +211,8 @@ export async function inspectIssue1968OwnerOtpOnce({
   const checked=await readAttemptOnce(attempt);
   if(checked?.kind!=='ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V1'||
      checked?.matched!==true||checked?.verifiedDistinctReader!==true||
-     checked?.persistedNonceSha256!==attempt.nonceSha256)
+     checked?.persistedNonceSha256!==attempt.nonceSha256||
+     checked?.otpAttemptSha256!==hash(canonical(attempt)))
     deny('INDEPENDENT_ATTEMPT_READBACK_FAILED');
   // This source-only verifier does NOT append an Owner decision, issue an
   // independently signed receipt, or grant a release. A separate audited
