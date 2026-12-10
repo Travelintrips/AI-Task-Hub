@@ -4,6 +4,7 @@
 import {openSync,closeSync,readFileSync,fstatSync,lstatSync,constants} from 'node:fs';
 import {dirname} from 'node:path';
 import {verifyB00106OpenClawReviewReceipt} from './b00106-openclaw-review-receipt.mjs';
+import {verifyB00106HistoricalReviewEvidence} from './b00106-historical-review-evidence.mjs';
 const ROOT='/etc/ai-task/b00106-owner-otp/review.json';
 const deny=x=>{throw Error('B00106_TRUSTED_REVIEW_FILE_'+x)};
 // Testable POSIX custody contract. In the service container, UID=1000 cannot
@@ -27,8 +28,9 @@ export function inspectB00106ReviewPosixCustody({
   dm===0o700&&fm===0o600;
  return exclusiveRoot||serviceGroup||testOwned;
 }
-export function loadB00106TrustedReviewFile({filePath=ROOT,
- expectedSourceSha256,serverReviewSecretBase64url,nowMs=Date.now()}={}){
+function loadB00106ReviewFile({filePath=ROOT,
+ expectedSourceSha256,serverReviewSecretBase64url,nowMs=Date.now(),
+ historical=false,runtimeGitSha}={}){
  if(filePath!==ROOT&&process.env.NODE_ENV!=='test')deny('FIXED_ROOT_REQUIRED');
  if(typeof expectedSourceSha256!=='string'||
   !/^[a-f0-9]{64}$/.test(expectedSourceSha256)||
@@ -70,10 +72,15 @@ export function loadB00106TrustedReviewFile({filePath=ROOT,
     Object.keys(document).sort().join('|')!=='review|reviewReceipt'||
     document.review?.sourceCommit!==expectedSourceSha256)
    deny('SOURCE_PIN_OR_REVIEW_FORMAT_MISMATCH');
-  const proven=verifyB00106OpenClawReviewReceipt({
-   review:document.review,receipt:document.reviewReceipt,
-   nowMs,serverReviewSecretBase64url
-  });
+  const proven=historical===true
+   ?verifyB00106HistoricalReviewEvidence({
+    review:document.review,receipt:document.reviewReceipt,
+    expectedSourceSha256,nowMs,serverReviewSecretBase64url})
+   :verifyB00106OpenClawReviewReceipt({
+    review:document.review,receipt:document.reviewReceipt,
+    nowMs,serverReviewSecretBase64url,
+    runtimeGitSha:process.env.NODE_ENV==='test'?runtimeGitSha:undefined
+   });
   if(proven.cryptographicReceiptMacMatched!==true||
     proven.grantsClaim!==false)deny('REVIEW_RECEIPT_NOT_AUTHENTICATED');
   return Object.freeze({
@@ -82,4 +89,12 @@ export function loadB00106TrustedReviewFile({filePath=ROOT,
   });
  }catch{deny('CUSTODY_REVIEW_UNAVAILABLE')}
  finally{if(fd!==undefined)closeSync(fd)}
+}
+// Fresh OTP uses the strict non-expired loader unchanged. Only the server-side
+// renewal path may obtain the original, historical HMAC evidence from root.
+export function loadB00106TrustedReviewFile(args={}){
+ return loadB00106ReviewFile({...args,historical:false});
+}
+export function loadB00106HistoricalReviewFile(args={}){
+ return loadB00106ReviewFile({...args,historical:true});
 }

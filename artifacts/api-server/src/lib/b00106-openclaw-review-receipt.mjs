@@ -4,6 +4,8 @@
 // the review HMAC key out of caller input. A valid MAC is NOT an Owner approval.
 import {createHmac,createHash,timingSafeEqual} from 'node:crypto';
 import {canonicalJson} from './b00106-openai-solution.mjs';
+import {B00106_DURABLE_REVIEW_KIND,verifyB00106DurableOwnerReviewReceipt}
+ from './b00106-durable-review-receipt.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 const deny=x=>{throw Error('B00106_OPENCLAW_REVIEW_RECEIPT_'+x)};
 const domain='CST_DEV_B00106_OPENCLAW_ADVISORY_REVIEW_RECEIPT_V1\n';
@@ -42,8 +44,13 @@ function validate(review,receipt,nowMs){
   deny('RECEIPT_UNBOUND_OR_EXPIRED');
 }
 export function verifyB00106OpenClawReviewReceipt({
- review,receipt,nowMs,serverReviewSecretBase64url
+ review,receipt,nowMs,serverReviewSecretBase64url,runtimeGitSha
 }={}){
+ // Durable source-only review is a distinct, SHA-bound HMAC purpose.
+ // Legacy 90-second transport receipts retain their original strict TTL.
+ if(receipt?.kind===B00106_DURABLE_REVIEW_KIND)
+  return verifyB00106DurableOwnerReviewReceipt({
+   review,receipt,nowMs,serverReviewSecretBase64url,runtimeGitSha});
  // Require the exact secret outside the review envelope. Its security
  // depends on server config, NOT client JSON or an agent's self-attestation.
  const k=key(serverReviewSecretBase64url);

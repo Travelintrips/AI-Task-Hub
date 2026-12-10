@@ -108,8 +108,83 @@ if [ "$TARGET" = "development" ] &&
   COMPOSE_FILES+=(-f "$TRUST_OVERRIDE")
 fi
 
-# B001-06 is deliberately separate from GPT02 public trust. No implicit
-# mounting, file creation, credential provisioning or production fallback.
+# Reuse existing, root-protected B001-06 DEV credentials with OTP/consent OFF.
+# Explicit host opt-in survives both manual and GitHub workflow_dispatch deploys.
+# This adds no account, key, model invocation, mail or DB action by itself.
+if [ "$TARGET" = "development" ] &&
+   [ "${B00106_OWNER_RUNTIME_STAGING_ENABLED:-false}" = "true" ]; then
+  if [ "${B00106_OWNER_REVIEW_MOUNT_ENABLED:-false}" = "true" ]; then
+    echo "B00106 duplicate review mount not permitted with runtime staging." >&2
+    exit 1
+  fi
+  B00106_STAGE_OVERRIDE="/etc/ai-task/b00106-owner-otp/compose-otp-disabled-stage.yml"
+  if [ ! -f "$B00106_STAGE_OVERRIDE" ]; then
+    echo "B00106 DEV runtime staging file missing." >&2
+    exit 1
+  fi
+  COMPOSE_FILES+=(-f "$B00106_STAGE_OVERRIDE")
+  # This pipeline validates the resolved 27 fields and Linux root custody.
+  # JSON contains secrets only in the pipe; do not log, persist or echo it.
+  if ! docker compose --env-file "$COMPOSE_ENV" "${COMPOSE_FILES[@]}" config --format json |
+     python3 -B scripts/dev/b00106-existing-runtime-staging-preflight.py; then
+    echo "B00106 existing-runtime staging denied before Docker build." >&2
+    exit 1
+  fi
+fi
+
+# An explicit, root-controlled DEV-only consent HTTP activation may be layered
+# AFTER the original OFF-only staging proof. It never changes the default
+# staging mode, and cannot grant Owner approval, claim, worker, ACK or PROD.
+# No root-owned activation override means NO activation, even if requested.
+if [ "$TARGET" = "development" ] &&
+   [ "${B00106_DEV_CONSENT_HTTP_ACTIVATION_ENABLED:-false}" = "true" ]; then
+  if [ "${B00106_OWNER_RUNTIME_STAGING_ENABLED:-false}" != "true" ]; then
+    echo "B00106_CONSENT_DEV_STAGING_REQUIRED" >&2
+    exit 1
+  fi
+  CONSENT_OVERRIDE="/etc/ai-task/b00106-owner-otp/compose-otp-consent-dev.yml"
+  if [ ! -f "$CONSENT_OVERRIDE" ]; then
+    echo "B00106_CONSENT_ROOT_ACTIVATION_OVERRIDE_MISSING" >&2
+    exit 1
+  fi
+  COMPOSE_FILES+=(-f "$CONSENT_OVERRIDE")
+  # Revalidate final compose (includes root-held secrets) exclusively in the
+  # pipe; never echo, persist or expand it into the shell's diagnostics.
+  if ! docker compose --env-file "$COMPOSE_ENV" "${COMPOSE_FILES[@]}" config --format json |
+     python3 -B scripts/dev/b00106-consent-activation-preflight.py; then
+    echo "B00106_DEV_CONSENT_ACTIVATION_DENIED_BEFORE_BUILD" >&2
+    exit 1
+  fi
+fi
+
+# B001-06 historical review renewal is a SEPARATE DEV-only opt-in.
+# The exact, root-owned consent override above must stay byte-for-byte
+# unchanged; never add renewal flags to it or weaken its custody gate.
+# This overlay only makes existing DEV Owner OTP review evidence renewable:
+# it never sends OTP, records Owner approval, claims work, or touches PROD.
+if [ "$TARGET" = "development" ] &&
+   [ "${B00106_DEV_REVIEW_RENEWAL_ACTIVATION_ENABLED:-false}" = "true" ]; then
+  if [ "${B00106_OWNER_RUNTIME_STAGING_ENABLED:-false}" != "true" ] ||
+     [ "${B00106_DEV_CONSENT_HTTP_ACTIVATION_ENABLED:-false}" != "true" ]; then
+    echo "B00106_RENEWAL_REQUIRES_VERIFIED_CONSENT_STAGE" >&2
+    exit 1
+  fi
+  RENEWAL_OVERRIDE="/etc/ai-task/b00106-owner-otp/compose-review-renewal-dev.yml"
+  if [ ! -f "$RENEWAL_OVERRIDE" ] || [ -L "$RENEWAL_OVERRIDE" ]; then
+    echo "B00106_RENEWAL_ROOT_OVERLAY_MISSING" >&2
+    exit 1
+  fi
+  COMPOSE_FILES+=(-f "$RENEWAL_OVERRIDE")
+  # Only check the pre-Issue1947 Compose stage: Issue1947 has its own
+  # separately verified RW receipt mount that must not weaken this check.
+  if ! docker compose --env-file "$COMPOSE_ENV" "${COMPOSE_FILES[@]}" config --format json |
+     python3 -B scripts/dev/b00106-review-renewal-activation-preflight.py; then
+    echo "B00106_RENEWAL_DEV_ACTIVATION_DENIED_BEFORE_BUILD" >&2
+    exit 1
+  fi
+fi
+
+# B001-06 independent review mount remains a separate DEV-only choice.
 # An absent or unsafe host manifest must deny BEFORE docker build/up.
 if [ "$TARGET" = "development" ] &&
    [ "${B00106_OWNER_REVIEW_MOUNT_ENABLED:-false}" = "true" ]; then
@@ -133,6 +208,63 @@ if [ "$TARGET" = "development" ] &&
     exit 1
   fi
   COMPOSE_FILES+=(-f "$B00106_REVIEW_OVERRIDE")
+fi
+
+# Issue1947 Phase-0: opt-in DEV-only receipt staging with the feature OFF.
+# All credential contents stay root-only on the VPS and flow to Compose only
+# through stdin; no change to B001-06, legacy OTP, migration, or PROD.
+# Staging alone CANNOT authorize Owner OTP or Core Phase-0 release.
+if [ "$TARGET" = "development" ] &&
+   [ "${ISSUE1947_PHASE0_RUNTIME_STAGING_ENABLED:-false}" = "true" ]; then
+  ISSUE1947_STAGE_OVERRIDE="/etc/ai-task/issue1947-preconsent/compose-preconsent-disabled-stage.yml"
+  ISSUE1947_STAGE_ENV="/etc/ai-task/issue1947-preconsent.staged.env"
+  ISSUE1947_RECEIPT_DIR="/var/lib/cst-issue1947-preconsent"
+  if [ ! -f "$ISSUE1947_STAGE_OVERRIDE" ] ||
+     [ -L "$ISSUE1947_STAGE_OVERRIDE" ] ||
+     [ ! -f "$ISSUE1947_STAGE_ENV" ] ||
+     [ -L "$ISSUE1947_STAGE_ENV" ] ||
+     [ ! -d "$ISSUE1947_RECEIPT_DIR" ] ||
+     [ -L "$ISSUE1947_RECEIPT_DIR" ]; then
+    echo "ISSUE1947_DEV_ROOT_CUSTODY_PRECHECK_DENIED" >&2
+    exit 1
+  fi
+  COMPOSE_FILES+=(-f "$ISSUE1947_STAGE_OVERRIDE")
+  if ! docker compose --env-file "$COMPOSE_ENV" "${COMPOSE_FILES[@]}" config --format json |
+     python3 -B scripts/dev/issue1947-preconsent-staging-preflight.py; then
+    echo "ISSUE1947_DEV_PRECONSENT_DEFAULT_OFF_STAGING_DENIED" >&2
+    exit 1
+  fi
+  # B001-06's original preflight remains unchanged and passes BEFORE
+  # this overlay. Its global "all mounts read-only" rule cannot be re-run
+  # after adding the dedicated Issue1947 RW receipt bind. Instead the new
+  # preflight pins the added root-only override to EXACTLY one env_file and
+  # that one RW bind, permits ONLY Issue1947 keys in the staging env_file,
+  # and rejects final B001-06 claim/worker/ACK flags if they differ from OFF.
+  echo "ISSUE1947_DEV_PRECONSENT_DEFAULT_OFF_STAGE_VERIFIED"
+fi
+
+# Issue1947 Owner email OTP HTTP is a separate, default-OFF DEV admission.
+# The OFF staging + custody gate above must pass first. Only the exact
+# root-owned, one-variable overlay may enable the already-authenticated
+# issue/confirm route; no OTP is sent by deployment and no Core release occurs.
+if [ "$TARGET" = "development" ] &&
+   [ "${ISSUE1947_DEV_PRECONSENT_HTTP_ACTIVATION_ENABLED:-false}" = "true" ]; then
+  if [ "${ISSUE1947_PHASE0_RUNTIME_STAGING_ENABLED:-false}" != "true" ]; then
+    echo "ISSUE1947_DEV_PRECONSENT_ACTIVATION_REQUIRES_STAGING" >&2
+    exit 1
+  fi
+  ISSUE1947_ON_OVERRIDE="/etc/ai-task/issue1947-preconsent/compose-preconsent-owner-otp-dev.yml"
+  if [ ! -f "$ISSUE1947_ON_OVERRIDE" ] || [ -L "$ISSUE1947_ON_OVERRIDE" ]; then
+    echo "ISSUE1947_DEV_OWNER_HTTP_ROOT_ON_OVERLAY_ABSENT" >&2
+    exit 1
+  fi
+  COMPOSE_FILES+=(-f "$ISSUE1947_ON_OVERRIDE")
+  if ! docker compose --env-file "$COMPOSE_ENV" "${COMPOSE_FILES[@]}" config --format json |
+     python3 -B scripts/dev/issue1947-preconsent-activation-preflight.py; then
+    echo "ISSUE1947_DEV_OWNER_HTTP_AUTHENTICATED_ADMISSION_DENIED" >&2
+    exit 1
+  fi
+  echo "ISSUE1947_OWNER_HTTP_DEV_ACTIVATION_VERIFIED"
 fi
 
 BUILD_ARGS=()

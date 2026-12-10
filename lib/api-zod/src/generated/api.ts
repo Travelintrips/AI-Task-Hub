@@ -9,6 +9,281 @@ import * as zod from 'zod';
 
 
 /**
+ * Read-only status; password-backed or stale Google sessions may obtain readiness, but never send OTP. Existing signed Hub app JWT required.
+ * @summary DEV-only authenticated Super Admin readiness for new Google step-up
+ */
+export const getIssue1947Phase0PreconsentStatusResponseTargetSourceShaRegExp = new RegExp('^[a-f0-9]{40}$');
+export const getIssue1947Phase0PreconsentStatusResponseCsrfRegExp = new RegExp('^[a-f0-9]{64}$');
+
+
+export const GetIssue1947Phase0PreconsentStatusResponse = zod.object({
+  "kind": zod.enum(['CST_DEV_PHASE0_PRECONSENT_STATUS_V1']),
+  "purpose": zod.enum(['CST_DEV_ISSUE1947_PHASE0_RUNTIME_CUTOVER_V1']),
+  "action": zod.enum(['APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY']),
+  "targetSourceSha": zod.string().regex(getIssue1947Phase0PreconsentStatusResponseTargetSourceShaRegExp),
+  "csrf": zod.string().regex(getIssue1947Phase0PreconsentStatusResponseCsrfRegExp),
+  "requiresFreshGoogleStepUp": zod.literal(true),
+  "cutoverIntentRecorded": zod.literal(false),
+  "releaseAuthorized": zod.literal(false),
+  "devRuntimeActivated": zod.literal(false),
+  "prodAuthorized": zod.literal(false)
+})
+
+
+/**
+ * Requires fresh independent Google and canonical Hub Owner, current approved Core source, pinned bundle and separate HMAC keys. Intent only; no release.
+ * @summary Email a distinct short-lived Phase-0 preactivation Owner OTP
+ */
+export const issueIssue1947Phase0PreconsentOtpBodyGoogleAccessTokenMin = 20;
+export const issueIssue1947Phase0PreconsentOtpBodyGoogleAccessTokenMax = 8192;
+
+
+
+export const IssueIssue1947Phase0PreconsentOtpBody = zod.object({
+  "explicitAction": zod.enum(['APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY']),
+  "googleAccessToken": zod.string().min(issueIssue1947Phase0PreconsentOtpBodyGoogleAccessTokenMin).max(issueIssue1947Phase0PreconsentOtpBodyGoogleAccessTokenMax)
+})
+
+
+/**
+ * Produces a durable scoped receipt, but does not grant release, schema, worker, or PROD authority.
+ * @summary Verify one-shot Phase-0 Owner email OTP and record limited intent
+ */
+export const confirmIssue1947Phase0PreconsentOtpBodyGoogleAccessTokenMin = 20;
+export const confirmIssue1947Phase0PreconsentOtpBodyGoogleAccessTokenMax = 8192;
+
+export const confirmIssue1947Phase0PreconsentOtpBodyOtpRegExp = new RegExp('^[0-9]{8}$');
+
+
+export const ConfirmIssue1947Phase0PreconsentOtpBody = zod.object({
+  "explicitAction": zod.enum(['APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY']),
+  "googleAccessToken": zod.string().min(confirmIssue1947Phase0PreconsentOtpBodyGoogleAccessTokenMin).max(confirmIssue1947Phase0PreconsentOtpBodyGoogleAccessTokenMax),
+  "challengeId": zod.string().uuid(),
+  "otp": zod.string().regex(confirmIssue1947Phase0PreconsentOtpBodyOtpRegExp)
+})
+
+export const confirmIssue1947Phase0PreconsentOtpResponseReceiptSha256RegExp = new RegExp('^[a-f0-9]{64}$');
+
+
+export const ConfirmIssue1947Phase0PreconsentOtpResponse = zod.object({
+  "code": zod.enum(['CUTOVER_INTENT_RECORDED']),
+  "receiptId": zod.string().uuid(),
+  "receiptSha256": zod.string().regex(confirmIssue1947Phase0PreconsentOtpResponseReceiptSha256RegExp),
+  "cutoverIntentRecorded": zod.literal(true),
+  "releaseAuthorized": zod.literal(false),
+  "schemaAuthorized": zod.literal(false),
+  "loginRoleAuthorized": zod.literal(false),
+  "workerDispatchAuthorized": zod.literal(false),
+  "devRuntimeActivated": zod.literal(false),
+  "prodAuthorized": zod.literal(false)
+})
+
+
+/**
+ * @summary DEV-only identity OTP transport readiness, unrelated to OpenClaw review
+ */
+export const GetB00106OwnerIdentityOtpStatusResponse = zod.object({
+  "kind": zod.enum(['B00106_DEV_IDENTITY_OTP_STATUS_V1']),
+  "configured": zod.boolean(),
+  "requiresFreshGoogleLogin": zod.literal(true),
+  "identityOnly": zod.literal(true),
+  "csrf": zod.string().nullable(),
+  "ownerApprovalRecorded": zod.literal(false),
+  "consentEvidenceStored": zod.literal(false),
+  "grantsClaim": zod.literal(false),
+  "grantsWorker": zod.literal(false),
+  "grantsAck": zod.literal(false),
+  "releaseDecision": zod.enum(['NO_GO'])
+})
+
+
+/**
+ * Uses existing scoped rate writer and SMTP; never writes command approval.
+ * @summary Send identity-only email OTP to verified Google Super Admin
+ */
+export const issueB00106OwnerIdentityOtpBodyCsrfMin = 43;
+export const issueB00106OwnerIdentityOtpBodyCsrfMax = 43;
+
+export const issueB00106OwnerIdentityOtpBodyGoogleAccessTokenMin = 20;
+export const issueB00106OwnerIdentityOtpBodyGoogleAccessTokenMax = 8192;
+
+
+
+export const IssueB00106OwnerIdentityOtpBody = zod.object({
+  "csrf": zod.string().min(issueB00106OwnerIdentityOtpBodyCsrfMin).max(issueB00106OwnerIdentityOtpBodyCsrfMax),
+  "googleAccessToken": zod.string().min(issueB00106OwnerIdentityOtpBodyGoogleAccessTokenMin).max(issueB00106OwnerIdentityOtpBodyGoogleAccessTokenMax),
+  "purpose": zod.enum(['VERIFY_OWNER_IDENTITY_B00106_DEV_V1'])
+})
+
+export const IssueB00106OwnerIdentityOtpResponse = zod.object({
+  "kind": zod.enum(['B00106_DEV_IDENTITY_OTP_ISSUED']),
+  "ticket": zod.string(),
+  "expiresAt": zod.number(),
+  "identityOnly": zod.literal(true),
+  "ownerApprovalRecorded": zod.literal(false),
+  "consentEvidenceStored": zod.literal(false),
+  "grantsClaim": zod.literal(false),
+  "grantsWorker": zod.literal(false),
+  "grantsAck": zod.literal(false),
+  "releaseDecision": zod.enum(['NO_GO'])
+})
+
+
+/**
+ * @summary Verify a one-shot identity OTP without approval evidence
+ */
+export const confirmB00106OwnerIdentityOtpBodyCsrfMin = 43;
+export const confirmB00106OwnerIdentityOtpBodyCsrfMax = 43;
+
+export const confirmB00106OwnerIdentityOtpBodyGoogleAccessTokenMin = 20;
+export const confirmB00106OwnerIdentityOtpBodyGoogleAccessTokenMax = 8192;
+
+export const confirmB00106OwnerIdentityOtpBodyTicketMin = 43;
+export const confirmB00106OwnerIdentityOtpBodyTicketMax = 43;
+
+export const confirmB00106OwnerIdentityOtpBodyOtpRegExp = new RegExp('^[0-9]{8}$');
+
+
+export const ConfirmB00106OwnerIdentityOtpBody = zod.object({
+  "csrf": zod.string().min(confirmB00106OwnerIdentityOtpBodyCsrfMin).max(confirmB00106OwnerIdentityOtpBodyCsrfMax),
+  "googleAccessToken": zod.string().min(confirmB00106OwnerIdentityOtpBodyGoogleAccessTokenMin).max(confirmB00106OwnerIdentityOtpBodyGoogleAccessTokenMax),
+  "purpose": zod.enum(['VERIFY_OWNER_IDENTITY_B00106_DEV_V1']),
+  "ticket": zod.string().min(confirmB00106OwnerIdentityOtpBodyTicketMin).max(confirmB00106OwnerIdentityOtpBodyTicketMax),
+  "otp": zod.string().regex(confirmB00106OwnerIdentityOtpBodyOtpRegExp)
+})
+
+export const ConfirmB00106OwnerIdentityOtpResponse = zod.object({
+  "kind": zod.enum(['B00106_DEV_OWNER_IDENTITY_VERIFIED']),
+  "identityVerified": zod.literal(true),
+  "identityOnly": zod.literal(true),
+  "approvalEvidenceStored": zod.literal(false),
+  "ownerApprovalRecorded": zod.literal(false),
+  "consentEvidenceStored": zod.literal(false),
+  "grantsClaim": zod.literal(false),
+  "grantsWorker": zod.literal(false),
+  "grantsAck": zod.literal(false),
+  "releaseDecision": zod.enum(['NO_GO'])
+})
+
+
+/**
+ * Read only. Ready only if DEV-only OTP HTTP ports, consent OFF, and a valid root-owned OpenClaw source-only HMAC review have sufficient remaining TTL. Does not issue OTP or authorize approval/release.
+ * @summary Signed DEV Google-backed Super Admin OTP readiness with live source-review proof
+ */
+export const GetB00106OwnerOtpStatusResponse = zod.object({
+  "kind": zod.enum(['B00106_DEV_OWNER_OTP_HTTP_STATUS_V1']),
+  "configured": zod.boolean(),
+  "requiresFreshGoogleLogin": zod.boolean(),
+  "ownerApprovalRecorded": zod.boolean(),
+  "grantsClaim": zod.boolean(),
+  "grantsAck": zod.boolean(),
+  "releaseDecision": zod.enum(['NO_GO'])
+})
+
+
+/**
+ * Read-only Google getUser and unique active Owner DB proof; never signs consent or dispatch.
+ * @summary Verify fresh Supabase Google Owner identity and issue session-bound CSRF
+ */
+export const postB00106OwnerIdentityPreflightBodyAccessTokenMin = 20;
+export const postB00106OwnerIdentityPreflightBodyAccessTokenMax = 8192;
+
+
+
+export const PostB00106OwnerIdentityPreflightBody = zod.object({
+  "accessToken": zod.string().min(postB00106OwnerIdentityPreflightBodyAccessTokenMin).max(postB00106OwnerIdentityPreflightBodyAccessTokenMax)
+})
+
+export const postB00106OwnerIdentityPreflightResponseB00106SingleOwnerHttpCsrfChallengeMax = 43;
+
+
+
+export const PostB00106OwnerIdentityPreflightResponse = zod.object({
+  "environment": zod.enum(['DEV']),
+  "identityMatched": zod.boolean(),
+  "b00106SingleOwner": zod.object({
+  "providerAndActiveOwnerMatched": zod.boolean(),
+  "httpCsrfChallenge": zod.string().max(postB00106OwnerIdentityPreflightResponseB00106SingleOwnerHttpCsrfChallengeMax).nullable()
+})
+})
+
+
+/**
+ * Dedicated TLS/RLS DB issuer and Hostinger SMTP; no Owner approval or worker/release grant.
+ * @summary One-shot DEV Owner OTP email issue from authenticated Google and trusted source review
+ */
+export const issueB00106OwnerOtpBodyCsrfMin = 43;
+export const issueB00106OwnerOtpBodyCsrfMax = 43;
+
+export const issueB00106OwnerOtpBodyGoogleAccessTokenMin = 20;
+export const issueB00106OwnerOtpBodyGoogleAccessTokenMax = 8192;
+
+
+
+export const IssueB00106OwnerOtpBody = zod.object({
+  "csrf": zod.string().min(issueB00106OwnerOtpBodyCsrfMin).max(issueB00106OwnerOtpBodyCsrfMax),
+  "googleAccessToken": zod.string().min(issueB00106OwnerOtpBodyGoogleAccessTokenMin).max(issueB00106OwnerOtpBodyGoogleAccessTokenMax),
+  "consent": zod.enum(['APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1'])
+})
+
+export const issueB00106OwnerOtpResponseTicketMin = 60;
+export const issueB00106OwnerOtpResponseTicketMax = 4096;
+
+
+
+export const IssueB00106OwnerOtpResponse = zod.object({
+  "kind": zod.enum(['B00106_SINGLE_OWNER_OTP_ISSUED']),
+  "ticket": zod.string().min(issueB00106OwnerOtpResponseTicketMin).max(issueB00106OwnerOtpResponseTicketMax),
+  "expiresAt": zod.number().describe('Milliseconds after Unix epoch'),
+  "ownerApprovalRecorded": zod.boolean(),
+  "grantsClaim": zod.boolean(),
+  "grantsAck": zod.boolean(),
+  "releaseDecision": zod.enum(['NO_GO_OWNER_OTP_SOURCE_ONLY'])
+})
+
+
+/**
+ * Independent PostgreSQL consumption/readback and append-only evidence, default consent OFF.
+ * @summary One-shot eight-digit DEV Owner OTP verification without release authority
+ */
+export const confirmB00106OwnerOtpBodyCsrfMin = 43;
+export const confirmB00106OwnerOtpBodyCsrfMax = 43;
+
+export const confirmB00106OwnerOtpBodyGoogleAccessTokenMin = 20;
+export const confirmB00106OwnerOtpBodyGoogleAccessTokenMax = 8192;
+
+export const confirmB00106OwnerOtpBodyTicketMin = 60;
+export const confirmB00106OwnerOtpBodyTicketMax = 4096;
+
+export const confirmB00106OwnerOtpBodyOtpMin = 8;
+export const confirmB00106OwnerOtpBodyOtpMax = 8;
+
+
+export const confirmB00106OwnerOtpBodyOtpRegExp = new RegExp('^[0-9]{8}$');
+
+
+export const ConfirmB00106OwnerOtpBody = zod.object({
+  "csrf": zod.string().min(confirmB00106OwnerOtpBodyCsrfMin).max(confirmB00106OwnerOtpBodyCsrfMax),
+  "googleAccessToken": zod.string().min(confirmB00106OwnerOtpBodyGoogleAccessTokenMin).max(confirmB00106OwnerOtpBodyGoogleAccessTokenMax),
+  "consent": zod.enum(['APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1']),
+  "ticket": zod.string().min(confirmB00106OwnerOtpBodyTicketMin).max(confirmB00106OwnerOtpBodyTicketMax),
+  "otp": zod.string().min(confirmB00106OwnerOtpBodyOtpMin).max(confirmB00106OwnerOtpBodyOtpMax).regex(confirmB00106OwnerOtpBodyOtpRegExp)
+})
+
+export const ConfirmB00106OwnerOtpResponse = zod.object({
+  "kind": zod.enum(['B00106_SINGLE_OWNER_OTP_SOURCE_PRECHECK']),
+  "otpPortReportedConsumed": zod.boolean(),
+  "otpIndependentlyDbVerified": zod.boolean(),
+  "approvalEvidenceStored": zod.boolean(),
+  "consentEvidenceStored": zod.boolean(),
+  "ownerApprovalRecorded": zod.boolean(),
+  "grantsClaim": zod.boolean(),
+  "grantsAck": zod.boolean(),
+  "releaseDecision": zod.enum(['NO_GO_INDEPENDENT_APPROVAL_EVENT_NOT_RECORDED', 'NO_GO_RELEASE_SEPARATELY_AUTHORIZED'])
+})
+
+
+/**
  * @summary DEV-only Super Admin read-only VPS image inventory
  */
 export const GetVpsStorageInventoryResponse = zod.object({

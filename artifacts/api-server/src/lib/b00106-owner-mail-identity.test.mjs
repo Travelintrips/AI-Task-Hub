@@ -47,7 +47,7 @@ test('existing auth route derives recipient from trusted matching database after
  assert.ok(start>0&&end>start);
  const route=src.slice(start,end);
  assert.ok(route.indexOf('supabase.auth.getUser(accessToken)')>=0);
- assert.ok(route.indexOf('matchingAdmins.length === 1')>=0);
+ assert.ok(route.indexOf('readB00106CanonicalCurrentOwner(')>=0);
  assert.ok(route.indexOf('inspectB00106V2LiveOwnerIdentity(') <
   route.indexOf('bindB00106OwnerMailRecipient('));
  assert.ok(route.indexOf('supabase.auth.getUser(accessToken)') <

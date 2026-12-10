@@ -32,6 +32,16 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Verify Issue1947 receipt Compose staging stays DEV-only and OFF (isolated)
+        run: |
+          python3 -B scripts/dev/issue1947-preconsent-staging-preflight.test.py
+          python3 -B scripts/dev/issue1947-preconsent-activation-preflight.test.py
+          python3 -B scripts/dev/issue1947-root-github-readonly-proxy.test.py
+          bash -n deploy/hostinger/deploy.sh
+      - name: Verify Issue1947 pre-activation Owner OTP remains isolated (source-only, no deploy)
+        run: |
+          node --test artifacts/api-server/src/lib/issue1947_phase0_preconsent_http.test.mjs artifacts/api-server/src/lib/issue1947_phase0_preconsent_runtime_ports.test.mjs artifacts/api-server/src/lib/issue1947_phase0_root_github_readonly_fetch.test.mjs
+          node --experimental-strip-types --test artifacts/ai-task-center/src/lib/issue1947-phase0-preconsent-flow.test.mjs
       - name: Verify Hostinger DEV exact-SHA release gate (isolated, no deploy)
         run: |
           node --test scripts/dev/verify-hostinger-dev-ci-run.test.mjs
@@ -48,6 +58,8 @@ jobs:
         run: node --test scripts/dev/vps-storage-google-login-entrypoint.test.mjs
       - name: Verify DEV Google OAuth refuses ambiguous or inactive profiles
         run: node --experimental-strip-types --test scripts/dev/dev-google-unambiguous-profile.test.mjs
+      - name: Verify B001-06 canonical global Owner rejects unpinned duplicate and numeric tenant
+        run: node --experimental-strip-types --test scripts/dev/b00106-owner-canonical-profile.test.mjs
       - name: Verify VPS identity uses a dedicated least-privilege DEV reader
         run: node --experimental-strip-types --test scripts/dev/vps-identity-reader-contract.test.mjs
       - name: Verify VPS identity reader RLS on disposable PostgreSQL 16
@@ -121,17 +133,80 @@ jobs:
           B00106_RLS_PG_MAJOR=17 B00106_SYNTHETIC_PG17_TLS_TEST=true node scripts/dev/test-b00106-observer-rls-synthetic.mjs
       - name: Verify B001-06 v2 signed Owner-issuer and custodian source precheck fails closed
         run: node --test artifacts/api-server/src/lib/b00106-postnative-v2-contract.test.mjs artifacts/api-server/src/lib/b00106-postnative-v2-reader.test.mjs artifacts/api-server/src/lib/b00106-v2-public-trust-candidate.test.mjs artifacts/api-server/src/lib/b00106-v2-public-key-possession.test.mjs
+      - name: Verify B001-06 Linux trust rotation public-only preview remains default OFF
+        run: node --test artifacts/api-server/src/lib/b00106-v2-linux-trust-rotation-preview.test.mjs
+      - name: Verify B001-06 Linux custodian independent attestations stay source-only and fail closed
+        run: node --test artifacts/api-server/src/lib/b00106-v2-linux-custody-attestation.test.mjs
+      - name: Verify B001-06 Linux replacement-pin enrollment and custody nonce proposals stay nonauthorizing
+        run: |
+          node --test artifacts/api-server/src/lib/b00106-v2-linux-enrollment.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-trust-migration.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-enrolled-source.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-custody-nonce-plan.test.mjs
+      - name: Verify B001-06 fixed database and owned OS admission reject forged authority
+        run: node --test artifacts/api-server/src/lib/b00106-v2-linux-fixed-db-adapter.test.mjs artifacts/api-server/src/lib/b00106-v2-linux-os-process.test.mjs
+      - name: Verify B001-06 one-shot lifecycle preserves uncertain outcomes without retry
+        run: node --test scripts/dev/b00106-linux-event13-one-shot.test.mjs
+      - name: Verify B001-06 Linux peer identity and separate custody on disposable UIDs
+        run: |
+          set -euo pipefail
+          b001_node_dir="$(sudo mktemp -d /tmp/b00106-ci-node.XXXXXXXX)"
+          trap 'sudo rm -rf -- "$b001_node_dir"' EXIT
+          sudo install -o root -g root -m 0755 "$(command -v node)" "$b001_node_dir/node"
+          sudo chmod 0755 "$b001_node_dir"
+          sudo python3 -B scripts/dev/b00106-linux-os-custody.test.py \
+            --run DISPOSABLE_LOCAL_LINUX_OS_ONLY --node "$b001_node_dir/node"
+          sudo python3 -I -S -B scripts/dev/b00106-linux-os-bound.test.py \
+            --run DISPOSABLE_LOCAL_OS_BOUNDARY_ONLY
+      - name: Verify B001-06 direct TLS SCRAM event13 writer simulation remains disposable and nonauthorizing
+        run: node --test scripts/dev/b00106-v2-linux-event13-direct-tls-contract.test.mjs
+      - name: Verify B001-06 dormant V2 OTP source bridge and one-shot issuer reject unsourced email
+        run: node --test artifacts/api-server/src/lib/b00106-v2-owner-otp-source-bridge.test.mjs artifacts/api-server/src/lib/b00106-v2-owner-nonce-ledger.test.mjs
+      - name: Verify B001-06 purpose-scoped V2 ledger candidate is dormant and leaves historical one-shot records intact
+        run: node --test scripts/dev/b00106-v2-action-ledger-contract.test.mjs
+      - name: Verify B001-06 90-to-300-second OTP constraint and rollback are local-only and fail-closed
+        run: node --test scripts/dev/b00106-v2-otp300-constraint-local-contract.test.mjs
+      - name: Verify B001-06 CST-DEV-only OTP migration candidate requires exact project selector and fingerprint
+        run: node --test scripts/dev/b00106-v2-otp300-cstdev-contract.test.mjs
+      - name: Verify B001-06 dormant exact-action V2 issuer port is TLS pinned, INSERT only and nonauthorizing
+        run: node --test artifacts/api-server/src/lib/b00106-v2-action-ledger-port.test.mjs
       - name: Verify B001-06 additive Owner approval evidence is append-only, readback-only and NO-GO
         run: node --test artifacts/api-server/src/lib/b00106-owner-approval-evidence.test.mjs
       - name: Verify B001-06 root-owned review custody permits nonroot read only, no group write
         run: node --test artifacts/api-server/src/lib/b00106-owner-review-file.test.mjs
+      - name: Verify B001-06 source-only host witness requires approved external Supabase nonce
+        run: node --test artifacts/api-server/src/lib/b00106-trusted-host-review-admission.test.mjs
       - name: Verify B001-06 DEV-only review mount is gated and isolated from GPT02 public trust
         run: node --test scripts/dev/b00106-owner-review-mount-contract.test.mjs
+      - name: Verify B001-06 existing credential reuse staging stays DEV-only and all feature gates OFF
+        run: python3 -B -m unittest discover -s scripts/dev -p "test_b00106_existing_runtime_staging_preflight.py" -v
+      - name: Verify B001-06 explicitly opted-in DEV consent HTTP activation retains staging and worker fences
+        run: python3 -B scripts/dev/b00106-consent-activation-preflight.test.py
+      - name: Verify B001-06 renewal overlay is default OFF, root-owned and cannot authorize workers
+        run: |
+          python3 -B scripts/dev/test_b00106_review_renewal_activation_preflight.py
+          bash -n deploy/hostinger/deploy.sh
+      - name: Verify B001-06 Owner OTP read-only status and transient Google OAuth UX
+        run: |
+          node --test artifacts/api-server/src/lib/b00106-owner-otp-readiness-route.test.mjs
+          node --experimental-strip-types --test artifacts/ai-task-center/src/lib/b00106-owner-otp-flow.test.mjs
+      - name: Verify DEV identity-only OTP is separate from OpenClaw, consent, claim and worker
+        run: node --test artifacts/api-server/src/lib/b00106-owner-identity-only-otp.test.mjs artifacts/api-server/src/lib/b00106-owner-identity-mail.test.mjs artifacts/api-server/src/lib/b00106-owner-identity-runtime-ports.test.mjs artifacts/api-server/src/lib/b00106-owner-identity-http-loopback.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-http-rate-db.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-rate-readiness.test.mjs artifacts/api-server/src/lib/b00106-owner-rate-tls-client.test.mjs
       - name: Verify B001-06 correct OTP requires independent durable reader and never grants approval
         run: |
           node --test artifacts/api-server/src/lib/b00106-single-owner-otp.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-http-router.test.mjs artifacts/api-server/src/lib/b00106-owner-runtime-ports.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-reader-tls-client.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-writer-tls-client.test.mjs
-      - name: Verify Owner-approved B001-06 pg exception stays exact and CST-DEV only
-        run: node --test scripts/dev/b00106-owner-pg-exception-contract.test.mjs
+      - name: Verify Owner-approved B001-06 pg exception and unsigned event13 handoff stay inert
+        run: node --test scripts/dev/b00106-owner-pg-exception-contract.test.mjs artifacts/api-server/src/lib/b00106-v2-event13-source-prep.test.mjs artifacts/api-server/src/lib/b00106-v2-event13-insert-plan.test.mjs
+      - name: Verify B001-06 host-key-pinned SSH signed source review and nonce fail closed
+        run: |
+          node --test scripts/dev/b00106-safe-review-diagnostics.test.mjs artifacts/api-server/src/lib/b00106-one-openclaw-gateway-capture.test.mjs
+          node --test artifacts/api-server/src/lib/b00106-ssh-review-transfer.test.mjs artifacts/api-server/src/lib/b00106-single-openclaw-review-nonce.test.mjs artifacts/api-server/src/lib/b00106-single-review-tls-connector.test.mjs
+          node --test artifacts/api-server/src/lib/b00106-root-review-manifest.test.mjs artifacts/api-server/src/lib/b00106-owner-review-file.test.mjs
+          node --test scripts/dev/b00106-private-v6-ssh.test.mjs scripts/dev/b00106-ssh-owner-source-pin.test.mjs
+          bash -n scripts/dev/b00106-ssh-review-private-v6.sh
+          node --check scripts/dev/b00106-ssh-review-receiver.mjs
+          node --check scripts/dev/b00106-ssh-review-host-preflight.mjs
+          node --check scripts/dev/b00106-ssh-review-capture-once.mjs
+          node --check scripts/dev/b00106-review-keys-init-vps.mjs
+          node --check scripts/dev/b00106-enroll-ssh-gateway-key-once.mjs
+
       - name: Verify B001-06 confirmed Owner consent and two separate database roles fail closed
         run: node --test artifacts/api-server/src/lib/b00106-owner-confirmed-consent.test.mjs artifacts/api-server/src/lib/b00106-owner-confirmed-consent-db.test.mjs
       - name: Verify B001-06 post-native new independent custodian Owner and one-shot CAS guards
@@ -427,3 +502,55 @@ jobs:
         run: node --test scripts/dev/ai-task-pr196-synthetic-runtime-smoke.test.mjs
       - name: Verify Pino worker image portability
         run: pnpm --filter @workspace/api-server run test:build-portability
+
+  b00106-linux-os-pg17:
+    name: B00106 actual Linux OS and PostgreSQL 17 composition
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Install locked test dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Bind actual Linux role processes to one disposable PostgreSQL transaction
+        shell: bash
+        run: |
+          set -euo pipefail
+          b00106_deps="$(sudo mktemp -d /var/tmp/b00106-linux-bound-deps-XXXXXXXX)"
+          b00106_source=""
+          trap 'sudo rm -rf -- "$b00106_deps" ${b00106_source:+"$b00106_source"}' EXIT
+          b00106_source="$(sudo mktemp -d /var/tmp/b00106-linux-bound-source-XXXXXXXX)"
+          sudo chmod 0755 "$b00106_deps" "$b00106_source"
+          sudo install -o root -g root -m 0755 "$(command -v node)" "$b00106_deps/node"
+          sudo python3 -I -B scripts/dev/b00106-linux-bound-qa-deps.py \
+            --node "$b00106_deps/node" --output "$b00106_deps"
+          sudo python3 -I -B scripts/dev/b00106-linux-bound-qa-deps.py \
+            --node "$b00106_deps/node" --output "$b00106_source" --stage-source "$GITHUB_WORKSPACE"
+          sudo python3 -I -B - "$b00106_deps/pg17-dependency-manifest.json" "$b00106_source" <<'PY'
+          import json, os, pathlib, subprocess, sys
+          manifest = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          source = pathlib.Path(sys.argv[2])
+          env = {
+              "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+              "B00106_FIXED_DB_OS_COMPOSED_FIXTURE": "ACTUAL_LINUX_OS_AND_PG17_ONLY",
+              "B00106_QA_NODE": manifest["node"]["path"],
+              "B00106_QA_PG_BIN": manifest["postgresBin"],
+              "B00106_QA_PG_LIB": manifest["postgresLibraryPath"],
+              "B00106_QA_PG_SHARE": manifest["postgresSharePath"],
+          }
+          subprocess.run([sys.executable, "-I", "-B",
+              str(source / "scripts/dev/b00106-linux-os-pg17-composed-local.py")],
+              env=env, check=True)
+          migration_env = {key: value for key, value in env.items()
+                           if key != "B00106_FIXED_DB_OS_COMPOSED_FIXTURE"}
+          migration_env["B00106_LINUX_NONCE_PREPARATION_FIXTURE"] = "DISPOSABLE_LOCAL_PG17_NONCE_PREPARATION_ONLY"
+          subprocess.run([sys.executable, "-I", "-B",
+              str(source / "scripts/dev/b00106-linux-nonce-preparation-pg17-local.py")],
+              env=migration_env, check=True)
+          PY

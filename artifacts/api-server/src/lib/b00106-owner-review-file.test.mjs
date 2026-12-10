@@ -7,6 +7,7 @@ import {randomBytes,createHash,createHmac} from 'node:crypto';
 import {canonicalJson} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {loadB00106TrustedReviewFile as load,
+ loadB00106HistoricalReviewFile as loadHistorical,
  inspectB00106ReviewPosixCustody as inspectCustody} from './b00106-owner-review-file.mjs';
 process.env.NODE_ENV='test';
 const nowMs=1800000000000;
@@ -107,4 +108,24 @@ test('runner-owned 0700/0600 fixture is accepted ONLY when marked test fixture',
  assert.equal(inspectCustody({...runner,fixture:true}),true);
  assert.equal(inspectCustody(runner),false);
  assert.equal(inspectCustody({...runner,fixture:true,fileMode:0o100640}),false);
+});
+
+
+test('root-custodied historical review remains authentic but cannot pass the active loader',t=>{
+ const f=fixture(t);
+ const {macBase64url,...original}=f.body.reviewReceipt;
+ const claims={...original,issuedAtMs:nowMs-120000,expiresAtMs:nowMs-30000};
+ const mac=createHmac('sha256',Buffer.from(secret,'base64url'))
+  .update('CST_DEV_B00106_OPENCLAW_ADVISORY_REVIEW_RECEIPT_V1\n'+canonicalJson(claims))
+  .digest('base64url');
+ f.save({...f.body,reviewReceipt:{...claims,macBase64url:mac}});
+ const args={filePath:f.filePath,expectedSourceSha256:sourceCommit,
+  serverReviewSecretBase64url:secret,nowMs};
+ assert.throws(()=>load(args),/CUSTODY_REVIEW_UNAVAILABLE/);
+ const proven=loadHistorical(args);
+ assert.equal(proven.review.sourceCommit,sourceCommit);
+ assert.equal(proven.reviewReceipt.expiresAtMs<nowMs,true);
+ assert.throws(()=>loadHistorical({...args,expectedSourceSha256:'f'.repeat(64)}));
+ f.save({...f.body,reviewReceipt:{...claims,macBase64url:'A'.repeat(43)}});
+ assert.throws(()=>loadHistorical(args));
 });

@@ -73,7 +73,7 @@ export function makeB00106OwnerIssueReservationPort({client,nowMs=Date.now()}={}
    !DIGEST.test(record.ownerSessionSha256)||
    !DIGEST.test(record.nonceSha256)||
    !Number.isSafeInteger(record.expiresAt)||
-   record.expiresAt<=nowMs||record.expiresAt-nowMs>90000)
+   record.expiresAt<=nowMs||record.expiresAt-nowMs>5*60*1000)
    fail('EXACT_OTP_ISSUE_PORT_RECORD_REQUIRED');
   return reserveB00106OwnerOtpIssueOnce({client,details:{
    bridgeJobId:B006_RECLAIM_BRIDGE,

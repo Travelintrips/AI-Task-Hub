@@ -11,11 +11,14 @@ import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {hasRecentVerifiedGpt02DevGoogleOperator} from './gpt02-google-auth-gate.mjs';
 import {inspectB00106V2SignedCustodianForOwnerOtp}
  from './b00106-postnative-v2-signed-consent.mjs';
+import {inspectB00106V2RecordedCustodianForOwnerOtp,
+ inspectB00106V2RecordedOwnerOtpConfirmationWindow}
+ from './b00106-v2-recorded-custodian-otp-window.mjs';
 
 export const B00106_V2_OWNER_OTP_ACTION=
  'APPROVE_EXACT_CST_DEV_B00106_V2_CUSTODIAN_RECEIPT';
 const DOMAIN='CST_DEV_B00106_V2_OWNER_COMMAND_OTP_V1\n';
-const LENGTH=8,MAX_AGE_MS=90000,MIN_LIFETIME_MS=10000;
+const LENGTH=8,MAX_AGE_MS=90000,RECORDED_MAX_AGE_MS=300000,MIN_LIFETIME_MS=10000;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HEX=/^[a-f0-9]{64}$/;
 const deny=code=>{throw Error('B00106_V2_OWNER_COMMAND_OTP_'+code)};
@@ -25,6 +28,8 @@ const hm=(secret,domain,value)=>createHmac('sha256',secret)
 const digest=(secret,domain,value)=>hm(secret,domain,value).toString('hex');
 const equal=(a,b)=>a.length===b.length&&timingSafeEqual(a,b);
 const iso=x=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString()===x;
+const recordedSourceOnly=()=>process.env.NODE_TEST_CONTEXT==='child-v8'&&
+ process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development';
 const exact=(x,fields)=>x&&typeof x==='object'&&!Array.isArray(x)&&
  Object.keys(x).sort().join('|')===[...fields].sort().join('|');
 const ticketFields=Object.freeze([
@@ -71,20 +76,27 @@ function actor({user,sessionToken,nowMs,env,mac}){
   ownerSessionHmac:digest(mac,'SIGNED_APP_SESSION',sessionToken)
  };
 }
-function signedCustodian(input,at){
- return inspectB00106V2SignedCustodianForOwnerOtp({
-  row:input.row,events:input.events,now:at,
+function signedCustodian(input,at,{recorded=false,dbObservedAt,issuedAt,expiresAt}={}){
+ const trust={
+  row:input.row,events:input.events,
   ...(input.trustRoot===undefined?{}:{trustRoot:input.trustRoot}),
   ...(input.trustOwnerUid===undefined?{}:{trustOwnerUid:input.trustOwnerUid})
- });
+ };
+ if(!recorded)return inspectB00106V2SignedCustodianForOwnerOtp({...trust,now:at});
+ if(!iso(dbObservedAt)||Math.abs(Date.parse(dbObservedAt)-at)>5000)
+  deny('RECORDED_DB_CLOCK_NOT_BOUND_TO_SERVER');
+ if(issuedAt===undefined)return inspectB00106V2RecordedCustodianForOwnerOtp({
+  ...trust,dbObservedAt});
+ return inspectB00106V2RecordedOwnerOtpConfirmationWindow({
+  ...trust,dbObservedAt,ticketIssuedAt:issuedAt,ticketExpiresAt:expiresAt});
 }
 function otpDigest(mac,ticketId,nonce,otp){
  return digest(mac,'OTP_CODE',ticketId+'\n'+nonce+'\n'+otp);
 }
-function envelope(mac,body){
+function envelope(mac,body,recorded=false){
  const bytes=Buffer.from(canonicalJson(body),'utf8').toString('base64url');
- const h=hm(mac,'COMMAND_TICKET',bytes).toString('base64url');
- return 'b00106-otp-v1.'+bytes+'.'+h;
+ const h=hm(mac,recorded?'RECORDED_COMMAND_TICKET':'COMMAND_TICKET',bytes).toString('base64url');
+ return (recorded?'b00106-otp-v2.':'b00106-otp-v1.')+bytes+'.'+h;
 }
 /**
  * Used ONLY after the real existing JWT middleware + Google getUser
@@ -93,39 +105,54 @@ function envelope(mac,body){
  */
 export async function issueB00106V2OwnerCommandOtp({
  user,sessionToken,row,events,env=process.env,secretBase64url,
- deliverOtp,reserveIssuePermit,nowMs,trustRoot,trustOwnerUid
+ deliverOtp,reserveIssuePermit,nowMs,trustRoot,trustOwnerUid,
+ recordedV2Ticket=false,recordedReceiptDbObservedAt
 }={}){
  if(typeof deliverOtp!=='function')deny('EXISTING_EMAIL_PORT_REQUIRED');
  if(typeof reserveIssuePermit!=='function')deny('DURABLE_OTP_ISSUE_RATE_LIMIT_PORT_REQUIRED');
  const at=now(nowMs),mac=secret(secretBase64url);
+ const recorded=recordedV2Ticket===true;
+ if(recorded&&!recordedSourceOnly())deny('RECORDED_V2_RUNTIME_NOT_ENABLED');
  const owner=actor({user,sessionToken,env,nowMs:at,mac});
- const custody=signedCustodian({row,events,trustRoot,trustOwnerUid},at);
+ const custody=signedCustodian({row,events,trustRoot,trustOwnerUid},at,
+  {recorded,dbObservedAt:recordedReceiptDbObservedAt});
  if(custody.signedCustodianSourceVerified!==true||
     custody.grantsClaim!==false)
   deny('SIGNED_CUSTODIAN_REQUIRED');
- const expires=Math.min(at+MAX_AGE_MS,
+ const expires=recorded?at+RECORDED_MAX_AGE_MS:Math.min(at+MAX_AGE_MS,
   Date.parse(custody.custodianReceiptReceivedAt)+120000,
   Date.parse(custody.custodianSignatureExpiresAt));
  if(expires-at<MIN_LIFETIME_MS)deny('CUSTODIAN_WINDOW_TOO_SHORT');
- // No email is issued unless the future trusted endpoint has a shared,
- // durable rate-limit reservation. A fake callback cannot grant consent.
+ // The shared SQL issue-reservation table requires the ticket and nonce
+ // digests BEFORE sending OTP; mint their IDs once, then atomically reserve.
+ // This is only an issue permit, never Owner consent or a signer grant.
+ const ticketId=randomUUID(),nonce=custody.custodianNonce;
  let issueAdmission;
  try{
-  issueAdmission=await reserveIssuePermit(Object.freeze({
-   jobId:B006_RECLAIM_BRIDGE,
-   ownerEmailHmac:owner.ownerEmailHmac,
-   signedAppSessionHmac:owner.ownerSessionHmac,
+  issueAdmission=await reserveIssuePermit(Object.freeze(recorded?{
+   jobId:B006_RECLAIM_BRIDGE,action:B00106_V2_OWNER_OTP_ACTION,
    custodianReceiptSha256:custody.custodianReceiptSha256,
-   custodianReceiptId:custody.custodianReceiptId,
+   ownerSessionSha256:sha(owner.ownerSessionHmac),
+   ticketSha256:sha(ticketId),issueNonceSha256:sha(nonce),
+   issuedAt:new Date(at).toISOString(),expiresAt:new Date(expires).toISOString()
+  }:{
+   jobId:B006_RECLAIM_BRIDGE,
+   ownerIdSha256:sha(owner.ownerId),
+   ownerSessionSha256:sha(owner.ownerSessionHmac),
+   reviewSha256:custody.custodianSigningPayloadSha256,
+   custodianReceiptSha256:custody.custodianReceiptSha256,
+   ticketIdSha256:sha(ticketId),
+   nonceSha256:sha(nonce),
+   issuedAt:new Date(at).toISOString(),
    expiresAt:new Date(expires).toISOString()
   }));
  }catch{deny('OTP_ISSUE_RATE_LIMIT_UNAVAILABLE')}
- if(!issueAdmission||issueAdmission.accepted!==true)
+ if(!issueAdmission||issueAdmission.accepted!==true||
+    (recorded&&issueAdmission.rowCount!==1))
   deny('OTP_ISSUE_RATE_LIMIT_NOT_RESERVED');
- const ticketId=randomUUID(),otp=randomInt(0,10**LENGTH).toString().padStart(LENGTH,'0');
- const nonce=custody.custodianNonce;
+ const otp=randomInt(0,10**LENGTH).toString().padStart(LENGTH,'0');
  const body={
-  kind:'B00106_V2_OWNER_OTP_COMMAND_TICKET',version:1,environment:'CST-DEV',
+  kind:'B00106_V2_OWNER_OTP_COMMAND_TICKET',version:recorded?2:1,environment:'CST-DEV',
   action:B00106_V2_OWNER_OTP_ACTION,bridgeJobId:B006_RECLAIM_BRIDGE,
   sourceCommit:custody.sourceCommit,
   ownerId:owner.ownerId,ownerAuthSupabaseId:owner.ownerAuthSupabaseId,
@@ -140,7 +167,7 @@ export async function issueB00106V2OwnerCommandOtp({
   expiresAt:new Date(expires).toISOString(),
   otpHmac:otpDigest(mac,ticketId,nonce,otp)
  };
- const ticket=envelope(mac,body);
+ const ticket=envelope(mac,body,recorded);
  // The code goes only to the established email port, never to API callers.
  let delivered=false;
  try{
@@ -148,7 +175,8 @@ export async function issueB00106V2OwnerCommandOtp({
    to:owner.email,
    subject:'OTP persetujuan khusus B001-06 CST-DEV',
    text:'Kode persetujuan khusus B001-06 CST-DEV: '+otp+
-        '. Berlaku paling lama 90 detik. Tidak untuk pekerjaan lain.',
+        (recorded?'. Berlaku paling lama 5 menit. Tidak untuk pekerjaan lain.':
+         '. Berlaku paling lama 90 detik. Tidak untuk pekerjaan lain.'),
   });
   delivered=sent?.ok===true;
  }catch{}
@@ -158,6 +186,9 @@ export async function issueB00106V2OwnerCommandOtp({
   ticket,expiresAt:body.expiresAt,
   action:B00106_V2_OWNER_OTP_ACTION,
   ownerOtpDelivered:true,
+  ownerOtpMaxAgeMs:recorded?RECORDED_MAX_AGE_MS:MAX_AGE_MS,
+  recordedCustodianSignatureValidatedAtDbReceipt:recorded,
+  recordedDbConnectionAuthenticatedByThisModule:false,
   issueRateLimitPortReportedAccepted:true,
   issueRateLimitIndependentlyVerified:false,
   ownerSessionAuthenticatedByThisModule:false,
@@ -175,14 +206,17 @@ export async function issueB00106V2OwnerCommandOtp({
  */
 function preflightB00106V2OwnerTicket({
  ticket,explicitAction,user,sessionToken,row,events,
- env=process.env,secretBase64url,nowMs,trustRoot,trustOwnerUid
+ env=process.env,secretBase64url,nowMs,trustRoot,trustOwnerUid,
+ recordedReceiptDbObservedAt
 }={}){
  const at=now(nowMs),mac=secret(secretBase64url);
  if(typeof ticket!=='string'||ticket.length>4096||
-   !/^b00106-otp-v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(ticket))
+   !/^b00106-otp-v[12]\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(ticket))
   deny('TICKET_ENCODING_INVALID');
  const parts=ticket.split('.');
- const expected=hm(mac,'COMMAND_TICKET',parts[1]);
+ const recorded=parts[0]==='b00106-otp-v2';
+ if(recorded&&!recordedSourceOnly())deny('RECORDED_V2_RUNTIME_NOT_ENABLED');
+ const expected=hm(mac,recorded?'RECORDED_COMMAND_TICKET':'COMMAND_TICKET',parts[1]);
  const actual=Buffer.from(parts[2],'base64url');
  if(!equal(expected,actual)||actual.toString('base64url')!==parts[2])
   deny('TICKET_AUTHENTICATION_INVALID');
@@ -191,7 +225,8 @@ function preflightB00106V2OwnerTicket({
   deny('TICKET_CANONICAL_ENCODING_REQUIRED');
  let body;try{body=JSON.parse(raw.toString('utf8'))}catch{deny('TICKET_JSON_INVALID')}
  if(!exact(body,ticketFields)||canonicalJson(body)!==raw.toString('utf8')||
-    body.kind!=='B00106_V2_OWNER_OTP_COMMAND_TICKET'||body.version!==1||
+    body.kind!=='B00106_V2_OWNER_OTP_COMMAND_TICKET'||
+     body.version!==(recorded?2:1)||
     body.environment!=='CST-DEV'||body.action!==B00106_V2_OWNER_OTP_ACTION||
     explicitAction!==B00106_V2_OWNER_OTP_ACTION||
     body.bridgeJobId!==B006_RECLAIM_BRIDGE||
@@ -203,24 +238,26 @@ function preflightB00106V2OwnerTicket({
   deny('PURPOSE_OR_TICKET_SHAPE_MISMATCH');
  const issued=Date.parse(body.issuedAt),expires=Date.parse(body.expiresAt);
  if(issued>at+5000||at>=expires||expires<=issued||
-    expires-issued>MAX_AGE_MS)
+    expires-issued>(recorded?RECORDED_MAX_AGE_MS:MAX_AGE_MS))
   deny('OTP_TICKET_EXPIRED_OR_FUTURE');
  const owner=actor({user,sessionToken,env,nowMs:at,mac});
  for(const k of ['ownerId','ownerAuthSupabaseId','ownerAuthVerifiedAt',
   'ownerEmailHmac','ownerSessionHmac']){
   if(body[k]!==owner[k])deny('OWNER_SESSION_TICKET_CHANGED');
  }
- const custody=signedCustodian({row,events,trustRoot,trustOwnerUid},at);
+ const custody=signedCustodian({row,events,trustRoot,trustOwnerUid},at,
+  {recorded,dbObservedAt:recordedReceiptDbObservedAt,
+   ...(recorded?{issuedAt:body.issuedAt,expiresAt:body.expiresAt}:{})});
  if(body.sourceCommit!==custody.sourceCommit||
     body.custodianReceiptId!==custody.custodianReceiptId||
     body.custodianReceiptSha256!==custody.custodianReceiptSha256||
     body.custodianSigningPayloadSha256!==custody.custodianSigningPayloadSha256||
     body.trustManifestSha256!==custody.trustManifestSha256||
     body.nonce!==custody.custodianNonce||
-    expires>Date.parse(custody.custodianReceiptReceivedAt)+120000||
-    expires>Date.parse(custody.custodianSignatureExpiresAt))
+    (!recorded&&(expires>Date.parse(custody.custodianReceiptReceivedAt)+120000||
+    expires>Date.parse(custody.custodianSignatureExpiresAt))))
   deny('CUSTODIAN_RECEIPT_OR_SIGNER_CHANGED');
- return {body,mac};
+ return {body,mac,recorded};
 }
 function precheckB00106V2OwnerTicketHashes(body){
  const intent={
@@ -282,9 +319,18 @@ export async function inspectB00106V2OwnerCommandOtpOnce({
 }={}){
  if(typeof reserveAttemptOnce!=='function')
   deny('ATOMIC_DB_ATTEMPT_PORT_REQUIRED');
- const {body,mac}=preflightB00106V2OwnerTicket(input);
+ const {body,mac,recorded}=preflightB00106V2OwnerTicket(input);
  const precheck=precheckB00106V2OwnerTicketHashes(body);
- const record=Object.freeze({
+ const attemptCode=typeof input.otp==='string'&&/^[0-9]{8}$/.test(input.otp)?
+  input.otp:'INVALID_FORMAT';
+ const record=Object.freeze(recorded?{
+  jobId:B006_RECLAIM_BRIDGE,action:B00106_V2_OWNER_OTP_ACTION,
+  issueNonceSha256:precheck.nonceSha256,
+  consentSha256:precheck.explicitConsentSha256,
+  otpAttemptSha256:digest(mac,'RECORDED_OTP_ATTEMPT',
+   body.ticketId+'\n'+body.nonce+'\n'+attemptCode),
+  custodianReceiptSha256:precheck.custodianReceiptSha256
+ }:{
   jobId:B006_RECLAIM_BRIDGE,
   nonceSha256:precheck.nonceSha256,
   otpSubjectSha256:precheck.otpSubjectSha256,

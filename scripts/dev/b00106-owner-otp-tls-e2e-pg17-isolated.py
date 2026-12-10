@@ -16,6 +16,7 @@ APPROVAL_READER="ai_task_b00106_owner_approval_reader_dev"
 APPROVAL_WRITER="ai_task_b00106_owner_approval_writer_dev"
 JOB="978fd789-c82f-487a-8a6c-ba5039f0bf5c"
 SQL=ROOT/"scripts"/"dev"/"b00106-owner-otp-issue-reservations-dormant.sql"
+UPGRADE=ROOT/"scripts"/"dev"/"b00106-owner-otp-issue-ttl-5min-dev.sql"
 APPROVAL_SQL=ROOT/"scripts"/"dev"/"b00106-owner-approval-evidence-dormant.sql"
 SCENARIO=sys.argv[1] if len(sys.argv)>1 else 'correct'
 if SCENARIO not in ('correct','wrong','scope-drift','extra-grant','rls-disabled'):
@@ -76,6 +77,11 @@ try:
    "PASSWORD 'QA_ONLY_B00106_APPROVAL_READER_2026'"))
  run([BIN/"psql.exe","-X","-w","-v","ON_ERROR_STOP=1","-h","127.0.0.1",
   "-p",str(PORT),"-U","qa_admin","-d","postgres","-f",SQL])
+ # Explicit upgrade in this disposable PG17 only; runtime constraint must
+ # accept a five-minute one-shot Owner OTP without widening DB privileges.
+ run([BIN/"psql.exe","-X","-w","-v","ON_ERROR_STOP=1","-h","127.0.0.1",
+  "-p",str(PORT),"-U","qa_admin","-d","postgres","-f",UPGRADE],
+  env={**os.environ,"PGOPTIONS":"-c cst.b00106_otp_ttl_dev_only=B00106_DEV_APPROVED_5MIN"})
  table="ai_task_bridge.b00106_owner_otp_issue_reservations"
  run(psql(f"GRANT USAGE ON SCHEMA ai_task_bridge TO {ROLE}; "
   f"GRANT INSERT ON {table} TO {ROLE}; "

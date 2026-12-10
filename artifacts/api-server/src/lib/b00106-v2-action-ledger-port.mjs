@@ -1,0 +1,96 @@
+// B001-06 exact-action V2 issue / consumption ledger adapter, SOURCE ONLY.
+// No route or credential creation. No Google auth, email, signature or worker.
+const BRIDGE='978fd789-c82f-487a-8a6c-ba5039f0bf5c';
+const ACTION='APPROVE_EXACT_CST_DEV_B00106_V2_CUSTODIAN_RECEIPT';
+const ISSUER='ai_task_b00106_v2_owner_issuer_dev';
+const ISSUE='ai_task_bridge.b00106_v2_action_otp_issues';
+const CONSUME='ai_task_bridge.b00106_v2_action_otp_consumptions';
+const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const fail=x=>{throw Error('B00106_V2_ACTION_LEDGER_'+x)};
+const exact=(value,fields)=>value&&typeof value==='object'&&
+ !Array.isArray(value)&&Object.keys(value).sort().join('|')===fields.slice().sort().join('|');
+export const B00106_V2_ACTION_ISSUE_FIELDS=Object.freeze([
+ 'jobId','action','custodianReceiptSha256','ownerSessionSha256',
+ 'ticketSha256','issueNonceSha256','issuedAt','expiresAt']);
+export const B00106_V2_ACTION_CONSUME_FIELDS=Object.freeze([
+ 'jobId','action','issueNonceSha256','consentSha256',
+ 'otpAttemptSha256','custodianReceiptSha256']);
+const identitySql=`SELECT current_user::text AS current_role,session_user::text AS login_role,
+ current_database()::text AS db,current_setting('transaction_isolation')::text AS isolation,
+ current_setting('transaction_read_only')::text AS readonly,
+ coalesce((SELECT ssl FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid()),false) AS tls,
+ r.rolcanlogin,r.rolconnlimit,r.rolsuper,r.rolbypassrls,r.rolinherit
+ FROM pg_catalog.pg_roles r WHERE r.rolname=current_user`;
+export const B00106_V2_ACTION_ISSUE_INSERT=`INSERT INTO ${ISSUE}
+(job_id,action,custodian_receipt_sha256,owner_session_sha256,
+ ticket_sha256,issue_nonce_sha256,issued_at,expires_at)
+VALUES ($1::uuid,$2::text,$3::text,$4::text,$5::text,$6::text,$7::timestamptz,$8::timestamptz)`;
+export const B00106_V2_ACTION_CONSUME_INSERT=`INSERT INTO ${CONSUME}
+(job_id,action,issue_nonce_sha256,consent_sha256,
+ otp_attempt_sha256,custodian_receipt_sha256)
+VALUES ($1::uuid,$2::text,$3::text,$4::text,$5::text,$6::text)`;
+const grantsSql=`SELECT c.relrowsecurity AS rls,c.relforcerowsecurity AS force_rls,
+ has_any_column_privilege(current_user,c.oid,'INSERT') AS can_insert,
+ has_any_column_privilege(current_user,c.oid,'SELECT') AS can_select,
+ has_any_column_privilege(current_user,c.oid,'UPDATE') AS can_update,
+ has_table_privilege(current_user,c.oid,'DELETE') AS can_delete,
+ has_table_privilege(current_user,c.oid,'TRIGGER') AS can_trigger,
+ has_table_privilege(current_user,c.oid,'TRUNCATE') AS can_truncate,
+ has_schema_privilege(current_user,'ai_task_bridge','CREATE') AS can_create
+ FROM pg_catalog.pg_class c WHERE c.oid=$1::regclass`;
+function valid(record,kind){
+ const fields=kind==='issue'?B00106_V2_ACTION_ISSUE_FIELDS:B00106_V2_ACTION_CONSUME_FIELDS;
+ if(!exact(record,fields)||record.jobId!==BRIDGE||record.action!==ACTION)
+  fail('EXACT_ACTION_AND_FIELDS_REQUIRED');
+ const hashes=kind==='issue'?fields.slice(2,6):fields.slice(2);
+ if(hashes.some(k=>!hex(record[k])))fail('HASH_SHAPE_REQUIRED');
+ if(kind==='issue'){
+  const issued=Date.parse(record.issuedAt),expires=Date.parse(record.expiresAt);
+  if(!Number.isFinite(issued)||!Number.isFinite(expires)||
+    new Date(issued).toISOString()!==record.issuedAt||
+    new Date(expires).toISOString()!==record.expiresAt||
+    expires<=issued||expires-issued>300000)
+   fail('BOUNDED_TICKET_TIME_REQUIRED');
+ }
+ return fields.map(k=>record[k]);
+}
+async function writeOnce({client,record,kind}={}){
+ const fields=valid(record,kind);
+ if(!client||typeof client.query!=='function')fail('DEDICATED_CLIENT_REQUIRED');
+ let started=false,commitStarted=false,committed=false;
+ try{
+  await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE READ WRITE');
+  started=true;
+  const auth=await client.query(identitySql),a=auth?.rows?.[0];
+  if(auth?.rowCount!==1||a?.current_role!==ISSUER||a.login_role!==ISSUER||
+     a.db!=='postgres'||a.isolation!=='serializable'||a.readonly!=='off'||
+     a.tls!==true||a.rolcanlogin!==true||a.rolconnlimit!==1||
+     a.rolsuper!==false||a.rolbypassrls!==false||a.rolinherit!==false)
+   fail('EXACT_DIRECT_TLS_ISSUER_REQUIRED');
+  const table=kind==='issue'?ISSUE:CONSUME;
+  const grants=await client.query(grantsSql,[table]),g=grants?.rows?.[0];
+  if(grants?.rowCount!==1||g?.rls!==true||g.force_rls!==true||
+    g.can_insert!==true||g.can_select!==false||g.can_update!==false||
+    g.can_delete!==false||g.can_trigger!==false||g.can_truncate!==false||
+    g.can_create!==false)fail('INSERT_ONLY_FORCE_RLS_REQUIRED');
+  const sql=kind==='issue'?B00106_V2_ACTION_ISSUE_INSERT:B00106_V2_ACTION_CONSUME_INSERT;
+  const saved=await client.query(sql,fields);
+  if(saved?.rowCount!==1)fail('EXACT_ONE_INSERT_REQUIRED');
+  commitStarted=true;
+  await client.query('COMMIT');committed=true;
+  return Object.freeze({kind:kind==='issue'?'B00106_V2_ACTION_ISSUE_RECORDED':
+   'B00106_V2_ACTION_ATTEMPT_CONSUMED',accepted:true,rowCount:1,
+   authenticatedByDbPort:true,ownerAuthenticated:false,otpValidated:false,
+   issuerSigned:false,grantsOwnerApproval:false,grantsClaim:false,
+   grantsExecution:false,grantsAck:false});
+ }catch(e){
+  if(started&&!committed)await client.query('ROLLBACK').catch(()=>{});
+  if(commitStarted)fail('COMMIT_OUTCOME_UNCERTAIN_NO_RETRY');
+  if(e?.code==='23505')return Object.freeze({accepted:false,rowCount:0,
+   reason:'ACTION_ALREADY_USED',grantsClaim:false,grantsOwnerApproval:false});
+  if(String(e?.message).startsWith('B00106_V2_ACTION_LEDGER_'))throw e;
+  fail('DATABASE_REJECTED_NO_RETRY');
+ }
+}
+export const reserveB00106V2ActionIssueOnce=input=>writeOnce({...input,kind:'issue'});
+export const consumeB00106V2ActionOtpOnce=input=>writeOnce({...input,kind:'consume'});

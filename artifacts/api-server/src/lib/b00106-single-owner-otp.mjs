@@ -13,6 +13,7 @@ import {verifyB00106OpenClawReviewReceipt} from './b00106-openclaw-review-receip
 const fail=x=>{throw Error('B00106_SINGLE_OWNER_OTP_'+x)};
 const action='APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1';
 const prefix='b00106-one-owner-v1.';
+const OWNER_OTP_LIFETIME_MS=5*60*1000;
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const mac=(k,d,s)=>createHmac('sha256',k).update(d+'\n'+s).digest();
 const eq=(a,b)=>a.length===b.length&&timingSafeEqual(a,b);
@@ -36,7 +37,8 @@ function identity({user,sessionToken,review,nowMs,env}){
 function base({user,sessionToken,review,reviewReceipt,serverReviewSecretBase64url,nowMs,env,secretBase64url}){
  if(!Number.isSafeInteger(nowMs)||nowMs<=0)fail('SERVER_CLOCK_REQUIRED');
  const provenance=verifyB00106OpenClawReviewReceipt({review,receipt:reviewReceipt,nowMs,
-  serverReviewSecretBase64url});
+  serverReviewSecretBase64url,
+  runtimeGitSha:process.env.NODE_ENV==='test'?env?.__testRuntimeGitSha:undefined});
  const owner=identity({user,sessionToken,review,nowMs,env});
  if(provenance.reviewDigestSha256!==owner.reviewDigestSha256)
   fail('REVIEW_RECEIPT_MISMATCH');
@@ -73,7 +75,8 @@ function parse(ticket,k,nowMs){
   !/^[a-f0-9]{64}$/.test(body.sourceCommit)||
   !Number.isSafeInteger(body.issuedAt)||!Number.isSafeInteger(body.expiresAt)||
   body.issuedAt>nowMs+5000||body.expiresAt<=nowMs||
-  body.expiresAt<=body.issuedAt||body.expiresAt-body.issuedAt>90000)
+  body.expiresAt<=body.issuedAt||
+  body.expiresAt-body.issuedAt>OWNER_OTP_LIFETIME_MS)
   fail('PURPOSE_OR_EXPIRY_INVALID');
  return body;
 }
@@ -90,7 +93,7 @@ export async function issueB00106SingleOwnerOtp({
   serverReviewSecretBase64url,nowMs,env,secretBase64url});
  const nonce=randomBytes(32).toString('base64url');
  const ticketId=randomBytes(16).toString('hex');
- const expiresAt=nowMs+90000;
+ const expiresAt=nowMs+OWNER_OTP_LIFETIME_MS;
  let reserved;try{reserved=await reserveIssueOnce(Object.freeze({
   bridgeJobId:B006_RECLAIM_BRIDGE,ownerId:who.ownerId,
   reviewDigestSha256:who.reviewDigestSha256,ownerSessionSha256:who.ownerSessionSha256,

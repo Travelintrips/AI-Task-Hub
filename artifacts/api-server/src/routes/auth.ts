@@ -10,11 +10,17 @@ import { inspectB00106V2LiveOwnerIdentity } from "../lib/b00106-postnative-v2-li
 import { bindB00106OwnerMailRecipient } from "../lib/b00106-owner-mail-identity.mjs";
 import { issueB00106OwnerHttpCsrf } from "../lib/b00106-owner-http-guard.mjs";
 import { createB00106OwnerOtpHttpRouter } from "../lib/b00106-owner-otp-http-router.mjs";
+import { createB00106OwnerOtpStatusHandler } from "../lib/b00106-owner-otp-status.mjs";
+import { createB00106OwnerIdentityOnlyOtpHandlers } from "../lib/b00106-owner-identity-only-otp.mjs";
+import { createB00106OwnerIdentityRuntimePorts } from "../lib/b00106-owner-identity-runtime-ports.mjs";
+import { createIssue1947Phase0PreconsentHandlers } from "../lib/issue1947_phase0_preconsent_http.mjs";
+import { createIssue1947Phase0PreconsentRuntimePorts } from "../lib/issue1947_phase0_preconsent_runtime_ports.mjs";
 import { createB00106OwnerRuntimePorts } from "../lib/b00106-owner-runtime-ports.mjs";
 import {
   selectUniqueActiveGoogleDevProfile,
   trustedGoogleDevProfilePin,
   profileMatchesTrustedGoogleDevPin,
+  selectB00106CanonicalGlobalOwner,
 } from "../lib/google-dev-profile-match";
 import { createClient } from "@supabase/supabase-js";
 import { db, usersTable, type UserRole, USER_ROLES } from "@workspace/db";
@@ -361,6 +367,43 @@ router.post("/auth/google", async (req: Request, res: Response): Promise<void> =
   }
 });
 
+// B001-06: reuse the canonical Auth Admin app_metadata pin already required
+// by DEV Google login. No first-match fallback, email-only identity, token
+// mint, Owner consent, OTP issue, DB write or PROD permission here.
+async function readB00106CanonicalCurrentOwner({
+  verifiedGoogleEmail, providerAppMetadata, signedAppUser,
+}: {
+  verifiedGoogleEmail: string; providerAppMetadata: unknown;
+  signedAppUser: AuthUser;
+}) {
+  // Provider authentication MUST already have succeeded through getUser().
+  // The signed JWT must name the exact same current database Owner profile.
+  const pin = trustedGoogleDevProfilePin(providerAppMetadata, USER_ROLES);
+  if (pin === "invalid") return null;
+  const columns = {
+    id: usersTable.id, email: usersTable.email, role: usersTable.role,
+    companyId: usersTable.companyId, isActive: usersTable.isActive,
+    loginStatus: sql<string>`"users"."status"`,
+  };
+  const matchingProfiles = await db.select(columns).from(usersTable)
+    .where(sql`lower(btrim(${usersTable.email})) = ${verifiedGoogleEmail}`)
+    .limit(2);
+  let pinnedProfiles: typeof matchingProfiles | undefined;
+  if (matchingProfiles.length > 1 && pin !== "absent") {
+    // Pin is only a selector. Re-query the database using BOTH the
+    // verified provider email AND exact current TEXT ID, then revalidate
+    // active status, global company, role, JWT identity and Google pin.
+    pinnedProfiles = await db.select(columns).from(usersTable)
+      .where(sql`lower(btrim(${usersTable.email})) = ${verifiedGoogleEmail}
+        AND ${usersTable.id}::text = ${pin.id}`)
+      .limit(2);
+  }
+  return selectB00106CanonicalGlobalOwner({
+    matchingProfiles, pinnedProfiles, providerAppMetadata,
+    signedAppUser, verifiedGoogleEmail, allowedRoles: USER_ROLES,
+  });
+}
+
 // GPT02 operator identity READINESS only. Dashboard DEV login remains passwordless.
 // This endpoint does not sign an approval, issue a nonce/grant, create a task or dispatch.
 // It checks a separately verified Google identity against the active Hub Super Admin.
@@ -406,19 +449,15 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
         res.status(403).json({ error: "INDEPENDENT_GOOGLE_IDENTITY_NOT_VERIFIED" });
         return;
       }
-      // Do not select the first of two duplicate normalized email records.
-      // The user must still be active in the CURRENT database.
-      const matchingAdmins = await db.select({
-        id: usersTable.id, email: usersTable.email, role: usersTable.role,
-        companyId: usersTable.companyId, isActive: usersTable.isActive,
-        loginStatus: sql<string>`"users"."status"`,
-      }).from(usersTable)
-        .where(sql`lower(btrim(${usersTable.email})) = ${email}`).limit(2);
-      const activeAdmin = matchingAdmins.length === 1 ? matchingAdmins[0] : null;
-      if (!activeAdmin || !activeAdmin.isActive || activeAdmin.role !== "super_admin" ||
-          String(activeAdmin.id) !== String(req.user.id) ||
-          activeAdmin.email.trim().toLowerCase() !== req.user.email.trim().toLowerCase() ||
-          String(activeAdmin.companyId) !== String(req.user.companyId)) {
+      // Exact currently active Owner (not a first-email-match). The same
+      // Auth Admin pin used by DEV Google login disambiguates a duplicate
+      // normalized email without granting any extra role or consent.
+      const activeAdmin = await readB00106CanonicalCurrentOwner({
+        verifiedGoogleEmail: email,
+        providerAppMetadata: googleUser.app_metadata,
+        signedAppUser: req.user,
+      });
+      if (!activeAdmin) {
         res.status(403).json({ error: "SUPER_ADMIN_ACCOUNT_MISMATCH" });
         return;
       }
@@ -494,15 +533,20 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
 // Reuse the same authenticated Supabase Google and unique-current-Owner
 // checks as /operator-identity-preflight. This is one live provider callback,
 // NOT a browser-supplied Owner identity or permission to issue OTP.
-async function verifyB00106HttpOwner({ req, googleAccessToken }: {
+async function verifyB00106HttpOwner({ req, googleAccessToken, identityScope }: {
   req: Request; googleAccessToken: string;
+  identityScope?: "ISSUE1947_PHASE0_PRECONSENT";
 }): Promise<{ user: AuthUser; sessionToken: string; verifiedGoogleOwner: true;
   verifiedOwnerEmail: string;
   googleIdentityProof: { verifiedGoogleOwner: true; googleSubjectId: string;
     googleVerifiedAtMs: number } }> {
+  const identityEnabled = identityScope === "ISSUE1947_PHASE0_PRECONSENT"
+    ? process.env.ISSUE1947_PHASE0_PRECONSENT_ENABLED === "true"
+    : (process.env.B00106_OWNER_IDENTITY_OTP_ENABLED === "true" ||
+        (process.env.B00106_OWNER_OTP_ISSUE_ENABLED === "true" &&
+         process.env.B00106_OWNER_OTP_HTTP_BINDING_ENABLED === "true"));
   if (isProduction || process.env.APP_ENV !== "development" ||
-      process.env.B00106_OWNER_OTP_ISSUE_ENABLED !== "true" ||
-      process.env.B00106_OWNER_OTP_HTTP_BINDING_ENABLED !== "true" ||
+      !identityEnabled ||
       !req.user || req.user.role !== "super_admin" ||
       !hasRecentVerifiedGpt02DevGoogleOperator(req.user)) {
     throw new Error("B00106_VERIFIED_OWNER_REQUIRED");
@@ -527,15 +571,16 @@ async function verifyB00106HttpOwner({ req, googleAccessToken }: {
   if (error || !googleUser || !normalizedEmail ||
       !googleUser.email_confirmed_at || !hasGoogleIdentity)
     throw new Error("B00106_GOOGLE_PROVIDER_REJECTED");
-  // LIMIT 2 intentionally rejects duplicate normalized email rows.
-  const matchingProfiles = await db.select({
-    id: usersTable.id, email: usersTable.email, role: usersTable.role,
-    companyId: usersTable.companyId, isActive: usersTable.isActive,
-    loginStatus: sql<string>`"users"."status"`,
-  }).from(usersTable)
-    .where(sql`lower(btrim(${usersTable.email})) = ${normalizedEmail}`).limit(2);
-  if (matchingProfiles.length !== 1)
-    throw new Error("B00106_UNIQUE_ACTIVE_OWNER_REQUIRED");
+  // Use the same canonical app_metadata account pin and current DB
+  // match as the DEV Google login. Unpinned duplicate emails are rejected;
+  // never pick the first row or infer authorization from email alone.
+  const activeOwner = await readB00106CanonicalCurrentOwner({
+    verifiedGoogleEmail: normalizedEmail,
+    providerAppMetadata: googleUser.app_metadata,
+    signedAppUser: req.user,
+  });
+  if (!activeOwner)
+    throw new Error("B00106_CANONICAL_ACTIVE_OWNER_REQUIRED");
   const googleJwt = jwt.decode(googleAccessToken);
   const methods = googleJwt && typeof googleJwt === "object"
     ? googleJwt.amr : undefined;
@@ -550,11 +595,11 @@ async function verifyB00106HttpOwner({ req, googleAccessToken }: {
   // provider identity, current active Super Admin and canonical email.
   inspectB00106V2LiveOwnerIdentity({
     signedAppUser: req.user, liveSupabaseUser: googleUser,
-    activeDbUser: matchingProfiles[0], verifiedGoogleAt,
+    activeDbUser: activeOwner, verifiedGoogleAt,
   });
   const mail = bindB00106OwnerMailRecipient({
     signedAppUser: req.user, liveSupabaseUser: googleUser,
-    activeDbUser: matchingProfiles[0], verifiedGoogleAt,
+    activeDbUser: activeOwner, verifiedGoogleAt,
   });
   const authorization = req.headers.authorization;
   if (typeof authorization !== "string" ||
@@ -565,6 +610,44 @@ async function verifyB00106HttpOwner({ req, googleAccessToken }: {
     googleIdentityProof: { verifiedGoogleOwner: true,
       googleSubjectId: googleUser.id, googleVerifiedAtMs: verifiedGoogleAt } };
 }
+
+// ISSUE1947 Phase-0 PRE-ACTIVATION consent: this route belongs to the
+// already-live Hub DEV, not the Phase-0 candidate. Its own purpose-scoped
+// OTP/receipt has NO B001-06 approval, SQL, worker or deployment authority.
+// Default OFF; existing signed app JWT and fresh independent Google
+// provider/current canonical Super Admin identity are both required.
+const issue1947Preconsent=createIssue1947Phase0PreconsentHandlers({
+  verifyOwner:({req,googleAccessToken})=>verifyB00106HttpOwner({
+    req,googleAccessToken,identityScope:"ISSUE1947_PHASE0_PRECONSENT"
+  }),
+  getPorts:()=>createIssue1947Phase0PreconsentRuntimePorts(),
+});
+router.get("/auth/issue1947/phase0-preconsent/status",requireAuth,
+  issue1947Preconsent.status);
+router.post("/auth/issue1947/phase0-preconsent/issue",requireAuth,
+  issue1947Preconsent.issue);
+router.post("/auth/issue1947/phase0-preconsent/confirm",requireAuth,
+  issue1947Preconsent.confirm);
+
+// DEV-only Owner identity OTP. Separate from legacy command approval OTP.
+// No HMAC review, consent, event13, approval evidence or worker adapters.
+const b00106IdentityOtp = createB00106OwnerIdentityOnlyOtpHandlers({
+  getPorts: () => createB00106OwnerIdentityRuntimePorts(),
+  verifyOwner: verifyB00106HttpOwner,
+});
+router.get("/auth/gpt02/b00106-owner-identity-otp/status", requireAuth,
+  b00106IdentityOtp.status);
+router.post("/auth/gpt02/b00106-owner-identity-otp/issue", requireAuth,
+  b00106IdentityOtp.issue);
+router.post("/auth/gpt02/b00106-owner-identity-otp/confirm", requireAuth,
+  b00106IdentityOtp.confirm);
+
+// B001-06 read-only status uses the EXISTING JWT and server-owned port factory,
+// without changing the SHA-pinned source-only issue/confirm router or issuing OTP.
+router.get("/auth/gpt02/b00106-owner-otp/status", requireAuth,
+  createB00106OwnerOtpStatusHandler({
+    getPorts: () => createB00106OwnerRuntimePorts(),
+  }));
 
 // B001-06 staged: real DEV server ports, no process/DB/email side effects at mount.
 // Default OFF returns 404. Missing any protected credential or role returns 503.

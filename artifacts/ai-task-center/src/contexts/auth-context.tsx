@@ -1,4 +1,9 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from "react";
+import { useLocation } from "wouter";
+import { B00106_OTP_PAGE, consumeB00106OtpStepup, B00106_OTP_STEPUP_INTENT_KEY } from "@/lib/b00106-owner-otp-flow";
+import { bindB00106FreshGoogleMemory, clearB00106OwnerOtpMemory } from "@/lib/b00106-owner-otp-client";
+import { ISSUE1947_PRECONSENT_PAGE, ISSUE1947_PRECONSENT_STEPUP_KEY, consumeIssue1947GoogleStepup } from "@/lib/issue1947-phase0-preconsent-flow";
+import { bindIssue1947FreshGoogleMemory, clearIssue1947PreconsentMemory } from "@/lib/issue1947-phase0-preconsent-client";
 import {
   getStoredToken, getStoredUser, storeAuth, clearAuth, initAuthTokenGetter,
   apiLogin, apiGoogleLogin, apiGetMe, type AuthUser,
@@ -20,6 +25,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const [, navigate] = useLocation();
   const [user, setUser]       = useState<AuthUser | null>(getStoredUser);
   const [token, setToken]     = useState<string | null>(getStoredToken);
   const [isLoading, setLoading] = useState(true);
@@ -51,6 +57,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (handoffEnabled && callback && (!supabaseAccessToken || callback.error || callback.code)) {
             if (!cancelled) {
               clearAuth(); setToken(null); setUser(null);
+              try { window.sessionStorage.removeItem(B00106_OTP_STEPUP_INTENT_KEY); } catch {}
+              try { window.sessionStorage.removeItem(ISSUE1947_PRECONSENT_STEPUP_KEY); } catch {}
+              clearB00106OwnerOtpMemory();
+              clearIssue1947PreconsentMemory();
               setGoogleLoginError(devGoogleCallbackErrorMessage(callback));
             }
             return;
@@ -64,12 +74,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           storeAuth(t, u);
           setToken(t);
           setUser(u);
-          if (handoffEnabled) setGoogleLoginError(null);
+          if (handoffEnabled) {
+            setGoogleLoginError(null);
+            // Only a deliberate B001-06 Owner action consumes a single-use
+            // non-secret step-up intent. The provider token stays in memory
+            // for a bounded OTP exchange; never in localStorage or URL.
+            let ownerStepupRequested = false;
+            try {
+              ownerStepupRequested = consumeB00106OtpStepup({
+                host: window.location.hostname, storage: window.sessionStorage,
+              });
+            } catch { clearB00106OwnerOtpMemory(); }
+            let phase0StepupRequested = false;
+            try {
+              phase0StepupRequested = consumeIssue1947GoogleStepup({
+                host: window.location.hostname, storage: window.sessionStorage,
+              });
+            } catch { clearIssue1947PreconsentMemory(); }
+            // Never allow one OAuth callback to authorize two different
+            // purpose-specific OTP workflows. Both intents are single-use.
+            if (ownerStepupRequested && phase0StepupRequested) {
+              clearB00106OwnerOtpMemory();
+              clearIssue1947PreconsentMemory();
+            } else if (phase0StepupRequested && bindIssue1947FreshGoogleMemory({
+              providerToken: supabaseAccessToken,
+              signedAppToken: t, ownerEmail: u.email, ownerRole: u.role,
+            })) {
+              navigate(ISSUE1947_PRECONSENT_PAGE, { replace: true });
+            } else if (ownerStepupRequested && bindB00106FreshGoogleMemory({
+              providerToken: supabaseAccessToken,
+              signedAppToken: t, ownerEmail: u.email, ownerRole: u.role,
+            })) {
+              navigate(B00106_OTP_PAGE, { replace: true });
+            }
+          }
         } catch (error: unknown) {
           if (cancelled) return;
           clearAuth();
           setToken(null);
           setUser(null);
+          try { window.sessionStorage.removeItem(B00106_OTP_STEPUP_INTENT_KEY); } catch {}
+          try { window.sessionStorage.removeItem(ISSUE1947_PRECONSENT_STEPUP_KEY); } catch {}
+          clearB00106OwnerOtpMemory();
+          clearIssue1947PreconsentMemory();
           if (handoffEnabled) setGoogleLoginError(devGoogleFailureMessage(error));
         } finally {
           // A second scrub after the async exchange protects against
@@ -111,6 +158,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {
+    clearB00106OwnerOtpMemory();
+    clearIssue1947PreconsentMemory();
     const { token: t, user: u } = await apiLogin(email, password);
     storeAuth(t, u);
     setToken(t);
@@ -120,6 +169,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const clearGoogleLoginError = useCallback(() => setGoogleLoginError(null), []);
 
   const logout = useCallback(() => {
+    clearB00106OwnerOtpMemory();
+    clearIssue1947PreconsentMemory();
+    try { window.sessionStorage.removeItem(B00106_OTP_STEPUP_INTENT_KEY); } catch {}
+    try { window.sessionStorage.removeItem(ISSUE1947_PRECONSENT_STEPUP_KEY); } catch {}
     clearAuth();
     setToken(null);
     setUser(null);

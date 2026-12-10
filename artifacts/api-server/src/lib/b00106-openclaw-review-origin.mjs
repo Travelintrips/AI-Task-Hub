@@ -14,7 +14,7 @@ const DOMAIN='CST_DEV_B00106_OPENCLAW_ADVISORY_REVIEW_RECEIPT_V1\n';
 const EXACT=(x,keys)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&
  Object.keys(x).sort().join('|')===[...keys].sort().join('|');
 const ACTOR='cst-engineering-reviewer';
-function inspectCliReview({cli,expectedSourceCommit,nowMs,exitCode}={}){
+export function inspectCliReview({cli,expectedSourceCommit,nowMs,exitCode}={}){
  if(!Number.isSafeInteger(nowMs)||nowMs<=0)deny('TRUSTED_CLOCK_REQUIRED');
  if(!H64.test(expectedSourceCommit))deny('EXACT_SOURCE_SHA256_REQUIRED');
  // The target reviewed SHA here is SHA-256 of source bundle; Git SHA-1 is not
