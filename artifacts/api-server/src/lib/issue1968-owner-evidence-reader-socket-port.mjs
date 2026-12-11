@@ -1,5 +1,6 @@
 import net from 'node:net';
 import path from 'node:path';
+import os from 'node:os';
 import {createHash} from 'node:crypto';
 
 const REVIEW_REQUEST_KIND='ISSUE1968_OWNER_REVIEW_RECEIPT_READ_REQUEST_V1';
@@ -112,10 +113,13 @@ export function createIssue1968OwnerEvidenceReaderSocketPort({
   if(enabled!==true)deny('CLIENT_DEFAULT_OFF');
   if(typeof socketPath!=='string'||socketPath.length<1||socketPath.length>200)
     deny('SOCKET_PATH_REQUIRED');
+  const testSocketPath = process.env.NODE_ENV==='test' &&
+    path.dirname(path.resolve(socketPath))===path.resolve(os.tmpdir()) &&
+    path.basename(socketPath).startsWith('issue1968-evidence-reader-') &&
+    path.basename(socketPath).endsWith('.sock');
   if(process.platform==='win32'
     ? !socketPath.startsWith('\\\\.\\pipe\\')
-    : !(socketPath.startsWith('/run/cst-issue1968-evidence-reader/')||
-       (process.env.NODE_ENV==='test'&&path.isAbsolute(socketPath))))
+    : !(socketPath.startsWith('/run/cst-issue1968-evidence-reader/')||testSocketPath))
     deny('AF_UNIX_SOCKET_PATH_REQUIRED');
   if(!GIT40.test(expectedSignerSourceSha||''))deny('EXPECTED_SIGNER_SOURCE_SHA_REQUIRED');
   if(!Number.isSafeInteger(timeoutMs)||timeoutMs<250||timeoutMs>10000)
