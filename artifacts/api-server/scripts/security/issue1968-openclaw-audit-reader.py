@@ -160,6 +160,7 @@ def validate_context_row(row: sqlite3.Row, request: dict[str, Any], now_ms: int)
 
 
 def read_context_from_database(request: dict[str, Any], *, database_path: str,
+                               expected_db_uid: int, expected_db_gid: int,
                                now_ms: int | None = None, connect_factory=None) -> dict[str, Any]:
     validate_request(request)
     now = int(time.time() * 1000) if now_ms is None else now_ms
@@ -168,8 +169,12 @@ def read_context_from_database(request: dict[str, Any], *, database_path: str,
         st = os.lstat(path)
     except OSError:
         deny("OPENCLAW_AUDIT_DATABASE_MISSING")
+    if (type(expected_db_uid) is not int or expected_db_uid < 0
+            or type(expected_db_gid) is not int or expected_db_gid < 0):
+        deny("OPENCLAW_AUDIT_DATABASE_OWNER_PIN_REQUIRED")
     if (stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode)
-            or st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) & 0o022):
+            or st.st_uid != expected_db_uid or st.st_gid != expected_db_gid
+            or stat.S_IMODE(st.st_mode) & 0o022):
         deny("OPENCLAW_AUDIT_DATABASE_CUSTODY_INVALID")
     if connect_factory is None:
         uri = path.resolve().as_uri() + "?mode=ro"
@@ -275,6 +280,10 @@ def main() -> int:
             "CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_PATH",
             "/var/lib/cst-issue1968-openclaw-audit/state/openclaw.sqlite",
         )
+        db_owner_uid = env.get("CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_UID", "")
+        db_owner_gid = env.get("CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_GID", "")
+        if not db_owner_uid.isdigit() or not db_owner_gid.isdigit():
+            deny("OPENCLAW_AUDIT_DATABASE_OWNER_PIN_REQUIRED")
         allowed_uid = env.get("CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_UID", "")
         allowed_gid = env.get("CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_GID", "")
         if not allowed_uid.isdigit() or not allowed_gid.isdigit():
