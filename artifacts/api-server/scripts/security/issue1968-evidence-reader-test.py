@@ -232,6 +232,7 @@ class EvidenceReaderTests(unittest.TestCase):
         self.assertEqual(result["reviewRunId"], REVIEW_RUN_ID)
         self.assertEqual(result["reviewExecutionId"], REVIEW_EXECUTION_ID)
         self.assertEqual(result["reviewContextId"], REVIEW_CONTEXT_ID)
+        self.assertEqual(result["reviewedSignerSourcePr"], 360)
         self.assertEqual(result["reviewBundleSha256"], SOURCE_BUNDLE_SHA)
         self.assertEqual(result["reviewExecutionContextSha256"], "9" * 64)
         self.assertEqual(result["ownerRole"], "super_admin")
