@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
+import socket
 import sqlite3
 import tempfile
+import threading
 import unittest
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -254,6 +259,79 @@ class OpenClawAuditReaderTests(unittest.TestCase):
         })
         make_database(self.db, context=context)
         self.denied("AUDIT_CONTEXT_TRUST_DOMAIN_INVALID")
+
+    def test_default_off_refuses_before_opening_socket_or_database(self):
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=True), contextlib.redirect_stderr(stderr):
+            self.assertEqual(READER.main(), 78)
+        self.assertIn("OPENCLAW_AUDIT_READER_DEFAULT_OFF", stderr.getvalue())
+
+    def test_unix_socket_round_trip_uses_peer_credentials_and_canonical_frames(self):
+        socket_path = Path(self.temp.name) / "audit.sock"
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(socket_path))
+        os.chmod(socket_path, 0o600)
+        server.listen(1)
+        errors = []
+
+        def serve_once():
+            try:
+                conn, _ = server.accept()
+                with conn:
+                    conn.settimeout(3.0)
+                    req = READER.read_frame(conn)
+                    response = READER.read_context_from_database(
+                        req, database_path=str(self.db), now_ms=NOW
+                    )
+                    READER.send_frame(conn, response)
+            except Exception as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=serve_once, daemon=True)
+        thread.start()
+        response = READER.read_openclaw_audit_context_socket(
+            request(), socket_path=str(socket_path),
+            expected_uid=os.geteuid(), expected_gid=os.getegid()
+        )
+        thread.join(timeout=3.0)
+        server.close()
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(response["agentId"], AGENT)
+        self.assertEqual(response["executionId"], EXECUTION_ID)
+
+    def test_unix_socket_rejects_wrong_server_peer_uid(self):
+        socket_path = Path(self.temp.name) / "audit-peer.sock"
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(socket_path))
+        os.chmod(socket_path, 0o600)
+        server.listen(1)
+        thread = threading.Thread(target=lambda: server.accept()[0].close(), daemon=True)
+        thread.start()
+        try:
+            with self.assertRaisesRegex(READER.AuditReaderError, "OPENCLAW_AUDIT_READER_PEER_MISMATCH"):
+                READER.read_openclaw_audit_context_socket(
+                    request(), socket_path=str(socket_path),
+                    expected_uid=os.geteuid() + 1, expected_gid=os.getegid()
+                )
+        finally:
+            thread.join(timeout=3.0)
+            server.close()
+
+    def test_dormant_systemd_candidates_are_read_only_and_networkless(self):
+        service = (HERE / "issue1968-openclaw-audit-reader-dev.service.candidate").read_text()
+        socket_unit = (HERE / "issue1968-openclaw-audit-reader-dev.socket.candidate").read_text()
+        tmpfiles = (HERE / "issue1968-openclaw-audit-reader-dev.tmpfiles.conf.candidate").read_text()
+        self.assertIn("OPENCLAW_AUDIT_READER_ENABLED=false", service)
+        self.assertIn("BindReadOnlyPaths=", service)
+        self.assertIn("ProtectHome=yes", service)
+        self.assertIn("PrivateNetwork=yes", service)
+        self.assertIn("RestrictAddressFamilies=AF_UNIX", service)
+        self.assertIn("NoNewPrivileges=yes", service)
+        self.assertNotIn("LoadCredential", service)
+        self.assertIn("SocketGroup=cst-issue1968-openclaw-audit-readers", socket_unit)
+        self.assertIn("SocketMode=0660", socket_unit)
+        self.assertIn("0750 root cst-issue1968-openclaw-audit-readers", tmpfiles)
 
 
 if __name__ == "__main__":
