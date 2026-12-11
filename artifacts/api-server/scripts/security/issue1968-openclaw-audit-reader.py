@@ -289,15 +289,18 @@ def main() -> int:
         )
         expected_uid = env.get("CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_UID", "")
         expected_gid = env.get("CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_GID", "")
-        if not expected_uid.isdigit() or not expected_gid.isdigit():
+        socket_gid = env.get("CST_DEV_ISSUE1968_OPENCLAW_AUDIT_SOCKET_GID", "")
+        if not expected_uid.isdigit() or not expected_gid.isdigit() or not socket_gid.isdigit():
             deny("AUDIT_READER_SOCKET_CUSTODY_CONFIGURATION_REQUIRED")
+        if os.geteuid() != int(expected_uid) or os.getegid() != int(expected_gid):
+            deny("AUDIT_READER_PROCESS_IDENTITY_MISMATCH")
         parent = os.lstat(str(Path(socket_path).parent))
         sock_stat = os.lstat(socket_path)
         if (stat.S_ISLNK(parent.st_mode) or not stat.S_ISDIR(parent.st_mode)
-                or parent.st_uid != os.geteuid() or parent.st_gid != int(expected_gid)
+                or parent.st_uid != 0 or parent.st_gid != int(socket_gid)
                 or stat.S_IMODE(parent.st_mode) != 0o750
                 or stat.S_ISLNK(sock_stat.st_mode) or not stat.S_ISSOCK(sock_stat.st_mode)
-                or sock_stat.st_uid != int(expected_uid) or sock_stat.st_gid != int(expected_gid)
+                or sock_stat.st_uid != int(expected_uid) or sock_stat.st_gid != int(socket_gid)
                 or stat.S_IMODE(sock_stat.st_mode) != 0o660):
             deny("AUDIT_READER_SOCKET_CUSTODY_INVALID")
         server = socket.socket(fileno=3)
