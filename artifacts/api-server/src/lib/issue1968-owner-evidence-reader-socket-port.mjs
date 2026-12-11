@@ -13,6 +13,8 @@ const HEX64=/^[a-f0-9]{64}$/;
 const GIT40=/^[a-f0-9]{40}$/;
 const HEX32=/^[a-f0-9]{32}$/;
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const RUN_ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
+const IDENTITY_REF=/^[\\x21-\\x7e]{1,256}$/;
 const ATTEMPT_KEYS=[
   'kind','ticketId','nonceSha256','ownerGoogleUid','ownerAuthSessionId',
   'ownerInternalUserId','ownerEmailSha256','ownerSessionSha256',
@@ -126,8 +128,10 @@ export function createIssue1968OwnerEvidenceReaderSocketPort({
     },timeoutMs);
     const keys=[
       'kind','reviewReceiptSha256','reviewReceiptPersisted',
-      'reviewReceiptSignatureVerified','reviewerAgent','executorAgent',
-      'reviewerDistinctFromExecutor','reviewedSignerSourceSha',
+      'reviewReceiptSignatureVerified','reviewerExecutionIdentityVerified',
+      'reviewRunId','reviewExecutionId','reviewContextId',
+      'reviewedSignerSourcePr','reviewBundleSha256','reviewExecutionContextSha256',
+      'reviewerAgent','executorAgent','reviewerDistinctFromExecutor','reviewedSignerSourceSha',
       'reviewedBaselineSha','reviewedCandidateSha','reviewedArchiveSha256',
       'reviewedRollbackPlanSha256'
     ];
@@ -135,6 +139,13 @@ export function createIssue1968OwnerEvidenceReaderSocketPort({
       response.reviewReceiptSha256!==reviewReceiptSha256||
       response.reviewReceiptPersisted!==true||
       response.reviewReceiptSignatureVerified!==true||
+      response.reviewerExecutionIdentityVerified!==true||
+      !RUN_ID.test(response.reviewRunId||'')||
+      !IDENTITY_REF.test(response.reviewExecutionId||'')||
+      !IDENTITY_REF.test(response.reviewContextId||'')||
+      response.reviewedSignerSourcePr!==360||
+      !HEX64.test(response.reviewBundleSha256||'')||
+      !HEX64.test(response.reviewExecutionContextSha256||'')||
       response.reviewerAgent!=='cst-engineering-reviewer'||
       response.executorAgent!=='gpt02-dev'||
       response.reviewerDistinctFromExecutor!==true||
@@ -153,6 +164,11 @@ export function createIssue1968OwnerEvidenceReaderSocketPort({
       reviewedCandidateSha:response.reviewedCandidateSha,
       reviewedArchiveSha256:response.reviewedArchiveSha256,
       reviewReceiptSha256:response.reviewReceiptSha256,
+      reviewRunId:response.reviewRunId,
+      reviewExecutionId:response.reviewExecutionId,
+      reviewContextId:response.reviewContextId,
+      reviewBundleSha256:response.reviewBundleSha256,
+      reviewExecutionContextSha256:response.reviewExecutionContextSha256,
       rollbackPlanSha256:response.reviewedRollbackPlanSha256
     });
   }
