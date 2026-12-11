@@ -90,7 +90,7 @@ CREATE TABLE ai_platform.issue1968_openclaw_review_receipts (
   review_run_id uuid NOT NULL UNIQUE,
   reviewed_signer_source_sha text NOT NULL CHECK (reviewed_signer_source_sha ~ '^[a-f0-9]{40}$'),
   reviewed_candidate_sha text NOT NULL CHECK (reviewed_candidate_sha='823a17fcaa0edd047991dc327bfd39713ca8a649'),
-  reviewed_baseline_sha text NOT NULL CHECK (reviewed_baseline_sha='bd179706aa2ee578f01d93d4709a3f7595c6c05dc'),
+  reviewed_baseline_sha text NOT NULL CHECK (reviewed_baseline_sha='bd179706aa2ee578f01d630145249db7e4c28549'),
   reviewed_archive_sha256 text NOT NULL CHECK (reviewed_archive_sha256='9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5'),
   reviewed_rollback_plan_sha256 text NOT NULL CHECK (reviewed_rollback_plan_sha256='c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2'),
   reviewer_agent text NOT NULL CHECK (reviewer_agent='cst-engineering-reviewer'),
