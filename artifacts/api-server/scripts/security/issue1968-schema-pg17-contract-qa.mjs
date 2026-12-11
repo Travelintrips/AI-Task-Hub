@@ -9,6 +9,11 @@ if (target.hostname !== '127.0.0.1' || target.port !== '5432' || target.pathname
 }
 const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 5000 });
 const ddl = await readFile(new URL('./issue1968-cstdev-schema-candidate-v2.sql', import.meta.url), 'utf8');
+if (ddl.includes('{1,256}') ||
+    !ddl.includes("char_length(receipt_claims_json->>'reviewExecutionId') BETWEEN 1 AND 256") ||
+    !ddl.includes("char_length(receipt_claims_json->>'reviewContextId') BETWEEN 1 AND 256")) {
+  throw new Error('POSTGRESQL_REGEX_COMPATIBILITY_GUARD_MISSING');
+}
 const pass = (label) => process.stdout.write('PASS ' + label + '\n');
 
 try {
@@ -79,6 +84,22 @@ try {
   if (stored.rows.length !== 1 || stored.rows[0].review_run_id !== claims.reviewRunId) {
     throw new Error('RESP_RUN_ID_INSERT_READBACK_MISMATCH');
   }
+  const invalidClaims = { ...claims, reviewExecutionId: 'x'.repeat(257) };
+  let invalidExecutionRejected = false;
+  try {
+    await client.query(
+      "INSERT INTO ai_platform.issue1968_openclaw_review_receipts (receipt_sha256,issue,environment,review_run_id,reviewed_signer_source_sha,reviewed_candidate_sha,reviewed_baseline_sha,reviewed_archive_sha256,reviewed_rollback_plan_sha256,reviewer_agent,executor_agent,verdict,receipt_claims_json,reviewer_spki_sha256,signature_base64url) VALUES ($1,1968,'CST-DEV',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13)",
+      ['e'.repeat(64), invalidClaims.reviewRunId + '_invalid', invalidClaims.reviewedSignerSourceSha,
+        invalidClaims.reviewedCandidateSha, invalidClaims.reviewedBaselineSha, invalidClaims.reviewedArchiveSha256,
+        invalidClaims.reviewedRollbackPlanSha256, invalidClaims.reviewerAgent, invalidClaims.executorAgent,
+        invalidClaims.verdict, JSON.stringify(invalidClaims), 'd'.repeat(64), 'A'.repeat(86)]
+    );
+  } catch (error) {
+    invalidExecutionRejected = error.code === '23514';
+  }
+  if (!invalidExecutionRejected) throw new Error('OVERSIZED_EXECUTION_ID_NOT_REJECTED');
+  pass('OVERSIZED_EXECUTION_ID_REJECTED');
+
   await client.query('ROLLBACK');
   pass('RESP_PREFIX_RUN_ID_SYNTHETIC_INSERT_READBACK_ROLLBACK');
 
