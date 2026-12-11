@@ -34,7 +34,8 @@ function audit(overrides = {}) {
     agentId: "cst-engineering-reviewer",
     agentPrincipalVerified: true,
     agentDefinitionVerified: true,
-    runtimeKind: "gateway",
+    runtimeInstanceKind: "embedded",
+    gatewayTrustDomainKind: "gateway-cell",
     ingressKind: "gateway-client",
     ingressState: "present",
     coverageState: "attribution-only",
@@ -82,7 +83,8 @@ test("rejects caller supplied audit for another run", async () => {
 
 test("rejects wrong runtime, ingress and incomplete identity coverage", async () => {
   for (const override of [
-    { runtimeKind: "local-cli" },
+    { runtimeInstanceKind: "gateway" },
+    { gatewayTrustDomainKind: "local-runtime" },
     { ingressKind: "local-cli" },
     { ingressState: "missing" },
     { coverageState: "complete" },
