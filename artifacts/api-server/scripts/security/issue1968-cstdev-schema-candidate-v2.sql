@@ -127,8 +127,10 @@ CREATE TABLE ai_platform.issue1968_openclaw_review_receipts (
     AND receipt_claims_json->>'reviewedSignerSourceSha'=reviewed_signer_source_sha
     AND receipt_claims_json->>'reviewedSignerSourcePr'='360'
     AND receipt_claims_json->>'reviewBundleSha256' ~ '^[a-f0-9]{64}$'
-    AND receipt_claims_json->>'reviewExecutionId' ~ '^[!-~]{1,256}$'
-    AND receipt_claims_json->>'reviewContextId' ~ '^[!-~]{1,256}$'
+    AND char_length(receipt_claims_json->>'reviewExecutionId') BETWEEN 1 AND 256
+    AND receipt_claims_json->>'reviewExecutionId' !~ '[^!-~]'
+    AND char_length(receipt_claims_json->>'reviewContextId') BETWEEN 1 AND 256
+    AND receipt_claims_json->>'reviewContextId' !~ '[^!-~]'
     AND receipt_claims_json->>'reviewedReleaseRepo'='Travelintrips/Core-AI-Foundation'
     AND receipt_claims_json->>'reviewedBaselineSha'=reviewed_baseline_sha
     AND receipt_claims_json->>'reviewedCandidateSha'=reviewed_candidate_sha
