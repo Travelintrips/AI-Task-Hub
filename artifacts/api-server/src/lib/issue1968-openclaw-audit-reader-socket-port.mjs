@@ -99,7 +99,7 @@ export function createOpenClawAuditDiscoveryReader({ socketPath, timeoutMs = 3_0
     if (isAuditError(response)) deny("AUDIT_READER_" + response.code);
     const keys = [
       "kind", "runId", "executionId", "contextId", "createdAtMs", "agentId",
-      "agentPrincipalVerified", "agentDefinitionVerified", "runtimeKind",
+      "agentPrincipalVerified", "agentDefinitionVerified", "runtimeInstanceKind", "gatewayTrustDomainKind",
       "ingressKind", "ingressState", "coverageState", "contextSha256",
       "startedAtMs", "finishedAtMs", "terminalAction", "terminalStatus",
       "terminalEventSha256",
