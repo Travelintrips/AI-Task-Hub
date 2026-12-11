@@ -418,7 +418,8 @@ def validate_openclaw_audit_readback(response: dict[str, Any], claims: dict[str,
             or response.get("ingressKind") != "gateway-client"
             or response.get("ingressState") != "present"
             or response.get("coverageState") not in ("unattributed", "attribution-only")
-            or not HEX64.fullmatch(response.get("contextSha256", ""))
+            or not isinstance(response.get("contextSha256"), str)
+            or not HEX64.fullmatch(response["contextSha256"])
             or type(created_at) is not int or created_at <= 0
             or created_at > now_ms + 30_000
             or now_ms - created_at > 30 * 24 * 60 * 60 * 1000
