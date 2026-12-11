@@ -16,6 +16,38 @@ Status: protocol specification; no evidence-reader service, DB connection, migra
 
 Both directions use one JSON object per connection with a 4-byte unsigned big-endian length prefix followed by UTF-8 canonical JSON. Signer request maximum is 16 KiB; evidence response maximum is 32 KiB. One request per connection; no retry.
 
+## Native Gateway completed-review discovery
+
+The OpenClaw audit reader also supports a closed, read-only discovery request:
+
+- kind: `ISSUE1968_OPENCLAW_COMPLETED_REVIEW_DISCOVERY_REQUEST_V1`
+- runId: the exact run correlation returned by the Gateway invocation
+- reviewerAgentId: `cst-engineering-reviewer`
+
+The reader accepts this request only when exactly one retained
+`execution_identity_contexts` row exists for that run id and exactly one
+matching `agent.run.started` plus one `agent.run.finished` event exist for
+that same run id and reviewer agent. The terminal event must be
+`status=succeeded`; duplicate contexts, missing events, duplicate terminal
+events, failed/cancelled/timed-out runs, stale rows, and mismatched agent
+identity are denied. It returns the exact executionId/contextId, the context
+digest, terminal timestamps/status, and a digest of the minimal terminal-event
+projection. It never returns event bodies, prompts, tool arguments, or
+transcripts.
+
+This is intentionally stricter than treating runId as an execution identity:
+runId is only a correlation. If more than one execution context shares it, the
+reader refuses rather than selecting the first or latest context.
+
+**Proof limit:** the Gateway audit ledger proves only the recorded execution
+identity and terminal lifecycle metadata. It does not store the review response
+or prove the semantic contents of a PASS verdict. A future receipt issuer must
+obtain the structured review result from the same trusted Gateway invocation
+boundary and bind that result to this exact run/execution/context tuple. It
+must not accept a caller-supplied JSON claim or infer PASS from
+`agent.run.finished` alone. No reviewer key use or receipt signing is enabled
+by this discovery interface.
+
 ## Signer request
 
 Exact keys:
