@@ -27,7 +27,8 @@ DISCOVERY_REQUEST_KIND = "ISSUE1968_OPENCLAW_COMPLETED_REVIEW_DISCOVERY_REQUEST_
 DISCOVERY_RESPONSE_KIND = "ISSUE1968_OPENCLAW_COMPLETED_REVIEW_DISCOVERY_READBACK_V1"
 ERROR_KIND = "ISSUE1968_OPENCLAW_AUDIT_CONTEXT_ERROR_V1"
 REVIEWER_AGENT = "cst-engineering-reviewer"
-RUNTIME_KIND = "gateway"
+RUNTIME_INSTANCE_KIND = "embedded"
+GATEWAY_TRUST_DOMAIN_KIND = "gateway-cell"
 INGRESS_KIND = "gateway-client"
 MAX_FRAME = 8 * 1024
 CONTEXT_MAX_BYTES = 16 * 1024
@@ -39,7 +40,7 @@ IDENTITY_REF = re.compile(r"^[\x21-\x7e]{1,256}$")
 REQUEST_KEYS = {"kind", "runId", "executionId", "contextId", "reviewerAgentId"}
 RESPONSE_KEYS = {
     "kind", "runId", "executionId", "contextId", "createdAtMs", "agentId",
-    "agentPrincipalVerified", "agentDefinitionVerified", "runtimeKind",
+    "agentPrincipalVerified", "agentDefinitionVerified", "runtimeInstanceKind", "gatewayTrustDomainKind",
     "ingressKind", "ingressState", "coverageState", "contextSha256",
 }
 
@@ -118,7 +119,7 @@ def validate_context_row(row: sqlite3.Row, request: dict[str, Any], now_ms: int)
     definition = context.get("agentDefinition")
     runtime = context.get("runtimeInstance")
     ingress = context.get("ingress")
-    if (type(trust) is not dict or trust.get("kind") != "gateway-cell"
+    if (type(trust) is not dict or trust.get("kind") != GATEWAY_TRUST_DOMAIN_KIND
             or trust.get("state") != "present"
             or not isinstance(trust.get("domainRef"), str)
             or not IDENTITY_REF.fullmatch(trust["domainRef"])):
@@ -130,7 +131,7 @@ def validate_context_row(row: sqlite3.Row, request: dict[str, Any], now_ms: int)
     if (type(definition) is not dict or definition.get("definitionRef") != REVIEWER_AGENT
             or definition.get("state") != "present"):
         deny("AUDIT_CONTEXT_AGENT_DEFINITION_MISMATCH")
-    if (type(runtime) is not dict or runtime.get("kind") != RUNTIME_KIND
+    if (type(runtime) is not dict or runtime.get("kind") != RUNTIME_INSTANCE_KIND
             or runtime.get("state") != "present"
             or not isinstance(runtime.get("runtimeRef"), str)
             or not IDENTITY_REF.fullmatch(runtime["runtimeRef"])):
@@ -153,7 +154,8 @@ def validate_context_row(row: sqlite3.Row, request: dict[str, Any], now_ms: int)
         "agentId": REVIEWER_AGENT,
         "agentPrincipalVerified": True,
         "agentDefinitionVerified": True,
-        "runtimeKind": RUNTIME_KIND,
+        "runtimeInstanceKind": RUNTIME_INSTANCE_KIND,
+        "gatewayTrustDomainKind": GATEWAY_TRUST_DOMAIN_KIND,
         "ingressKind": INGRESS_KIND,
         "ingressState": "present",
         "coverageState": coverage,
@@ -311,7 +313,8 @@ def discover_completed_review_execution(request: dict[str, Any], *, database_pat
             "agentId": identity["agentId"],
             "agentPrincipalVerified": identity["agentPrincipalVerified"],
             "agentDefinitionVerified": identity["agentDefinitionVerified"],
-            "runtimeKind": identity["runtimeKind"],
+            "runtimeInstanceKind": identity["runtimeInstanceKind"],
+            "gatewayTrustDomainKind": identity["gatewayTrustDomainKind"],
             "ingressKind": identity["ingressKind"],
             "ingressState": identity["ingressState"],
             "coverageState": identity["coverageState"],
