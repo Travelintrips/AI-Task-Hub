@@ -18,9 +18,24 @@ jobs:
     name: AI Task DEV test, typecheck, build
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    services:
+      issue1968-postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: issue1968-disposable-qa-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     env:
       NODE_ENV: test
       APP_ENV: development
+      ISSUE1968_PG17_QA_URL: postgres://postgres:issue1968-disposable-qa-only@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -48,6 +63,7 @@ jobs:
           if /tmp/issue1968-signer-venv/bin/python -B artifacts/api-server/scripts/security/issue1968-openclaw-audit-reader.py 2>/tmp/issue1968-openclaw-audit-reader-default-off.log; then status=0; else status=$?; fi
           test "$status" -eq 78
           grep -qx 'ISSUE1968_OPENCLAW_AUDIT_READER_REFUSED=OPENCLAW_AUDIT_READER_DEFAULT_OFF' /tmp/issue1968-openclaw-audit-reader-default-off.log
+          node artifacts/api-server/scripts/security/issue1968-schema-pg17-contract-qa.mjs
           node --test artifacts/api-server/src/lib/issue1968-owner-signer-socket-port.test.mjs artifacts/api-server/src/lib/issue1968-owner-evidence-reader-socket-port.test.mjs artifacts/api-server/src/lib/issue1968-owner-postgres-runtime-ports.test.mjs artifacts/api-server/src/lib/issue1968-owner-otp-contract.test.mjs artifacts/api-server/src/lib/issue1968-owner-smtp-mail.test.mjs artifacts/api-server/src/lib/issue1968-owner-signed-decision.test.mjs
       - name: Verify Issue1947 receipt Compose staging stays DEV-only and OFF (isolated)
         run: |
