@@ -74,7 +74,13 @@ test('review receipt readback becomes trusted OTP review evidence',async()=>{
     return {
       kind:'ISSUE1968_OWNER_REVIEW_RECEIPT_READBACK_V1',
       reviewReceiptSha256:receiptSha,reviewReceiptPersisted:true,
-      reviewReceiptSignatureVerified:true,reviewerAgent:'cst-engineering-reviewer',
+      reviewReceiptSignatureVerified:true,reviewerExecutionIdentityVerified:true,
+      reviewRunId:'resp_55555555-5555-4555-8555-555555555555',
+      reviewExecutionId:'66666666-6666-4666-8666-666666666666',
+      reviewContextId:'77777777-7777-4777-8777-777777777777',
+      reviewedSignerSourcePr:360,reviewBundleSha256:'e'.repeat(64),
+      reviewExecutionContextSha256:'9'.repeat(64),
+      reviewerAgent:'cst-engineering-reviewer',
       executorAgent:'gpt02-dev',reviewerDistinctFromExecutor:true,
       reviewedSignerSourceSha:sourceSha,
       reviewedBaselineSha:'bd179706aa2ee578f01d630145249db7e4c28549',
@@ -88,6 +94,10 @@ test('review receipt readback becomes trusted OTP review evidence',async()=>{
     assert.equal(result.verifiedReviewSignature,true);
     assert.equal(result.reviewedSignerSourceSha,sourceSha);
     assert.equal(result.reviewReceiptSha256,receiptSha);
+    assert.equal(result.reviewRunId,'resp_55555555-5555-4555-8555-555555555555');
+    assert.equal(result.reviewExecutionId,'66666666-6666-4666-8666-666666666666');
+    assert.equal(result.reviewContextId,'77777777-7777-4777-8777-777777777777');
+    assert.equal(result.reviewExecutionContextSha256,'9'.repeat(64));
   });
 });
 test('OTP attempt readback is hash-bound and one-shot',async()=>{
