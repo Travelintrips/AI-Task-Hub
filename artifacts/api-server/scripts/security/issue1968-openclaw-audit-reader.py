@@ -33,7 +33,7 @@ RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 
 UUID = re.compile(r"^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")
 RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-HMAC_REF = re.compile(r"^hmac-sha256:v1:[a-f0-9]{32}:[a-f0-9]{64}$")
+IDENTITY_REF = re.compile(r"^[\\x21-\\x7e]{1,256}$")
 REQUEST_KEYS = {"kind", "runId", "executionId", "contextId", "reviewerAgentId"}
 RESPONSE_KEYS = {
     "kind", "runId", "executionId", "contextId", "createdAtMs", "agentId",
@@ -75,10 +75,10 @@ def validate_request(request: Any) -> None:
         deny("AUDIT_REQUEST_SHAPE_INVALID")
     if request.get("reviewerAgentId") != REVIEWER_AGENT:
         deny("AUDIT_REQUEST_AGENT_NOT_ALLOWED")
-    if not isinstance(request.get("runId"), str) or not RUN_ID.fullmatch(request["runId"]):
+    if not isinstance(request.get("runId"), str) or not IDENTITY_REF.fullmatch(request["runId"]):
         deny("AUDIT_REQUEST_RUN_ID_INVALID")
     for field in ("executionId", "contextId"):
-        if not isinstance(request.get(field), str) or not UUID.fullmatch(request[field]):
+        if not isinstance(request.get(field), str) or not IDENTITY_REF.fullmatch(request[field]):
             deny("AUDIT_REQUEST_EXECUTION_ID_INVALID")
 
 
@@ -119,7 +119,7 @@ def validate_context_row(row: sqlite3.Row, request: dict[str, Any], now_ms: int)
     if (type(trust) is not dict or trust.get("kind") != "gateway-cell"
             or trust.get("state") != "present"
             or not isinstance(trust.get("domainRef"), str)
-            or not HMAC_REF.fullmatch(trust["domainRef"])):
+            or not IDENTITY_REF.fullmatch(trust["domainRef"])):
         deny("AUDIT_CONTEXT_TRUST_DOMAIN_INVALID")
     if (type(principal) is not dict or principal.get("kind") != "agent"
             or principal.get("principalRef") != REVIEWER_AGENT
@@ -131,12 +131,12 @@ def validate_context_row(row: sqlite3.Row, request: dict[str, Any], now_ms: int)
     if (type(runtime) is not dict or runtime.get("kind") != RUNTIME_KIND
             or runtime.get("state") != "present"
             or not isinstance(runtime.get("runtimeRef"), str)
-            or not HMAC_REF.fullmatch(runtime["runtimeRef"])):
+            or not IDENTITY_REF.fullmatch(runtime["runtimeRef"])):
         deny("AUDIT_CONTEXT_RUNTIME_MISMATCH")
     if (type(ingress) is not dict or ingress.get("kind") != INGRESS_KIND
             or ingress.get("state") != "present"
             or not isinstance(ingress.get("boundary"), str)
-            or not ingress["boundary"]):
+            or not IDENTITY_REF.fullmatch(ingress["boundary"])):
         deny("AUDIT_CONTEXT_INGRESS_MISMATCH")
     coverage = context.get("coverageState")
     if coverage not in ("unattributed", "attribution-only"):
