@@ -84,7 +84,9 @@ export async function bindOpenClawReviewEvidence({ capture, readAuditDiscovery, 
       audit.runtimeKind !== "gateway" ||
       audit.terminalAction !== "agent.run.finished" ||
       audit.terminalStatus !== "succeeded" ||
-      audit.coverageState !== "complete" ||
+      !["unattributed", "attribution-only"].includes(audit.coverageState) ||
+      audit.ingressKind !== "gateway-client" ||
+      audit.ingressState !== "present" ||
       typeof audit.executionId !== "string" || !PRINTABLE.test(audit.executionId) ||
       typeof audit.contextId !== "string" || !PRINTABLE.test(audit.contextId) ||
       !HEX64.test(audit.contextSha256) ||
