@@ -221,9 +221,17 @@ class EvidenceReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(READER.EvidenceError, code):
             self.build(**overrides)
 
-
-    def test_valid_evidence_binds_owner_otp_review_and_database(self):
-        result = self.build()
+    def test_postgres_receipt_claim_constraint_matches_exact_reader_contract(self):
+        schema_path = HERE / "issue1968-cstdev-schema-candidate-v2.sql"
+        schema = schema_path.read_text(encoding="utf-8")
+        required_block = schema.split("receipt_claims_json ?& ARRAY[", 1)[1].split("]::text[]", 1)[0]
+        exact_block = schema.split("receipt_claims_json - ARRAY[", 1)[1].split("]::text[]", 1)[0]
+        for block in (required_block, exact_block):
+            keys = set(re.findall(r"'([A-Za-z][A-Za-z0-9]*)'", block))
+            self.assertEqual(keys, READER.REVIEW_CLAIMS_KEYS)
+        for fragment in (
+            "reviewedSignerSourcePr'='360'",
+            "reviewBundleSha256' ~ '^[a-f0-9]{64}        result = self.build()
         self.assertEqual(result["kind"], READER.RESPONSE_KIND)
         self.assertTrue(result["otpAttemptPersisted"])
         self.assertTrue(result["otpAttemptConsumed"])
