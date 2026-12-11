@@ -134,6 +134,17 @@ def main():
             ], timeout=60)
             check(ddl.returncode == 0, "exact CST-DEV schema candidate v2 applied to disposable PG17", ddl.stderr)
 
+            run_id_type = require("""
+              SELECT format_type(a.atttypid,a.atttypmod)
+              FROM pg_attribute a
+              JOIN pg_class c ON c.oid=a.attrelid
+              JOIN pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname='ai_platform'
+                AND c.relname='issue1968_openclaw_review_receipts'
+                AND a.attname='review_run_id' AND NOT a.attisdropped;
+            """)
+            check(run_id_type == "text", "OpenClaw runId uses text storage (supports resp_ IDs)")
+
             meta = require("""
               SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
               WHERE n.nspname='ai_platform'
