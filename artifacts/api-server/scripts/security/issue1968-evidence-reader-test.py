@@ -23,7 +23,10 @@ UID = "11111111-1111-4111-8111-111111111111"
 SESSION_ID = "44444444-4444-4444-8444-444444444444"
 INTERNAL_ID = 7
 SOURCE_SHA = "f" * 40
-REVIEW_RUN_ID = "55555555-5555-4555-8555-555555555555"
+SOURCE_BUNDLE_SHA = "e" * 64
+REVIEW_RUN_ID = "resp_55555555-5555-4555-8555-555555555555"
+REVIEW_EXECUTION_ID = "66666666-6666-4666-8666-666666666666"
+REVIEW_CONTEXT_ID = "77777777-7777-4777-8777-777777777777"
 
 
 def sha(value):
@@ -54,7 +57,9 @@ def make_fixture():
         "reviewerAgent": "cst-engineering-reviewer",
         "executorAgent": "gpt02-dev",
         "reviewedSignerSourceRepo": "Travelintrips/AI-Task-Hub",
+        "reviewedSignerSourcePr": 360,
         "reviewedSignerSourceSha": SOURCE_SHA,
+        "reviewBundleSha256": SOURCE_BUNDLE_SHA,
         "reviewedReleaseRepo": "Travelintrips/Core-AI-Foundation",
         "reviewedBaselineSha": READER.BASELINE,
         "reviewedCandidateSha": READER.CANDIDATE,
@@ -62,6 +67,8 @@ def make_fixture():
         "reviewedRollbackPlanSha256": READER.ROLLBACK,
         "verdict": "PASS_SCOPED_SOURCE_ONLY",
         "reviewRunId": REVIEW_RUN_ID,
+        "reviewExecutionId": REVIEW_EXECUTION_ID,
+        "reviewContextId": REVIEW_CONTEXT_ID,
         "issuedAtMs": NOW - 5000,
     }
     signature = private.sign(READER.REVIEW_DOMAIN + READER.canonical(claims))
@@ -163,11 +170,27 @@ def make_fixture():
         "reviewer_spki_sha256": reviewer_pin,
         "signature_base64url": signature_text,
     }
+    audit_readback = {
+        "kind": READER.OPENCLAW_AUDIT_RESPONSE_KIND,
+        "runId": REVIEW_RUN_ID,
+        "executionId": REVIEW_EXECUTION_ID,
+        "contextId": REVIEW_CONTEXT_ID,
+        "createdAtMs": NOW - 6000,
+        "agentId": "cst-engineering-reviewer",
+        "agentPrincipalVerified": True,
+        "agentDefinitionVerified": True,
+        "runtimeKind": "gateway",
+        "ingressKind": "gateway-client",
+        "ingressState": "present",
+        "coverageState": "unattributed",
+        "contextSha256": "9" * 64,
+    }
     return {
         "private": private, "public_pem": public_pem, "reviewer_pin": reviewer_pin,
         "claims": claims, "attempt": attempt, "otp_row": otp_row,
         "owner_row": owner_row, "database_row": database_row,
         "request": request, "review_row": review_row, "receipt_sha": receipt_sha,
+        "audit_readback": audit_readback,
     }
 
 
@@ -186,6 +209,8 @@ class EvidenceReaderTests(unittest.TestCase):
             "reviewer_public_key_pem": self.f["public_pem"],
             "reviewer_pin": self.f["reviewer_pin"],
             "expected_source_sha": SOURCE_SHA,
+            "expected_source_bundle_sha": SOURCE_BUNDLE_SHA,
+            "audit_context_reader": lambda req: self.f["audit_readback"],
             "now_ms": NOW,
         }
         args.update(overrides)
@@ -203,6 +228,12 @@ class EvidenceReaderTests(unittest.TestCase):
         self.assertTrue(result["ownerIdentityVerified"])
         self.assertTrue(result["ownerSessionMatched"])
         self.assertTrue(result["reviewReceiptSignatureVerified"])
+        self.assertTrue(result["reviewerExecutionIdentityVerified"])
+        self.assertEqual(result["reviewRunId"], REVIEW_RUN_ID)
+        self.assertEqual(result["reviewExecutionId"], REVIEW_EXECUTION_ID)
+        self.assertEqual(result["reviewContextId"], REVIEW_CONTEXT_ID)
+        self.assertEqual(result["reviewBundleSha256"], SOURCE_BUNDLE_SHA)
+        self.assertEqual(result["reviewExecutionContextSha256"], "9" * 64)
         self.assertEqual(result["ownerRole"], "super_admin")
         self.assertEqual(result["reviewedSignerSourceSha"], SOURCE_SHA)
         self.assertEqual(result["reviewedCandidateSha"], READER.CANDIDATE)
@@ -266,6 +297,39 @@ class EvidenceReaderTests(unittest.TestCase):
         review = dict(self.f["review_row"], receipt_claims_json=claims)
         self.denied("REVIEW_RECEIPT_SCOPE_OR_PROVENANCE_INVALID", review_rows=[review])
 
+    def test_review_bundle_digest_must_match_exact_pinned_bundle(self):
+        claims = dict(self.f["claims"], reviewBundleSha256="0" * 64)
+        review = dict(self.f["review_row"], receipt_claims_json=claims)
+        self.denied("REVIEW_RECEIPT_SCOPE_OR_PROVENANCE_INVALID", review_rows=[review])
+
+    def test_review_pr_number_must_be_exact(self):
+        claims = dict(self.f["claims"], reviewedSignerSourcePr=361)
+        review = dict(self.f["review_row"], receipt_claims_json=claims)
+        self.denied("REVIEW_RECEIPT_SCOPE_OR_PROVENANCE_INVALID", review_rows=[review])
+
+    def test_native_execution_context_must_be_present(self):
+        self.denied("OPENCLAW_AUDIT_READER_REQUIRED", audit_context_reader=None)
+
+    def test_native_execution_must_match_exact_agent_run_and_context(self):
+        bad = dict(self.f["audit_readback"], agentId="main")
+        self.denied("OPENCLAW_AUDIT_EXECUTION_IDENTITY_MISMATCH",
+                    audit_context_reader=lambda req: bad)
+
+    def test_native_execution_must_be_gateway_not_local_cli(self):
+        bad = dict(self.f["audit_readback"], ingressKind="local-cli")
+        self.denied("OPENCLAW_AUDIT_EXECUTION_IDENTITY_MISMATCH",
+                    audit_context_reader=lambda req: bad)
+
+    def test_native_execution_must_match_execution_id(self):
+        bad = dict(self.f["audit_readback"], executionId="88888888-8888-4888-8888-888888888888")
+        self.denied("OPENCLAW_AUDIT_EXECUTION_IDENTITY_MISMATCH",
+                    audit_context_reader=lambda req: bad)
+
+    def test_native_execution_context_must_be_recent(self):
+        bad = dict(self.f["audit_readback"], createdAtMs=NOW - 31 * 24 * 60 * 60 * 1000)
+        self.denied("OPENCLAW_AUDIT_EXECUTION_IDENTITY_MISMATCH",
+                    audit_context_reader=lambda req: bad)
+
     def test_revoked_review_receipt_is_denied(self):
         self.denied("REVIEW_RECEIPT_REVOKED",
                     revocation_rows=[{"receipt_sha256": self.f["receipt_sha"]}])
@@ -293,7 +357,9 @@ class EvidenceReaderTests(unittest.TestCase):
             READER.read_evidence_from_database = lambda *a, **k: {"otpAttempt": self.f["attempt"]}
             result = READER.read_attempt_readback(
                 request, conninfo="synthetic-only", reviewer_public_key_pem=self.f["public_pem"],
-                reviewer_pin=self.f["reviewer_pin"], expected_source_sha=SOURCE_SHA
+                reviewer_pin=self.f["reviewer_pin"], expected_source_sha=SOURCE_SHA,
+                expected_source_bundle_sha=SOURCE_BUNDLE_SHA,
+                audit_context_reader=lambda req: self.f["audit_readback"]
             )
         finally:
             READER.read_evidence_from_database = original
@@ -312,7 +378,9 @@ class EvidenceReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(READER.EvidenceError, "OTP_ATTEMPT_READBACK_DIGEST_MISMATCH"):
             READER.read_attempt_readback(
                 request, conninfo="synthetic-only", reviewer_public_key_pem=self.f["public_pem"],
-                reviewer_pin=self.f["reviewer_pin"], expected_source_sha=SOURCE_SHA
+                reviewer_pin=self.f["reviewer_pin"], expected_source_sha=SOURCE_SHA,
+                expected_source_bundle_sha=SOURCE_BUNDLE_SHA,
+                audit_context_reader=lambda req: self.f["audit_readback"]
             )
 
     def test_owner_binding_reader_resolves_exact_supabase_internal_owner_id(self):
