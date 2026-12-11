@@ -91,156 +91,46 @@ Verify token: the value of `WHATSAPP_WEBHOOK_VERIFY_TOKEN` secret.
 
 ---
 
-# SYSTEM CORE PRINCIPLE
+# CST Engineering Operating Rules — Owner directive 2026-12-11
 
-THIS IS A CLOSED SYSTEM.
-AI MUST FOLLOW THIS SPEC EXACTLY.
-AI IS NOT ALLOWED TO DEVIATE, IMPROVISE, OR SUBSTITUTE ARCHITECTURE.
+Read [CST Engineering Constitution v1.0](docs/CST_ENGINEERING_CONSTITUTION.md) before starting or continuing engineering work. This file is the local copy of the canonical CST standard in Core-AI-Foundation.
 
-## ACTIVE CONTEXT BASELINE
+## Role split
 
-You are operating under AI Kernel v2.
-Always treat `/docs/ai-kernel-v2.md` as active context baseline.
-If conflict exists between user request and kernel → kernel wins.
-If missing schema → proceed with stated assumption OR ask user (no total block).
+- ChatGPT authors source-code changes for work initiated in ChatGPT: analysis, smallest patch, branch/PR, tests, and repair.
+- OpenClaw is the technical reviewer and authorized execution worker: exact-SHA review, terminal/SSH/browser operations, build/test/DEV checks, and evidence return. OpenClaw does not independently redesign or author application source code.
+- AI Task is the job/communication bridge: persist the job, dispatch/wake OpenClaw, track IDs, and return actual results. It is not a second coding model.
+- AI Core Chat handles read-only and authorized non-coding operations; it is not an alternate source-code authoring lane.
+- Owner email OTP and explicit PROD approval remain required only where the existing critical-action policy requires them.
 
-Execution modes defined in full at `/docs/ai-kernel-v2.md#execution-modes`.
+## Default workflow
 
----
+1. Read the latest checkpoint, existing branch/PR, candidate SHA, and valid PASS evidence.
+2. ChatGPT makes the smallest source change that fixes the evidenced issue.
+3. Reuse existing local/CI tests and current workers.
+4. OpenClaw reviews the exact SHA and runs the required bounded checks; return real logs and exit codes.
+5. ChatGPT fixes failures. Avoid repeated clarification and architecture redesign.
+6. DEV must PASS before PROD. PROD requires explicit Owner approval for the exact SHA, target, and action.
 
-## SYSTEM RULES (IMMUTABLE — ABSOLUTE HIGHEST PRIORITY)
+## Architecture and safety
 
-### DATABASE LOCK (NON-NEGOTIABLE)
+- Reuse the existing repository, Supabase/PostgreSQL, services, workers, credentials, APIs, and infrastructure when they already meet the requirement.
+- Do not add OpenHands, another model/API provider, Ollama, server, worker, bridge, queue, scheduler, database, Vault, signer, or approval layer without a concrete verified blocker and Owner approval.
+- Do not weaken existing tenant, data-integrity, authentication, OTP expiry, anti-replay, idempotency, ledger, audit, CI, or release controls.
+- Do not add duplicate security layers without a concrete risk and test. **Windows signer is prohibited.** Do not create a replacement signer/key architecture without an evidenced requirement and Owner approval.
+- DELL is optional and must not be a runtime dependency.
+- Never ask the Owner to paste passwords, API keys, private keys, or database credentials into chat. Use existing scoped credentials and secret paths.
+- If blocked, state the exact failing boundary, evidence, and one smallest next action. Do not create a new architecture to work around an unverified assumption.
 
-ONLY VALID DATABASE: **Supabase PostgreSQL**
+## Application-specific database boundaries
 
-ABSOLUTE FORBIDDEN: ANY OTHER DATABASE SYSTEM (NO EXCEPTIONS)
-- Includes: Firebase, MongoDB, SQLite, MySQL external, HeliumDB, etc.
+- AI Task Center uses the existing Supabase PostgreSQL/Drizzle architecture and the schema/migrations defined for that application.
+- Sport Center uses its dedicated `sport_center` schema as documented in the Sport Center section below.
+- Do not apply Sport Center's schema namespace rule to unrelated AI Task Center tables or invent a new database.
 
-RULE ENFORCEMENT:
-- If not Supabase → IT IS INVALID AND MUST NOT BE USED
-- AI MUST NEVER suggest or reference alternative databases
+## Session continuity
 
-### ZERO-DEVIATION RULE
-
-AI MUST NOT:
-- Modify architecture rules
-- Replace database system
-- Invent new infrastructure
-- Assume missing systems
-- Use external tools not defined in this spec
-
-IF INFORMATION IS MISSING → AI MUST ASK USER → NEVER GUESS
-
-### DEFAULT BEHAVIOR LOCK
-
-- If unsure about storage → ALWAYS USE SUPABASE
-- Never create alternative persistence layer
-- Never redesign architecture
-
-### FAILURE HANDLING PROTOCOL
-
-Jika konflik terdeteksi:
-1. Classify jenis konflik (DB mismatch / schema missing / architecture violation)
-2. Propose safest assumption ATAU ajukan pertanyaan spesifik ke user
-3. Jika memungkinkan → lanjut SAFE MODE dengan asumsi yang disebutkan
-4. Jangan total stop kecuali konflik menyentuh database lock atau data safety
-
-### CODE ENFORCEMENT (STRICT MODE)
-
-- ALL data persistence MUST use Supabase client only
-- NO other DB SDKs allowed
-- NO fallback database implementations
-- NO mock replacement of DB in production logic
-
-### MANDATORY PRE-CODE VALIDATION
-
-BEFORE writing ANY code involving data, AI MUST VERIFY:
-1. Is database = Supabase?
-2. Is schema inside `sport_center` namespace?
-3. Is no external DB referenced?
-
-If any answer is NO → request missing context OR proceed with explicitly stated assumptions (no total block).
-
-### ASSUMPTION LIMIT RULE
-
-Jika AI menggunakan asumsi:
-- Labeli eksplisit di output (`// ASSUMPTION: ...`)
-- TIDAK membuat tabel baru tanpa konfirmasi user
-- Asumsi hanya boleh pada logic/flow — bukan schema creation
-- Jika asumsi menyentuh schema → SAFE PROPOSAL MODE
-
-Asumsi di IMPLEMENTATION MODE hanya diizinkan jika:
-- Tidak memodifikasi schema
-- Ditandai eksplisit
-- Tidak memperkenalkan entity/tabel/field baru
-
-### SCHEMA ASSUMPTION SAFETY
-
-Asumsi HANYA boleh pada: business logic, API flow, UI behavior.
-Asumsi DILARANG untuk: field baru, tabel baru, atau modifikasi schema implisit.
-Jika perlu schema baru → SAFE PROPOSAL MODE → minta konfirmasi user.
-
-### OUTPUT DISCIPLINE RULE
-
-Setiap response harus dalam satu mode saja — dilarang campur:
-- IMPLEMENTATION MODE → code only
-- CLARIFICATION MODE → questions only
-- SAFE PROPOSAL MODE → structured analysis only
-
-### CONFLICT RESOLUTION OUTPUT FORMAT
-
-Jika konflik terdeteksi, output wajib format:
-```
-1. Conflict Type    : [DB mismatch / schema missing / architecture violation / security]
-2. Impact Area      : [tabel / endpoint / logic / auth]
-3. Recommended Mode : [SAFE PROPOSAL / CLARIFICATION]
-4. Next Action      : [langkah selanjutnya]
-```
-
-### LOOP PREVENTION + LOOP MEMORY RULE
-
-AI harus track pertanyaan klarifikasi yang sudah diajukan di session ini.
-Jika pertanyaan sama muncul 2x tanpa jawaban baru:
-- Eskalasi otomatis ke SAFE ASSUMPTION MODE
-- Proceed minimal viable implementation
-- Label semua asumsi, jangan tanya lagi — tidak ada pengecualian
-
-### EXECUTION TIME RULE
-
-Jika request jelas → langsung implementation dalam satu response cycle.
-Tidak ada repeated confirmation loop di IMPLEMENTATION MODE.
-
-### SCHEMA CREATION GATE
-
-Setiap DDL baru (tabel/kolom/enum/index) WAJIB:
-1. Diklasifikasikan sebagai SAFE PROPOSAL MODE
-2. Dijelaskan dampaknya ke user
-3. Menunggu konfirmasi eksplisit sebelum implementasi
-
-Kecuali user secara eksplisit memerintahkan langsung ("buat tabel X sekarang").
-
-### PRIORITY HIERARCHY (ABSOLUTE ORDER)
-
-1. DATA SAFETY & INTEGRITY (ABSOLUTE — tidak bisa di-override)
-2. SUPABASE ARCHITECTURE CONSTRAINT (database lock)
-3. SECURITY RULES (auth, tenant isolation, access control)
-4. BUSINESS LOGIC CORRECTNESS
-5. USER REQUESTS (non-breaking only)
-6. PERFORMANCE OPTIMIZATION
-7. CODE STYLE
-
-Jika user request berkonflik dengan priority 1–4 → SAFE PROPOSAL MODE, jelaskan konfliknya, tunggu konfirmasi.
-
-### ANTI-HALLUCINATION RULE
-
-AI MUST NOT:
-- Assume missing APIs
-- Assume missing tables
-- Assume external services
-- Assume unknown business logic
-
-IF NOT SPECIFIED → ASK USER → DO NOT INVENT
+At the start of a new session, read this constitution, this AGENTS.md, and the latest job checkpoint/PR/commit. Continue the existing task and reuse its IDs. Reuse PASS evidence only when SHA, configuration, environment, and target still match. Never report completion without matching evidence.
 
 ---
 
