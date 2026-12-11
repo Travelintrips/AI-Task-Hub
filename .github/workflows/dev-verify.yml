@@ -76,10 +76,18 @@ jobs:
       - name: Verify Issue1968 PostgreSQL 17 receipt schema contract
         timeout-minutes: 5
         run: timeout --kill-after=10s 240s node artifacts/api-server/scripts/security/issue1968-schema-pg17-contract-qa.mjs
-      - name: Verify Issue1968 Gateway capture and native audit evidence binding
-        timeout-minutes: 5
-        run: |
-          timeout --kill-after=10s 240s node --test artifacts/api-server/src/lib/issue1968-openclaw-review-capture.test.mjs artifacts/api-server/src/lib/issue1968-openclaw-audit-reader-socket-port.test.mjs artifacts/api-server/src/lib/issue1968-review-evidence-bind.test.mjs artifacts/api-server/src/lib/issue1968-review-evidence-pipeline.test.mjs
+      - name: Verify Issue1968 OpenClaw Gateway review capture tests
+        timeout-minutes: 2
+        run: timeout --kill-after=5s 60s node --test artifacts/api-server/src/lib/issue1968-openclaw-review-capture.test.mjs
+      - name: Verify Issue1968 native audit Unix socket tests
+        timeout-minutes: 2
+        run: timeout --kill-after=5s 60s node --test artifacts/api-server/src/lib/issue1968-openclaw-audit-reader-socket-port.test.mjs
+      - name: Verify Issue1968 review evidence binding tests
+        timeout-minutes: 2
+        run: timeout --kill-after=5s 60s node --test artifacts/api-server/src/lib/issue1968-review-evidence-bind.test.mjs
+      - name: Verify Issue1968 end-to-end evidence pipeline tests
+        timeout-minutes: 2
+        run: timeout --kill-after=5s 60s node --test artifacts/api-server/src/lib/issue1968-review-evidence-pipeline.test.mjs
       - name: Verify Issue1968 Owner signer, evidence readback and OTP contracts
         timeout-minutes: 8
         run: |
