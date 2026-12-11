@@ -247,5 +247,25 @@ def main():
                 print("LOCAL_PG17_SCHEMA_STOPPED=" + str(stop.returncode == 0), flush=True)
 
 
+# Fail closed if the reviewer receipt baseline differs between the SQL
+# constraints/RLS policy and the independent evidence reader.
+def verify_issue1968_review_baseline_consistency():
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parent
+    reader = (root / "issue1968-evidence-reader.py").read_text(encoding="utf-8")
+    schema = (root / "issue1968-cstdev-schema-candidate-v2.sql").read_text(encoding="utf-8")
+    match = re.search(r'^BASELINE\\s*=\\s*["\\']([0-9a-f]{40})["\\']', reader, re.M)
+    if not match:
+        raise SystemExit("ISSUE1968_REVIEW_BASELINE_READER_CONSTANT_MISSING")
+    expected = match.group(1)
+    schema_values = re.findall(r"reviewed_baseline_sha\\s*=\\s*'([0-9a-f]{40})'", schema, re.I)
+    if not schema_values or any(value != expected for value in schema_values):
+        raise SystemExit("ISSUE1968_REVIEW_BASELINE_SCHEMA_MISMATCH")
+    print("ISSUE1968_REVIEW_BASELINE_CONSISTENCY_PASS")
+
+
+verify_issue1968_review_baseline_consistency()
+
 if __name__ == "__main__":
     main()
