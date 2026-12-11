@@ -32,7 +32,7 @@ CONTEXT_MAX_BYTES = 16 * 1024
 RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 
 UUID = re.compile(r"^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")
-RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$")
 IDENTITY_REF = re.compile(r"^[\x21-\x7e]{1,256}$")
 REQUEST_KEYS = {"kind", "runId", "executionId", "contextId", "reviewerAgentId"}
 RESPONSE_KEYS = {
@@ -75,7 +75,7 @@ def validate_request(request: Any) -> None:
         deny("AUDIT_REQUEST_SHAPE_INVALID")
     if request.get("reviewerAgentId") != REVIEWER_AGENT:
         deny("AUDIT_REQUEST_AGENT_NOT_ALLOWED")
-    if not isinstance(request.get("runId"), str) or not IDENTITY_REF.fullmatch(request["runId"]):
+    if not isinstance(request.get("runId"), str) or not RUN_ID.fullmatch(request["runId"]):
         deny("AUDIT_REQUEST_RUN_ID_INVALID")
     for field in ("executionId", "contextId"):
         if not isinstance(request.get(field), str) or not IDENTITY_REF.fullmatch(request[field]):
