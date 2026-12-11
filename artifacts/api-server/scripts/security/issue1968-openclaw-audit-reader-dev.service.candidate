@@ -5,21 +5,19 @@
 [Unit]
 Description=CST-DEV Issue #1968 OpenClaw native audit identity reader (dormant candidate)
 ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/enable-openclaw-audit-reader
-ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/reviewer-key-pinned.json
-ConditionPathExists=/etc/cst-issue1968-reviewer-dev/public/reviewer-public.pem
 ConditionPathExists=/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state/openclaw.sqlite
 Requires=cst-issue1968-openclaw-audit-reader-dev.socket
 After=cst-issue1968-openclaw-audit-reader-dev.socket
 
 [Service]
 Type=simple
-User=githubrunner
-Group=githubrunner
+User=cst-issue1968-openclaw-audit-reader
+Group=cst-issue1968-openclaw-audit-readers
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_ENABLED=false
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_PATH=/var/lib/cst-issue1968-openclaw-audit/state/openclaw.sqlite
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_SOCKET=/run/cst-issue1968-openclaw-audit-reader/read.sock
-Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_UID=1000
-Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_GID=1000
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_UID=
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_GID=
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_SOCKET_GID=
 Environment=CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_UID=
 Environment=CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_GID=
@@ -52,7 +50,10 @@ StandardOutput=journal
 StandardError=journal
 
 # The bind mount exposes only the OpenClaw state DB directory, read-only.
-# The process runs as the volume owner UID/GID 1000 in a protected mount
-# namespace; it cannot see the runner home, config, tokens, workspaces or
-# agent transcripts. The reader queries execution_identity_contexts only.
-# A separate evidence-reader UID/GID must be provisioned before enabling.
+# The dedicated reader UID requires an explicit read-only ACL on the volume
+# parent chain and state DB/WAL/SHM files; do not grant it membership in the
+# docker or githubrunner groups. The ACL preflight and numeric UID/GID pins
+# must be independently verified before enabling this candidate.
+# The process cannot see the Gateway config, tokens, workspaces or transcripts.
+# It queries execution_identity_contexts only and returns a minimal projection.
+# The evidence-reader UID/GID and audit-reader socket group must be provisioned.
