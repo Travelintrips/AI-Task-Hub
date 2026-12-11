@@ -5,7 +5,7 @@ ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/enable-openclaw-a
 
 [Socket]
 ListenStream=/run/cst-issue1968-openclaw-audit-reader/read.sock
-SocketUser=githubrunner
+SocketUser=cst-issue1968-openclaw-audit-reader
 SocketGroup=cst-issue1968-openclaw-audit-readers
 SocketMode=0660
 DirectoryMode=0750
