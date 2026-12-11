@@ -207,7 +207,8 @@ class OpenClawAuditReaderTests(unittest.TestCase):
         self.denied("AUDIT_CONTEXT_STALE_OR_FUTURE")
 
     def test_indexed_columns_must_match_context_json(self):
-        make_database(self.db, row_overrides={"run_id": "resp_wrong"})
+        context = make_context(runId="resp_wrong")
+        make_database(self.db, context=context, row_overrides={"run_id": RUN_ID})
         self.denied("AUDIT_CONTEXT_INDEX_MISMATCH")
 
     def test_context_byte_length_must_match(self):
