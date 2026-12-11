@@ -49,6 +49,12 @@ test('signer socket client is default-off unless explicitly injected',()=>{
   assert.throws(()=>createIssue1968SignerSocketPort({socketPath:makeSocketPath()}),
     /ISSUE1968_SIGNER_SOCKET_CLIENT_DEFAULT_OFF/);
 });
+test('test-mode socket override is limited to the dedicated temporary socket prefix',()=>{
+  assert.throws(()=>createIssue1968SignerSocketPort({
+    socketPath:path.join(os.tmpdir(),'unrelated-socket.sock'),
+    enabled:true,signerSpkiSha256:pin
+  }),/ISSUE1968_SIGNER_SOCKET_AF_UNIX_SOCKET_PATH_REQUIRED/);
+});
 test('client requires an independently pinned signer fingerprint',()=>{
   assert.throws(()=>createIssue1968SignerSocketPort({socketPath:makeSocketPath(),enabled:true}),
     /ISSUE1968_SIGNER_SOCKET_PINNED_SIGNER_FINGERPRINT_REQUIRED/);
