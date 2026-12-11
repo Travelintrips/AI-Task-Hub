@@ -315,7 +315,7 @@ class OpenClawAuditReaderTests(unittest.TestCase):
         thread.start()
         try:
             with self.assertRaisesRegex(EVIDENCE.EvidenceError, "OPENCLAW_AUDIT_READER_PEER_MISMATCH"):
-                READER.read_openclaw_audit_context_socket(
+                EVIDENCE.read_openclaw_audit_context_socket(
                     request(), socket_path=str(socket_path),
                     expected_uid=os.geteuid() + 1, expected_gid=os.getegid()
                 )
