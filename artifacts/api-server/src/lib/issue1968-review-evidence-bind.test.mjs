@@ -117,6 +117,17 @@ test("rejects a result for another source SHA or bundle digest", async () => {
   }
 });
 
+test("rejects altered result digest independently of byte length", async () => {
+  await assert.rejects(
+    bindOpenClawReviewEvidence({
+      capture: { ...capture, resultSha256: "0".repeat(64) },
+      expected,
+      readAuditDiscovery: async () => audit(),
+    }),
+    { code: "REVIEW_CAPTURE_INTEGRITY_INVALID" },
+  );
+});
+
 test("rejects altered capture bytes or digest", async () => {
   await assert.rejects(
     bindOpenClawReviewEvidence({
