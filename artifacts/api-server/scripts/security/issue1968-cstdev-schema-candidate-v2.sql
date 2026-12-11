@@ -87,7 +87,7 @@ CREATE TABLE ai_platform.issue1968_openclaw_review_receipts (
   receipt_sha256 text PRIMARY KEY CHECK (receipt_sha256 ~ '^[a-f0-9]{64}$'),
   issue integer NOT NULL DEFAULT 1968 CHECK (issue=1968),
   environment text NOT NULL DEFAULT 'CST-DEV' CHECK (environment='CST-DEV'),
-  review_run_id text NOT NULL UNIQUE CHECK (review_run_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}
+  review_run_id text NOT NULL UNIQUE CHECK (review_run_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$'),
   reviewed_signer_source_sha text NOT NULL CHECK (reviewed_signer_source_sha ~ '^[a-f0-9]{40}$'),
   reviewed_candidate_sha text NOT NULL CHECK (reviewed_candidate_sha='823a17fcaa0edd047991dc327bfd39713ca8a649'),
   reviewed_baseline_sha text NOT NULL CHECK (reviewed_baseline_sha='bd179706aa2ee578f01d630145249db7e4c28549'),
@@ -126,7 +126,7 @@ CREATE TABLE ai_platform.issue1968_openclaw_review_receipts (
     AND receipt_claims_json->>'reviewedSignerSourceRepo'='Travelintrips/AI-Task-Hub'
     AND receipt_claims_json->>'reviewedSignerSourceSha'=reviewed_signer_source_sha
     AND receipt_claims_json->>'reviewedSignerSourcePr'='360'
-    AND receipt_claims_json->>'reviewBundleSha256' ~ '^[a-f0-9]{64}
+    AND receipt_claims_json->>'reviewBundleSha256' ~ '^[a-f0-9]{64}$'
     AND receipt_claims_json->>'reviewedBaselineSha'=reviewed_baseline_sha
     AND receipt_claims_json->>'reviewedCandidateSha'=reviewed_candidate_sha
     AND receipt_claims_json->>'reviewedArchiveSha256'=reviewed_archive_sha256
@@ -357,7 +357,7 @@ COMMIT;
 -- 5. No OTP, signing, worker dispatch, DEV deployment, or PROD change is
 --    authorized by this schema candidate.
 
-    AND receipt_claims_json->>'reviewExecutionId' ~ '^[!-~]{1,256}
+    AND receipt_claims_json->>'reviewExecutionId' ~ '^[!-~]{1,256}$'
     AND receipt_claims_json->>'reviewedBaselineSha'=reviewed_baseline_sha
     AND receipt_claims_json->>'reviewedCandidateSha'=reviewed_candidate_sha
     AND receipt_claims_json->>'reviewedArchiveSha256'=reviewed_archive_sha256
@@ -588,7 +588,7 @@ COMMIT;
 -- 5. No OTP, signing, worker dispatch, DEV deployment, or PROD change is
 --    authorized by this schema candidate.
 
-    AND receipt_claims_json->>'reviewContextId' ~ '^[!-~]{1,256}
+    AND receipt_claims_json->>'reviewContextId' ~ '^[!-~]{1,256}$'
     AND receipt_claims_json->>'reviewedBaselineSha'=reviewed_baseline_sha
     AND receipt_claims_json->>'reviewedCandidateSha'=reviewed_candidate_sha
     AND receipt_claims_json->>'reviewedArchiveSha256'=reviewed_archive_sha256
@@ -1088,7 +1088,7 @@ COMMIT;
     AND receipt_claims_json->>'reviewedSignerSourceRepo'='Travelintrips/AI-Task-Hub'
     AND receipt_claims_json->>'reviewedSignerSourceSha'=reviewed_signer_source_sha
     AND receipt_claims_json->>'reviewedSignerSourcePr'='360'
-    AND receipt_claims_json->>'reviewBundleSha256' ~ '^[a-f0-9]{64}
+    AND receipt_claims_json->>'reviewBundleSha256' ~ '^[a-f0-9]{64}$'
     AND receipt_claims_json->>'reviewedBaselineSha'=reviewed_baseline_sha
     AND receipt_claims_json->>'reviewedCandidateSha'=reviewed_candidate_sha
     AND receipt_claims_json->>'reviewedArchiveSha256'=reviewed_archive_sha256
@@ -1319,7 +1319,7 @@ COMMIT;
 -- 5. No OTP, signing, worker dispatch, DEV deployment, or PROD change is
 --    authorized by this schema candidate.
 
-    AND receipt_claims_json->>'reviewExecutionId' ~ '^[!-~]{1,256}
+    AND receipt_claims_json->>'reviewExecutionId' ~ '^[!-~]{1,256}$'
     AND receipt_claims_json->>'reviewedBaselineSha'=reviewed_baseline_sha
     AND receipt_claims_json->>'reviewedCandidateSha'=reviewed_candidate_sha
     AND receipt_claims_json->>'reviewedArchiveSha256'=reviewed_archive_sha256
@@ -1550,7 +1550,7 @@ COMMIT;
 -- 5. No OTP, signing, worker dispatch, DEV deployment, or PROD change is
 --    authorized by this schema candidate.
 
-    AND receipt_claims_json->>'reviewContextId' ~ '^[!-~]{1,256}
+    AND receipt_claims_json->>'reviewContextId' ~ '^[!-~]{1,256}$'
     AND receipt_claims_json->>'reviewedBaselineSha'=reviewed_baseline_sha
     AND receipt_claims_json->>'reviewedCandidateSha'=reviewed_candidate_sha
     AND receipt_claims_json->>'reviewedArchiveSha256'=reviewed_archive_sha256
