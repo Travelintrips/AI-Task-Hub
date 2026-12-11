@@ -60,7 +60,8 @@ HEX32 = re.compile(r"^[a-f0-9]{32}$")
 HEX64 = re.compile(r"^[a-f0-9]{64}$")
 GIT40 = re.compile(r"^[a-f0-9]{40}$")
 UUID = re.compile(r"^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")
-RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+IDENTITY_REF = re.compile(r"^[\\x21-\\x7e]{1,256}$")
+RUN_ID = IDENTITY_REF
 B64URL_SIG = re.compile(r"^[A-Za-z0-9_-]{86}$")
 
 REQUEST_KEYS = {
@@ -365,9 +366,9 @@ def verify_review_receipt(row: dict[str, Any], *, public_key: Ed25519PublicKey,
             or not isinstance(claims.get("reviewRunId"), str)
             or not RUN_ID.fullmatch(claims["reviewRunId"])
             or not isinstance(claims.get("reviewExecutionId"), str)
-            or not UUID.fullmatch(claims["reviewExecutionId"])
+            or not IDENTITY_REF.fullmatch(claims["reviewExecutionId"])
             or not isinstance(claims.get("reviewContextId"), str)
-            or not UUID.fullmatch(claims["reviewContextId"])
+            or not IDENTITY_REF.fullmatch(claims["reviewContextId"])
             or type(claims.get("issuedAtMs")) is not int
             or claims["issuedAtMs"] <= 0
             or claims["issuedAtMs"] > now_ms + 30_000):
@@ -436,9 +437,9 @@ def read_openclaw_audit_context_socket(request: dict[str, Any], *,
             or not isinstance(request.get("runId"), str)
             or not RUN_ID.fullmatch(request["runId"])
             or not isinstance(request.get("executionId"), str)
-            or not UUID.fullmatch(request["executionId"])
+            or not IDENTITY_REF.fullmatch(request["executionId"])
             or not isinstance(request.get("contextId"), str)
-            or not UUID.fullmatch(request["contextId"])):
+            or not IDENTITY_REF.fullmatch(request["contextId"])):
         deny("OPENCLAW_AUDIT_READ_REQUEST_INVALID")
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
