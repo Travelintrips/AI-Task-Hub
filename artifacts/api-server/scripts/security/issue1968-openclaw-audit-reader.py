@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""Read-only OpenClaw Gateway execution-identity reader for Issue #1968.
+
+The reader exposes only a minimal identity projection from OpenClaw's native
+execution_identity_contexts table. It never reads message bodies, prompts,
+transcripts, tool arguments, credentials, or agent workspaces.
+Default OFF; candidate source only; no service is installed by this file.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import socket
+import sqlite3
+import stat
+import struct
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+REQUEST_KIND = "ISSUE1968_OPENCLAW_AUDIT_CONTEXT_READ_REQUEST_V1"
+RESPONSE_KIND = "ISSUE1968_OPENCLAW_AUDIT_CONTEXT_READBACK_V1"
+ERROR_KIND = "ISSUE1968_OPENCLAW_AUDIT_CONTEXT_ERROR_V1"
+REVIEWER_AGENT = "cst-engineering-reviewer"
+RUNTIME_KIND = "gateway"
+INGRESS_KIND = "gateway-client"
+MAX_FRAME = 8 * 1024
+CONTEXT_MAX_BYTES = 16 * 1024
+RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+
+UUID = re.compile(r"^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")
+RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+HMAC_REF = re.compile(r"^hmac-sha256:v1:[a-f0-9]{32}:[a-f0-9]{64}$")
+REQUEST_KEYS = {"kind", "runId", "executionId", "contextId", "reviewerAgentId"}
+RESPONSE_KEYS = {
+    "kind", "runId", "executionId", "contextId", "createdAtMs", "agentId",
+    "agentPrincipalVerified", "agentDefinitionVerified", "runtimeKind",
+    "ingressKind", "ingressState", "coverageState", "contextSha256",
+}
+
+
+class AuditReaderError(Exception):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def deny(code: str) -> None:
+    raise AuditReaderError(code)
+
+
+def exact(value: Any, keys: set[str]) -> bool:
+    return type(value) is dict and set(value) == keys
+
+
+def canonical(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def sha256(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def validate_request(request: Any) -> None:
+    if not exact(request, REQUEST_KEYS) or request.get("kind") != REQUEST_KIND:
+        deny("AUDIT_REQUEST_SHAPE_INVALID")
+    if request.get("reviewerAgentId") != REVIEWER_AGENT:
+        deny("AUDIT_REQUEST_AGENT_NOT_ALLOWED")
+    if not isinstance(request.get("runId"), str) or not RUN_ID.fullmatch(request["runId"]):
+        deny("AUDIT_REQUEST_RUN_ID_INVALID")
+    for field in ("executionId", "contextId"):
+        if not isinstance(request.get(field), str) or not UUID.fullmatch(request[field]):
+            deny("AUDIT_REQUEST_EXECUTION_ID_INVALID")
+
+
+def validate_context_row(row: sqlite3.Row, request: dict[str, Any], now_ms: int) -> dict[str, Any]:
+    context_json = row["context_json"]
+    if not isinstance(context_json, str):
+        deny("AUDIT_CONTEXT_JSON_INVALID")
+    raw = context_json.encode("utf-8")
+    if len(raw) < 2 or len(raw) > CONTEXT_MAX_BYTES or type(row["context_bytes"]) is not int or row["context_bytes"] != len(raw):
+        deny("AUDIT_CONTEXT_SIZE_INVALID")
+    try:
+        context = json.loads(context_json)
+    except Exception:
+        deny("AUDIT_CONTEXT_JSON_INVALID")
+    if type(context) is not dict or canonical(context) != raw:
+        deny("AUDIT_CONTEXT_CANONICAL_INVALID")
+    if (context.get("schemaVersion") != 1
+            or context.get("contextId") != row["context_id"]
+            or context.get("executionId") != row["execution_id"]
+            or context.get("runId") != row["run_id"]
+            or context.get("createdAt") != row["created_at"]
+            or context.get("coverageState") != row["coverage_state"]):
+        deny("AUDIT_CONTEXT_INDEX_MISMATCH")
+    if (context.get("contextId") != request["contextId"]
+            or context.get("executionId") != request["executionId"]
+            or context.get("runId") != request["runId"]):
+        deny("AUDIT_CONTEXT_TARGET_MISMATCH")
+
+    created_at = context.get("createdAt")
+    if type(created_at) is not int or created_at <= 0 or created_at > now_ms + 30_000 or now_ms - created_at > RETENTION_MS:
+        deny("AUDIT_CONTEXT_STALE_OR_FUTURE")
+
+    trust = context.get("trustDomain")
+    principal = context.get("agentPrincipal")
+    definition = context.get("agentDefinition")
+    runtime = context.get("runtimeInstance")
+    ingress = context.get("ingress")
+    if (type(trust) is not dict or trust.get("kind") != "gateway-cell"
+            or trust.get("state") != "present"
+            or not isinstance(trust.get("domainRef"), str)
+            or not HMAC_REF.fullmatch(trust["domainRef"])):
+        deny("AUDIT_CONTEXT_TRUST_DOMAIN_INVALID")
+    if (type(principal) is not dict or principal.get("kind") != "agent"
+            or principal.get("principalRef") != REVIEWER_AGENT
+            or principal.get("domainRef") != trust["domainRef"]):
+        deny("AUDIT_CONTEXT_AGENT_PRINCIPAL_MISMATCH")
+    if (type(definition) is not dict or definition.get("definitionRef") != REVIEWER_AGENT
+            or definition.get("state") != "present"):
+        deny("AUDIT_CONTEXT_AGENT_DEFINITION_MISMATCH")
+    if (type(runtime) is not dict or runtime.get("kind") != RUNTIME_KIND
+            or runtime.get("state") != "present"
+            or not isinstance(runtime.get("runtimeRef"), str)
+            or not HMAC_REF.fullmatch(runtime["runtimeRef"])):
+        deny("AUDIT_CONTEXT_RUNTIME_MISMATCH")
+    if (type(ingress) is not dict or ingress.get("kind") != INGRESS_KIND
+            or ingress.get("state") != "present"
+            or not isinstance(ingress.get("boundary"), str)
+            or not ingress["boundary"]):
+        deny("AUDIT_CONTEXT_INGRESS_MISMATCH")
+    coverage = context.get("coverageState")
+    if coverage not in ("unattributed", "attribution-only"):
+        deny("AUDIT_CONTEXT_COVERAGE_UNSUPPORTED")
+
+    return {
+        "kind": RESPONSE_KIND,
+        "runId": context["runId"],
+        "executionId": context["executionId"],
+        "contextId": context["contextId"],
+        "createdAtMs": created_at,
+        "agentId": REVIEWER_AGENT,
+        "agentPrincipalVerified": True,
+        "agentDefinitionVerified": True,
+        "runtimeKind": RUNTIME_KIND,
+        "ingressKind": INGRESS_KIND,
+        "ingressState": "present",
+        "coverageState": coverage,
+        "contextSha256": sha256(raw),
+    }
+
+
+def read_context_from_database(request: dict[str, Any], *, database_path: str,
+                               now_ms: int | None = None, connect_factory=None) -> dict[str, Any]:
+    validate_request(request)
+    now = int(time.time() * 1000) if now_ms is None else now_ms
+    path = Path(database_path)
+    try:
+        st = os.lstat(path)
+    except OSError:
+        deny("OPENCLAW_AUDIT_DATABASE_MISSING")
+    if (stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode)
+            or st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) & 0o022):
+        deny("OPENCLAW_AUDIT_DATABASE_CUSTODY_INVALID")
+    if connect_factory is None:
+        uri = path.resolve().as_uri() + "?mode=ro"
+        try:
+            conn = sqlite3.connect(uri, uri=True, timeout=2.0)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("PRAGMA trusted_schema=OFF")
+            conn.execute("PRAGMA busy_timeout=2000")
+        except Exception:
+            deny("OPENCLAW_AUDIT_DATABASE_OPEN_FAILED")
+    else:
+        try:
+            conn = connect_factory()
+        except Exception:
+            deny("OPENCLAW_AUDIT_DATABASE_OPEN_FAILED")
+    try:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='execution_identity_contexts'"
+        ).fetchone()
+        if not exists:
+            deny("OPENCLAW_AUDIT_IDENTITY_CONTEXT_TABLE_MISSING")
+        rows = conn.execute(
+            "SELECT context_id, execution_id, run_id, created_at, coverage_state, context_json, context_bytes "
+            "FROM execution_identity_contexts WHERE execution_id=? AND context_id=? AND run_id=? LIMIT 2",
+            (request["executionId"], request["contextId"], request["runId"]),
+        ).fetchall()
+        if len(rows) != 1:
+            deny("OPENCLAW_AUDIT_IDENTITY_CONTEXT_NOT_UNIQUE")
+        return validate_context_row(rows[0], request, now)
+    except AuditReaderError:
+        raise
+    except Exception:
+        deny("OPENCLAW_AUDIT_DATABASE_QUERY_FAILED")
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def read_exact(sock: socket.socket, count: int) -> bytes:
+    out = b""
+    while len(out) < count:
+        part = sock.recv(count - len(out))
+        if not part:
+            deny("AUDIT_FRAME_TRUNCATED")
+        out += part
+    return out
+
+
+def read_frame(sock: socket.socket) -> dict[str, Any]:
+    size = struct.unpack("!I", read_exact(sock, 4))[0]
+    if size < 2 or size > MAX_FRAME:
+        deny("AUDIT_FRAME_LENGTH_INVALID")
+    raw = read_exact(sock, size)
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except Exception:
+        deny("AUDIT_FRAME_JSON_INVALID")
+    if type(value) is not dict or canonical(value) != raw:
+        deny("AUDIT_FRAME_NONCANONICAL")
+    return value
+
+
+def send_frame(sock: socket.socket, value: dict[str, Any]) -> None:
+    raw = canonical(value)
+    if len(raw) > MAX_FRAME:
+        deny("AUDIT_FRAME_TOO_LARGE")
+    sock.sendall(struct.pack("!I", len(raw)) + raw)
+
+
+def peercred(sock: socket.socket) -> tuple[int, int, int]:
+    if not hasattr(socket, "SO_PEERCRED"):
+        deny("AUDIT_SOCKET_PEERCRED_REQUIRED")
+    return struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+
+
+def handle_client(conn: socket.socket, *, allowed_uid: int, allowed_gid: int,
+                  database_path: str, now_ms: int | None = None) -> None:
+    try:
+        uid, gid, _ = peercred(conn)
+        if uid != allowed_uid or gid != allowed_gid:
+            deny("AUDIT_SOCKET_CLIENT_PEER_DENIED")
+        request = read_frame(conn)
+        response = read_context_from_database(request, database_path=database_path, now_ms=now_ms)
+    except AuditReaderError as exc:
+        response = {"kind": ERROR_KIND, "code": exc.code}
+    except Exception:
+        response = {"kind": ERROR_KIND, "code": "AUDIT_READER_INTERNAL_DENY"}
+    try:
+        send_frame(conn, response)
+    except Exception:
+        pass
+
+
+def main() -> int:
+    try:
+        env = dict(os.environ)
+        if env.get("CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_ENABLED") != "true":
+            deny("OPENCLAW_AUDIT_READER_DEFAULT_OFF")
+        database_path = env.get(
+            "CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_PATH",
+            "/var/lib/cst-issue1968-openclaw-audit/state/openclaw.sqlite",
+        )
+        allowed_uid = env.get("CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_UID", "")
+        allowed_gid = env.get("CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_GID", "")
+        if not allowed_uid.isdigit() or not allowed_gid.isdigit():
+            deny("AUDIT_READER_CLIENT_PEER_CONFIGURATION_REQUIRED")
+        listen_fds = env.get("LISTEN_FDS", "")
+        listen_pid = env.get("LISTEN_PID", "")
+        if listen_fds != "1" or listen_pid != str(os.getpid()):
+            deny("AUDIT_READER_SYSTEMD_SOCKET_ACTIVATION_REQUIRED")
+        socket_path = env.get(
+            "CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_SOCKET",
+            "/run/cst-issue1968-openclaw-audit-reader/read.sock",
+        )
+        expected_uid = env.get("CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_UID", "")
+        expected_gid = env.get("CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_GID", "")
+        if not expected_uid.isdigit() or not expected_gid.isdigit():
+            deny("AUDIT_READER_SOCKET_CUSTODY_CONFIGURATION_REQUIRED")
+        parent = os.lstat(str(Path(socket_path).parent))
+        sock_stat = os.lstat(socket_path)
+        if (stat.S_ISLNK(parent.st_mode) or not stat.S_ISDIR(parent.st_mode)
+                or parent.st_uid != os.geteuid() or parent.st_gid != int(expected_gid)
+                or stat.S_IMODE(parent.st_mode) != 0o750
+                or stat.S_ISLNK(sock_stat.st_mode) or not stat.S_ISSOCK(sock_stat.st_mode)
+                or sock_stat.st_uid != int(expected_uid) or sock_stat.st_gid != int(expected_gid)
+                or stat.S_IMODE(sock_stat.st_mode) != 0o660):
+            deny("AUDIT_READER_SOCKET_CUSTODY_INVALID")
+        server = socket.socket(fileno=3)
+        while True:
+            conn, _ = server.accept()
+            try:
+                conn.settimeout(3.0)
+                handle_client(
+                    conn, allowed_uid=int(allowed_uid), allowed_gid=int(allowed_gid),
+                    database_path=database_path,
+                )
+            finally:
+                conn.close()
+    except AuditReaderError as exc:
+        print("ISSUE1968_OPENCLAW_AUDIT_READER_REFUSED=" + exc.code, file=sys.stderr)
+        return 78
+    except Exception:
+        print("ISSUE1968_OPENCLAW_AUDIT_READER_REFUSED=STARTUP_FAILURE", file=sys.stderr)
+        return 78
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
