@@ -130,7 +130,8 @@ class OpenClawAuditReaderTests(unittest.TestCase):
     def read(self, req=None, **kwargs):
         return READER.read_context_from_database(
             request() if req is None else req,
-            database_path=str(self.db), now_ms=NOW, **kwargs
+            database_path=str(self.db), expected_db_uid=os.geteuid(),
+            expected_db_gid=os.getegid(), now_ms=NOW, **kwargs
         )
 
     def denied(self, code, req=None, **kwargs):
@@ -243,6 +244,20 @@ class OpenClawAuditReaderTests(unittest.TestCase):
             )]
         self.assertEqual(names, [])
 
+    def test_database_owner_must_match_explicit_gateway_uid_gid_pins(self):
+        self.denied("OPENCLAW_AUDIT_DATABASE_CUSTODY_INVALID",
+                    expected_db_uid=os.geteuid() + 1, expected_db_gid=os.getegid())
+        self.denied("OPENCLAW_AUDIT_DATABASE_CUSTODY_INVALID",
+                    expected_db_uid=os.geteuid(), expected_db_gid=os.getegid() + 1)
+
+    def test_missing_database_owner_pin_is_denied(self):
+        with self.assertRaisesRegex(READER.AuditReaderError,
+                                    "OPENCLAW_AUDIT_DATABASE_OWNER_PIN_REQUIRED"):
+            READER.read_context_from_database(
+                request(), database_path=str(self.db), expected_db_uid=None,
+                expected_db_gid=os.getegid(), now_ms=NOW
+            )
+
     def test_database_symlink_is_denied(self):
         target = self.db.with_name("target.sqlite")
         self.db.rename(target)
@@ -286,7 +301,8 @@ class OpenClawAuditReaderTests(unittest.TestCase):
                     conn.settimeout(3.0)
                     req = READER.read_frame(conn)
                     response = READER.read_context_from_database(
-                        req, database_path=str(self.db), now_ms=NOW
+                        req, database_path=str(self.db), expected_db_uid=os.geteuid(),
+                        expected_db_gid=os.getegid(), now_ms=NOW
                     )
                     READER.send_frame(conn, response)
             except Exception as exc:
