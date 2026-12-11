@@ -227,6 +227,10 @@ class EvidenceReaderTests(unittest.TestCase):
             block = schema.split(marker, 1)[1].split("]::text[]", 1)[0]
             keys = set(block.split("'")[1::2])
             self.assertEqual(keys, READER.REVIEW_CLAIMS_KEYS)
+        self.assertIn("review_run_id text NOT NULL UNIQUE", schema)
+        self.assertNotIn("review_run_id uuid NOT NULL UNIQUE", schema)
+        self.assertIn("reviewRunId'=review_run_id", schema)
+        self.assertNotIn("reviewRunId'=review_run_id::text", schema)
         for fragment in (
             "AND receipt_claims_json->>'reviewedSignerSourcePr'='360'",
             "AND receipt_claims_json->>'reviewBundleSha256' ~",
