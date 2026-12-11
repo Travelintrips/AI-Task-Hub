@@ -47,7 +47,7 @@ def make_context(**overrides):
         "ingress": {"kind": "gateway-client", "boundary": "operator-cli", "state": "present"},
         "agentPrincipal": {"kind": "agent", "domainRef": HMAC_DOMAIN, "principalRef": AGENT},
         "agentDefinition": {"definitionRef": AGENT, "state": "present"},
-        "runtimeInstance": {"runtimeRef": HMAC_RUNTIME, "kind": "gateway", "state": "present"},
+        "runtimeInstance": {"runtimeRef": HMAC_RUNTIME, "kind": "embedded", "state": "present"},
         "applicableGrants": [],
         "assurance": [],
         "coverageState": "unattributed",
@@ -179,7 +179,8 @@ class OpenClawAuditReaderTests(unittest.TestCase):
         self.assertEqual(result["agentId"], AGENT)
         self.assertTrue(result["agentPrincipalVerified"])
         self.assertTrue(result["agentDefinitionVerified"])
-        self.assertEqual(result["runtimeKind"], "gateway")
+        self.assertEqual(result["runtimeInstanceKind"], "embedded")
+        self.assertEqual(result["gatewayTrustDomainKind"], "gateway-cell")
         self.assertEqual(result["ingressKind"], "gateway-client")
         self.assertEqual(result["coverageState"], "unattributed")
         self.assertEqual(set(result), READER.RESPONSE_KEYS)
@@ -264,12 +265,19 @@ class OpenClawAuditReaderTests(unittest.TestCase):
         make_database(self.db, context=context)
         self.denied("AUDIT_CONTEXT_AGENT_DEFINITION_MISMATCH")
 
-    def test_embedded_runtime_is_not_a_gateway_run(self):
+    def test_gateway_runtime_label_is_not_an_embedded_openclaw_run(self):
         context = make_context(runtimeInstance={
-            "runtimeRef": HMAC_RUNTIME, "kind": "embedded", "state": "present"
+            "runtimeRef": HMAC_RUNTIME, "kind": "gateway", "state": "present"
         })
         make_database(self.db, context=context)
         self.denied("AUDIT_CONTEXT_RUNTIME_MISMATCH")
+
+    def test_non_gateway_trust_domain_is_denied(self):
+        context = make_context(trustDomain={
+            "kind": "local-runtime", "domainRef": HMAC_DOMAIN, "state": "present"
+        })
+        make_database(self.db, context=context)
+        self.denied("AUDIT_CONTEXT_TRUST_DOMAIN_INVALID")
 
     def test_local_cli_ingress_is_not_accepted_as_gateway_ingress(self):
         context = make_context(ingress={
