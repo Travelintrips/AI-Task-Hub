@@ -9,6 +9,11 @@ const RESULT = {
   kind: "ISSUE1968_REVIEW_RESULT_V1",
   verdict: "PASS_SCOPED_SOURCE_ONLY",
   reviewedSignerSourceSha: SOURCE_SHA,
+  reviewedHeadSha: "f".repeat(40),
+  repository: "Travelintrips/AI-Task-Hub",
+  pullRequest: 360,
+  changedFileCount: 44,
+  reviewedDiffLines: 8695,
   reviewBundleSha256: BUNDLE_SHA,
   findings: [],
 };
@@ -53,6 +58,9 @@ const expected = {
   sourceRepo: "Travelintrips/AI-Task-Hub",
   sourcePr: 360,
   sourceSha: SOURCE_SHA,
+  sourceHeadSha: "f".repeat(40),
+  changedFileCount: 44,
+  reviewedDiffLines: 8695,
   bundleSha256: BUNDLE_SHA,
 };
 
@@ -67,6 +75,9 @@ test("binds exact structured review result to native Gateway identity", async ()
   assert.equal(bound.executionId, audit().executionId);
   assert.equal(bound.contextId, audit().contextId);
   assert.equal(bound.sourceSha, SOURCE_SHA);
+  assert.equal(bound.sourceHeadSha, "f".repeat(40));
+  assert.equal(bound.changedFileCount, 44);
+  assert.equal(bound.reviewedDiffLines, 8695);
   assert.equal(bound.bundleSha256, BUNDLE_SHA);
   assert.equal(bound.verdict, "PASS_SCOPED_SOURCE_ONLY");
   assert.equal(request.runId, RUN);
@@ -101,6 +112,11 @@ test("rejects wrong runtime, ingress and incomplete identity coverage", async ()
 test("rejects a result for another source SHA or bundle digest", async () => {
   for (const altered of [
     { ...RESULT, reviewedSignerSourceSha: "e".repeat(40) },
+    { ...RESULT, reviewedHeadSha: "0".repeat(40) },
+    { ...RESULT, repository: "Travelintrips/Other-Repo" },
+    { ...RESULT, pullRequest: 361 },
+    { ...RESULT, changedFileCount: 43 },
+    { ...RESULT, reviewedDiffLines: 8694 },
     { ...RESULT, reviewBundleSha256: "f".repeat(64) },
     { ...RESULT, verdict: "PASS" },
     { ...RESULT, findings: "none" },
