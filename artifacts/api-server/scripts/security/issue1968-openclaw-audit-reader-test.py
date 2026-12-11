@@ -161,10 +161,12 @@ class OpenClawAuditReaderTests(unittest.TestCase):
         self.temp.cleanup()
 
     def read(self, req=None, **kwargs):
+        kwargs.setdefault("expected_db_uid", os.geteuid())
+        kwargs.setdefault("expected_db_gid", os.getegid())
+        kwargs.setdefault("now_ms", NOW)
         return READER.read_context_from_database(
             request() if req is None else req,
-            database_path=str(self.db), expected_db_uid=os.geteuid(),
-            expected_db_gid=os.getegid(), now_ms=NOW, **kwargs
+            database_path=str(self.db), **kwargs
         )
 
     def denied(self, code, req=None, **kwargs):
