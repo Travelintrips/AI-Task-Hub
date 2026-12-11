@@ -35,12 +35,17 @@ function send(socket, value) {
   const body = Buffer.from(canonical(value));
   const header = Buffer.alloc(4);
   header.writeUInt32BE(body.length);
-  socket.write(Buffer.concat([header, body]));
+  socket.end(Buffer.concat([header, body]));
 }
 async function serverFor(handler) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "issue1968-audit-"));
   const socketPath = path.join(dir, "audit.sock");
-  const server = net.createServer(handler);
+  const sockets = new Set();
+  const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+    handler(socket);
+  });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(socketPath, resolve);
@@ -48,7 +53,13 @@ async function serverFor(handler) {
   return {
     socketPath,
     async close() {
-      await new Promise((resolve) => server.close(resolve));
+      for (const socket of sockets) socket.destroy();
+      server.closeAllConnections?.();
+      if (server.listening) {
+        await new Promise((resolve, reject) => {
+          server.close((error) => error ? reject(error) : resolve());
+        });
+      }
       await fs.rm(dir, { recursive: true, force: true });
     },
   };
