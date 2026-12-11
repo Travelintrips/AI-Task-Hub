@@ -61,7 +61,7 @@ HEX64 = re.compile(r"^[a-f0-9]{64}$")
 GIT40 = re.compile(r"^[a-f0-9]{40}$")
 UUID = re.compile(r"^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")
 IDENTITY_REF = re.compile(r"^[\x21-\x7e]{1,256}$")
-RUN_ID = IDENTITY_REF
+RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$")
 B64URL_SIG = re.compile(r"^[A-Za-z0-9_-]{86}$")
 
 REQUEST_KEYS = {
