@@ -220,6 +220,21 @@ class EvidenceReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(READER.EvidenceError, code):
             self.build(**overrides)
 
+    def test_postgres_receipt_claim_constraint_matches_exact_reader_contract(self):
+        schema = (HERE / "issue1968-cstdev-schema-candidate-v2.sql").read_text(encoding="utf-8")
+        for marker in ("receipt_claims_json ?& ARRAY[", "receipt_claims_json - ARRAY["):
+            self.assertIn(marker, schema)
+            block = schema.split(marker, 1)[1].split("]::text[]", 1)[0]
+            keys = set(block.split("'")[1::2])
+            self.assertEqual(keys, READER.REVIEW_CLAIMS_KEYS)
+        for fragment in (
+            "AND receipt_claims_json->>'reviewedSignerSourcePr'='360'",
+            "AND receipt_claims_json->>'reviewBundleSha256' ~",
+            "AND receipt_claims_json->>'reviewExecutionId' ~",
+            "AND receipt_claims_json->>'reviewContextId' ~",
+        ):
+            self.assertIn(fragment, schema)
+
     def test_valid_evidence_binds_owner_otp_review_and_database(self):
         result = self.build()
         self.assertEqual(result["kind"], READER.RESPONSE_KIND)
