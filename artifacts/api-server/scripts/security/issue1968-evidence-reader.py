@@ -19,7 +19,7 @@ import struct
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -40,6 +40,14 @@ API_REVIEW_REQUEST_KIND = "ISSUE1968_OWNER_REVIEW_RECEIPT_READ_REQUEST_V1"
 API_REVIEW_RESPONSE_KIND = "ISSUE1968_OWNER_REVIEW_RECEIPT_READBACK_V1"
 API_OWNER_BINDING_REQUEST_KIND = "ISSUE1968_OWNER_AUTH_SESSION_BINDING_READ_REQUEST_V1"
 API_OWNER_BINDING_RESPONSE_KIND = "ISSUE1968_OWNER_AUTH_SESSION_BINDING_READBACK_V1"
+OPENCLAW_AUDIT_REQUEST_KIND = "ISSUE1968_OPENCLAW_AUDIT_CONTEXT_READ_REQUEST_V1"
+OPENCLAW_AUDIT_RESPONSE_KIND = "ISSUE1968_OPENCLAW_AUDIT_CONTEXT_READBACK_V1"
+OPENCLAW_AUDIT_ERROR_KIND = "ISSUE1968_OPENCLAW_AUDIT_CONTEXT_ERROR_V1"
+OPENCLAW_AUDIT_RESPONSE_KEYS = {
+    "kind", "runId", "executionId", "contextId", "createdAtMs", "agentId",
+    "agentPrincipalVerified", "agentDefinitionVerified", "runtimeKind",
+    "ingressKind", "ingressState", "coverageState", "contextSha256",
+}
 ERROR_KIND = "ISSUE1968_SIGNER_ERROR_V1"
 REVIEW_RECEIPT_KIND = "ISSUE1968_OPENCLAW_REVIEW_RECEIPT_V1"
 REVIEW_CLAIMS_KIND = "ISSUE1968_OPENCLAW_REVIEW_CLAIMS_V1"
@@ -52,6 +60,7 @@ HEX32 = re.compile(r"^[a-f0-9]{32}$")
 HEX64 = re.compile(r"^[a-f0-9]{64}$")
 GIT40 = re.compile(r"^[a-f0-9]{40}$")
 UUID = re.compile(r"^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")
+RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 B64URL_SIG = re.compile(r"^[A-Za-z0-9_-]{86}$")
 
 REQUEST_KEYS = {
@@ -67,10 +76,10 @@ ATTEMPT_KEYS = {
 }
 REVIEW_CLAIMS_KEYS = {
     "kind", "issue", "environment", "reviewerAgent", "executorAgent",
-    "reviewedSignerSourceRepo", "reviewedSignerSourceSha",
-    "reviewedReleaseRepo", "reviewedBaselineSha", "reviewedCandidateSha",
-    "reviewedArchiveSha256", "reviewedRollbackPlanSha256",
-    "verdict", "reviewRunId", "issuedAtMs",
+    "reviewedSignerSourceRepo", "reviewedSignerSourcePr", "reviewedSignerSourceSha",
+    "reviewBundleSha256", "reviewedReleaseRepo", "reviewedBaselineSha",
+    "reviewedCandidateSha", "reviewedArchiveSha256", "reviewedRollbackPlanSha256",
+    "verdict", "reviewRunId", "reviewExecutionId", "reviewContextId", "issuedAtMs",
 }
 RECEIPT_KEYS = {"kind", "claims", "reviewerSpkiSha256", "signatureBase64url"}
 
@@ -325,6 +334,7 @@ def load_reviewer_public_key(pem: str, expected_pin: str) -> Ed25519PublicKey:
 
 def verify_review_receipt(row: dict[str, Any], *, public_key: Ed25519PublicKey,
                           reviewer_pin: str, expected_source_sha: str,
+                          expected_source_bundle_sha: str,
                           now_ms: int) -> tuple[dict[str, Any], str]:
     if not row:
         deny("SIGNED_REVIEW_RECEIPT_NOT_PERSISTED")
@@ -343,7 +353,9 @@ def verify_review_receipt(row: dict[str, Any], *, public_key: Ed25519PublicKey,
             or claims.get("executorAgent") != "gpt02-dev"
             or claims.get("reviewerAgent") == claims.get("executorAgent")
             or claims.get("reviewedSignerSourceRepo") != "Travelintrips/AI-Task-Hub"
+            or claims.get("reviewedSignerSourcePr") != 360
             or claims.get("reviewedSignerSourceSha") != expected_source_sha
+            or claims.get("reviewBundleSha256") != expected_source_bundle_sha
             or claims.get("reviewedReleaseRepo") != "Travelintrips/Core-AI-Foundation"
             or claims.get("reviewedBaselineSha") != BASELINE
             or claims.get("reviewedCandidateSha") != CANDIDATE
@@ -351,7 +363,11 @@ def verify_review_receipt(row: dict[str, Any], *, public_key: Ed25519PublicKey,
             or claims.get("reviewedRollbackPlanSha256") != ROLLBACK
             or claims.get("verdict") != "PASS_SCOPED_SOURCE_ONLY"
             or not isinstance(claims.get("reviewRunId"), str)
-            or not UUID.fullmatch(claims["reviewRunId"])
+            or not RUN_ID.fullmatch(claims["reviewRunId"])
+            or not isinstance(claims.get("reviewExecutionId"), str)
+            or not UUID.fullmatch(claims["reviewExecutionId"])
+            or not isinstance(claims.get("reviewContextId"), str)
+            or not UUID.fullmatch(claims["reviewContextId"])
             or type(claims.get("issuedAtMs")) is not int
             or claims["issuedAtMs"] <= 0
             or claims["issuedAtMs"] > now_ms + 30_000):
@@ -385,15 +401,83 @@ def verify_review_receipt(row: dict[str, Any], *, public_key: Ed25519PublicKey,
     return claims, receipt_sha
 
 
+def validate_openclaw_audit_readback(response: dict[str, Any], claims: dict[str, Any],
+                                      *, now_ms: int) -> dict[str, Any]:
+    if not exact(response, OPENCLAW_AUDIT_RESPONSE_KEYS):
+        deny("OPENCLAW_AUDIT_READBACK_SHAPE_INVALID")
+    created_at = response.get("createdAtMs")
+    if (response.get("kind") != OPENCLAW_AUDIT_RESPONSE_KIND
+            or response.get("runId") != claims.get("reviewRunId")
+            or response.get("executionId") != claims.get("reviewExecutionId")
+            or response.get("contextId") != claims.get("reviewContextId")
+            or response.get("agentId") != "cst-engineering-reviewer"
+            or response.get("agentPrincipalVerified") is not True
+            or response.get("agentDefinitionVerified") is not True
+            or response.get("runtimeKind") != "gateway"
+            or response.get("ingressKind") != "gateway-client"
+            or response.get("ingressState") != "present"
+            or response.get("coverageState") not in ("unattributed", "attribution-only")
+            or not HEX64.fullmatch(response.get("contextSha256", ""))
+            or type(created_at) is not int or created_at <= 0
+            or created_at > now_ms + 30_000
+            or now_ms - created_at > 30 * 24 * 60 * 60 * 1000
+            or claims.get("issuedAtMs", 0) < created_at - 30_000
+            or claims.get("issuedAtMs", 0) > now_ms + 30_000):
+        deny("OPENCLAW_AUDIT_EXECUTION_IDENTITY_MISMATCH")
+    return response
+
+
+def read_openclaw_audit_context_socket(request: dict[str, Any], *,
+                                       socket_path: str, expected_uid: int,
+                                       expected_gid: int) -> dict[str, Any]:
+    if (not exact(request, {"kind", "runId", "executionId", "contextId", "reviewerAgentId"})
+            or request.get("kind") != OPENCLAW_AUDIT_REQUEST_KIND
+            or request.get("reviewerAgentId") != "cst-engineering-reviewer"
+            or not isinstance(request.get("runId"), str)
+            or not RUN_ID.fullmatch(request["runId"])
+            or not isinstance(request.get("executionId"), str)
+            or not UUID.fullmatch(request["executionId"])
+            or not isinstance(request.get("contextId"), str)
+            or not UUID.fullmatch(request["contextId"])):
+        deny("OPENCLAW_AUDIT_READ_REQUEST_INVALID")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(3.0)
+            sock.connect(socket_path)
+            peer = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+            _pid, uid, gid = struct.unpack("3i", peer)
+            if uid != expected_uid or gid != expected_gid:
+                deny("OPENCLAW_AUDIT_READER_PEER_MISMATCH")
+            send_frame(sock, request, MAX_REQUEST)
+            response = read_frame(sock, MAX_RESPONSE)
+    except EvidenceError:
+        raise
+    except Exception:
+        deny("OPENCLAW_AUDIT_READER_UNAVAILABLE")
+    if response.get("kind") == OPENCLAW_AUDIT_ERROR_KIND:
+        if (not exact(response, {"kind", "code"})
+                or not isinstance(response.get("code"), str)
+                or not re.fullmatch(r"[A-Z0-9_]{1,80}", response["code"])):
+            deny("OPENCLAW_AUDIT_REMOTE_ERROR_SHAPE")
+        deny("OPENCLAW_AUDIT_REMOTE_" + response["code"])
+    return response
+
+
 def build_evidence(request: dict[str, Any], *, database_row: dict[str, Any],
                    otp_rows: list[dict[str, Any]], owner_rows: list[dict[str, Any]],
                    review_rows: list[dict[str, Any]], revocation_rows: list[dict[str, Any]],
                    reviewer_public_key_pem: str, reviewer_pin: str,
-                   expected_source_sha: str, now_ms: int | None = None) -> dict[str, Any]:
+                   expected_source_sha: str, expected_source_bundle_sha: str,
+                   audit_context_reader: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+                   now_ms: int | None = None) -> dict[str, Any]:
     now = int(time.time() * 1000) if now_ms is None else now_ms
     validate_request(request)
     if not GIT40.fullmatch(expected_source_sha or ""):
         deny("EXPECTED_SIGNER_SOURCE_SHA_REQUIRED")
+    if not HEX64.fullmatch(expected_source_bundle_sha or ""):
+        deny("EXPECTED_SIGNER_SOURCE_BUNDLE_SHA256_REQUIRED")
+    if audit_context_reader is None:
+        deny("OPENCLAW_AUDIT_READER_REQUIRED")
     database = verify_database_facts(database_row)
     if len(otp_rows) != 1:
         deny("OTP_RESERVATION_NOT_UNIQUE")
@@ -487,8 +571,16 @@ def build_evidence(request: dict[str, Any], *, database_row: dict[str, Any],
     claims, receipt_sha = verify_review_receipt(
         review_rows[0], public_key=reviewer_public_key,
         reviewer_pin=reviewer_pin, expected_source_sha=expected_source_sha,
-        now_ms=now
+        expected_source_bundle_sha=expected_source_bundle_sha, now_ms=now
     )
+    audit_readback = audit_context_reader({
+        "kind": OPENCLAW_AUDIT_REQUEST_KIND,
+        "runId": claims["reviewRunId"],
+        "executionId": claims["reviewExecutionId"],
+        "contextId": claims["reviewContextId"],
+        "reviewerAgentId": claims["reviewerAgent"],
+    })
+    validate_openclaw_audit_readback(audit_readback, claims, now_ms=now)
     if receipt_sha != attempt["reviewReceiptSha256"]:
         deny("REVIEW_RECEIPT_DOES_NOT_MATCH_OTP")
     if revocation_rows:
@@ -512,6 +604,12 @@ def build_evidence(request: dict[str, Any], *, database_row: dict[str, Any],
         "reviewReceiptSha256": receipt_sha,
         "reviewReceiptPersisted": True,
         "reviewReceiptSignatureVerified": True,
+        "reviewerExecutionIdentityVerified": True,
+        "reviewRunId": claims["reviewRunId"],
+        "reviewExecutionId": claims["reviewExecutionId"],
+        "reviewContextId": claims["reviewContextId"],
+        "reviewBundleSha256": claims["reviewBundleSha256"],
+        "reviewExecutionContextSha256": audit_readback["contextSha256"],
         "reviewerAgent": claims["reviewerAgent"],
         "executorAgent": claims["executorAgent"],
         "reviewerDistinctFromExecutor": True,
@@ -526,7 +624,9 @@ def build_evidence(request: dict[str, Any], *, database_row: dict[str, Any],
 
 def read_evidence_from_database(request: dict[str, Any], *, conninfo: str,
                                 reviewer_public_key_pem: str, reviewer_pin: str,
-                                expected_source_sha: str, now_ms: int | None = None,
+                                expected_source_sha: str, expected_source_bundle_sha: str,
+                                audit_context_reader: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+                                now_ms: int | None = None,
                                 connect_factory=None) -> dict[str, Any]:
     validate_request(request)
     if connect_factory is None:
@@ -553,7 +653,8 @@ def read_evidence_from_database(request: dict[str, Any], *, conninfo: str,
                         owner_rows=[], review_rows=[], revocation_rows=[],
                         reviewer_public_key_pem=reviewer_public_key_pem,
                         reviewer_pin=reviewer_pin, expected_source_sha=expected_source_sha,
-                        now_ms=now_ms
+                        expected_source_bundle_sha=expected_source_bundle_sha,
+                        audit_context_reader=audit_context_reader, now_ms=now_ms
                     )
                 otp = otp_rows[0]
                 owner_rows = conn.execute(OWNER_SQL, (
@@ -572,7 +673,9 @@ def read_evidence_from_database(request: dict[str, Any], *, conninfo: str,
                     revocation_rows=revocation_rows,
                     reviewer_public_key_pem=reviewer_public_key_pem,
                     reviewer_pin=reviewer_pin,
-                    expected_source_sha=expected_source_sha, now_ms=now_ms
+                    expected_source_sha=expected_source_sha,
+                    expected_source_bundle_sha=expected_source_bundle_sha,
+                    audit_context_reader=audit_context_reader, now_ms=now_ms
                 )
     except EvidenceError:
         raise
@@ -585,6 +688,8 @@ def read_review_receipt_from_database(receipt_sha: str, *, conninfo: str,
                                      reviewer_public_key_pem: str,
                                      reviewer_pin: str,
                                      expected_source_sha: str,
+                                     expected_source_bundle_sha: str,
+                                     audit_context_reader: Callable[[dict[str, Any]], dict[str, Any]] | None,
                                      now_ms: int | None = None) -> dict[str, Any]:
     if not HEX64.fullmatch(receipt_sha or ""):
         deny("REVIEW_RECEIPT_REQUEST_DIGEST_INVALID")
@@ -608,8 +713,19 @@ def read_review_receipt_from_database(receipt_sha: str, *, conninfo: str,
                 public_key = load_reviewer_public_key(reviewer_public_key_pem, reviewer_pin)
                 claims, verified_sha = verify_review_receipt(
                     review_rows[0], public_key=public_key, reviewer_pin=reviewer_pin,
-                    expected_source_sha=expected_source_sha, now_ms=now
+                    expected_source_sha=expected_source_sha,
+                    expected_source_bundle_sha=expected_source_bundle_sha, now_ms=now
                 )
+                if audit_context_reader is None:
+                    deny("OPENCLAW_AUDIT_READER_REQUIRED")
+                audit_readback = audit_context_reader({
+                    "kind": OPENCLAW_AUDIT_REQUEST_KIND,
+                    "runId": claims["reviewRunId"],
+                    "executionId": claims["reviewExecutionId"],
+                    "contextId": claims["reviewContextId"],
+                    "reviewerAgentId": claims["reviewerAgent"],
+                })
+                validate_openclaw_audit_readback(audit_readback, claims, now_ms=now)
                 if verified_sha != receipt_sha:
                     deny("REVIEW_RECEIPT_DIGEST_MISMATCH")
                 if revocations:
@@ -619,6 +735,12 @@ def read_review_receipt_from_database(receipt_sha: str, *, conninfo: str,
                     "reviewReceiptSha256": verified_sha,
                     "reviewReceiptPersisted": True,
                     "reviewReceiptSignatureVerified": True,
+                    "reviewerExecutionIdentityVerified": True,
+                    "reviewRunId": claims["reviewRunId"],
+                    "reviewExecutionId": claims["reviewExecutionId"],
+                    "reviewContextId": claims["reviewContextId"],
+                    "reviewBundleSha256": claims["reviewBundleSha256"],
+                    "reviewExecutionContextSha256": audit_readback["contextSha256"],
                     "reviewerAgent": claims["reviewerAgent"],
                     "executorAgent": claims["executorAgent"],
                     "reviewerDistinctFromExecutor": True,
@@ -715,7 +837,8 @@ def read_owner_binding_from_database(request: dict[str, Any], *, conninfo: str,
 
 def read_attempt_readback(request: dict[str, Any], *, conninfo: str,
                           reviewer_public_key_pem: str, reviewer_pin: str,
-                          expected_source_sha: str) -> dict[str, Any]:
+                          expected_source_sha: str, expected_source_bundle_sha: str,
+                          audit_context_reader: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
     if type(request) is not dict or set(request) != {"kind", "attempt", "attemptSha256"} or request.get("kind") != API_ATTEMPT_REQUEST_KIND:
         deny("OTP_ATTEMPT_READBACK_REQUEST_SHAPE")
     attempt = request.get("attempt")
@@ -739,7 +862,9 @@ def read_attempt_readback(request: dict[str, Any], *, conninfo: str,
     evidence = read_evidence_from_database(
         signer_request, conninfo=conninfo,
         reviewer_public_key_pem=reviewer_public_key_pem,
-        reviewer_pin=reviewer_pin, expected_source_sha=expected_source_sha
+        reviewer_pin=reviewer_pin, expected_source_sha=expected_source_sha,
+        expected_source_bundle_sha=expected_source_bundle_sha,
+        audit_context_reader=audit_context_reader
     )
     if evidence.get("otpAttempt") != attempt:
         deny("OTP_ATTEMPT_READBACK_RECORD_MISMATCH")
@@ -842,6 +967,9 @@ def main() -> int:
         expected_source_sha = env.get("CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA", "")
         if not GIT40.fullmatch(expected_source_sha):
             deny("EXPECTED_SIGNER_SOURCE_SHA_REQUIRED")
+        expected_source_bundle_sha = env.get("CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_BUNDLE_SHA256", "")
+        if not HEX64.fullmatch(expected_source_bundle_sha):
+            deny("EXPECTED_SIGNER_SOURCE_BUNDLE_SHA256_REQUIRED")
         reviewer_pin = env.get("CST_DEV_ISSUE1968_REVIEWER_SPKI_SHA256", "")
         if not HEX64.fullmatch(reviewer_pin):
             deny("REVIEWER_PIN_REQUIRED")
@@ -897,6 +1025,32 @@ def main() -> int:
             deny("CST_DEV_DATABASE_CONNINFO_SCOPE_INVALID")
         load_reviewer_public_key(reviewer_public_key_pem, reviewer_pin)
 
+        audit_socket_path = env.get(
+            "CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_SOCKET",
+            "/run/cst-issue1968-openclaw-audit-reader/read.sock"
+        )
+        audit_uid_raw = env.get("CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_UID", "")
+        audit_gid_raw = env.get("CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_GID", "")
+        audit_socket_gid_raw = env.get("CST_DEV_ISSUE1968_OPENCLAW_AUDIT_SOCKET_GID", "")
+        if not audit_uid_raw.isdigit() or not audit_gid_raw.isdigit() or not audit_socket_gid_raw.isdigit():
+            deny("OPENCLAW_AUDIT_READER_PEER_CONFIGURATION_REQUIRED")
+        audit_uid, audit_gid, audit_socket_gid = int(audit_uid_raw), int(audit_gid_raw), int(audit_socket_gid_raw)
+        audit_parent = os.lstat(str(Path(audit_socket_path).parent))
+        audit_sock_stat = os.lstat(audit_socket_path)
+        if (stat.S_ISLNK(audit_parent.st_mode) or not stat.S_ISDIR(audit_parent.st_mode)
+                or audit_parent.st_uid != 0 or audit_parent.st_gid != audit_socket_gid
+                or stat.S_IMODE(audit_parent.st_mode) != 0o750
+                or stat.S_ISLNK(audit_sock_stat.st_mode) or not stat.S_ISSOCK(audit_sock_stat.st_mode)
+                or audit_sock_stat.st_uid != audit_uid or audit_sock_stat.st_gid != audit_socket_gid
+                or stat.S_IMODE(audit_sock_stat.st_mode) != 0o660):
+            deny("OPENCLAW_AUDIT_READER_SOCKET_CUSTODY_INVALID")
+
+        def audit_context_reader(request):
+            return read_openclaw_audit_context_socket(
+                request, socket_path=audit_socket_path,
+                expected_uid=audit_uid, expected_gid=audit_gid
+            )
+
         listen_fds = env.get("LISTEN_FDS", "")
         listen_pid = env.get("LISTEN_PID", "")
         if listen_fds != "1" or listen_pid != str(os.getpid()):
@@ -928,7 +1082,9 @@ def main() -> int:
                 request, conninfo=conninfo,
                 reviewer_public_key_pem=reviewer_public_key_pem,
                 reviewer_pin=reviewer_pin,
-                expected_source_sha=expected_source_sha
+                expected_source_sha=expected_source_sha,
+                expected_source_bundle_sha=expected_source_bundle_sha,
+                audit_context_reader=audit_context_reader
             )
 
         def review_reader(receipt_sha):
@@ -936,7 +1092,9 @@ def main() -> int:
                 receipt_sha, conninfo=conninfo,
                 reviewer_public_key_pem=reviewer_public_key_pem,
                 reviewer_pin=reviewer_pin,
-                expected_source_sha=expected_source_sha
+                expected_source_sha=expected_source_sha,
+                expected_source_bundle_sha=expected_source_bundle_sha,
+                audit_context_reader=audit_context_reader
             )
 
         def attempt_reader(request):
@@ -944,7 +1102,9 @@ def main() -> int:
                 request, conninfo=conninfo,
                 reviewer_public_key_pem=reviewer_public_key_pem,
                 reviewer_pin=reviewer_pin,
-                expected_source_sha=expected_source_sha
+                expected_source_sha=expected_source_sha,
+                expected_source_bundle_sha=expected_source_bundle_sha,
+                audit_context_reader=audit_context_reader
             )
 
         def owner_binding_reader(request):
