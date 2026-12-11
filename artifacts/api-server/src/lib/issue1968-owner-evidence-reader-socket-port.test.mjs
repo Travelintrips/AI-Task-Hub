@@ -64,6 +64,12 @@ test('evidence reader client is default-off',()=>{
   assert.throws(()=>create({socketPath:socketPath(),expectedSignerSourceSha:sourceSha}),
     /ISSUE1968_EVIDENCE_READER_SOCKET_CLIENT_DEFAULT_OFF/);
 });
+test('test-mode socket override is limited to the dedicated temporary socket prefix',()=>{
+  assert.throws(()=>create({
+    socketPath:path.join(os.tmpdir(),'unrelated-socket.sock'),
+    enabled:true,expectedSignerSourceSha:sourceSha
+  }),/ISSUE1968_EVIDENCE_READER_SOCKET_AF_UNIX_SOCKET_PATH_REQUIRED/);
+});
 test('client requires exact reviewed source SHA',()=>{
   assert.throws(()=>create({socketPath:socketPath(),enabled:true,expectedSignerSourceSha:'x'}),
     /ISSUE1968_EVIDENCE_READER_SOCKET_EXPECTED_SIGNER_SOURCE_SHA_REQUIRED/);
