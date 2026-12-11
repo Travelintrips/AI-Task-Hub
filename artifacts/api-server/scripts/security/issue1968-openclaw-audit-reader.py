@@ -57,7 +57,13 @@ def exact(value: Any, keys: set[str]) -> bool:
 
 
 def canonical(value: Any) -> bytes:
+    # OpenClaw stores context_json using JavaScript JSON.stringify property order.
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def canonical_frame(value: Any) -> bytes:
+    # Inter-service AF_UNIX frames use the sorted-key canonical JSON contract.
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
 def sha256(value: bytes) -> str:
@@ -224,13 +230,13 @@ def read_frame(sock: socket.socket) -> dict[str, Any]:
         value = json.loads(raw.decode("utf-8"))
     except Exception:
         deny("AUDIT_FRAME_JSON_INVALID")
-    if type(value) is not dict or canonical(value) != raw:
+    if type(value) is not dict or canonical_frame(value) != raw:
         deny("AUDIT_FRAME_NONCANONICAL")
     return value
 
 
 def send_frame(sock: socket.socket, value: dict[str, Any]) -> None:
-    raw = canonical(value)
+    raw = canonical_frame(value)
     if len(raw) > MAX_FRAME:
         deny("AUDIT_FRAME_TOO_LARGE")
     sock.sendall(struct.pack("!I", len(raw)) + raw)
