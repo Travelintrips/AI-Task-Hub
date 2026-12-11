@@ -254,13 +254,18 @@ def peercred(sock: socket.socket) -> tuple[int, int, int]:
 
 
 def handle_client(conn: socket.socket, *, allowed_uid: int, allowed_gid: int,
-                  database_path: str, now_ms: int | None = None) -> None:
+                  database_path: str, expected_db_uid: int, expected_db_gid: int,
+                  now_ms: int | None = None) -> None:
     try:
         uid, gid, _ = peercred(conn)
         if uid != allowed_uid or gid != allowed_gid:
             deny("AUDIT_SOCKET_CLIENT_PEER_DENIED")
         request = read_frame(conn)
-        response = read_context_from_database(request, database_path=database_path, now_ms=now_ms)
+        response = read_context_from_database(
+            request, database_path=database_path,
+            expected_db_uid=expected_db_uid, expected_db_gid=expected_db_gid,
+            now_ms=now_ms
+        )
     except AuditReaderError as exc:
         response = {"kind": ERROR_KIND, "code": exc.code}
     except Exception:
@@ -319,7 +324,8 @@ def main() -> int:
                 conn.settimeout(3.0)
                 handle_client(
                     conn, allowed_uid=int(allowed_uid), allowed_gid=int(allowed_gid),
-                    database_path=database_path,
+                    database_path=database_path, expected_db_uid=int(db_owner_uid),
+                    expected_db_gid=int(db_owner_gid),
                 )
             finally:
                 conn.close()
