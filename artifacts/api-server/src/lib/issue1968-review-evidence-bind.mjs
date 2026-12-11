@@ -68,7 +68,7 @@ export async function bindOpenClawReviewEvidence({ capture, readAuditDiscovery, 
   });
   const auditKeys = [
     "kind", "runId", "executionId", "contextId", "createdAtMs", "agentId",
-    "agentPrincipalVerified", "agentDefinitionVerified", "runtimeKind",
+    "agentPrincipalVerified", "agentDefinitionVerified", "runtimeInstanceKind", "gatewayTrustDomainKind",
     "ingressKind", "ingressState", "coverageState", "contextSha256",
     "startedAtMs", "finishedAtMs", "terminalAction", "terminalStatus",
     "terminalEventSha256",
@@ -81,7 +81,8 @@ export async function bindOpenClawReviewEvidence({ capture, readAuditDiscovery, 
       audit.agentId !== REVIEWER_AGENT ||
       audit.agentPrincipalVerified !== true ||
       audit.agentDefinitionVerified !== true ||
-      audit.runtimeKind !== "gateway" ||
+      audit.runtimeInstanceKind !== "embedded" ||
+      audit.gatewayTrustDomainKind !== "gateway-cell" ||
       audit.terminalAction !== "agent.run.finished" ||
       audit.terminalStatus !== "succeeded" ||
       !["unattributed", "attribution-only"].includes(audit.coverageState) ||
