@@ -20,6 +20,11 @@ SPEC = importlib.util.spec_from_file_location(
 )
 READER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(READER)
+EVIDENCE_SPEC = importlib.util.spec_from_file_location(
+    "issue1968_evidence_reader", HERE / "issue1968-evidence-reader.py"
+)
+EVIDENCE = importlib.util.module_from_spec(EVIDENCE_SPEC)
+EVIDENCE_SPEC.loader.exec_module(EVIDENCE)
 
 NOW = 1_797_000_000_000
 RUN_ID = "resp_12345678-1234-4234-8234-123456789abc"
@@ -289,7 +294,7 @@ class OpenClawAuditReaderTests(unittest.TestCase):
 
         thread = threading.Thread(target=serve_once, daemon=True)
         thread.start()
-        response = READER.read_openclaw_audit_context_socket(
+        response = EVIDENCE.read_openclaw_audit_context_socket(
             request(), socket_path=str(socket_path),
             expected_uid=os.geteuid(), expected_gid=os.getegid()
         )
@@ -309,7 +314,7 @@ class OpenClawAuditReaderTests(unittest.TestCase):
         thread = threading.Thread(target=lambda: server.accept()[0].close(), daemon=True)
         thread.start()
         try:
-            with self.assertRaisesRegex(READER.AuditReaderError, "OPENCLAW_AUDIT_READER_PEER_MISMATCH"):
+            with self.assertRaisesRegex(EVIDENCE.EvidenceError, "OPENCLAW_AUDIT_READER_PEER_MISMATCH"):
                 READER.read_openclaw_audit_context_socket(
                     request(), socket_path=str(socket_path),
                     expected_uid=os.geteuid() + 1, expected_gid=os.getegid()
