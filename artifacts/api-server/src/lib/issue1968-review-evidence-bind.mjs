@@ -35,6 +35,9 @@ export async function bindOpenClawReviewEvidence({ capture, readAuditDiscovery, 
       expected.sourceRepo !== "Travelintrips/AI-Task-Hub" ||
       expected.sourcePr !== 360 ||
       typeof expected.sourceSha !== "string" || !GIT40.test(expected.sourceSha) ||
+      typeof expected.sourceHeadSha !== "string" || !GIT40.test(expected.sourceHeadSha) ||
+      !Number.isSafeInteger(expected.changedFileCount) || expected.changedFileCount < 1 ||
+      !Number.isSafeInteger(expected.reviewedDiffLines) || expected.reviewedDiffLines < 1 ||
       typeof expected.bundleSha256 !== "string" || !HEX64.test(expected.bundleSha256)) {
     deny("REVIEW_EXPECTED_SOURCE_PIN_INVALID");
   }
@@ -56,6 +59,11 @@ export async function bindOpenClawReviewEvidence({ capture, readAuditDiscovery, 
       review.kind !== REVIEW_KIND ||
       review.verdict !== "PASS_SCOPED_SOURCE_ONLY" ||
       review.reviewedSignerSourceSha !== expected.sourceSha ||
+      review.reviewedHeadSha !== expected.sourceHeadSha ||
+      review.repository !== expected.sourceRepo ||
+      review.pullRequest !== expected.sourcePr ||
+      review.changedFileCount !== expected.changedFileCount ||
+      review.reviewedDiffLines !== expected.reviewedDiffLines ||
       review.reviewBundleSha256 !== expected.bundleSha256 ||
       !Array.isArray(review.findings)) {
     deny("REVIEW_RESULT_CONTRACT_OR_SOURCE_MISMATCH");
@@ -107,6 +115,9 @@ export async function bindOpenClawReviewEvidence({ capture, readAuditDiscovery, 
     sourceRepo: expected.sourceRepo,
     sourcePr: expected.sourcePr,
     sourceSha: expected.sourceSha,
+    sourceHeadSha: expected.sourceHeadSha,
+    changedFileCount: expected.changedFileCount,
+    reviewedDiffLines: expected.reviewedDiffLines,
     bundleSha256: expected.bundleSha256,
     runId: capture.runId,
     executionId: audit.executionId,
