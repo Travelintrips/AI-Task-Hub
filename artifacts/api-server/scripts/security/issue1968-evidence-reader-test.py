@@ -229,13 +229,17 @@ class EvidenceReaderTests(unittest.TestCase):
             self.assertEqual(keys, READER.REVIEW_CLAIMS_KEYS)
         self.assertIn("review_run_id text NOT NULL UNIQUE", schema)
         self.assertNotIn("review_run_id uuid NOT NULL UNIQUE", schema)
+        self.assertNotIn("{1,256}", schema)
         self.assertIn("reviewRunId'=review_run_id", schema)
         self.assertNotIn("reviewRunId'=review_run_id::text", schema)
         for fragment in (
             "AND receipt_claims_json->>'reviewedSignerSourcePr'='360'",
             "AND receipt_claims_json->>'reviewBundleSha256' ~",
-            "AND receipt_claims_json->>'reviewExecutionId' ~",
-            "AND receipt_claims_json->>'reviewContextId' ~",
+            "AND char_length(receipt_claims_json->>'reviewExecutionId') BETWEEN 1 AND 256",
+            "AND receipt_claims_json->>'reviewExecutionId' !~ '[^!-~]'",
+            "AND char_length(receipt_claims_json->>'reviewContextId') BETWEEN 1 AND 256",
+            "AND receipt_claims_json->>'reviewContextId' !~ '[^!-~]'",
+
         ):
             self.assertIn(fragment, schema)
 
