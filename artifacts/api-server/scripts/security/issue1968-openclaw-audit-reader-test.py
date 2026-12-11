@@ -77,6 +77,17 @@ def make_database(path: Path, *, context=None, duplicate=False, raw_json=None, r
         row.update(row_overrides)
     with sqlite3.connect(path) as conn:
         conn.execute("""
+            CREATE TABLE audit_events (
+                event_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                action TEXT NOT NULL,
+                status TEXT NOT NULL,
+                agent_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                occurred_at INTEGER NOT NULL
+            )
+        """)
+        conn.execute("""
             CREATE TABLE execution_identity_contexts (
                 context_id TEXT NOT NULL,
                 execution_id TEXT NOT NULL,
@@ -104,6 +115,28 @@ def make_database(path: Path, *, context=None, duplicate=False, raw_json=None, r
             )
     os.chmod(path, 0o600)
     return row
+
+
+def add_successful_run_events(path: Path, *, run_id=RUN_ID, agent=AGENT,
+                              started_at=NOW - 4_000, finished_at=NOW - 1_000):
+    with sqlite3.connect(path) as conn:
+        conn.executemany(
+            "INSERT INTO audit_events VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                ("event-start", "agent_run", "agent.run.started", "started", agent, run_id, started_at),
+                ("event-finish", "agent_run", "agent.run.finished", "succeeded", agent, run_id, finished_at),
+            ],
+        )
+
+
+def discovery_request(**overrides):
+    value = {
+        "kind": READER.DISCOVERY_REQUEST_KIND,
+        "runId": RUN_ID,
+        "reviewerAgentId": AGENT,
+    }
+    value.update(overrides)
+    return value
 
 
 def request(**overrides):
@@ -152,6 +185,70 @@ class OpenClawAuditReaderTests(unittest.TestCase):
         self.assertNotIn("runtimeRef", result)
         self.assertNotIn("message", result)
         self.assertEqual(len(result["contextSha256"]), 64)
+
+    def test_discovery_requires_one_exact_context_and_successful_gateway_terminal_events(self):
+        add_successful_run_events(self.db)
+        result = READER.discover_completed_review_execution(
+            discovery_request(), database_path=str(self.db),
+            expected_db_uid=os.geteuid(), expected_db_gid=os.getegid(), now_ms=NOW
+        )
+        self.assertEqual(result["kind"], READER.DISCOVERY_RESPONSE_KIND)
+        self.assertEqual(result["runId"], RUN_ID)
+        self.assertEqual(result["executionId"], EXECUTION_ID)
+        self.assertEqual(result["contextId"], CONTEXT_ID)
+        self.assertEqual(result["terminalAction"], "agent.run.finished")
+        self.assertEqual(result["terminalStatus"], "succeeded")
+        self.assertEqual(len(result["terminalEventSha256"]), 64)
+        self.assertNotIn("context_json", result)
+        self.assertNotIn("message", result)
+
+    def test_discovery_rejects_missing_terminal_activity(self):
+        with self.assertRaisesRegex(READER.AuditReaderError, "OPENCLAW_AUDIT_RUN_TERMINAL_EVENTS_NOT_UNIQUE"):
+            READER.discover_completed_review_execution(
+                discovery_request(), database_path=str(self.db),
+                expected_db_uid=os.geteuid(), expected_db_gid=os.getegid(), now_ms=NOW
+            )
+
+    def test_discovery_rejects_failed_terminal_run(self):
+        add_successful_run_events(self.db)
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("UPDATE audit_events SET status='failed' WHERE action='agent.run.finished'")
+        with self.assertRaisesRegex(READER.AuditReaderError, "OPENCLAW_AUDIT_REVIEW_EXECUTION_NOT_SUCCESSFUL"):
+            READER.discover_completed_review_execution(
+                discovery_request(), database_path=str(self.db),
+                expected_db_uid=os.geteuid(), expected_db_gid=os.getegid(), now_ms=NOW
+            )
+
+    def test_discovery_rejects_ambiguous_run_id_with_multiple_contexts(self):
+        make_database(self.db, duplicate=True)
+        add_successful_run_events(self.db)
+        with self.assertRaisesRegex(READER.AuditReaderError, "OPENCLAW_AUDIT_RUN_CONTEXT_NOT_UNIQUE"):
+            READER.discover_completed_review_execution(
+                discovery_request(), database_path=str(self.db),
+                expected_db_uid=os.geteuid(), expected_db_gid=os.getegid(), now_ms=NOW
+            )
+
+    def test_discovery_rejects_duplicate_terminal_events(self):
+        add_successful_run_events(self.db)
+        with sqlite3.connect(self.db) as conn:
+            conn.execute(
+                "INSERT INTO audit_events VALUES (?, ?, ?, ?, ?, ?, ?)",
+                ("event-finish-duplicate", "agent_run", "agent.run.finished",
+                 "succeeded", AGENT, RUN_ID, NOW - 500)
+            )
+        with self.assertRaisesRegex(READER.AuditReaderError, "OPENCLAW_AUDIT_RUN_TERMINAL_EVENTS_NOT_UNIQUE"):
+            READER.discover_completed_review_execution(
+                discovery_request(), database_path=str(self.db),
+                expected_db_uid=os.geteuid(), expected_db_gid=os.getegid(), now_ms=NOW
+            )
+
+    def test_discovery_rejects_wrong_reviewer_agent(self):
+        add_successful_run_events(self.db, agent="main")
+        with self.assertRaisesRegex(READER.AuditReaderError, "AUDIT_DISCOVERY_AGENT_NOT_ALLOWED"):
+            READER.discover_completed_review_execution(
+                discovery_request(reviewerAgentId="main"), database_path=str(self.db),
+                expected_db_uid=os.geteuid(), expected_db_gid=os.getegid(), now_ms=NOW
+            )
 
     def test_wrong_agent_principal_is_denied(self):
         context = make_context(agentPrincipal={
