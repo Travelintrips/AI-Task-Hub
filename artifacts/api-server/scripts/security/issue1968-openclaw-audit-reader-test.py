@@ -48,6 +48,8 @@ def make_context(**overrides):
 
 
 def make_database(path: Path, *, context=None, duplicate=False, raw_json=None, row_overrides=None):
+    if path.exists() or path.is_symlink():
+        path.unlink()
     context = make_context() if context is None else context
     raw = raw_json if raw_json is not None else json.dumps(
         context, ensure_ascii=False, separators=(",", ":")
