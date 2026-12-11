@@ -23,6 +23,8 @@ from typing import Any
 
 REQUEST_KIND = "ISSUE1968_OPENCLAW_AUDIT_CONTEXT_READ_REQUEST_V1"
 RESPONSE_KIND = "ISSUE1968_OPENCLAW_AUDIT_CONTEXT_READBACK_V1"
+DISCOVERY_REQUEST_KIND = "ISSUE1968_OPENCLAW_COMPLETED_REVIEW_DISCOVERY_REQUEST_V1"
+DISCOVERY_RESPONSE_KIND = "ISSUE1968_OPENCLAW_COMPLETED_REVIEW_DISCOVERY_READBACK_V1"
 ERROR_KIND = "ISSUE1968_OPENCLAW_AUDIT_CONTEXT_ERROR_V1"
 REVIEWER_AGENT = "cst-engineering-reviewer"
 RUNTIME_KIND = "gateway"
@@ -216,6 +218,121 @@ def read_context_from_database(request: dict[str, Any], *, database_path: str,
             pass
 
 
+def discover_completed_review_execution(request: dict[str, Any], *, database_path: str,
+                                       expected_db_uid: int, expected_db_gid: int,
+                                       now_ms: int | None = None) -> dict[str, Any]:
+    discovery_keys = {"kind", "runId", "reviewerAgentId"}
+    if not exact(request, discovery_keys) or request.get("kind") != DISCOVERY_REQUEST_KIND:
+        deny("AUDIT_DISCOVERY_REQUEST_SHAPE_INVALID")
+    if request.get("reviewerAgentId") != REVIEWER_AGENT:
+        deny("AUDIT_DISCOVERY_AGENT_NOT_ALLOWED")
+    run_id = request.get("runId")
+    if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
+        deny("AUDIT_DISCOVERY_RUN_ID_INVALID")
+    if type(expected_db_uid) is not int or expected_db_uid < 0 or type(expected_db_gid) is not int or expected_db_gid < 0:
+        deny("OPENCLAW_AUDIT_DATABASE_OWNER_PIN_REQUIRED")
+    path = Path(database_path)
+    try:
+        st = os.lstat(path)
+    except OSError:
+        deny("OPENCLAW_AUDIT_DATABASE_MISSING")
+    if (stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode)
+            or st.st_uid != expected_db_uid or st.st_gid != expected_db_gid
+            or stat.S_IMODE(st.st_mode) & 0o022):
+        deny("OPENCLAW_AUDIT_DATABASE_CUSTODY_INVALID")
+    now = int(time.time() * 1000) if now_ms is None else now_ms
+    try:
+        conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only=ON")
+        conn.execute("PRAGMA trusted_schema=OFF")
+        conn.execute("PRAGMA busy_timeout=2000")
+    except Exception:
+        deny("OPENCLAW_AUDIT_DATABASE_OPEN_FAILED")
+    try:
+        tables = {
+            row["name"] for row in conn.execute(
+                "SELECT name FROM sqlite_schema WHERE type='table' AND name IN (?, ?)",
+                ("execution_identity_contexts", "audit_events")
+            ).fetchall()
+        }
+        if "execution_identity_contexts" not in tables:
+            deny("OPENCLAW_AUDIT_IDENTITY_CONTEXT_TABLE_MISSING")
+        if "audit_events" not in tables:
+            deny("OPENCLAW_AUDIT_ACTIVITY_TABLE_MISSING")
+        contexts = conn.execute(
+            "SELECT context_id, execution_id, run_id, created_at, coverage_state, context_json, context_bytes "
+            "FROM execution_identity_contexts WHERE run_id=? LIMIT 2",
+            (run_id,),
+        ).fetchall()
+        if len(contexts) != 1:
+            deny("OPENCLAW_AUDIT_RUN_CONTEXT_NOT_UNIQUE")
+        row = contexts[0]
+        context_request = {
+            "kind": REQUEST_KIND, "runId": run_id,
+            "executionId": row["execution_id"], "contextId": row["context_id"],
+            "reviewerAgentId": REVIEWER_AGENT,
+        }
+        identity = validate_context_row(row, context_request, now)
+        events = conn.execute(
+            "SELECT event_id, kind, action, status, agent_id, run_id, occurred_at "
+            "FROM audit_events WHERE run_id=? AND agent_id=? AND kind='agent_run' "
+            "AND action IN ('agent.run.started', 'agent.run.finished') "
+            "AND occurred_at>=? ORDER BY occurred_at ASC LIMIT 3",
+            (run_id, REVIEWER_AGENT, now - RETENTION_MS),
+        ).fetchall()
+        if len(events) != 2:
+            deny("OPENCLAW_AUDIT_RUN_TERMINAL_EVENTS_NOT_UNIQUE")
+        started, finished = events
+        if (started["action"] != "agent.run.started" or started["status"] != "started"
+                or finished["action"] != "agent.run.finished" or finished["status"] != "succeeded"
+                or started["run_id"] != run_id or finished["run_id"] != run_id
+                or started["agent_id"] != REVIEWER_AGENT or finished["agent_id"] != REVIEWER_AGENT
+                or type(started["occurred_at"]) is not int or type(finished["occurred_at"]) is not int
+                or started["occurred_at"] <= 0 or finished["occurred_at"] < started["occurred_at"]
+                or finished["occurred_at"] > now + 30_000
+                or now - finished["occurred_at"] > RETENTION_MS
+                or started["occurred_at"] < identity["createdAtMs"] - 30_000):
+            deny("OPENCLAW_AUDIT_REVIEW_EXECUTION_NOT_SUCCESSFUL")
+        event_projection = {
+            "runId": run_id,
+            "agentId": REVIEWER_AGENT,
+            "startedAtMs": started["occurred_at"],
+            "finishedAtMs": finished["occurred_at"],
+            "terminalAction": finished["action"],
+            "terminalStatus": finished["status"],
+        }
+        return {
+            "kind": DISCOVERY_RESPONSE_KIND,
+            "runId": identity["runId"],
+            "executionId": identity["executionId"],
+            "contextId": identity["contextId"],
+            "createdAtMs": identity["createdAtMs"],
+            "agentId": identity["agentId"],
+            "agentPrincipalVerified": identity["agentPrincipalVerified"],
+            "agentDefinitionVerified": identity["agentDefinitionVerified"],
+            "runtimeKind": identity["runtimeKind"],
+            "ingressKind": identity["ingressKind"],
+            "ingressState": identity["ingressState"],
+            "coverageState": identity["coverageState"],
+            "contextSha256": identity["contextSha256"],
+            "startedAtMs": started["occurred_at"],
+            "finishedAtMs": finished["occurred_at"],
+            "terminalAction": finished["action"],
+            "terminalStatus": finished["status"],
+            "terminalEventSha256": sha256(canonical(event_projection)),
+        }
+    except AuditReaderError:
+        raise
+    except Exception:
+        deny("OPENCLAW_AUDIT_DATABASE_QUERY_FAILED")
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
 def read_exact(sock: socket.socket, count: int) -> bytes:
     out = b""
     while len(out) < count:
@@ -261,11 +378,18 @@ def handle_client(conn: socket.socket, *, allowed_uid: int, allowed_gid: int,
         if uid != allowed_uid or gid != allowed_gid:
             deny("AUDIT_SOCKET_CLIENT_PEER_DENIED")
         request = read_frame(conn)
-        response = read_context_from_database(
-            request, database_path=database_path,
-            expected_db_uid=expected_db_uid, expected_db_gid=expected_db_gid,
-            now_ms=now_ms
-        )
+        if request.get("kind") == DISCOVERY_REQUEST_KIND:
+            response = discover_completed_review_execution(
+                request, database_path=database_path,
+                expected_db_uid=expected_db_uid, expected_db_gid=expected_db_gid,
+                now_ms=now_ms
+            )
+        else:
+            response = read_context_from_database(
+                request, database_path=database_path,
+                expected_db_uid=expected_db_uid, expected_db_gid=expected_db_gid,
+                now_ms=now_ms
+            )
     except AuditReaderError as exc:
         response = {"kind": ERROR_KIND, "code": exc.code}
     except Exception:
