@@ -7,6 +7,7 @@ import io
 import json
 import os
 import socket
+import stat
 import sqlite3
 import tempfile
 import threading
