@@ -446,6 +446,55 @@ class OpenClawAuditReaderTests(unittest.TestCase):
             thread.join(timeout=3.0)
             server.close()
 
+    def _handle_request_with_peercred(self, credentials):
+        server, client = socket.socketpair()
+        with server, client:
+            READER.send_frame(client, discovery_request())
+            with mock.patch.object(READER, "peercred", return_value=credentials):
+                READER.handle_client(
+                    server,
+                    allowed_uid=os.geteuid(),
+                    allowed_gid=os.getegid(),
+                    database_path=str(self.db),
+                    expected_db_uid=os.geteuid(),
+                    expected_db_gid=os.getegid(),
+                    now_ms=NOW,
+                )
+            return READER.read_frame(client)
+
+    def test_peercred_returns_pid_uid_gid_in_linux_order(self):
+        with socket.socketpair() as (local, peer):
+            pid, uid, gid = READER.peercred(local)
+        self.assertEqual(pid, os.getpid())
+        self.assertEqual(uid, os.geteuid())
+        self.assertEqual(gid, os.getegid())
+
+    def test_handler_accepts_peercred_pid_uid_gid_order(self):
+        add_successful_run_events(self.db)
+        response = self._handle_request_with_peercred(
+            (os.getpid(), os.geteuid(), os.getegid())
+        )
+        self.assertEqual(response["kind"], READER.DISCOVERY_RESPONSE_KIND)
+        self.assertEqual(response["runId"], RUN_ID)
+        self.assertEqual(response["terminalStatus"], "succeeded")
+
+    def test_handler_rejects_peercred_uid_or_gid_mismatch(self):
+        for credentials in (
+            (os.getpid(), os.geteuid() + 1, os.getegid()),
+            (os.getpid(), os.geteuid(), os.getegid() + 1),
+        ):
+            with self.subTest(credentials=credentials):
+                response = self._handle_request_with_peercred(credentials)
+                self.assertEqual(response["kind"], READER.ERROR_KIND)
+                self.assertEqual(response["code"], "AUDIT_SOCKET_CLIENT_PEER_DENIED")
+
+    def test_handler_rejects_invalid_peer_pid(self):
+        response = self._handle_request_with_peercred(
+            (0, os.geteuid(), os.getegid())
+        )
+        self.assertEqual(response["kind"], READER.ERROR_KIND)
+        self.assertEqual(response["code"], "AUDIT_SOCKET_CLIENT_PEER_INVALID")
+
     def test_dormant_systemd_candidates_are_read_only_and_networkless(self):
         service = (HERE / "issue1968-openclaw-audit-reader-dev.service.candidate").read_text()
         socket_unit = (HERE / "issue1968-openclaw-audit-reader-dev.socket.candidate").read_text()
