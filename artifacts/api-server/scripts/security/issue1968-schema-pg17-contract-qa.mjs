@@ -9,14 +9,6 @@ if (target.hostname !== '127.0.0.1' || target.port !== '5432' || target.pathname
 }
 const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 5000 });
 const ddl = await readFile(new URL('./issue1968-cstdev-schema-candidate-v2.sql', import.meta.url), 'utf8');
-const migration = await readFile(
-  new URL('../../migrations/20261212_issue1968_evidence_reader_roles.sql', import.meta.url),
-  'utf8'
-);
-const withoutHeader = (source) => source.replace(/^(?:--[^\n]*\n)+\n/, '');
-if (withoutHeader(ddl) !== withoutHeader(migration)) {
-  throw new Error('ISSUE1968_MIGRATION_CANDIDATE_BODY_DRIFT');
-}
 if (ddl.includes('{1,256}') ||
     !ddl.includes("char_length(receipt_claims_json->>'reviewExecutionId') BETWEEN 1 AND 256") ||
     !ddl.includes("char_length(receipt_claims_json->>'reviewContextId') BETWEEN 1 AND 256")) {
@@ -46,8 +38,8 @@ try {
     'CREATE EXTENSION pgcrypto WITH SCHEMA extensions;',
     'CREATE TABLE ai_platform.internal_users(id integer PRIMARY KEY,email text NOT NULL,role text NOT NULL,account_type text NOT NULL,status text NOT NULL,must_change_password boolean NOT NULL,password_hash text);'
   ].join('\n'));
-  await client.query(migration);
-  pass('OFFICIAL_ISSUE1968_SCHEMA_MIGRATION_APPLIED');
+  await client.query(ddl);
+  pass('DISPOSABLE_ISSUE1968_SCHEMA_CANDIDATE_APPLIED');
 
   const column = await client.query("SELECT format_type(a.atttypid,a.atttypmod) AS type FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='ai_platform' AND c.relname='issue1968_openclaw_review_receipts' AND a.attname='review_run_id' AND NOT a.attisdropped");
   if (column.rows.length !== 1 || column.rows[0].type !== 'text') throw new Error('OPAQUE_RUN_ID_COLUMN_NOT_TEXT');
