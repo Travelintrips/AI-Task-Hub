@@ -18,7 +18,8 @@ RUN pnpm --filter @workspace/api-server deploy --legacy --prod /runtime/artifact
 FROM node:24-bookworm-slim AS runtime
 
 ENV NODE_ENV=production \
-    PORT=8080
+    PORT=8080 \
+    SUPABASE_DB_CA_CERT_PATH=/app/certs/supabase-prod-ca-2021.crt
 
 WORKDIR /app
 
@@ -27,6 +28,7 @@ WORKDIR /app
 RUN ln -s /app /workspace
 
 COPY --from=build --chown=node:node /runtime/ /app/
+COPY --chown=node:node certs/supabase-prod-ca-2021.crt /app/certs/supabase-prod-ca-2021.crt
 ARG AI_TASK_DEV_BUILD_SHA
 RUN if [ -n "$AI_TASK_DEV_BUILD_SHA" ]; then \
       printf '%s' "$AI_TASK_DEV_BUILD_SHA" | grep -Eq '^[a-f0-9]{40}$' \
