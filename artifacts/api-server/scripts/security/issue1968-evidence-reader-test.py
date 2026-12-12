@@ -136,11 +136,14 @@ def make_fixture():
     }
     database_row = {
         "current_user_name": READER.DB_ROLE,
-        "session_user_name": READER.DB_ROLE,
+        "session_user_name": READER.DB_LOGIN_ROLE,
         "database_name": "postgres",
         "server_version_num": 170000,
         "read_only": True,
-        "can_login": True,
+        "can_login": False,
+        "session_user_can_login": True,
+        "session_user_bypass_rls": False,
+        "session_user_superuser": False,
         "bypass_rls": False,
         "superuser": False,
         "can_create": False,
