@@ -383,6 +383,8 @@ class SnapshotGeneratorTests(unittest.TestCase):
         self.assertIn("/_data/agents", service)
         self.assertIn("/_data/workspace", service)
         self.assertIn("/etc/credstore.encrypted", service)
+        self.assertIn("/state/openclaw-quarantine.sqlite", service)
+        self.assertIn("/state/openclaw.sqlite.bak-stale-gateway-lease-20261008", service)
         self.assertNotIn("/var/run/docker.sock", service)
         self.assertNotIn("LoadCredential", service)
         self.assertIn("OnUnitActiveSec=60s", timer)
