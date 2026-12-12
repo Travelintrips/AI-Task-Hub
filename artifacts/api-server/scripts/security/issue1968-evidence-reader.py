@@ -46,8 +46,9 @@ OPENCLAW_AUDIT_RESPONSE_KIND = "ISSUE1968_OPENCLAW_AUDIT_CONTEXT_READBACK_V1"
 OPENCLAW_AUDIT_ERROR_KIND = "ISSUE1968_OPENCLAW_AUDIT_CONTEXT_ERROR_V1"
 OPENCLAW_AUDIT_RESPONSE_KEYS = {
     "kind", "runId", "executionId", "contextId", "createdAtMs", "agentId",
-    "agentPrincipalVerified", "agentDefinitionVerified", "runtimeKind",
-    "ingressKind", "ingressState", "coverageState", "contextSha256",
+    "agentPrincipalVerified", "agentDefinitionVerified", "runtimeInstanceKind",
+    "gatewayTrustDomainKind", "ingressKind", "ingressState", "coverageState",
+    "contextSha256",
 }
 ERROR_KIND = "ISSUE1968_SIGNER_ERROR_V1"
 REVIEW_RECEIPT_KIND = "ISSUE1968_OPENCLAW_REVIEW_RECEIPT_V1"
@@ -394,7 +395,8 @@ def validate_openclaw_audit_readback(response: dict[str, Any], claims: dict[str,
             or response.get("agentId") != "cst-engineering-reviewer"
             or response.get("agentPrincipalVerified") is not True
             or response.get("agentDefinitionVerified") is not True
-            or response.get("runtimeKind") != "gateway"
+            or response.get("runtimeInstanceKind") != "embedded"
+            or response.get("gatewayTrustDomainKind") != "gateway-cell"
             or response.get("ingressKind") != "gateway-client"
             or response.get("ingressState") != "present"
             or response.get("coverageState") not in ("unattributed", "attribution-only")
