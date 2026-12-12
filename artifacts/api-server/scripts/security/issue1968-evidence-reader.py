@@ -32,6 +32,7 @@ ARCHIVE = "9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5"
 ROLLBACK = "c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2"
 
 DB_ROLE = "issue1968_signer_evidence_reader"
+DB_LOGIN_ROLE = "issue1968_evidence_reader_login"
 REQUEST_KIND = "ISSUE1968_SIGNER_INDEPENDENT_EVIDENCE_REQUEST_V1"
 RESPONSE_KIND = "ISSUE1968_SIGNER_INDEPENDENT_EVIDENCE_READBACK_V1"
 API_ATTEMPT_REQUEST_KIND = "ISSUE1968_OWNER_OTP_ATTEMPT_READBACK_REQUEST_V1"
@@ -135,6 +136,9 @@ SELECT
   r.rolcanlogin AS can_login,
   r.rolbypassrls AS bypass_rls,
   r.rolsuper AS superuser,
+  (SELECT login_role.rolcanlogin FROM pg_roles login_role WHERE login_role.rolname = session_user) AS session_user_can_login,
+  (SELECT login_role.rolbypassrls FROM pg_roles login_role WHERE login_role.rolname = session_user) AS session_user_bypass_rls,
+  (SELECT login_role.rolsuper FROM pg_roles login_role WHERE login_role.rolname = session_user) AS session_user_superuser,
   (has_schema_privilege(current_user, 'ai_platform', 'CREATE')
    OR has_schema_privilege(current_user, 'auth', 'CREATE')) AS can_create,
   (SELECT bool_and(c.relrowsecurity) FROM pg_class c
@@ -205,6 +209,11 @@ def deny(code: str) -> None:
     raise EvidenceError(code)
 
 
+def set_evidence_role(conn: Any) -> None:
+    """Switch the restricted LOGIN principal into the NOLOGIN evidence role."""
+    conn.execute("SET ROLE issue1968_signer_evidence_reader")
+
+
 def exact(value: Any, keys: set[str]) -> bool:
     return type(value) is dict and set(value) == keys
 
@@ -249,14 +258,17 @@ def verify_database_facts(row: dict[str, Any]) -> dict[str, Any]:
     if not row:
         deny("DATABASE_ROLE_PROOF_MISSING")
     if (row.get("current_user_name") != DB_ROLE
-            or row.get("session_user_name") != DB_ROLE
+            or row.get("session_user_name") != DB_LOGIN_ROLE
             or row.get("database_name") != "postgres"
             or type(row.get("server_version_num")) is not int
             or row["server_version_num"] < 170000
             or row.get("read_only") is not True
-            or row.get("can_login") is not True
+            or row.get("can_login") is not False
             or row.get("bypass_rls") is not False
             or row.get("superuser") is not False
+            or row.get("session_user_can_login") is not True
+            or row.get("session_user_bypass_rls") is not False
+            or row.get("session_user_superuser") is not False
             or row.get("can_create") is not False
             or row.get("rls_enabled") is not True
             or row.get("force_rls") is not True
@@ -611,6 +623,7 @@ def read_evidence_from_database(request: dict[str, Any], *, conninfo: str,
         )
     try:
         with connect_factory() as conn:
+            set_evidence_role(conn)
             with conn.transaction():
                 conn.execute("SET TRANSACTION READ ONLY")
                 database_row = conn.execute(DB_FACTS_SQL).fetchone()
@@ -673,6 +686,7 @@ def read_review_receipt_from_database(receipt_sha: str, *, conninfo: str,
     try:
         with psycopg.connect(conninfo, connect_timeout=5, autocommit=True,
                              row_factory=dict_row) as conn:
+            set_evidence_role(conn)
             with conn.transaction():
                 conn.execute("SET TRANSACTION READ ONLY")
                 db_row = conn.execute(DB_FACTS_SQL).fetchone()
@@ -794,6 +808,7 @@ def read_owner_binding_from_database(request: dict[str, Any], *, conninfo: str,
     try:
         with psycopg.connect(conninfo, connect_timeout=5, autocommit=True,
                              row_factory=dict_row) as conn:
+            set_evidence_role(conn)
             with conn.transaction():
                 conn.execute("SET TRANSACTION READ ONLY")
                 verify_database_facts(conn.execute(DB_FACTS_SQL).fetchone())
@@ -992,7 +1007,7 @@ def main() -> int:
             deny("DATABASE_CONNINFO_INVALID")
         if (db_cfg.get("host") != "db.xssrfshdrtdfupgqwfdw.supabase.co"
                 or db_cfg.get("dbname") != "postgres"
-                or db_cfg.get("user") != DB_ROLE
+                or db_cfg.get("user") != DB_LOGIN_ROLE
                 or db_cfg.get("port", "5432") != "5432"
                 or db_cfg.get("sslmode") != "verify-full"):
             deny("CST_DEV_DATABASE_CONNINFO_SCOPE_INVALID")
