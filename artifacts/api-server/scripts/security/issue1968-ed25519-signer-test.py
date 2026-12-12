@@ -242,7 +242,7 @@ class SignerTests(unittest.TestCase):
         self.assertNotIn("DynamicUser=yes",unit)
         sysusers=(HERE/"issue1968-signer.sysusers.conf.candidate").read_text(encoding="utf-8")
         self.assertIn("u cst1968-signer",sysusers)
-        self.assertIn("m cst1968-signer cst-issue1968-signer-clients",sysusers)
+        self.assertIn("g cst-issue1968-signer-clients 994",sysusers)
         self.assertIn("LoadCredentialEncrypted=cst-issue1968-dev-private-key.pkcs8:",unit)
         self.assertIn("ConditionPathExists=/opt/cst-issue1968-signer-dev/issue1968-ed25519-signer.py",unit)
         self.assertIn("ExecStart=/usr/bin/python3 /opt/cst-issue1968-signer-dev/issue1968-ed25519-signer.py",unit)
