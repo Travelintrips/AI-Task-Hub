@@ -67,7 +67,7 @@ def fixture():
         "kind":SIGNER.EVIDENCE_RES,
         "verifiedAtMs":NOW,
         "decisionSha256":request["decisionSha256"],
-        "otpAttempt":attempt,
+        "otpAttemptSha256":decision["otpAttemptSha256"],
         "otpAttemptPersisted":True,
         "otpAttemptConsumed":True,
         "otpIssuedAtMs":NOW-60_000,
@@ -103,6 +103,8 @@ def fixture():
             "canUpdate":False,
             "canDelete":False,
             "canTruncate":False,
+            "exactRoleMembership":True,
+            "readerGrantsExact":True,
         },
     }
     return private,public,pin,request,evidence,decision,raw
@@ -135,6 +137,9 @@ class SignerTests(unittest.TestCase):
         self.assertEqual(response["decisionSha256"],self.request["decisionSha256"])
         self.assertEqual(response["signerSpkiSha256"],self.pin)
         self.assertTrue((self.state/(self.decision["otpAttemptSha256"]+".used")).exists())
+        self.assertNotIn("otpAttempt",self.evidence)
+        self.assertNotIn("ownerGoogleUid",self.evidence)
+        self.assertNotIn("ownerAuthSessionId",self.evidence)
 
     def test_replay_of_same_otp_attempt_is_denied(self):
         self.call_sign()
