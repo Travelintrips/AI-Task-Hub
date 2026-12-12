@@ -182,7 +182,8 @@ def make_fixture():
         "agentId": "cst-engineering-reviewer",
         "agentPrincipalVerified": True,
         "agentDefinitionVerified": True,
-        "runtimeKind": "gateway",
+        "runtimeInstanceKind": "embedded",
+        "gatewayTrustDomainKind": "gateway-cell",
         "ingressKind": "gateway-client",
         "ingressState": "present",
         "coverageState": "unattributed",
@@ -339,6 +340,16 @@ class EvidenceReaderTests(unittest.TestCase):
 
     def test_native_execution_must_match_exact_agent_run_and_context(self):
         bad = dict(self.f["audit_readback"], agentId="main")
+        self.denied("OPENCLAW_AUDIT_EXECUTION_IDENTITY_MISMATCH",
+                    audit_context_reader=lambda req: bad)
+
+    def test_native_execution_must_be_embedded_openclaw_runtime(self):
+        bad = dict(self.f["audit_readback"], runtimeInstanceKind="gateway")
+        self.denied("OPENCLAW_AUDIT_EXECUTION_IDENTITY_MISMATCH",
+                    audit_context_reader=lambda req: bad)
+
+    def test_native_execution_must_use_gateway_trust_domain(self):
+        bad = dict(self.f["audit_readback"], gatewayTrustDomainKind="local-runtime")
         self.denied("OPENCLAW_AUDIT_EXECUTION_IDENTITY_MISMATCH",
                     audit_context_reader=lambda req: bad)
 
