@@ -109,9 +109,13 @@ try {
   );
   if (mismatchedOwner.rows[0].n !== 0) throw new Error('MISMATCHED_AUTH_EMAIL_OWNER_BINDING_NOT_REJECTED');
   pass('MISMATCHED_AUTH_AND_INTERNAL_OWNER_EMAIL_REJECTED');
+  await client.query("RESET ROLE");
+  await client.query("RESET SESSION AUTHORIZATION");
 
   const expiredSessionId = '66666666-6666-4666-8666-666666666666';
   await client.query("INSERT INTO auth.sessions(id,user_id,created_at,not_after) VALUES ($1,$2,clock_timestamp()-interval '2 hours',clock_timestamp()-interval '1 hour')", [expiredSessionId,ownerUid]);
+  await client.query("SET SESSION AUTHORIZATION issue1968_evidence_reader_login");
+  await client.query("SET ROLE issue1968_signer_evidence_reader");
   const expiredOwner = await client.query(
     "SELECT count(*)::int AS n FROM ai_platform.issue1968_read_owner_auth_binding($1::uuid,$2::uuid,$3::integer,$4::text)",
     [expiredSessionId,ownerUid,7,emailSha]
