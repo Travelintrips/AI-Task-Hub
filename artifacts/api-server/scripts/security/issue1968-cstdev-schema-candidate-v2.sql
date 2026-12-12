@@ -82,6 +82,15 @@ GRANT USAGE ON SCHEMA ai_platform TO
   issue1968_owner_decision_writer,
   issue1968_owner_decision_reader;
 
+-- The schema owner is a non-login, non-inheriting owner for the four FORCE-RLS tables.
+-- Temporarily SET ROLE for DDL; remove membership and bootstrap privileges before commit.
+GRANT USAGE, CREATE ON SCHEMA ai_platform TO issue1968_schema_owner;
+GRANT USAGE ON SCHEMA auth TO issue1968_schema_owner;
+GRANT REFERENCES ON TABLE auth.users, auth.sessions, ai_platform.internal_users
+  TO issue1968_schema_owner;
+GRANT issue1968_schema_owner TO postgres WITH SET TRUE, INHERIT FALSE;
+SET LOCAL ROLE issue1968_schema_owner;
+
 CREATE TABLE ai_platform.issue1968_openclaw_review_receipts (
   receipt_sha256 text PRIMARY KEY CHECK (receipt_sha256 ~ '^[a-f0-9]{64}$'),
   issue integer NOT NULL DEFAULT 1968 CHECK (issue=1968),
@@ -140,7 +149,6 @@ CREATE TABLE ai_platform.issue1968_openclaw_review_receipts (
     AND receipt_claims_json->>'issuedAtMs' ~ '^[0-9]{10,16}$'
   )
 );
-ALTER TABLE ai_platform.issue1968_openclaw_review_receipts OWNER TO issue1968_schema_owner;
 ALTER TABLE ai_platform.issue1968_openclaw_review_receipts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ai_platform.issue1968_openclaw_review_receipts FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE ai_platform.issue1968_openclaw_review_receipts FROM PUBLIC,anon,authenticated,service_role;
@@ -153,7 +161,6 @@ CREATE TABLE ai_platform.issue1968_review_receipt_revocations (
   revoked_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   reason_sha256 text NOT NULL CHECK (reason_sha256 ~ '^[a-f0-9]{64}$')
 );
-ALTER TABLE ai_platform.issue1968_review_receipt_revocations OWNER TO issue1968_schema_owner;
 ALTER TABLE ai_platform.issue1968_review_receipt_revocations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ai_platform.issue1968_review_receipt_revocations FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE ai_platform.issue1968_review_receipt_revocations FROM PUBLIC,anon,authenticated,service_role;
@@ -189,7 +196,6 @@ CREATE TABLE ai_platform.issue1968_owner_otp_reservations (
     CHECK (attempt_sha256 IS NULL OR attempt_sha256 ~ '^[a-f0-9]{64}$'),
   CHECK ((attempt_used_at IS NULL)=(attempt_sha256 IS NULL))
 );
-ALTER TABLE ai_platform.issue1968_owner_otp_reservations OWNER TO issue1968_schema_owner;
 ALTER TABLE ai_platform.issue1968_owner_otp_reservations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ai_platform.issue1968_owner_otp_reservations FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE ai_platform.issue1968_owner_otp_reservations FROM PUBLIC,anon,authenticated,service_role;
@@ -220,7 +226,6 @@ CREATE TABLE ai_platform.issue1968_signed_owner_decisions (
     AND receipt_json->>'signatureBase64url' ~ '^[A-Za-z0-9_-]{86}$'
   )
 );
-ALTER TABLE ai_platform.issue1968_signed_owner_decisions OWNER TO issue1968_schema_owner;
 ALTER TABLE ai_platform.issue1968_signed_owner_decisions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ai_platform.issue1968_signed_owner_decisions FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE ai_platform.issue1968_signed_owner_decisions FROM PUBLIC,anon,authenticated,service_role;
@@ -265,67 +270,6 @@ GRANT INSERT(otp_attempt_sha256,receipt_sha256,issue,environment,scope,receipt_j
   ON ai_platform.issue1968_signed_owner_decisions TO issue1968_owner_decision_writer;
 GRANT SELECT(otp_attempt_sha256,receipt_sha256,issue,environment,scope,receipt_json,inserted_at)
   ON ai_platform.issue1968_signed_owner_decisions TO issue1968_owner_decision_reader;
-
--- Auth tables are RLS-enabled and intentionally have no direct reader policy.
--- Expose only one caller-pinned session/user/internal-profile tuple through a
--- fixed-search-path SECURITY DEFINER function owned by postgres (BYPASSRLS).
-CREATE OR REPLACE FUNCTION ai_platform.issue1968_read_owner_auth_binding(
-  p_session_id uuid,
-  p_user_id uuid,
-  p_internal_user_id integer,
-  p_owner_email_sha256 text
-)
-RETURNS TABLE (
-  session_id text,
-  user_id text,
-  session_created_at timestamptz,
-  session_not_after timestamptz,
-  auth_email text,
-  email_confirmed_at timestamptz,
-  deleted_at timestamptz,
-  is_anonymous boolean,
-  internal_user_id integer,
-  internal_email text,
-  internal_role text,
-  account_type text,
-  internal_status text,
-  must_change_password boolean,
-  google_provider_ids text[]
-)
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = pg_catalog
-AS $function$
-  SELECT
-    s.id::text,
-    s.user_id::text,
-    s.created_at,
-    s.not_after,
-    u.email,
-    u.email_confirmed_at,
-    u.deleted_at,
-    u.is_anonymous,
-    iu.id,
-    iu.email,
-    iu.role,
-    iu.account_type,
-    iu.status,
-    iu.must_change_password,
-    COALESCE(
-      array_agg(DISTINCT i.provider_id) FILTER (WHERE i.provider = 'google'),
-      ARRAY[]::text[]
-    )
-  FROM auth.sessions AS s
-  JOIN auth.users AS u ON u.id = s.user_id
-  JOIN ai_platform.internal_users AS iu
-    ON lower(btrim(iu.email)) = lower(btrim(u.email))
-   AND (p_internal_user_id IS NULL OR iu.id = p_internal_user_id)
-  LEFT JOIN auth.identities AS i
-    ON i.user_id = u.id AND i.provider = 'google'
-  WHERE s.id = p_session_id
-    AND s.user_id = p_user_id
-    AND p_owner_email_sha256 ~ '^[a-f0-9]{64}
 
 CREATE POLICY issue1968_review_receipt_writer_insert
   ON ai_platform.issue1968_openclaw_review_receipts FOR INSERT
@@ -394,6 +338,77 @@ CREATE POLICY issue1968_decision_reader_select
   TO issue1968_owner_decision_reader
   USING (issue=1968 AND environment='CST-DEV'
     AND scope='ISSUE1968_SIGNED_OWNER_DECISION_CST_DEV');
+
+RESET ROLE;
+
+-- Remove all temporary bootstrap powers. The owner retains schema USAGE only;
+-- it has no login and no role memberships after this transaction.
+REVOKE CREATE ON SCHEMA ai_platform FROM issue1968_schema_owner;
+REVOKE USAGE ON SCHEMA auth FROM issue1968_schema_owner;
+REVOKE REFERENCES ON TABLE auth.users, auth.sessions, ai_platform.internal_users
+  FROM issue1968_schema_owner;
+REVOKE issue1968_schema_owner FROM postgres GRANTED BY postgres;
+
+-- Auth tables are RLS-enabled and intentionally have no direct reader policy.
+-- Expose only one caller-pinned session/user/internal-profile tuple through a
+-- fixed-search-path SECURITY DEFINER function owned by postgres (BYPASSRLS).
+CREATE OR REPLACE FUNCTION ai_platform.issue1968_read_owner_auth_binding(
+  p_session_id uuid,
+  p_user_id uuid,
+  p_internal_user_id integer,
+  p_owner_email_sha256 text
+)
+RETURNS TABLE (
+  session_id text,
+  user_id text,
+  session_created_at timestamptz,
+  session_not_after timestamptz,
+  auth_email text,
+  email_confirmed_at timestamptz,
+  deleted_at timestamptz,
+  is_anonymous boolean,
+  internal_user_id integer,
+  internal_email text,
+  internal_role text,
+  account_type text,
+  internal_status text,
+  must_change_password boolean,
+  google_provider_ids text[]
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+  SELECT
+    s.id::text,
+    s.user_id::text,
+    s.created_at,
+    s.not_after,
+    u.email,
+    u.email_confirmed_at,
+    u.deleted_at,
+    u.is_anonymous,
+    iu.id,
+    iu.email,
+    iu.role,
+    iu.account_type,
+    iu.status,
+    iu.must_change_password,
+    COALESCE(
+      array_agg(DISTINCT i.provider_id) FILTER (WHERE i.provider = 'google'),
+      ARRAY[]::text[]
+    )
+  FROM auth.sessions AS s
+  JOIN auth.users AS u ON u.id = s.user_id
+  JOIN ai_platform.internal_users AS iu
+    ON lower(btrim(iu.email)) = lower(btrim(u.email))
+   AND (p_internal_user_id IS NULL OR iu.id = p_internal_user_id)
+  LEFT JOIN auth.identities AS i
+    ON i.user_id = u.id AND i.provider = 'google'
+  WHERE s.id = p_session_id
+    AND s.user_id = p_user_id
+    AND p_owner_email_sha256 ~ '^[a-f0-9]{64}
 
 COMMIT;
 
