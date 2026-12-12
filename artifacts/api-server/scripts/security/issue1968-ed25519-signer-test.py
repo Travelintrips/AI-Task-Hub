@@ -228,6 +228,7 @@ class SignerTests(unittest.TestCase):
         unit=(HERE/"issue1968-ed25519-signer-dev.service.candidate").read_text(encoding="utf-8")
         self.assertIn("Environment=CST_DEV_ISSUE1968_SIGNING_ENABLED=false",unit)
         self.assertIn("Environment=CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA=",unit)
+        self.assertIn("Environment=CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_FILE_SHA256=",unit)
         self.assertIn("PrivateNetwork=yes",unit)
         self.assertIn("RestrictAddressFamilies=AF_UNIX",unit)
         self.assertIn("DynamicUser=yes",unit)
@@ -351,6 +352,27 @@ class SignerTests(unittest.TestCase):
         os.chmod(path,0o555)
         with self.assertRaisesRegex(SIGNER.SignerError,"SIGNER_SOURCE_FILE_SHA_MISMATCH"):
             SIGNER.verify_source_artifact(path,"a"*64,expected_uid=os.geteuid(),expected_gid=os.getegid())
+
+    def test_source_artifact_rejects_symlink(self):
+        root=self.state/"source-symlink"
+        root.mkdir(mode=0o700)
+        target=root/"real.py"
+        target.write_bytes(b"immutable signer source")
+        os.chmod(target,0o555)
+        link=root/"issue1968-ed25519-signer.py"
+        link.symlink_to(target.name)
+        with self.assertRaisesRegex(SIGNER.SignerError,"SIGNER_SOURCE_ARTIFACT_CUSTODY_INVALID"):
+            SIGNER.verify_source_artifact(link,sha(target.read_bytes()),expected_uid=os.geteuid(),expected_gid=os.getegid())
+
+    def test_source_file_sha_pin_is_required_by_startup_config(self):
+        env={
+            "CST_DEV_ISSUE1968_SIGNING_ENABLED":"true",
+            "CST_DEV_ISSUE1968_OWNER_SIGNER_SPKI_SHA256":self.pin,
+            "CST_DEV_ISSUE1968_EXPECTED_SPKI_SHA256":self.pin,
+            "CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA":"a"*40,
+        }
+        with self.assertRaisesRegex(SIGNER.SignerError,"SIGNER_SOURCE_FILE_SHA_PIN_REQUIRED"):
+            SIGNER.startup_config(env,NOW)
 
     def test_source_artifact_rejects_writable_source_file(self):
         root=self.state/"source"
