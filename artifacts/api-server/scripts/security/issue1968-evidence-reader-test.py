@@ -136,14 +136,18 @@ def make_fixture():
     }
     database_row = {
         "current_user_name": READER.DB_ROLE,
-        "session_user_name": READER.DB_ROLE,
+        "session_user_name": READER.DB_LOGIN_ROLE,
         "database_name": "postgres",
         "server_version_num": 170000,
         "read_only": True,
-        "can_login": True,
+        "can_login": False,
+        "session_user_can_login": True,
+        "session_user_bypass_rls": False,
+        "session_user_superuser": False,
         "bypass_rls": False,
         "superuser": False,
         "can_create": False,
+        "can_read_auth_direct": False,
         "rls_enabled": True,
         "force_rls": True,
         "can_insert": False,
@@ -179,7 +183,8 @@ def make_fixture():
         "agentId": "cst-engineering-reviewer",
         "agentPrincipalVerified": True,
         "agentDefinitionVerified": True,
-        "runtimeKind": "gateway",
+        "runtimeInstanceKind": "embedded",
+        "gatewayTrustDomainKind": "gateway-cell",
         "ingressKind": "gateway-client",
         "ingressState": "present",
         "coverageState": "unattributed",
@@ -339,6 +344,16 @@ class EvidenceReaderTests(unittest.TestCase):
         self.denied("OPENCLAW_AUDIT_EXECUTION_IDENTITY_MISMATCH",
                     audit_context_reader=lambda req: bad)
 
+    def test_native_execution_must_be_embedded_openclaw_runtime(self):
+        bad = dict(self.f["audit_readback"], runtimeInstanceKind="gateway")
+        self.denied("OPENCLAW_AUDIT_EXECUTION_IDENTITY_MISMATCH",
+                    audit_context_reader=lambda req: bad)
+
+    def test_native_execution_must_use_gateway_trust_domain(self):
+        bad = dict(self.f["audit_readback"], gatewayTrustDomainKind="local-runtime")
+        self.denied("OPENCLAW_AUDIT_EXECUTION_IDENTITY_MISMATCH",
+                    audit_context_reader=lambda req: bad)
+
     def test_native_execution_must_be_gateway_not_local_cli(self):
         bad = dict(self.f["audit_readback"], ingressKind="local-cli")
         self.denied("OPENCLAW_AUDIT_EXECUTION_IDENTITY_MISMATCH",
@@ -362,9 +377,50 @@ class EvidenceReaderTests(unittest.TestCase):
         db = dict(self.f["database_row"], can_insert=True)
         self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
 
+    def test_reader_role_must_not_have_direct_auth_access(self):
+        for value in (True, None):
+            with self.subTest(can_read_auth_direct=value):
+                db = dict(self.f["database_row"], can_read_auth_direct=value)
+                self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
+
+    def test_database_facts_sql_explicitly_checks_auth_tables(self):
+        for relation in ("auth.users", "auth.sessions", "auth.identities"):
+            with self.subTest(relation=relation):
+                self.assertIn("'" + relation + "'::regclass", READER.DB_FACTS_SQL)
+        self.assertIn("AS can_read_auth_direct", READER.DB_FACTS_SQL)
+
     def test_reader_role_must_be_the_dedicated_login(self):
         db = dict(self.f["database_row"], current_user_name="postgres")
         self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
+
+    def test_database_session_user_must_be_separate_login_principal(self):
+        db = dict(self.f["database_row"], session_user_name=READER.DB_ROLE)
+        self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
+
+    def test_effective_evidence_role_must_remain_nologin(self):
+        db = dict(self.f["database_row"], can_login=True)
+        self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
+
+    def test_login_principal_must_not_bypass_rls_or_be_superuser(self):
+        for key in ("session_user_bypass_rls", "session_user_superuser"):
+            with self.subTest(key=key):
+                db = dict(self.f["database_row"], **{key: True})
+                self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
+
+    def test_evidence_connection_switches_to_no_login_role(self):
+        class Connection:
+            def __init__(self):
+                self.statements = []
+
+            def execute(self, statement):
+                self.statements.append(statement)
+
+        conn = Connection()
+        READER.set_evidence_role(conn)
+        self.assertEqual(
+            conn.statements,
+            ["SET ROLE issue1968_signer_evidence_reader"],
+        )
 
     def test_wrong_request_scope_is_denied(self):
         request = dict(self.f["request"], candidateSha="0" * 40)
