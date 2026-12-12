@@ -116,7 +116,7 @@ try {
   );
   await client.query('SET SESSION AUTHORIZATION issue1968_evidence_reader_login');
   const loginDirect = await client.query(
-    "SELECT has_schema_privilege(session_user,'ai_platform','USAGE') AS schema_usage, has_table_privilege(session_user,'ai_platform.issue1968_openclaw_review_receipts','SELECT') AS table_select"
+    "SELECT has_schema_privilege(session_user,n.oid,'USAGE') AS schema_usage, has_table_privilege(session_user,c.oid,'SELECT') AS table_select FROM pg_catalog.pg_namespace n JOIN pg_catalog.pg_class c ON c.relnamespace=n.oid WHERE n.nspname='ai_platform' AND c.relname='issue1968_openclaw_review_receipts'"
   );
   if (loginDirect.rows[0].schema_usage || loginDirect.rows[0].table_select) {
     throw new Error('LOGIN_PRINCIPAL_HAS_DIRECT_DATA_ACCESS');
