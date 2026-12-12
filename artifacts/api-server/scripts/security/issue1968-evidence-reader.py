@@ -32,6 +32,7 @@ ARCHIVE = "9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5"
 ROLLBACK = "c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2"
 
 DB_ROLE = "issue1968_signer_evidence_reader"
+DB_LOGIN_ROLE = "issue1968_evidence_reader_login"
 REQUEST_KIND = "ISSUE1968_SIGNER_INDEPENDENT_EVIDENCE_REQUEST_V1"
 RESPONSE_KIND = "ISSUE1968_SIGNER_INDEPENDENT_EVIDENCE_READBACK_V1"
 API_ATTEMPT_REQUEST_KIND = "ISSUE1968_OWNER_OTP_ATTEMPT_READBACK_REQUEST_V1"
@@ -45,8 +46,9 @@ OPENCLAW_AUDIT_RESPONSE_KIND = "ISSUE1968_OPENCLAW_AUDIT_CONTEXT_READBACK_V1"
 OPENCLAW_AUDIT_ERROR_KIND = "ISSUE1968_OPENCLAW_AUDIT_CONTEXT_ERROR_V1"
 OPENCLAW_AUDIT_RESPONSE_KEYS = {
     "kind", "runId", "executionId", "contextId", "createdAtMs", "agentId",
-    "agentPrincipalVerified", "agentDefinitionVerified", "runtimeKind",
-    "ingressKind", "ingressState", "coverageState", "contextSha256",
+    "agentPrincipalVerified", "agentDefinitionVerified", "runtimeInstanceKind",
+    "gatewayTrustDomainKind", "ingressKind", "ingressState", "coverageState",
+    "contextSha256",
 }
 ERROR_KIND = "ISSUE1968_SIGNER_ERROR_V1"
 REVIEW_RECEIPT_KIND = "ISSUE1968_OPENCLAW_REVIEW_RECEIPT_V1"
@@ -103,48 +105,13 @@ WHERE issue = 1968 AND environment = 'CST-DEV'
 """
 
 OWNER_SQL = """
-SELECT s.id::text AS session_id, s.user_id::text AS user_id,
-       s.created_at AS session_created_at, s.not_after AS session_not_after,
-       u.email AS auth_email, u.email_confirmed_at,
-       u.deleted_at, u.is_anonymous,
-       iu.id AS internal_user_id, iu.email AS internal_email,
-       iu.role AS internal_role, iu.account_type,
-       iu.status AS internal_status, iu.must_change_password,
-       COALESCE(array_agg(DISTINCT i.provider_id)
-         FILTER (WHERE i.provider = 'google'), ARRAY[]::text[]) AS google_provider_ids
-FROM auth.sessions s
-JOIN auth.users u ON u.id = s.user_id
-JOIN ai_platform.internal_users iu ON iu.id = %s
-  AND lower(iu.email) = lower(u.email)
-LEFT JOIN auth.identities i ON i.user_id = u.id AND i.provider = 'google'
-WHERE s.id = %s::uuid AND s.user_id = %s::uuid
-GROUP BY s.id, s.user_id, s.created_at, s.not_after,
-         u.email, u.email_confirmed_at, u.deleted_at, u.is_anonymous,
-         iu.id, iu.email, iu.role, iu.account_type,
-         iu.status, iu.must_change_password
+SELECT *
+FROM ai_platform.issue1968_read_owner_auth_binding(
+  %s::uuid, %s::uuid, %s::integer, %s::text
+)
 """
 
-OWNER_BINDING_SQL = """
-SELECT s.id::text AS session_id, s.user_id::text AS user_id,
-       s.created_at AS session_created_at, s.not_after AS session_not_after,
-       u.email AS auth_email, u.email_confirmed_at,
-       u.deleted_at, u.is_anonymous,
-       iu.id AS internal_user_id, iu.email AS internal_email,
-       iu.role AS internal_role, iu.account_type,
-       iu.status AS internal_status, iu.must_change_password,
-       COALESCE(array_agg(DISTINCT i.provider_id)
-         FILTER (WHERE i.provider = 'google'), ARRAY[]::text[]) AS google_provider_ids
-FROM auth.sessions s
-JOIN auth.users u ON u.id = s.user_id
-JOIN ai_platform.internal_users iu
-  ON lower(btrim(iu.email)) = lower(btrim(u.email))
-LEFT JOIN auth.identities i ON i.user_id = u.id AND i.provider = 'google'
-WHERE s.id = %s::uuid AND s.user_id = %s::uuid
-GROUP BY s.id, s.user_id, s.created_at, s.not_after,
-         u.email, u.email_confirmed_at, u.deleted_at, u.is_anonymous,
-         iu.id, iu.email, iu.role, iu.account_type,
-         iu.status, iu.must_change_password
-"""
+OWNER_BINDING_SQL = OWNER_SQL
 
 REVIEW_SQL = """
 SELECT receipt_sha256, receipt_claims_json,
@@ -170,8 +137,22 @@ SELECT
   r.rolcanlogin AS can_login,
   r.rolbypassrls AS bypass_rls,
   r.rolsuper AS superuser,
+  (SELECT login_role.rolcanlogin FROM pg_roles login_role WHERE login_role.rolname = session_user) AS session_user_can_login,
+  (SELECT login_role.rolbypassrls FROM pg_roles login_role WHERE login_role.rolname = session_user) AS session_user_bypass_rls,
+  (SELECT login_role.rolsuper FROM pg_roles login_role WHERE login_role.rolname = session_user) AS session_user_superuser,
   (has_schema_privilege(current_user, 'ai_platform', 'CREATE')
    OR has_schema_privilege(current_user, 'auth', 'CREATE')) AS can_create,
+  (has_schema_privilege(current_user, 'auth', 'USAGE')
+   OR (SELECT bool_or(
+     has_table_privilege(current_user, c.oid, 'SELECT')
+     OR has_any_column_privilege(current_user, c.oid, 'SELECT')
+   )
+   FROM pg_class c
+   WHERE c.oid = ANY(ARRAY[
+     'auth.users'::regclass,
+     'auth.sessions'::regclass,
+     'auth.identities'::regclass
+   ]))) AS can_read_auth_direct,
   (SELECT bool_and(c.relrowsecurity) FROM pg_class c
     WHERE c.oid = ANY(ARRAY[
       'ai_platform.issue1968_owner_otp_reservations'::regclass,
@@ -214,14 +195,17 @@ SELECT
       'ai_platform.issue1968_review_receipt_revocations'::regclass,
       'ai_platform.issue1968_signed_owner_decisions'::regclass
     ])) AS can_truncate,
-  (SELECT bool_and(has_any_column_privilege(current_user, t, 'SELECT'))
+  ((SELECT bool_and(has_any_column_privilege(current_user, t, 'SELECT'))
     FROM unnest(ARRAY[
       'ai_platform.issue1968_owner_otp_reservations'::regclass,
       'ai_platform.issue1968_openclaw_review_receipts'::regclass,
-      'ai_platform.issue1968_review_receipt_revocations'::regclass,
-      'auth.sessions'::regclass, 'auth.users'::regclass,
-      'auth.identities'::regclass, 'ai_platform.internal_users'::regclass
-    ]) AS x(t)) AS can_read_required
+      'ai_platform.issue1968_review_receipt_revocations'::regclass
+    ]) AS x(t))
+    AND has_function_privilege(
+      current_user,
+      'ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)',
+      'EXECUTE'
+    )) AS can_read_required
 FROM pg_roles r
 WHERE r.rolname = current_user
 """
@@ -235,6 +219,11 @@ class EvidenceError(Exception):
 
 def deny(code: str) -> None:
     raise EvidenceError(code)
+
+
+def set_evidence_role(conn: Any) -> None:
+    """Switch the restricted LOGIN principal into the NOLOGIN evidence role."""
+    conn.execute("SET ROLE issue1968_signer_evidence_reader")
 
 
 def exact(value: Any, keys: set[str]) -> bool:
@@ -281,14 +270,17 @@ def verify_database_facts(row: dict[str, Any]) -> dict[str, Any]:
     if not row:
         deny("DATABASE_ROLE_PROOF_MISSING")
     if (row.get("current_user_name") != DB_ROLE
-            or row.get("session_user_name") != DB_ROLE
+            or row.get("session_user_name") != DB_LOGIN_ROLE
             or row.get("database_name") != "postgres"
             or type(row.get("server_version_num")) is not int
             or row["server_version_num"] < 170000
             or row.get("read_only") is not True
-            or row.get("can_login") is not True
+            or row.get("can_login") is not False
             or row.get("bypass_rls") is not False
             or row.get("superuser") is not False
+            or row.get("session_user_can_login") is not True
+            or row.get("session_user_bypass_rls") is not False
+            or row.get("session_user_superuser") is not False
             or row.get("can_create") is not False
             or row.get("rls_enabled") is not True
             or row.get("force_rls") is not True
@@ -296,6 +288,7 @@ def verify_database_facts(row: dict[str, Any]) -> dict[str, Any]:
             or row.get("can_update") is not False
             or row.get("can_delete") is not False
             or row.get("can_truncate") is not False
+            or row.get("can_read_auth_direct") is not False
             or row.get("can_read_required") is not True):
         deny("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED")
     return {
@@ -306,6 +299,7 @@ def verify_database_facts(row: dict[str, Any]) -> dict[str, Any]:
         "readOnly": True,
         "rlsEnabled": True,
         "forceRls": True,
+        "directAuthAccess": False,
         "bypassRls": False,
         "superuser": False,
         "canInsert": False,
@@ -414,7 +408,8 @@ def validate_openclaw_audit_readback(response: dict[str, Any], claims: dict[str,
             or response.get("agentId") != "cst-engineering-reviewer"
             or response.get("agentPrincipalVerified") is not True
             or response.get("agentDefinitionVerified") is not True
-            or response.get("runtimeKind") != "gateway"
+            or response.get("runtimeInstanceKind") != "embedded"
+            or response.get("gatewayTrustDomainKind") != "gateway-cell"
             or response.get("ingressKind") != "gateway-client"
             or response.get("ingressState") != "present"
             or response.get("coverageState") not in ("unattributed", "attribution-only")
@@ -643,6 +638,7 @@ def read_evidence_from_database(request: dict[str, Any], *, conninfo: str,
         )
     try:
         with connect_factory() as conn:
+            set_evidence_role(conn)
             with conn.transaction():
                 conn.execute("SET TRANSACTION READ ONLY")
                 database_row = conn.execute(DB_FACTS_SQL).fetchone()
@@ -661,8 +657,8 @@ def read_evidence_from_database(request: dict[str, Any], *, conninfo: str,
                     )
                 otp = otp_rows[0]
                 owner_rows = conn.execute(OWNER_SQL, (
-                    otp["owner_internal_user_id"], otp["owner_auth_session_id"],
-                    otp["owner_google_uid"]
+                    otp["owner_auth_session_id"], otp["owner_google_uid"],
+                    otp["owner_internal_user_id"], otp["owner_email_sha256"]
                 )).fetchall()
                 review_rows = conn.execute(REVIEW_SQL, (
                     request["reviewReceiptSha256"],
@@ -705,6 +701,7 @@ def read_review_receipt_from_database(receipt_sha: str, *, conninfo: str,
     try:
         with psycopg.connect(conninfo, connect_timeout=5, autocommit=True,
                              row_factory=dict_row) as conn:
+            set_evidence_role(conn)
             with conn.transaction():
                 conn.execute("SET TRANSACTION READ ONLY")
                 db_row = conn.execute(DB_FACTS_SQL).fetchone()
@@ -826,11 +823,13 @@ def read_owner_binding_from_database(request: dict[str, Any], *, conninfo: str,
     try:
         with psycopg.connect(conninfo, connect_timeout=5, autocommit=True,
                              row_factory=dict_row) as conn:
+            set_evidence_role(conn)
             with conn.transaction():
                 conn.execute("SET TRANSACTION READ ONLY")
                 verify_database_facts(conn.execute(DB_FACTS_SQL).fetchone())
                 rows = conn.execute(OWNER_BINDING_SQL, (
-                    request["ownerAuthSessionId"], request["ownerGoogleUid"]
+                    request["ownerAuthSessionId"], request["ownerGoogleUid"],
+                    None, request["ownerEmailSha256"]
                 )).fetchall()
                 return build_owner_binding(request, owner_rows=rows, now_ms=now_ms)
     except EvidenceError:
@@ -1023,7 +1022,7 @@ def main() -> int:
             deny("DATABASE_CONNINFO_INVALID")
         if (db_cfg.get("host") != "db.xssrfshdrtdfupgqwfdw.supabase.co"
                 or db_cfg.get("dbname") != "postgres"
-                or db_cfg.get("user") != DB_ROLE
+                or db_cfg.get("user") != DB_LOGIN_ROLE
                 or db_cfg.get("port", "5432") != "5432"
                 or db_cfg.get("sslmode") != "verify-full"):
             deny("CST_DEV_DATABASE_CONNINFO_SCOPE_INVALID")
