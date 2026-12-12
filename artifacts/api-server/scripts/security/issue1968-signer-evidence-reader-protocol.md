@@ -77,7 +77,7 @@ Exact top-level keys:
 - database
 
 otpAttempt must have exactly:
-kind, ticketId, nonceSha256, ownerGoogleUid, ownerSessionSha256, reviewReceiptSha256, rollbackPlanSha256, baselineSha, candidateSha, archiveSha256.
+kind, ticketId, nonceSha256, ownerGoogleUid, ownerAuthSessionId, ownerInternalUserId, ownerEmailSha256, ownerSessionSha256, reviewReceiptSha256, rollbackPlanSha256, baselineSha, candidateSha, archiveSha256.
 
 The reader must prove:
 - exactly one matching OTP reservation exists and its attempt was consumed before ticket expiry;
@@ -94,6 +94,10 @@ No OTP code, bearer ticket, session token, email address, or private key may be 
 - The signer consumes an activation marker at startup and atomically creates both an OTP-attempt marker and a global one-signature.used marker before calling Ed25519. These survive restart in the systemd StateDirectory.
 - If evidence is absent, stale, mismatched, unsigned, or reader peer credentials fail, the signer returns a typed error and never signs.
 - The API must independently verify the returned Ed25519 signature and persist/read back the decision using distinct writer/reader roles. A signature is evidence only; it never authorizes release or worker dispatch.
+
+## Signer source installation mapping
+
+The repository artifact `artifacts/api-server/scripts/security/issue1968-ed25519-signer.py` is installed unchanged as `/opt/cst-issue1968-signer-dev/issue1968-ed25519-signer.py`. The dormant systemd candidate's `ConditionPathExists=` and `ExecStart=` use that exact target filename; do not rename the source to `signer.py`. This mapping documents the expected path only and does not install, enable, or authorize the signer.
 
 ## Current blockers
 
