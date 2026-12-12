@@ -154,8 +154,9 @@ SELECT
          WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = session_user)
             OR m.roleid = (SELECT oid FROM pg_roles WHERE rolname = session_user)) = 1
   ) AS exact_role_membership,
-  (has_schema_privilege(current_user, 'ai_platform', 'CREATE')
-   OR has_schema_privilege(current_user, 'auth', 'CREATE')) AS can_create,
+  (SELECT COALESCE(bool_or(has_schema_privilege(current_user,n.oid,'CREATE')),false)
+   FROM pg_namespace n
+   WHERE n.nspname NOT IN ('pg_catalog','information_schema')) AS can_create,
   (has_schema_privilege(current_user, 'auth', 'USAGE')
    OR (SELECT bool_or(
      has_table_privilege(current_user, c.oid, 'SELECT')
@@ -300,10 +301,11 @@ SELECT
     AND NOT EXISTS (
       SELECT 1 FROM pg_class c
       JOIN pg_namespace n ON n.oid=c.relnamespace
-      WHERE n.nspname='ai_platform'
+      WHERE n.nspname NOT IN ('pg_catalog','information_schema')
         AND c.relkind IN ('r','p','v','m','f')
-        AND c.relname NOT IN ('issue1968_owner_otp_reservations',
-          'issue1968_openclaw_review_receipts','issue1968_review_receipt_revocations')
+        AND NOT (n.nspname='ai_platform' AND c.relname IN (
+          'issue1968_owner_otp_reservations',
+          'issue1968_openclaw_review_receipts','issue1968_review_receipt_revocations'))
         AND (
           has_table_privilege(current_user,c.oid,'SELECT')
           OR has_any_column_privilege(current_user,c.oid,'SELECT')
@@ -312,6 +314,9 @@ SELECT
           OR has_any_column_privilege(current_user,c.oid,'UPDATE')
           OR has_table_privilege(current_user,c.oid,'DELETE')
           OR has_table_privilege(current_user,c.oid,'TRUNCATE')
+          OR has_table_privilege(current_user,c.oid,'REFERENCES')
+          OR has_table_privilege(current_user,c.oid,'TRIGGER')
+          OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
         )
     )
     AND NOT EXISTS (
@@ -321,6 +326,17 @@ SELECT
         AND p.oid <> 'ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)'::regprocedure
         AND has_function_privilege(current_user,p.oid,'EXECUTE')
     )
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_proc p
+      JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname NOT IN ('pg_catalog','information_schema')
+        AND p.prosecdef IS TRUE
+        AND p.oid <> 'ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)'::regprocedure
+        AND has_function_privilege(current_user,p.oid,'EXECUTE')
+    )
+    AND NOT has_database_privilege(current_user,current_database(),'CREATE')
+    AND NOT has_database_privilege(current_user,current_database(),'TEMP')
+    AND has_database_privilege(session_user,current_database(),'CONNECT')
   ) AS reader_grants_exact
 FROM pg_roles r
 WHERE r.rolname = current_user
