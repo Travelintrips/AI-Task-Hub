@@ -279,17 +279,13 @@ GRANT SELECT(otp_attempt_sha256,receipt_sha256,issue,environment,scope,receipt_j
 -- Auth-table access belongs only to the NOLOGIN SECURITY DEFINER helper
 -- owner. The evidence-reader LOGIN role receives no direct auth schema usage
 -- or auth table privileges.
-GRANT SELECT(id,user_id,created_at,not_after) ON auth.sessions
-  TO issue1968_schema_owner;
-GRANT SELECT(id,email,email_confirmed_at,deleted_at,is_anonymous) ON auth.users
-  TO issue1968_schema_owner;
-GRANT SELECT(id,user_id,provider,provider_id) ON auth.identities
-  TO issue1968_schema_owner;
+GRANT SELECT(id,user_id,created_at,not_after) ON auth.sessions TO issue1968_schema_owner;
+GRANT SELECT(id,email,email_confirmed_at,deleted_at,is_anonymous) ON auth.users TO issue1968_schema_owner;
+GRANT SELECT(id,user_id,provider,provider_id) ON auth.identities TO issue1968_schema_owner;
 GRANT SELECT(id,email,role,account_type,status,must_change_password)
   ON ai_platform.internal_users TO issue1968_schema_owner;
 CREATE POLICY issue1968_evidence_reader_owner_profile
-  ON ai_platform.internal_users FOR SELECT
-  TO issue1968_schema_owner
+  ON ai_platform.internal_users FOR SELECT TO issue1968_schema_owner
   USING (role='owner' AND account_type='internal'
     AND status='active' AND must_change_password IS FALSE);
 
@@ -311,114 +307,21 @@ SECURITY DEFINER
 SET search_path = pg_catalog, ai_platform, auth
 SET row_security = on
 AS $function$
-  SELECT
-    s.id, s.user_id, s.created_at, s.not_after,
+  SELECT s.id, s.user_id, s.created_at, s.not_after,
     u.email, u.email_confirmed_at, u.deleted_at, u.is_anonymous,
     iu.id, iu.email, iu.role, iu.account_type, iu.status,
     iu.must_change_password,
-    COALESCE(
-      jsonb_agg(jsonb_build_object(
-        'userId', i.user_id::text,
-        'provider', i.provider,
-        'providerId', i.provider_id
-      ) ORDER BY i.provider_id) FILTER (WHERE i.id IS NOT NULL),
-      '[]'::jsonb
-    )
+    COALESCE(jsonb_agg(jsonb_build_object(
+      'userId',i.user_id::text,'provider',i.provider,'providerId',i.provider_id
+    ) ORDER BY i.provider_id) FILTER (WHERE i.id IS NOT NULL),'[]'::jsonb)
   FROM auth.sessions s
   JOIN auth.users u ON u.id=s.user_id
   JOIN ai_platform.internal_users iu ON iu.id=p_internal_user_id
-  LEFT JOIN auth.identities i
-    ON i.user_id=u.id AND i.provider='google'
+  LEFT JOIN auth.identities i ON i.user_id=u.id AND i.provider='google'
     AND i.provider_id IS NOT NULL AND btrim(i.provider_id)<>''
-  WHERE s.id=p_session_id
-    AND s.user_id=p_user_id
+  WHERE s.id=p_session_id AND s.user_id=p_user_id
     AND iu.id=p_internal_user_id
-    AND p_owner_email_sha256 ~ '^[a-f0-9]{64}
-
-CREATE POLICY issue1968_review_receipt_writer_insert
-  ON ai_platform.issue1968_openclaw_review_receipts FOR INSERT
-  TO issue1968_openclaw_review_receipt_writer
-  WITH CHECK (issue=1968 AND environment='CST-DEV'
-    AND reviewer_agent='cst-engineering-reviewer'
-    AND executor_agent='gpt02-dev'
-    AND reviewed_baseline_sha='bd179706aa2ee578f01d630145249db7e4c28549'
-    AND reviewed_candidate_sha='823a17fcaa0edd047991dc327bfd39713ca8a649'
-    AND reviewed_archive_sha256='9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5'
-    AND reviewed_rollback_plan_sha256='c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2'
-    AND verdict='PASS_SCOPED_SOURCE_ONLY');
-CREATE POLICY issue1968_review_receipt_reader_select
-  ON ai_platform.issue1968_openclaw_review_receipts FOR SELECT
-  TO issue1968_signer_evidence_reader
-  USING (issue=1968 AND environment='CST-DEV');
-
-CREATE POLICY issue1968_review_revoker_insert
-  ON ai_platform.issue1968_review_receipt_revocations FOR INSERT
-  TO issue1968_review_receipt_revoker
-  WITH CHECK (issue=1968 AND environment='CST-DEV');
-CREATE POLICY issue1968_review_revocation_reader_select
-  ON ai_platform.issue1968_review_receipt_revocations FOR SELECT
-  TO issue1968_signer_evidence_reader
-  USING (issue=1968 AND environment='CST-DEV');
-
-CREATE POLICY issue1968_otp_issuer_insert
-  ON ai_platform.issue1968_owner_otp_reservations FOR INSERT
-  TO issue1968_owner_otp_issuer
-  WITH CHECK (issue=1968 AND environment='CST-DEV'
-    AND scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV'
-    AND attempt_used_at IS NULL AND attempt_sha256 IS NULL
-    AND expires_at>clock_timestamp()
-    AND expires_at<=clock_timestamp()+interval '90 seconds'
-    AND rollback_plan_sha256='c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2'
-    AND baseline_sha='bd179706aa2ee578f01d630145249db7e4c28549'
-    AND candidate_sha='823a17fcaa0edd047991dc327bfd39713ca8a649'
-    AND archive_sha256='9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5');
-CREATE POLICY issue1968_otp_issuer_select
-  ON ai_platform.issue1968_owner_otp_reservations FOR SELECT
-  TO issue1968_owner_otp_issuer
-  USING (issue=1968 AND environment='CST-DEV'
-    AND scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV');
-CREATE POLICY issue1968_otp_issuer_consume
-  ON ai_platform.issue1968_owner_otp_reservations FOR UPDATE
-  TO issue1968_owner_otp_issuer
-  USING (issue=1968 AND environment='CST-DEV'
-    AND scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV'
-    AND attempt_used_at IS NULL AND attempt_sha256 IS NULL
-    AND expires_at>clock_timestamp())
-  WITH CHECK (attempt_used_at IS NOT NULL AND attempt_sha256 ~ '^[a-f0-9]{64}$'
-    AND attempt_used_at<=clock_timestamp()+interval '1 second');
-CREATE POLICY issue1968_otp_evidence_reader_select
-  ON ai_platform.issue1968_owner_otp_reservations FOR SELECT
-  TO issue1968_signer_evidence_reader
-  USING (issue=1968 AND environment='CST-DEV'
-    AND scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV');
-
-CREATE POLICY issue1968_decision_writer_insert
-  ON ai_platform.issue1968_signed_owner_decisions FOR INSERT
-  TO issue1968_owner_decision_writer
-  WITH CHECK (issue=1968 AND environment='CST-DEV'
-    AND scope='ISSUE1968_SIGNED_OWNER_DECISION_CST_DEV');
-CREATE POLICY issue1968_decision_reader_select
-  ON ai_platform.issue1968_signed_owner_decisions FOR SELECT
-  TO issue1968_owner_decision_reader
-  USING (issue=1968 AND environment='CST-DEV'
-    AND scope='ISSUE1968_SIGNED_OWNER_DECISION_CST_DEV');
-
-COMMIT;
-
--- Separate post-DDL steps; not performed by this candidate:
--- 1. Provision the dedicated reader-login credential through a secret manager,
---    then execute ALTER ROLE issue1968_evidence_reader_login LOGIN.
--- 2. Keep issue1968_signer_evidence_reader NOLOGIN; the login must SET ROLE to it.
--- 3. Pin the independent OpenClaw reviewer public key and exact signer-source SHA.
--- 4. Create the dedicated Linux evidence-reader OS identity and socket unit.
--- 5. Verify TLS to db.xssrfshdrtdfupgqwfdw.supabase.co as
---    issue1968_evidence_reader_login; after SET ROLE require current_user to be
---    issue1968_signer_evidence_reader, session_user to remain the LOGIN role,
---    exact single membership, PG17+, read-only, FORCE RLS, no unexpected grants,
---    and no direct Auth schema/table access by the reader.
--- 6. No OTP, signing, worker dispatch, DEV deployment, or PROD change is
---    authorized by this schema candidate.
-
+    AND p_owner_email_sha256 ~ '^[a-f0-9]{64}$'
   GROUP BY s.id,s.user_id,s.created_at,s.not_after,
     u.email,u.email_confirmed_at,u.deleted_at,u.is_anonymous,
     iu.id,iu.email,iu.role,iu.account_type,iu.status,iu.must_change_password
@@ -502,12 +405,15 @@ CREATE POLICY issue1968_decision_reader_select
 COMMIT;
 
 -- Separate post-DDL steps; not performed by this candidate:
--- 1. Provision role credentials via a secret manager, then enable LOGIN only
---    for each approved service role.
--- 2. Pin the independent OpenClaw reviewer public key and exact signer-source SHA.
--- 3. Create the dedicated Linux evidence-reader OS identity and socket unit.
--- 4. Verify direct TLS to db.xssrfshdrtdfupgqwfdw.supabase.co as
---    issue1968_signer_evidence_reader; require current_user=session_user,
---    PG17+, read-only transaction, FORCE RLS, and no write privileges.
--- 5. No OTP, signing, worker dispatch, DEV deployment, or PROD change is
+-- 1. Provision the dedicated reader-login credential through a secret manager,
+--    then execute ALTER ROLE issue1968_evidence_reader_login LOGIN.
+-- 2. Keep issue1968_signer_evidence_reader NOLOGIN; the login must SET ROLE to it.
+-- 3. Pin the independent OpenClaw reviewer public key and exact signer-source SHA.
+-- 4. Create the dedicated Linux evidence-reader OS identity and socket unit.
+-- 5. Verify TLS to db.xssrfshdrtdfupgqwfdw.supabase.co as
+--    issue1968_evidence_reader_login; after SET ROLE require current_user to be
+--    issue1968_signer_evidence_reader, session_user to remain the LOGIN role,
+--    exact single membership, PG17+, read-only, FORCE RLS, no unexpected grants,
+--    and no direct Auth schema/table access by the reader.
+-- 6. No OTP, signing, worker dispatch, DEV deployment, or PROD change is
 --    authorized by this schema candidate.
