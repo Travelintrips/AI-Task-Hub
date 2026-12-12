@@ -281,7 +281,7 @@ GRANT SELECT(otp_attempt_sha256,receipt_sha256,issue,environment,scope,receipt_j
 -- or auth table privileges.
 GRANT SELECT(id,user_id,created_at,not_after) ON auth.sessions TO issue1968_schema_owner;
 GRANT SELECT(id,email,email_confirmed_at,deleted_at,is_anonymous) ON auth.users TO issue1968_schema_owner;
-GRANT SELECT(id,user_id,provider,provider_id) ON auth.identities TO issue1968_schema_owner;
+GRANT SELECT(user_id,provider,provider_id) ON auth.identities TO issue1968_schema_owner;
 GRANT SELECT(id,email,role,account_type,status,must_change_password)
   ON ai_platform.internal_users TO issue1968_schema_owner;
 CREATE POLICY issue1968_evidence_reader_owner_profile
@@ -313,7 +313,7 @@ AS $function$
     iu.must_change_password,
     COALESCE(jsonb_agg(jsonb_build_object(
       'userId',i.user_id::text,'provider',i.provider,'providerId',i.provider_id
-    ) ORDER BY i.provider_id) FILTER (WHERE i.id IS NOT NULL),'[]'::jsonb)
+    ) ORDER BY i.provider_id) FILTER (WHERE i.user_id IS NOT NULL),'[]'::jsonb)
   FROM auth.sessions s
   JOIN auth.users u ON u.id=s.user_id
   JOIN ai_platform.internal_users iu ON iu.id=p_internal_user_id
