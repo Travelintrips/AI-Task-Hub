@@ -365,6 +365,23 @@ class SnapshotGeneratorTests(unittest.TestCase):
             self.generate(expected_source_uid=self.source_uid + 1)
         self.assertEqual(target.read_bytes(), before)
 
+    def test_existing_wal_or_shm_sidecar_refuses_before_replace(self):
+        self.generate()
+        target = self.output / GENERATOR.SNAPSHOT_FILENAME
+        before = target.read_bytes()
+        for suffix in ("-wal", "-shm"):
+            with self.subTest(sidecar=suffix):
+                sidecar = Path(str(target) + suffix)
+                sidecar.write_bytes(b"pre-existing sidecar sentinel")
+                try:
+                    with self.assertRaisesRegex(
+                        GENERATOR.SnapshotError, "SNAPSHOT_PUBLISHED_SIDECAR_PRESENT"
+                    ):
+                        self.generate()
+                    self.assertEqual(target.read_bytes(), before)
+                finally:
+                    sidecar.unlink(missing_ok=True)
+
     def test_systemd_snapshot_candidates_are_dormant_and_least_privilege(self):
         service = (HERE / "issue1968-openclaw-snapshot-dev.service.candidate").read_text()
         timer = (HERE / "issue1968-openclaw-snapshot-dev.timer.candidate").read_text()
