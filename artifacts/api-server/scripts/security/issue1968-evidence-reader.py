@@ -343,6 +343,17 @@ SELECT
         AND p.oid <> 'ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)'::regprocedure
         AND has_function_privilege(current_user,p.oid,'EXECUTE')
     )
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_class s
+      JOIN pg_namespace n ON n.oid=s.relnamespace
+      WHERE s.relkind='S'
+        AND n.nspname NOT IN ('pg_catalog','information_schema')
+        AND (
+          has_sequence_privilege(current_user,s.oid,'USAGE')
+          OR has_sequence_privilege(current_user,s.oid,'SELECT')
+          OR has_sequence_privilege(current_user,s.oid,'UPDATE')
+        )
+    )
     AND NOT has_database_privilege(current_user,current_database(),'CREATE')
     AND has_database_privilege(session_user,current_database(),'CONNECT')
   ) AS reader_grants_exact
