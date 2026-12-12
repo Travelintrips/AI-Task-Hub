@@ -101,7 +101,9 @@ The signer verifies the SHA-256 of the immutable installed source file at startu
 
 
 
-The repository artifact `artifacts/api-server/scripts/security/issue1968-ed25519-signer.py` is installed unchanged as `/opt/cst-issue1968-signer-dev/issue1968-ed25519-signer.py`. The dormant systemd candidate's `ConditionPathExists=` and `ExecStart=` use that exact target filename; do not rename the source to `signer.py`. This mapping documents the expected path only and does not install, enable, or authorize the signer.
+The repository artifact `artifacts/api-server/scripts/security/issue1968-ed25519-signer.py` is installed unchanged as `/opt/cst-issue1968-signer-dev/issue1968-ed25519-signer.py`, owned by `root:root`, mode `0555`, inside a `root:root` parent directory that is not group/other writable. The dormant systemd candidate's `ConditionPathExists=` and `ExecStart=` use that exact target filename; do not rename the source to `signer.py`.
+
+At startup the signer opens the installed artifact with `O_NOFOLLOW`, validates its immutable file custody, hashes the bytes, and requires equality with `CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_FILE_SHA256`. This SHA-256 file pin is separate from `CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA`, which is the reviewed Git commit SHA bound into the OpenClaw evidence. Both pins must be set from the exact reviewed build before activation. This mapping documents the expected path and pins only; it does not install, enable, or authorize the signer.
 
 ## Current blockers
 
