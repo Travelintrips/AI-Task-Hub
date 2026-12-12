@@ -31,6 +31,11 @@ try {
     'CREATE TABLE auth.users(id uuid PRIMARY KEY,email text NOT NULL,email_confirmed_at timestamptz,deleted_at timestamptz,is_anonymous boolean NOT NULL DEFAULT false);',
     'CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES auth.users(id),created_at timestamptz NOT NULL DEFAULT clock_timestamp(),not_after timestamptz);',
     'CREATE TABLE auth.identities(user_id uuid NOT NULL REFERENCES auth.users(id),provider text NOT NULL,provider_id text NOT NULL);',
+    'ALTER TABLE auth.sessions ENABLE ROW LEVEL SECURITY;',
+    'ALTER TABLE auth.users ENABLE ROW LEVEL SECURITY;',
+    'ALTER TABLE auth.identities ENABLE ROW LEVEL SECURITY;',
+    'CREATE SCHEMA extensions;',
+    'CREATE EXTENSION pgcrypto WITH SCHEMA extensions;',
     'CREATE TABLE ai_platform.internal_users(id integer PRIMARY KEY,email text NOT NULL,role text NOT NULL,account_type text NOT NULL,status text NOT NULL,must_change_password boolean NOT NULL,password_hash text);'
   ].join('\n'));
   await client.query(ddl);
@@ -43,6 +48,56 @@ try {
   const rls = await client.query("SELECT count(*)::int AS n FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='ai_platform' AND c.relname IN ('issue1968_openclaw_review_receipts','issue1968_review_receipt_revocations','issue1968_owner_otp_reservations','issue1968_signed_owner_decisions') AND c.relrowsecurity AND c.relforcerowsecurity");
   if (rls.rows[0].n !== 4) throw new Error('ISSUE1968_FORCE_RLS_MISMATCH');
   pass('FOUR_TABLES_FORCE_RLS');
+
+  const ownerUid = '11111111-1111-4111-8111-111111111111';
+  const sessionId = '22222222-2222-4222-8222-222222222222';
+  const ownerEmail = 'owner@cst.example';
+  const emailSha = (await client.query(
+    "SELECT encode(extensions.digest(lower(btrim($1)), 'sha256'), 'hex') AS sha",
+    [ownerEmail]
+  )).rows[0].sha;
+  await client.query(
+    "INSERT INTO auth.users(id,email,email_confirmed_at,is_anonymous) VALUES ($1,$2,now(),false)",
+    [ownerUid,ownerEmail]
+  );
+  await client.query(
+    "INSERT INTO auth.sessions(id,user_id,created_at,not_after) VALUES ($1,$2,now(),now()+interval '1 hour')",
+    [sessionId,ownerUid]
+  );
+  await client.query(
+    "INSERT INTO auth.identities(user_id,provider,provider_id) VALUES ($1,'google','google-subject-qa')",
+    [ownerUid]
+  );
+  await client.query(
+    "INSERT INTO ai_platform.internal_users(id,email,role,account_type,status,must_change_password) VALUES (1,$1,'owner','internal','active',false)",
+    [ownerEmail]
+  );
+  await client.query('SET ROLE issue1968_signer_evidence_reader');
+  let directAuthReadDenied = false;
+  try {
+    await client.query('SELECT id FROM auth.sessions LIMIT 1');
+  } catch (error) {
+    directAuthReadDenied = ['42501','42P01'].includes(error.code);
+  }
+  if (!directAuthReadDenied) throw new Error('DIRECT_AUTH_TABLE_READ_NOT_DENIED');
+  const binding = await client.query(
+    'SELECT * FROM ai_platform.issue1968_read_owner_auth_binding($1::uuid,$2::uuid,$3::integer,$4::text)',
+    [sessionId,ownerUid,1,emailSha]
+  );
+  if (binding.rows.length !== 1 ||
+      binding.rows[0].session_id !== sessionId ||
+      binding.rows[0].user_id !== ownerUid ||
+      binding.rows[0].internal_role !== 'owner' ||
+      !binding.rows[0].google_provider_ids.includes('google-subject-qa')) {
+    throw new Error('OWNER_AUTH_BINDING_FUNCTION_READBACK_MISMATCH');
+  }
+  const mismatch = await client.query(
+    'SELECT * FROM ai_platform.issue1968_read_owner_auth_binding($1::uuid,$2::uuid,$3::integer,$4::text)',
+    [sessionId,ownerUid,1,'0'.repeat(64)]
+  );
+  if (mismatch.rows.length !== 0) throw new Error('OWNER_EMAIL_DIGEST_MISMATCH_NOT_DENIED');
+  await client.query('RESET ROLE');
+  pass('AUTH_RLS_BYPASS_CONFINED_TO_PINNED_SECURITY_DEFINER_FUNCTION');
 
   const regex = await client.query("SELECT 'resp_issue1968_pg17_qa_0001' ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$' AS valid");
   if (regex.rows[0].valid !== true) throw new Error('RESP_RUN_ID_REGEX_REJECTED');
