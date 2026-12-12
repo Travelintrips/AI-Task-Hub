@@ -67,17 +67,20 @@ try {
   await client.query("INSERT INTO ai_platform.internal_users(id,email,role,account_type,status,must_change_password,password_hash) VALUES (7,$1,'owner','internal','active',false,'SYNTHETIC_HASH')", [ownerEmail]);
   await client.query("ALTER ROLE issue1968_evidence_reader_login LOGIN PASSWORD 'qa-issue1968-login-only'");
 
+  await client.query("ALTER ROLE issue1968_evidence_reader_login LOGIN PASSWORD 'qa-issue1968-login-only'");
   await client.query("SET SESSION AUTHORIZATION issue1968_evidence_reader_login");
   await client.query("SET ROLE issue1968_signer_evidence_reader");
-  const principal = await client.query("SELECT current_user AS actor,session_user AS login,has_schema_privilege(current_user,'auth','USAGE') AS auth_usage,has_table_privilege(current_user,'auth.users','SELECT') AS auth_select,has_function_privilege(current_user,'ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)','EXECUTE') AS helper_execute");
+  const principal = await client.query("SELECT current_user AS actor,session_user AS login,(SELECT rolcanlogin FROM pg_roles WHERE rolname=current_user) AS actor_can_login,(SELECT rolcanlogin FROM pg_roles WHERE rolname=session_user) AS login_can_login,has_schema_privilege(current_user,'auth','USAGE') AS auth_usage,has_table_privilege(current_user,'auth.users','SELECT') AS auth_select,has_function_privilege(current_user,'ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)','EXECUTE') AS helper_execute,has_column_privilege(current_user,'ai_platform.issue1968_owner_otp_reservations','ticket_id','SELECT') AS allowed_column_select,has_table_privilege(current_user,'ai_platform.issue1968_owner_otp_reservations','SELECT') AS table_select,has_any_column_privilege(current_user,'ai_platform.issue1968_signed_owner_decisions','SELECT') AS decision_table_select");
   const principalRow = principal.rows[0];
   if (principalRow.actor !== 'issue1968_signer_evidence_reader' ||
       principalRow.login !== 'issue1968_evidence_reader_login' ||
+      principalRow.actor_can_login !== false || principalRow.login_can_login !== true ||
       principalRow.auth_usage !== false || principalRow.auth_select !== false ||
-      principalRow.helper_execute !== true) {
+      principalRow.helper_execute !== true || principalRow.allowed_column_select !== true ||
+      principalRow.table_select !== false || principalRow.decision_table_select !== false) {
     throw new Error('ISSUE1968_READER_LOGIN_ROLE_SWITCH_OR_AUTH_ISOLATION_FAILED');
   }
-  pass('LOGIN_TO_NOLOGIN_SET_ROLE_AND_NO_DIRECT_AUTH_ACCESS');
+  pass('LOGIN_TO_NOLOGIN_SET_ROLE_EXACT_COLUMN_GRANTS_AND_NO_DIRECT_AUTH_ACCESS');
 
   const emailSha = createHash('sha256').update(ownerEmail.toLowerCase()).digest('hex');
   const binding = await client.query(
