@@ -99,6 +99,23 @@ def make_database(path: Path, *, context=None, duplicate=False, raw_json=None, r
                 context_bytes INTEGER NOT NULL
             )
         """)
+        conn.execute("""
+            CREATE TABLE snapshot_metadata (
+                singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+                schema_version INTEGER NOT NULL CHECK (schema_version=1),
+                generated_at_ms INTEGER NOT NULL,
+                source_db_uid INTEGER NOT NULL,
+                source_db_gid INTEGER NOT NULL,
+                source_db_size_bytes INTEGER NOT NULL,
+                source_db_mtime_ns INTEGER NOT NULL
+            )
+        """)
+        conn.execute("PRAGMA application_id=1127299382")
+        conn.execute("PRAGMA user_version=1")
+        conn.execute(
+            "INSERT INTO snapshot_metadata VALUES (1, 1, ?, 1000, 1000, 1, 1)",
+            (NOW,),
+        )
         conn.execute(
             "INSERT INTO execution_identity_contexts VALUES (?, ?, ?, ?, ?, ?, ?)",
             tuple(row[k] for k in (
@@ -189,6 +206,29 @@ class OpenClawAuditReaderTests(unittest.TestCase):
         self.assertNotIn("runtimeRef", result)
         self.assertNotIn("message", result)
         self.assertEqual(len(result["contextSha256"]), 64)
+
+    def test_snapshot_metadata_is_required_and_schema_is_exact(self):
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("DROP TABLE snapshot_metadata")
+        self.denied("OPENCLAW_AUDIT_SNAPSHOT_SCHEMA_INVALID")
+
+    def test_snapshot_metadata_must_be_recent(self):
+        with sqlite3.connect(self.db) as conn:
+            conn.execute(
+                "UPDATE snapshot_metadata SET generated_at_ms=?",
+                (NOW - READER.SNAPSHOT_MAX_AGE_MS - 1,),
+            )
+        self.denied("OPENCLAW_AUDIT_SNAPSHOT_STALE")
+
+    def test_snapshot_rejects_unexpected_tables(self):
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("CREATE TABLE transcript_leak(message TEXT)")
+        self.denied("OPENCLAW_AUDIT_SNAPSHOT_SCHEMA_INVALID")
+
+    def test_snapshot_source_custody_metadata_must_be_valid(self):
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("UPDATE snapshot_metadata SET source_db_uid=-1")
+        self.denied("OPENCLAW_AUDIT_SNAPSHOT_SOURCE_CUSTODY_INVALID")
 
     def test_discovery_requires_one_exact_context_and_successful_gateway_terminal_events(self):
         add_successful_run_events(self.db)
@@ -553,6 +593,26 @@ class OpenClawAuditReaderTests(unittest.TestCase):
         self.assertIn("RestrictAddressFamilies=AF_UNIX", service)
         self.assertIn("NoNewPrivileges=yes", service)
         self.assertNotIn("LoadCredential", service)
+        self.assertIn(
+            "ConditionPathExists=/var/lib/cst1968-audit-snapshot/openclaw-identity.sqlite",
+            service,
+        )
+        self.assertIn(
+            "Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_UID=0", service
+        )
+        self.assertIn(
+            "Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_GID=971", service
+        )
+        self.assertIn(
+            "Environment=CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_UID=971", service
+        )
+        self.assertIn(
+            "Environment=CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_GID=970", service
+        )
+        self.assertIn(
+            "BindReadOnlyPaths=/var/lib/cst1968-audit-snapshot", service
+        )
+        self.assertNotIn("/var/lib/docker/volumes/", service)
         self.assertIn("RETIRED", socket_unit)
         self.assertIn("RETIRED", tmpfiles)
         self.assertNotIn("LISTEN_FDS", (HERE / "issue1968-openclaw-audit-reader.py").read_text())
