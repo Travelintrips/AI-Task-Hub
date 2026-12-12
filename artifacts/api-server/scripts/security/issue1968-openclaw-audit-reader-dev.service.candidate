@@ -1,18 +1,19 @@
 # CANDIDATE ONLY — NOT INSTALLED, NOT ENABLED, NOT RUNNING.
 # Read-only view of OpenClaw's native Gateway execution identity metadata.
+# The service creates and owns its AF_UNIX socket so SO_PEERCRED identifies this UID.
 # This process has no signing key, Postgres credentials, message/transcript access,
 # network access, or write path to the OpenClaw state volume.
 [Unit]
 Description=CST-DEV Issue #1968 OpenClaw native audit identity reader (dormant candidate)
 ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/enable-openclaw-audit-reader
 ConditionPathExists=/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state/openclaw.sqlite
-Requires=cst1968-audit-dev.socket
-After=cst1968-audit-dev.socket
 
 [Service]
 Type=simple
 User=cst1968-audit
 Group=cst1968-audits
+RuntimeDirectory=cst1968-audit
+RuntimeDirectoryMode=0710
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_ENABLED=false
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_PATH=/var/lib/cst-issue1968-openclaw-audit/state/openclaw.sqlite
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_UID=
@@ -59,5 +60,6 @@ StandardError=journal
 # The process cannot see the Gateway config, tokens, workspaces or transcripts.
 # It queries execution_identity_contexts only and returns a minimal projection.
 # The evidence-reader UID/GID and audit-reader socket group must be provisioned.
+# The service-owned socket is created in RuntimeDirectory; no .socket unit is used.
 # Pin the numeric UID/GID that actually own the Gateway SQLite DB before install;
 # the audit reader must never assume its own UID owns the Gateway state database.
