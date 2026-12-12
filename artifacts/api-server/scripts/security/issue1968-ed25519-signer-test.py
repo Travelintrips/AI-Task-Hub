@@ -255,7 +255,7 @@ class SignerTests(unittest.TestCase):
         self.assertIn("verifiedAtMs, decisionSha256, otpAttemptSha256",protocol)
         self.assertIn("must not include the raw OTP attempt",protocol)
         self.assertNotIn("otpAttempt must have exactly:",protocol)
-        self.assertIn('"otpAttemptSha256"',SIGNER.EVIDENCE_KEYS)
+        self.assertIn("otpAttemptSha256",SIGNER.EVIDENCE_KEYS)
         self.assertNotIn("otpAttempt",SIGNER.EVIDENCE_KEYS)
 
     def _write_test_credentials(self,*,directory_mode=0o500,private_mode=0o400,public_mode=0o400):
