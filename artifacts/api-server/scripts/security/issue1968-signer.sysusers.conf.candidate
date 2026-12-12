@@ -1,4 +1,4 @@
 # CANDIDATE ONLY — do not install as part of source review.
 # Creates a stable, non-login identity for the dormant CST-DEV signer service.
+g cst-issue1968-signer-clients 994
 u cst1968-signer - "CST Issue 1968 signer" /nonexistent /usr/sbin/nologin
-m cst1968-signer cst-issue1968-signer-clients
