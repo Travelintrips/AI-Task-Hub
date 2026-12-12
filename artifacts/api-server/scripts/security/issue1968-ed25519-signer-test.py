@@ -93,7 +93,7 @@ def fixture():
             "environment":"CST-DEV",
             "serverVersionNum":170000,
             "currentUser":"issue1968_signer_evidence_reader",
-            "sessionUser":"issue1968_signer_evidence_reader",
+            "sessionUser":"issue1968_evidence_reader_login",
             "readOnly":True,
             "rlsEnabled":True,
             "forceRls":True,
@@ -191,6 +191,11 @@ class SignerTests(unittest.TestCase):
 
     def test_rls_not_forced_is_denied(self):
         self.evidence["database"]["forceRls"]=False
+        with self.assertRaisesRegex(SIGNER.SignerError,"EVIDENCE_DATABASE_LEAST_PRIVILEGE_REQUIRED"):
+            self.call_sign()
+
+    def test_wrong_database_login_principal_is_denied(self):
+        self.evidence["database"]["sessionUser"]="issue1968_signer_evidence_reader"
         with self.assertRaisesRegex(SIGNER.SignerError,"EVIDENCE_DATABASE_LEAST_PRIVILEGE_REQUIRED"):
             self.call_sign()
 
