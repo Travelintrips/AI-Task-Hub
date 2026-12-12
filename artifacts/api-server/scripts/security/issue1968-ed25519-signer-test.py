@@ -307,12 +307,108 @@ class SignerTests(unittest.TestCase):
         attempt_sha=self.decision["otpAttemptSha256"]
         self.assertTrue((self.state/(attempt_sha+".used")).exists())
 
+    def _write_activation_files(self,authorized:Path,*,permit_symlink=False):
+        authorized.mkdir(parents=True,mode=0o700)
+        os.chmod(authorized.parent,0o700)
+        os.chmod(authorized,0o700)
+        permit={
+            "kind":"ISSUE1968_SIGNER_ACTIVATION_PERMIT_V1",
+            "issue":1968,
+            "environment":"CST-DEV",
+            "signerSpkiSha256":self.pin,
+            "ownerApprovalReceiptSha256":"f"*64,
+            "issuedAtMs":NOW-1000,
+            "expiresAtMs":NOW+60_000,
+            "maxSignatures":1,
+        }
+        target=authorized/"permit-target.json"
+        target.write_text(json.dumps(permit,separators=(",",":")))
+        os.chmod(target,0o600)
+        permit_path=authorized/"enable-signing"
+        if permit_symlink: permit_path.symlink_to(target.name)
+        else:
+            permit_path.write_text(json.dumps(permit,separators=(",",":")))
+            os.chmod(permit_path,0o600)
+        for name in ("owner-otp-verification.json","independent-review-readback.json","reviewer-receipt.json"):
+            marker=authorized/name
+            marker.write_text("{}")
+            os.chmod(marker,0o600)
+        return permit_path
+
+    def test_source_artifact_matches_separate_file_sha256_pin(self):
+        root=self.state/"source"
+        root.mkdir(mode=0o700)
+        path=root/"issue1968-ed25519-signer.py"
+        path.write_bytes(b"immutable signer source")
+        os.chmod(path,0o555)
+        SIGNER.verify_source_artifact(path,sha(path.read_bytes()),expected_uid=os.geteuid(),expected_gid=os.getegid())
+
+    def test_source_artifact_rejects_changed_bytes_under_old_pin(self):
+        root=self.state/"source"
+        root.mkdir(mode=0o700)
+        path=root/"issue1968-ed25519-signer.py"
+        path.write_bytes(b"modified signer source")
+        os.chmod(path,0o555)
+        with self.assertRaisesRegex(SIGNER.SignerError,"SIGNER_SOURCE_FILE_SHA_MISMATCH"):
+            SIGNER.verify_source_artifact(path,"a"*64,expected_uid=os.geteuid(),expected_gid=os.getegid())
+
+    def test_source_artifact_rejects_writable_source_file(self):
+        root=self.state/"source"
+        root.mkdir(mode=0o700)
+        path=root/"issue1968-ed25519-signer.py"
+        path.write_bytes(b"mutable signer source")
+        os.chmod(path,0o755)
+        with self.assertRaisesRegex(SIGNER.SignerError,"SIGNER_SOURCE_ARTIFACT_CUSTODY_INVALID"):
+            SIGNER.verify_source_artifact(path,sha(path.read_bytes()),expected_uid=os.geteuid(),expected_gid=os.getegid())
+
+    def test_activation_permit_reads_root_control_files_without_path_following(self):
+        root=self.state/"authorization"
+        permit=self._write_activation_files(root)
+        result=SIGNER.verify_activation_permit(str(permit),self.pin,NOW,expected_uid=os.geteuid(),expected_gid=os.getegid())
+        self.assertEqual(result["ownerApprovalReceiptSha256"],"f"*64)
+
+    def test_activation_permit_rejects_symlink(self):
+        root=self.state/"authorization-symlink"
+        permit=self._write_activation_files(root,permit_symlink=True)
+        with self.assertRaisesRegex(SIGNER.SignerError,"OWNER_SIGNER_ACTIVATION_PERMIT_CUSTODY_INVALID"):
+            SIGNER.verify_activation_permit(str(permit),self.pin,NOW,expected_uid=os.geteuid(),expected_gid=os.getegid())
+
+    def test_activation_permit_rejects_symlink_parent_directory(self):
+        root=self.state/"authorization-parent"
+        target=root/"real"
+        permit=self._write_activation_files(target)
+        link=root/"linked"
+        link.symlink_to(target, target_is_directory=True)
+        with self.assertRaisesRegex(SIGNER.SignerError,"OWNER_SIGNER_ACTIVATION_DIRECTORY_CUSTODY_INVALID"):
+            SIGNER.verify_activation_permit(str(link/"enable-signing"),self.pin,NOW,expected_uid=os.geteuid(),expected_gid=os.getegid())
+
+    def test_startup_activation_marker_fsyncs_directory(self):
+        original=SIGNER.os.fsync
+        directory_syncs=[]
+        def record(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode): directory_syncs.append(fd)
+            return original(fd)
+        with patch.object(SIGNER.os,"fsync",side_effect=record):
+            SIGNER.create_durable_marker(self.state,"activation-used",{"kind":"test"},"SIGNER_ACTIVATION_ALREADY_USED")
+        self.assertEqual(len(directory_syncs),1)
+
+    def test_startup_activation_marker_directory_fsync_failure_denies(self):
+        original=SIGNER.os.fsync
+        def fail_directory(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode): raise OSError("simulated directory fsync failure")
+            return original(fd)
+        with patch.object(SIGNER.os,"fsync",side_effect=fail_directory):
+            with self.assertRaisesRegex(SIGNER.SignerError,"SIGNER_ACTIVATION_MARKER_WRITE_FAILED"):
+                SIGNER.create_durable_marker(self.state,"activation-used",{"kind":"test"},"SIGNER_ACTIVATION_ALREADY_USED")
+        self.assertTrue((self.state/"activation-used").exists())
+
     def test_missing_trust_boundary_configuration_fails_closed(self):
         env={
             "CST_DEV_ISSUE1968_SIGNING_ENABLED":"true",
             "CST_DEV_ISSUE1968_OWNER_SIGNER_SPKI_SHA256":self.pin,
             "CST_DEV_ISSUE1968_EXPECTED_SPKI_SHA256":self.pin,
             "CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA":"a"*40,
+            "CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_FILE_SHA256":"b"*64,
         }
         with self.assertRaisesRegex(SIGNER.SignerError,"SIGNER_TRUST_BOUNDARY_CONFIGURATION_MISSING"):
             SIGNER.startup_config(env,NOW)
