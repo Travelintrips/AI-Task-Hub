@@ -37,8 +37,8 @@ B64=re.compile(r"^[A-Za-z0-9_-]+$")
 DECISION_KEYS={"action","archiveSha256","baselineSha","candidateSha","decision","environment","issuedAtMs","issue","kind","otpAttemptSha256","otpTicketIdSha256","ownerSubjectSha256","reviewReceiptSha256","rollbackPlanSha256"}
 REQUEST_KEYS={"kind","signingBytes","decisionSha256","signerSpkiSha256"}
 ATTEMPT_KEYS={"kind","ticketId","nonceSha256","ownerGoogleUid","ownerAuthSessionId","ownerInternalUserId","ownerEmailSha256","ownerSessionSha256","reviewReceiptSha256","rollbackPlanSha256","baselineSha","candidateSha","archiveSha256"}
-EVIDENCE_KEYS={"kind","verifiedAtMs","decisionSha256","otpAttempt","otpAttemptPersisted","otpAttemptConsumed","otpIssuedAtMs","otpExpiresAtMs","otpConsumedAtMs","otpTicketIdSha256","ownerSubjectSha256","ownerRole","ownerIdentityVerified","ownerSessionMatched","reviewReceiptSha256","reviewReceiptPersisted","reviewReceiptSignatureVerified","reviewerAgent","executorAgent","reviewerDistinctFromExecutor","reviewedSignerSourceSha","reviewedBaselineSha","reviewedCandidateSha","reviewedArchiveSha256","reviewedRollbackPlanSha256","database"}
-DB_KEYS={"environment","serverVersionNum","currentUser","sessionUser","readOnly","rlsEnabled","forceRls","bypassRls","superuser","canInsert","canUpdate","canDelete","canTruncate"}
+EVIDENCE_KEYS={"kind","verifiedAtMs","decisionSha256","otpAttemptSha256","otpAttemptPersisted","otpAttemptConsumed","otpIssuedAtMs","otpExpiresAtMs","otpConsumedAtMs","otpTicketIdSha256","ownerSubjectSha256","ownerRole","ownerIdentityVerified","ownerSessionMatched","reviewReceiptSha256","reviewReceiptPersisted","reviewReceiptSignatureVerified","reviewerAgent","executorAgent","reviewerDistinctFromExecutor","reviewedSignerSourceSha","reviewedBaselineSha","reviewedCandidateSha","reviewedArchiveSha256","reviewedRollbackPlanSha256","database"}
+DB_KEYS={"environment","serverVersionNum","currentUser","sessionUser","readOnly","rlsEnabled","forceRls","bypassRls","superuser","canInsert","canUpdate","canDelete","canTruncate","exactRoleMembership","readerGrantsExact"}
 
 class SignerError(Exception):
     def __init__(self,code:str): super().__init__(code); self.code=code
@@ -92,24 +92,10 @@ def validate_evidence(e:Any,d:dict,dsha:str,now:int)->None:
         deny("INDEPENDENT_EVIDENCE_SHAPE_OR_DIGEST")
     if not safe_int(e.get("verifiedAtMs")) or abs(now-e["verifiedAtMs"])>10_000:
         deny("INDEPENDENT_EVIDENCE_STALE")
-    a=e.get("otpAttempt")
-    if not exact(a,ATTEMPT_KEYS) or a.get("kind")!="ISSUE1968_ONE_SHOT_ATTEMPT_V1": deny("OTP_ATTEMPT_SHAPE")
-    if (not isinstance(a.get("ticketId"),str) or not HEX32.fullmatch(a["ticketId"]) or
-        not isinstance(a.get("nonceSha256"),str) or not HEX64.fullmatch(a["nonceSha256"]) or
-        not isinstance(a.get("ownerGoogleUid"),str) or not UUID.fullmatch(a["ownerGoogleUid"]) or
-        not isinstance(a.get("ownerAuthSessionId"),str) or not UUID.fullmatch(a["ownerAuthSessionId"]) or
-        type(a.get("ownerInternalUserId")) is not int or a["ownerInternalUserId"]<1 or
-        not isinstance(a.get("ownerEmailSha256"),str) or not HEX64.fullmatch(a["ownerEmailSha256"]) or
-        not isinstance(a.get("ownerSessionSha256"),str) or not HEX64.fullmatch(a["ownerSessionSha256"])):
-        deny("OTP_ATTEMPT_FIELDS_INVALID")
-    for k,v in (("reviewReceiptSha256",d["reviewReceiptSha256"]),("rollbackPlanSha256",ROLLBACK),
-                ("baselineSha",BASELINE),("candidateSha",CANDIDATE),("archiveSha256",ARCHIVE)):
-        if a.get(k)!=v: deny("OTP_ATTEMPT_SCOPE_MISMATCH")
-    ticket_sha=sha(a["ticketId"])
-    owner_sha=sha(a["ownerGoogleUid"])
-    if (sha(canonical(a))!=d["otpAttemptSha256"] or ticket_sha!=d["otpTicketIdSha256"] or
-        owner_sha!=d["ownerSubjectSha256"] or e.get("otpTicketIdSha256")!=ticket_sha or
-        e.get("ownerSubjectSha256")!=owner_sha or e.get("reviewReceiptSha256")!=d["reviewReceiptSha256"]):
+    if (e.get("otpAttemptSha256")!=d["otpAttemptSha256"] or
+        e.get("otpTicketIdSha256")!=d["otpTicketIdSha256"] or
+        e.get("ownerSubjectSha256")!=d["ownerSubjectSha256"] or
+        e.get("reviewReceiptSha256")!=d["reviewReceiptSha256"]):
         deny("OTP_ATTEMPT_DIGEST_MISMATCH")
     if (e.get("otpAttemptPersisted") is not True or e.get("otpAttemptConsumed") is not True or
         e.get("ownerIdentityVerified") is not True or e.get("ownerSessionMatched") is not True or
@@ -138,7 +124,9 @@ def validate_evidence(e:Any,d:dict,dsha:str,now:int)->None:
         db.get("sessionUser")!="issue1968_signer_evidence_reader" or
         db.get("readOnly") is not True or db.get("rlsEnabled") is not True or
         db.get("forceRls") is not True or db.get("bypassRls") is not False or
-        db.get("superuser") is not False or any(db.get(k) is not False for k in ("canInsert","canUpdate","canDelete","canTruncate"))):
+        db.get("superuser") is not False or db.get("exactRoleMembership") is not True or
+        db.get("readerGrantsExact") is not True or
+        any(db.get(k) is not False for k in ("canInsert","canUpdate","canDelete","canTruncate"))):
         deny("EVIDENCE_DATABASE_LEAST_PRIVILEGE_REQUIRED")
 
 def reserve_once(state_dir:str|Path,attempt_sha:str,dsha:str,now:int)->None:
