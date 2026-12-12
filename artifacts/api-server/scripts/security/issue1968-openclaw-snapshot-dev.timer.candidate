@@ -1,0 +1,13 @@
+# CANDIDATE ONLY — NOT INSTALLED OR ENABLED.
+[Unit]
+Description=CST-DEV Issue #1968 filtered OpenClaw identity snapshot refresh (dormant)
+ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/enable-openclaw-audit-snapshot
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=cst1968-openclaw-snapshot-dev.service
+
+[Install]
+WantedBy=timers.target
