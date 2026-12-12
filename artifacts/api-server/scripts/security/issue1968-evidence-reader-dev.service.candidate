@@ -7,20 +7,20 @@ ConditionPathExists=/etc/cst-issue1968-dev/authorized/enable-evidence-reader
 ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/reviewer-key-pinned.json
 ConditionPathExists=/etc/cst-issue1968-reviewer-dev/public/reviewer-public.pem
 ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/enable-openclaw-audit-reader
-ConditionPathExists=/etc/credstore.encrypted/cst-issue1968-evidence-reader-conninfo
-Requires=cst-issue1968-evidence-reader-dev.socket cst-issue1968-openclaw-audit-reader-dev.socket
-After=network-online.target cst-issue1968-openclaw-audit-reader-dev.socket
+ConditionPathExists=/etc/credstore.encrypted/cst1968-evidence-conninfo
+Requires=cst1968-evidence-dev.socket cst1968-audit-dev.socket
+After=network-online.target cst1968-audit-dev.socket
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=cst-issue1968-evidence-reader
-Group=cst-issue1968-evidence-readers
-SupplementaryGroups=cst-issue1968-openclaw-audit-readers
+User=cst1968-evidence
+Group=cst1968-evidences
+SupplementaryGroups=cst1968-audits
 Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_ENABLED=false
 Environment=CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA=
 Environment=CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_BUNDLE_SHA256=
-Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_SOCKET=/run/cst-issue1968-openclaw-audit-reader/read.sock
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_SOCKET=/run/cst1968-audit/read.sock
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_UID=
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_GID=
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_SOCKET_GID=
@@ -32,9 +32,9 @@ Environment=CST_DEV_ISSUE1968_ALLOWED_API_UID=
 Environment=CST_DEV_ISSUE1968_ALLOWED_API_GID=
 Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_UID=
 Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_GID=
-Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_SOCKET=/run/cst-issue1968-evidence-reader/verify.sock
-LoadCredentialEncrypted=issue1968-evidence-reader-conninfo:/etc/credstore.encrypted/cst-issue1968-evidence-reader-conninfo
-ExecStart=/usr/bin/python3 /opt/cst-issue1968-evidence-reader/evidence_reader.py
+Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_SOCKET=/run/cst1968-evidence/verify.sock
+LoadCredentialEncrypted=issue1968-evidence-reader-conninfo:/etc/credstore.encrypted/cst1968-evidence-conninfo
+ExecStart=/usr/bin/python3 /opt/cst1968-evidence/evidence_reader.py
 UMask=0077
 Restart=no
 NoNewPrivileges=yes
