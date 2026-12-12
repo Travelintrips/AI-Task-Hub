@@ -93,16 +93,6 @@ GRANT USAGE ON SCHEMA ai_platform TO
   issue1968_owner_decision_reader,
   issue1968_schema_owner;
 
--- Temporarily allow postgres to SET ROLE to the non-login schema owner.
--- REFERENCES is granted only to create the two foreign-key constraints and
--- is revoked before commit. The owner has no LOGIN/BYPASSRLS/memberships.
-GRANT CREATE ON SCHEMA ai_platform TO issue1968_schema_owner;
-GRANT USAGE ON SCHEMA auth TO issue1968_schema_owner;
-GRANT REFERENCES ON TABLE auth.users, auth.sessions, ai_platform.internal_users
-  TO issue1968_schema_owner;
-GRANT issue1968_schema_owner TO postgres WITH SET TRUE, INHERIT FALSE;
-SET LOCAL ROLE issue1968_schema_owner;
-
 CREATE TABLE ai_platform.issue1968_openclaw_review_receipts (
   receipt_sha256 text PRIMARY KEY CHECK (receipt_sha256 ~ '^[a-f0-9]{64}$'),
   issue integer NOT NULL DEFAULT 1968 CHECK (issue=1968),
@@ -353,13 +343,16 @@ CREATE POLICY issue1968_decision_reader_select
   USING (issue=1968 AND environment='CST-DEV'
     AND scope='ISSUE1968_SIGNED_OWNER_DECISION_CST_DEV');
 
-RESET ROLE;
-
--- Remove temporary schema-owner bootstrap powers and role membership.
+-- Transfer ownership only after all tables, policies and grants are created.
+-- PostgreSQL requires the target owner to have CREATE on the schema and the
+-- current owner to be able to SET ROLE to it. Both permissions are temporary.
+GRANT CREATE ON SCHEMA ai_platform TO issue1968_schema_owner;
+GRANT issue1968_schema_owner TO postgres WITH SET TRUE, INHERIT FALSE;
+ALTER TABLE ai_platform.issue1968_openclaw_review_receipts OWNER TO issue1968_schema_owner;
+ALTER TABLE ai_platform.issue1968_review_receipt_revocations OWNER TO issue1968_schema_owner;
+ALTER TABLE ai_platform.issue1968_owner_otp_reservations OWNER TO issue1968_schema_owner;
+ALTER TABLE ai_platform.issue1968_signed_owner_decisions OWNER TO issue1968_schema_owner;
 REVOKE CREATE ON SCHEMA ai_platform FROM issue1968_schema_owner;
-REVOKE USAGE ON SCHEMA auth FROM issue1968_schema_owner;
-REVOKE REFERENCES ON TABLE auth.users, auth.sessions, ai_platform.internal_users
-  FROM issue1968_schema_owner;
 REVOKE issue1968_schema_owner FROM postgres GRANTED BY postgres;
 
 -- Supabase Auth tables are RLS-enabled with no reader policies. Do not grant
