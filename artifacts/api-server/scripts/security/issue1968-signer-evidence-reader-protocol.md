@@ -97,6 +97,10 @@ No OTP code, bearer ticket, session token, email address, or private key may be 
 
 ## Signer source installation mapping
 
+The signer verifies the SHA-256 of the immutable installed source file at startup against `CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_FILE_SHA256`. This file digest is separate from `CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA`, which remains the reviewed Git commit SHA bound into the signed OpenClaw evidence. Both pins must be populated from the exact reviewed build before activation.
+
+
+
 The repository artifact `artifacts/api-server/scripts/security/issue1968-ed25519-signer.py` is installed unchanged as `/opt/cst-issue1968-signer-dev/issue1968-ed25519-signer.py`. The dormant systemd candidate's `ConditionPathExists=` and `ExecStart=` use that exact target filename; do not rename the source to `signer.py`. This mapping documents the expected path only and does not install, enable, or authorize the signer.
 
 ## Current blockers
