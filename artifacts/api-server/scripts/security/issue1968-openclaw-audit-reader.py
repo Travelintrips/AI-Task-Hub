@@ -406,6 +406,62 @@ def handle_client(conn: socket.socket, *, allowed_uid: int, allowed_gid: int,
         pass
 
 
+def create_listener(socket_path: str, *, expected_uid: int,
+                    expected_gid: int, socket_gid: int) -> socket.socket:
+    path = Path(socket_path)
+    parent = os.lstat(str(path.parent))
+    if (stat.S_ISLNK(parent.st_mode) or not stat.S_ISDIR(parent.st_mode)
+            or parent.st_uid != expected_uid or parent.st_gid != socket_gid
+            or stat.S_IMODE(parent.st_mode) != 0o710):
+        deny("AUDIT_READER_SOCKET_PARENT_CUSTODY_INVALID")
+    if socket_gid not in os.getgroups() and socket_gid != os.getegid():
+        deny("AUDIT_READER_SOCKET_GROUP_NOT_AVAILABLE")
+    try:
+        existing = os.lstat(str(path))
+    except FileNotFoundError:
+        pass
+    else:
+        if (stat.S_ISLNK(existing.st_mode) or not stat.S_ISSOCK(existing.st_mode)
+                or existing.st_uid != expected_uid or existing.st_gid != socket_gid
+                or stat.S_IMODE(existing.st_mode) != 0o660):
+            deny("AUDIT_READER_STALE_SOCKET_CUSTODY_INVALID")
+        os.unlink(path)
+
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        server.bind(str(path))
+        os.chown(path, expected_uid, socket_gid)
+        os.chmod(path, 0o660)
+        server.listen(16)
+        sock_stat = os.lstat(str(path))
+        if (stat.S_ISLNK(sock_stat.st_mode) or not stat.S_ISSOCK(sock_stat.st_mode)
+                or sock_stat.st_uid != expected_uid or sock_stat.st_gid != socket_gid
+                or stat.S_IMODE(sock_stat.st_mode) != 0o660):
+            deny("AUDIT_READER_SOCKET_CUSTODY_INVALID")
+        return server
+    except Exception:
+        server.close()
+        try:
+            failed = os.lstat(str(path))
+            if (stat.S_ISSOCK(failed.st_mode) and failed.st_uid == expected_uid
+                    and failed.st_gid == socket_gid):
+                os.unlink(path)
+        except Exception:
+            pass
+        raise
+
+
+def remove_owned_socket(socket_path: str, *, expected_uid: int,
+                        socket_gid: int) -> None:
+    try:
+        current = os.lstat(socket_path)
+    except FileNotFoundError:
+        return
+    if (stat.S_ISSOCK(current.st_mode) and current.st_uid == expected_uid
+            and current.st_gid == socket_gid):
+        os.unlink(socket_path)
+
+
 def main() -> int:
     try:
         env = dict(os.environ)
@@ -423,42 +479,41 @@ def main() -> int:
         allowed_gid = env.get("CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_GID", "")
         if not allowed_uid.isdigit() or not allowed_gid.isdigit():
             deny("AUDIT_READER_CLIENT_PEER_CONFIGURATION_REQUIRED")
-        listen_fds = env.get("LISTEN_FDS", "")
-        listen_pid = env.get("LISTEN_PID", "")
-        if listen_fds != "1" or listen_pid != str(os.getpid()):
-            deny("AUDIT_READER_SYSTEMD_SOCKET_ACTIVATION_REQUIRED")
         socket_path = env.get(
             "CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_SOCKET",
-            "/run/cst-issue1968-openclaw-audit-reader/read.sock",
+            "/run/cst1968-audit/read.sock",
         )
         expected_uid = env.get("CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_UID", "")
         expected_gid = env.get("CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_GID", "")
         socket_gid = env.get("CST_DEV_ISSUE1968_OPENCLAW_AUDIT_SOCKET_GID", "")
         if not expected_uid.isdigit() or not expected_gid.isdigit() or not socket_gid.isdigit():
             deny("AUDIT_READER_SOCKET_CUSTODY_CONFIGURATION_REQUIRED")
-        if os.geteuid() != int(expected_uid) or os.getegid() != int(expected_gid):
+        expected_uid_int, expected_gid_int, socket_gid_int = (
+            int(expected_uid), int(expected_gid), int(socket_gid)
+        )
+        if os.geteuid() != expected_uid_int or os.getegid() != expected_gid_int:
             deny("AUDIT_READER_PROCESS_IDENTITY_MISMATCH")
-        parent = os.lstat(str(Path(socket_path).parent))
-        sock_stat = os.lstat(socket_path)
-        if (stat.S_ISLNK(parent.st_mode) or not stat.S_ISDIR(parent.st_mode)
-                or parent.st_uid != 0 or parent.st_gid != int(socket_gid)
-                or stat.S_IMODE(parent.st_mode) != 0o750
-                or stat.S_ISLNK(sock_stat.st_mode) or not stat.S_ISSOCK(sock_stat.st_mode)
-                or sock_stat.st_uid != int(expected_uid) or sock_stat.st_gid != int(socket_gid)
-                or stat.S_IMODE(sock_stat.st_mode) != 0o660):
-            deny("AUDIT_READER_SOCKET_CUSTODY_INVALID")
-        server = socket.socket(fileno=3)
-        while True:
-            conn, _ = server.accept()
-            try:
-                conn.settimeout(3.0)
-                handle_client(
-                    conn, allowed_uid=int(allowed_uid), allowed_gid=int(allowed_gid),
-                    database_path=database_path, expected_db_uid=int(db_owner_uid),
-                    expected_db_gid=int(db_owner_gid),
-                )
-            finally:
-                conn.close()
+        server = create_listener(
+            socket_path, expected_uid=expected_uid_int,
+            expected_gid=expected_gid_int, socket_gid=socket_gid_int
+        )
+        try:
+            while True:
+                conn, _ = server.accept()
+                try:
+                    conn.settimeout(3.0)
+                    handle_client(
+                        conn, allowed_uid=int(allowed_uid), allowed_gid=int(allowed_gid),
+                        database_path=database_path, expected_db_uid=int(db_owner_uid),
+                        expected_db_gid=int(db_owner_gid),
+                    )
+                finally:
+                    conn.close()
+        finally:
+            server.close()
+            remove_owned_socket(
+                socket_path, expected_uid=expected_uid_int, socket_gid=socket_gid_int
+            )
     except AuditReaderError as exc:
         print("ISSUE1968_OPENCLAW_AUDIT_READER_REFUSED=" + exc.code, file=sys.stderr)
         return 78
