@@ -121,7 +121,7 @@ def validate_evidence(e:Any,d:dict,dsha:str,now:int)->None:
     if not exact(db,DB_KEYS) or db.get("environment")!=ENV or type(db.get("serverVersionNum")) is not int or db["serverVersionNum"]<170000:
         deny("EVIDENCE_DATABASE_SHAPE")
     if (db.get("currentUser")!="issue1968_signer_evidence_reader" or
-        db.get("sessionUser")!="issue1968_signer_evidence_reader" or
+        db.get("sessionUser")!="issue1968_evidence_reader_login" or
         db.get("readOnly") is not True or db.get("rlsEnabled") is not True or
         db.get("forceRls") is not True or db.get("bypassRls") is not False or
         db.get("superuser") is not False or db.get("exactRoleMembership") is not True or
