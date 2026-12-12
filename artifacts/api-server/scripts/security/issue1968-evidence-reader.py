@@ -265,6 +265,7 @@ SELECT
           OR has_table_privilege(current_user,c.oid,'TRUNCATE')
           OR has_table_privilege(current_user,c.oid,'REFERENCES')
           OR has_table_privilege(current_user,c.oid,'TRIGGER')
+          OR has_any_column_privilege(current_user,c.oid,'REFERENCES')
         )
     )
     AND NOT EXISTS (
