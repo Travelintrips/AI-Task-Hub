@@ -370,14 +370,17 @@ def send_frame(sock: socket.socket, value: dict[str, Any]) -> None:
 def peercred(sock: socket.socket) -> tuple[int, int, int]:
     if not hasattr(socket, "SO_PEERCRED"):
         deny("AUDIT_SOCKET_PEERCRED_REQUIRED")
-    return struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    pid, uid, gid = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    return pid, uid, gid
 
 
 def handle_client(conn: socket.socket, *, allowed_uid: int, allowed_gid: int,
                   database_path: str, expected_db_uid: int, expected_db_gid: int,
                   now_ms: int | None = None) -> None:
     try:
-        uid, gid, _ = peercred(conn)
+        peer_pid, uid, gid = peercred(conn)
+        if peer_pid <= 0:
+            deny("AUDIT_SOCKET_CLIENT_PEER_INVALID")
         if uid != allowed_uid or gid != allowed_gid:
             deny("AUDIT_SOCKET_CLIENT_PEER_DENIED")
         request = read_frame(conn)
