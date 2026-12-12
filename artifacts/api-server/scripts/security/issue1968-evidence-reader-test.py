@@ -409,9 +409,10 @@ class EvidenceReaderTests(unittest.TestCase):
                 self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
 
     def test_database_facts_sql_explicitly_checks_auth_tables(self):
-        for relation in ("auth.users", "auth.sessions", "auth.identities"):
+        self.assertIn("n.nspname='auth'", READER.DB_FACTS_SQL)
+        for relation in ("users", "sessions", "identities"):
             with self.subTest(relation=relation):
-                self.assertIn("'" + relation + "'::regclass", READER.DB_FACTS_SQL)
+                self.assertIn("'" + relation + "'", READER.DB_FACTS_SQL)
         self.assertIn("AS can_read_auth_direct", READER.DB_FACTS_SQL)
         self.assertIn("FROM pg_auth_members", READER.DB_FACTS_SQL)
         self.assertIn("AS exact_role_membership", READER.DB_FACTS_SQL)
