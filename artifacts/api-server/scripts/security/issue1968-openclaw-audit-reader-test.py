@@ -510,9 +510,9 @@ class OpenClawAuditReaderTests(unittest.TestCase):
         self.assertIn("RestrictAddressFamilies=AF_UNIX", service)
         self.assertIn("NoNewPrivileges=yes", service)
         self.assertNotIn("LoadCredential", service)
-        self.assertIn("SocketGroup=cst-issue1968-openclaw-audit-readers", socket_unit)
+        self.assertIn("SocketGroup=cst1968-audits", socket_unit)
         self.assertIn("SocketMode=0660", socket_unit)
-        self.assertIn("0750 root cst-issue1968-openclaw-audit-readers", tmpfiles)
+        self.assertIn("0750 root cst1968-audits", tmpfiles)
 
 
 if __name__ == "__main__":
