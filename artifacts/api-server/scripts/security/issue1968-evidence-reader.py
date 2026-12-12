@@ -299,6 +299,30 @@ SELECT
           WHERE allowed.table_name=c.relname AND allowed.column_name=a.attname
         )
     )
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_class c
+      JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='ai_platform'
+        AND c.relkind IN ('r','p','v','m','f')
+        AND c.relname NOT IN ('issue1968_owner_otp_reservations',
+          'issue1968_openclaw_review_receipts','issue1968_review_receipt_revocations')
+        AND (
+          has_table_privilege(current_user,c.oid,'SELECT')
+          OR has_any_column_privilege(current_user,c.oid,'SELECT')
+          OR has_table_privilege(current_user,c.oid,'INSERT')
+          OR has_any_column_privilege(current_user,c.oid,'INSERT')
+          OR has_any_column_privilege(current_user,c.oid,'UPDATE')
+          OR has_table_privilege(current_user,c.oid,'DELETE')
+          OR has_table_privilege(current_user,c.oid,'TRUNCATE')
+        )
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_proc p
+      JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname='ai_platform'
+        AND p.oid <> 'ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)'::regprocedure
+        AND has_function_privilege(current_user,p.oid,'EXECUTE')
+    )
   ) AS reader_grants_exact
 FROM pg_roles r
 WHERE r.rolname = current_user
