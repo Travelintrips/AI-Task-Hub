@@ -371,13 +371,15 @@ def _open_authorization_directory(path:Path,expected_uid:int=0,expected_gid:int=
 
 
 def _open_root_control_file(dir_fd:int,name:str,allowed_modes:set[int],limit:int,
-                            missing_code:str,custody_code:str)->int:
+                            missing_code:str,custody_code:str,
+                            expected_uid:int=0,expected_gid:int=0)->int:
     try: fd=os.open(name,os.O_RDONLY|getattr(os,"O_NOFOLLOW",0),dir_fd=dir_fd)
     except FileNotFoundError: deny(missing_code)
     except OSError: deny(custody_code)
     st=os.fstat(fd)
-    if (not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_uid!=0 or
-        st.st_gid!=0 or stat.S_IMODE(st.st_mode) not in allowed_modes or st.st_size>limit):
+    if (not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or
+        st.st_uid!=expected_uid or st.st_gid!=expected_gid or
+        stat.S_IMODE(st.st_mode) not in allowed_modes or st.st_size>limit):
         os.close(fd)
         deny(custody_code)
     return fd
@@ -388,7 +390,7 @@ def verify_activation_permit(path:str,pin:str,now:int,*,expected_uid:int=0,expec
     dir_fd=_open_authorization_directory(p,expected_uid,expected_gid)
     try:
         fd=_open_root_control_file(dir_fd,p.name,{0o600},4096,
-            "OWNER_SIGNER_ACTIVATION_PERMIT_MISSING","OWNER_SIGNER_ACTIVATION_PERMIT_CUSTODY_INVALID")
+            "OWNER_SIGNER_ACTIVATION_PERMIT_MISSING","OWNER_SIGNER_ACTIVATION_PERMIT_CUSTODY_INVALID",expected_uid,expected_gid)
         try:
             raw=_read_fd_limited(fd,4096,"OWNER_SIGNER_ACTIVATION_PERMIT_INVALID")
         finally:
@@ -405,7 +407,7 @@ def verify_activation_permit(path:str,pin:str,now:int,*,expected_uid:int=0,expec
             deny("OWNER_SIGNER_ACTIVATION_PERMIT_SCOPE_INVALID")
         for name in ("owner-otp-verification.json","independent-review-readback.json","reviewer-receipt.json"):
             marker_fd=_open_root_control_file(dir_fd,name,{0o600,0o640},16_384,
-                "ACTIVATION_EVIDENCE_MARKER_MISSING","ACTIVATION_EVIDENCE_MARKER_CUSTODY_INVALID")
+                "ACTIVATION_EVIDENCE_MARKER_MISSING","ACTIVATION_EVIDENCE_MARKER_CUSTODY_INVALID",expected_uid,expected_gid)
             os.close(marker_fd)
         return v
     finally:
