@@ -413,6 +413,10 @@ class EvidenceReaderTests(unittest.TestCase):
             with self.subTest(relation=relation):
                 self.assertIn("'" + relation + "'::regclass", READER.DB_FACTS_SQL)
         self.assertIn("AS can_read_auth_direct", READER.DB_FACTS_SQL)
+        self.assertIn("FROM pg_auth_members", READER.DB_FACTS_SQL)
+        self.assertIn("AS exact_role_membership", READER.DB_FACTS_SQL)
+        self.assertIn("AS reader_grants_exact", READER.DB_FACTS_SQL)
+        self.assertIn("has_column_privilege", READER.DB_FACTS_SQL)
 
     def test_login_to_no_login_role_membership_must_be_exact(self):
         db = dict(self.f["database_row"], exact_role_membership=False)
@@ -454,6 +458,23 @@ class EvidenceReaderTests(unittest.TestCase):
             with self.subTest(key=key):
                 db = dict(self.f["database_row"], **{key: True})
                 self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
+
+    def test_schema_candidate_uses_login_to_no_login_membership_and_owner_auth_helper(self):
+        schema = (HERE / "issue1968-cstdev-schema-candidate-v2.sql").read_text(encoding="utf-8")
+        self.assertIn("CREATE ROLE issue1968_evidence_reader_login NOLOGIN", schema)
+        self.assertIn("GRANT issue1968_signer_evidence_reader TO issue1968_evidence_reader_login", schema)
+        self.assertIn("WITH ADMIN FALSE, INHERIT FALSE, SET TRUE", schema)
+        self.assertIn("SECURITY DEFINER", schema)
+        self.assertIn("SET search_path = pg_catalog, ai_platform, auth", schema)
+        self.assertIn("i.user_id=u.id AND i.provider='google'", schema)
+        self.assertIn("REVOKE ALL ON FUNCTION ai_platform.issue1968_read_owner_auth_binding", schema)
+        self.assertNotIn("GRANT USAGE ON SCHEMA auth TO issue1968_signer_evidence_reader", schema)
+        self.assertNotIn("TO issue1968_signer_evidence_reader;", schema.split("ON auth.sessions", 1)[-1].split("CREATE POLICY", 1)[0])
+
+    def test_evidence_reader_service_pins_static_signer_identity(self):
+        unit = (HERE / "issue1968-evidence-reader-dev.service.candidate").read_text(encoding="utf-8")
+        self.assertIn("Environment=CST_DEV_ISSUE1968_ALLOWED_SIGNER_UID=cst1968-signer", unit)
+        self.assertNotIn("ALLOWED_SIGNER_UID=dynamic", unit)
 
     def test_evidence_connection_switches_to_no_login_role(self):
         class Connection:
