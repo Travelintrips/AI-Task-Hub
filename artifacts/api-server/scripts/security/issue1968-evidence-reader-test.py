@@ -369,6 +369,35 @@ class EvidenceReaderTests(unittest.TestCase):
         db = dict(self.f["database_row"], current_user_name="postgres")
         self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
 
+    def test_database_session_user_must_be_separate_login_principal(self):
+        db = dict(self.f["database_row"], session_user_name=READER.DB_ROLE)
+        self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
+
+    def test_effective_evidence_role_must_remain_nologin(self):
+        db = dict(self.f["database_row"], can_login=True)
+        self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
+
+    def test_login_principal_must_not_bypass_rls_or_be_superuser(self):
+        for key in ("session_user_bypass_rls", "session_user_superuser"):
+            with self.subTest(key=key):
+                db = dict(self.f["database_row"], **{key: True})
+                self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
+
+    def test_evidence_connection_switches_to_no_login_role(self):
+        class Connection:
+            def __init__(self):
+                self.statements = []
+
+            def execute(self, statement):
+                self.statements.append(statement)
+
+        conn = Connection()
+        READER.set_evidence_role(conn)
+        self.assertEqual(
+            conn.statements,
+            ["SET ROLE issue1968_signer_evidence_reader"],
+        )
+
     def test_wrong_request_scope_is_denied(self):
         request = dict(self.f["request"], candidateSha="0" * 40)
         self.denied("REQUEST_SCOPE_MISMATCH", request=request)
