@@ -49,6 +49,22 @@ try {
   if (rls.rows[0].n !== 4) throw new Error('ISSUE1968_FORCE_RLS_MISMATCH');
   pass('FOUR_TABLES_FORCE_RLS');
 
+  const loginRole = await client.query(
+    "SELECT rolcanlogin,rolsuper,rolbypassrls,rolinherit,has_database_privilege('issue1968_evidence_reader_login',current_database(),'CONNECT') AS can_connect,pg_has_role('issue1968_evidence_reader_login','issue1968_signer_evidence_reader','SET') AS can_set_reader_role,has_schema_privilege('issue1968_evidence_reader_login','ai_platform','USAGE') AS direct_schema_usage,has_table_privilege('issue1968_evidence_reader_login','ai_platform.issue1968_openclaw_review_receipts','SELECT') AS direct_table_select"
+  );
+  if (loginRole.rows.length !== 1 ||
+      loginRole.rows[0].rolcanlogin !== true ||
+      loginRole.rows[0].rolsuper !== false ||
+      loginRole.rows[0].rolbypassrls !== false ||
+      loginRole.rows[0].rolinherit !== false ||
+      loginRole.rows[0].can_connect !== true ||
+      loginRole.rows[0].can_set_reader_role !== true ||
+      loginRole.rows[0].direct_schema_usage !== false ||
+      loginRole.rows[0].direct_table_select !== false) {
+    throw new Error('EVIDENCE_LOGIN_ROLE_LEAST_PRIVILEGE_MISMATCH');
+  }
+  pass('DEDICATED_LOGIN_ROLE_SET_ROLE_ONLY');
+
   const helper = await client.query(
     "SELECT pg_get_userbyid(p.proowner) AS owner,p.prosecdef,p.proconfig,has_function_privilege('issue1968_signer_evidence_reader',p.oid,'EXECUTE') AS reader_execute FROM pg_proc p WHERE p.oid='ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)'::regprocedure"
   );
@@ -90,7 +106,19 @@ try {
     "INSERT INTO ai_platform.internal_users(id,email,role,account_type,status,must_change_password) VALUES (1,$1,'owner','internal','active',false)",
     [ownerEmail]
   );
+  await client.query('SET SESSION AUTHORIZATION issue1968_evidence_reader_login');
+  const loginDirect = await client.query(
+    "SELECT has_schema_privilege(session_user,'ai_platform','USAGE') AS schema_usage, has_table_privilege(session_user,'ai_platform.issue1968_openclaw_review_receipts','SELECT') AS table_select"
+  );
+  if (loginDirect.rows[0].schema_usage || loginDirect.rows[0].table_select) {
+    throw new Error('LOGIN_PRINCIPAL_HAS_DIRECT_DATA_ACCESS');
+  }
   await client.query('SET ROLE issue1968_signer_evidence_reader');
+  const roleIdentity = await client.query('SELECT current_user AS current_role, session_user AS login_role');
+  if (roleIdentity.rows[0].current_role !== 'issue1968_signer_evidence_reader' ||
+      roleIdentity.rows[0].login_role !== 'issue1968_evidence_reader_login') {
+    throw new Error('EVIDENCE_LOGIN_SESSION_ROLE_BINDING_MISMATCH');
+  }
   let directAuthReadDenied = false;
   try {
     await client.query('SELECT id FROM auth.sessions LIMIT 1');
@@ -115,6 +143,7 @@ try {
   );
   if (mismatch.rows.length !== 0) throw new Error('OWNER_EMAIL_DIGEST_MISMATCH_NOT_DENIED');
   await client.query('RESET ROLE');
+  await client.query('RESET SESSION AUTHORIZATION');
   pass('AUTH_RLS_BYPASS_CONFINED_TO_PINNED_SECURITY_DEFINER_FUNCTION');
 
   const regex = await client.query("SELECT 'resp_issue1968_pg17_qa_0001' ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$' AS valid");
