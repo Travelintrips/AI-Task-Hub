@@ -6,25 +6,25 @@
 Description=CST-DEV Issue #1968 OpenClaw native audit identity reader (dormant candidate)
 ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/enable-openclaw-audit-reader
 ConditionPathExists=/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state/openclaw.sqlite
-Requires=cst-issue1968-openclaw-audit-reader-dev.socket
-After=cst-issue1968-openclaw-audit-reader-dev.socket
+Requires=cst1968-audit-dev.socket
+After=cst1968-audit-dev.socket
 
 [Service]
 Type=simple
-User=cst-issue1968-openclaw-audit-reader
-Group=cst-issue1968-openclaw-audit-readers
+User=cst1968-audit
+Group=cst1968-audits
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_ENABLED=false
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_PATH=/var/lib/cst-issue1968-openclaw-audit/state/openclaw.sqlite
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_UID=
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_GID=
-Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_SOCKET=/run/cst-issue1968-openclaw-audit-reader/read.sock
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_SOCKET=/run/cst1968-audit/read.sock
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_UID=
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_GID=
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_SOCKET_GID=
 Environment=CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_UID=
 Environment=CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_GID=
 BindReadOnlyPaths=/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state:/var/lib/cst-issue1968-openclaw-audit/state
-ExecStart=/usr/bin/python3 -I -B /opt/cst-issue1968-openclaw-audit-reader/audit_reader.py
+ExecStart=/usr/bin/python3 -I -B /opt/cst1968-audit/audit_reader.py
 UMask=0077
 Restart=no
 NoNewPrivileges=yes
