@@ -1,0 +1,58 @@
+# CANDIDATE ONLY. Not installed, not enabled, no daemon or reader is deployed.
+# Do not install until the independent evidence reader, client UID/GID,
+# dedicated groups, encrypted-host custody, and separate activation approval exist.
+[Unit]
+Description=CST-DEV Issue #1968 Ed25519 signer (dormant candidate)
+ConditionPathExists=/etc/cst-issue1968-dev/authorized/enable-signing
+ConditionPathExists=/etc/cst-issue1968-dev/authorized/owner-otp-verification.json
+ConditionPathExists=/etc/cst-issue1968-dev/authorized/independent-review-readback.json
+ConditionPathExists=/etc/cst-issue1968-dev/authorized/reviewer-receipt.json
+ConditionPathExists=/opt/cst-issue1968-signer-dev/signer.py
+ConditionPathExists=/etc/credstore.encrypted/cst-issue1968-dev-private-key.pkcs8
+
+[Service]
+Type=simple
+DynamicUser=yes
+Group=cst-issue1968-signer-clients
+SupplementaryGroups=cst-issue1968-evidence-readers
+LoadCredentialEncrypted=cst-issue1968-dev-private-key.pkcs8:/etc/credstore.encrypted/cst-issue1968-dev-private-key.pkcs8
+LoadCredential=signer-public.pem:/etc/cst-issue1968-dev/public/signer-public.pem
+Environment=CST_DEV_ISSUE1968_SIGNING_ENABLED=false
+Environment=CST_DEV_ISSUE1968_OWNER_SIGNER_SPKI_SHA256=63212496aac3b4cf204577d320944c23760e640dbaee70f7d878afaf8bc6b24b
+Environment=CST_DEV_ISSUE1968_EXPECTED_SPKI_SHA256=63212496aac3b4cf204577d320944c23760e640dbaee70f7d878afaf8bc6b24b
+Environment=CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA=
+Environment=CST_DEV_ISSUE1968_ALLOWED_CLIENT_UID=
+Environment=CST_DEV_ISSUE1968_ALLOWED_CLIENT_GID=
+Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_UID=
+Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_GID=
+Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_SOCKET=/run/cst-issue1968-evidence-reader/verify.sock
+Environment=CST_DEV_ISSUE1968_SIGNER_SOCKET=/run/cst-issue1968-signer-dev/sign.sock
+Environment=CST_DEV_ISSUE1968_ACTIVATION_PERMIT=/etc/cst-issue1968-dev/authorized/enable-signing
+ExecStart=/usr/bin/python3 /opt/cst-issue1968-signer-dev/signer.py
+RuntimeDirectory=cst-issue1968-signer-dev
+RuntimeDirectoryMode=0750
+StateDirectory=cst-issue1968-signer-dev
+StateDirectoryMode=0700
+UMask=0077
+Restart=no
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native

@@ -1,0 +1,63 @@
+# CANDIDATE ONLY — NOT INSTALLED, NOT ENABLED, NOT RUNNING.
+# Read-only view of OpenClaw's native Gateway execution identity metadata.
+# This process has no signing key, Postgres credentials, message/transcript access,
+# network access, or write path to the OpenClaw state volume.
+[Unit]
+Description=CST-DEV Issue #1968 OpenClaw native audit identity reader (dormant candidate)
+ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/enable-openclaw-audit-reader
+ConditionPathExists=/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state/openclaw.sqlite
+Requires=cst1968-audit-dev.socket
+After=cst1968-audit-dev.socket
+
+[Service]
+Type=simple
+User=cst1968-audit
+Group=cst1968-audits
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_ENABLED=false
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_PATH=/var/lib/cst-issue1968-openclaw-audit/state/openclaw.sqlite
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_UID=
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_GID=
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_SOCKET=/run/cst1968-audit/read.sock
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_UID=
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_GID=
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_SOCKET_GID=
+Environment=CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_UID=
+Environment=CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_GID=
+BindReadOnlyPaths=/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state:/var/lib/cst-issue1968-openclaw-audit/state
+ExecStart=/usr/bin/python3 -I -B /opt/cst1968-audit/audit_reader.py
+UMask=0077
+Restart=no
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+ProcSubset=pid
+ReadOnlyPaths=/var/lib/cst-issue1968-openclaw-audit/state
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+StandardOutput=journal
+StandardError=journal
+
+# The bind mount exposes only the OpenClaw state DB directory, read-only.
+# The dedicated reader UID requires an explicit read-only ACL on the volume
+# parent chain and state DB/WAL/SHM files; do not grant it membership in the
+# docker or githubrunner groups. The ACL preflight and numeric UID/GID pins
+# must be independently verified before enabling this candidate.
+# The process cannot see the Gateway config, tokens, workspaces or transcripts.
+# It queries execution_identity_contexts only and returns a minimal projection.
+# The evidence-reader UID/GID and audit-reader socket group must be provisioned.
+# Pin the numeric UID/GID that actually own the Gateway SQLite DB before install;
+# the audit reader must never assume its own UID owns the Gateway state database.

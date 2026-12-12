@@ -18,9 +18,24 @@ jobs:
     name: AI Task DEV test, typecheck, build
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    services:
+      issue1968-postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: issue1968-disposable-qa-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     env:
       NODE_ENV: test
       APP_ENV: development
+      ISSUE1968_PG17_QA_URL: postgres://postgres:issue1968-disposable-qa-only@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -32,6 +47,51 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Prepare Issue1968 Python security test environment
+        timeout-minutes: 6
+        run: |
+          python3 -m venv /tmp/issue1968-signer-venv
+          timeout --kill-after=10s 240s /tmp/issue1968-signer-venv/bin/python -m pip install --disable-pip-version-check --no-input cryptography==41.0.7
+      - name: Verify Issue1968 Ed25519 signer tests and default-off gate
+        timeout-minutes: 5
+        run: |
+          timeout --kill-after=10s 240s /tmp/issue1968-signer-venv/bin/python -B artifacts/api-server/scripts/security/issue1968-ed25519-signer-test.py
+          if timeout --kill-after=10s 30s /tmp/issue1968-signer-venv/bin/python -B artifacts/api-server/scripts/security/issue1968-ed25519-signer.py 2>/tmp/issue1968-signer-default-off.log; then status=0; else status=$?; fi
+          test "$status" -eq 78
+          grep -qx 'ISSUE1968_SIGNER_REFUSED=SIGNING_DEFAULT_OFF' /tmp/issue1968-signer-default-off.log
+      - name: Verify Issue1968 Evidence Reader tests and default-off gate
+        timeout-minutes: 5
+        run: |
+          timeout --kill-after=10s 240s /tmp/issue1968-signer-venv/bin/python -B artifacts/api-server/scripts/security/issue1968-evidence-reader-test.py
+          if timeout --kill-after=10s 30s /tmp/issue1968-signer-venv/bin/python -B artifacts/api-server/scripts/security/issue1968-evidence-reader.py 2>/tmp/issue1968-evidence-reader-default-off.log; then status=0; else status=$?; fi
+          test "$status" -eq 78
+          grep -qx 'ISSUE1968_EVIDENCE_READER_REFUSED=EVIDENCE_READER_DEFAULT_OFF' /tmp/issue1968-evidence-reader-default-off.log
+      - name: Verify Issue1968 native OpenClaw Audit Reader tests and default-off gate
+        timeout-minutes: 5
+        run: |
+          timeout --kill-after=10s 240s /tmp/issue1968-signer-venv/bin/python -B artifacts/api-server/scripts/security/issue1968-openclaw-audit-reader-test.py
+          if timeout --kill-after=10s 30s /tmp/issue1968-signer-venv/bin/python -B artifacts/api-server/scripts/security/issue1968-openclaw-audit-reader.py 2>/tmp/issue1968-openclaw-audit-reader-default-off.log; then status=0; else status=$?; fi
+          test "$status" -eq 78
+          grep -qx 'ISSUE1968_OPENCLAW_AUDIT_READER_REFUSED=OPENCLAW_AUDIT_READER_DEFAULT_OFF' /tmp/issue1968-openclaw-audit-reader-default-off.log
+      - name: Verify Issue1968 PostgreSQL 17 receipt schema contract
+        timeout-minutes: 5
+        run: timeout --kill-after=10s 240s node artifacts/api-server/scripts/security/issue1968-schema-pg17-contract-qa.mjs
+      - name: Verify Issue1968 OpenClaw Gateway review capture tests
+        timeout-minutes: 2
+        run: timeout --kill-after=5s 60s node --test artifacts/api-server/src/lib/issue1968-openclaw-review-capture.test.mjs
+      - name: Verify Issue1968 native audit Unix socket tests
+        timeout-minutes: 2
+        run: timeout --kill-after=5s 60s node --test artifacts/api-server/src/lib/issue1968-openclaw-audit-reader-socket-port.test.mjs
+      - name: Verify Issue1968 review evidence binding tests
+        timeout-minutes: 2
+        run: timeout --kill-after=5s 60s node --test artifacts/api-server/src/lib/issue1968-review-evidence-bind.test.mjs
+      - name: Verify Issue1968 end-to-end evidence pipeline tests
+        timeout-minutes: 2
+        run: timeout --kill-after=5s 60s node --test artifacts/api-server/src/lib/issue1968-review-evidence-pipeline.test.mjs
+      - name: Verify Issue1968 Owner signer, evidence readback and OTP contracts
+        timeout-minutes: 8
+        run: |
+          timeout --kill-after=10s 420s node --test artifacts/api-server/src/lib/issue1968-owner-signer-socket-port.test.mjs artifacts/api-server/src/lib/issue1968-owner-evidence-reader-socket-port.test.mjs artifacts/api-server/src/lib/issue1968-owner-postgres-runtime-ports.test.mjs artifacts/api-server/src/lib/issue1968-owner-otp-contract.test.mjs artifacts/api-server/src/lib/issue1968-owner-smtp-mail.test.mjs artifacts/api-server/src/lib/issue1968-owner-signed-decision.test.mjs
       - name: Verify Issue1947 receipt Compose staging stays DEV-only and OFF (isolated)
         run: |
           python3 -B scripts/dev/issue1947-preconsent-staging-preflight.test.py

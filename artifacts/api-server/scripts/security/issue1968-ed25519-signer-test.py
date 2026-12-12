@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+import base64, hashlib, json, os, tempfile, unittest
+from concurrent.futures import ThreadPoolExecutor
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives import serialization
+import importlib.util
+from pathlib import Path
+
+HERE=Path(__file__).resolve().parent
+SPEC=importlib.util.spec_from_file_location("issue1968_signer",HERE/"issue1968-ed25519-signer.py")
+SIGNER=importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(SIGNER)
+
+NOW=1_797_000_000_000
+UID="11111111-1111-4111-8111-111111111111"
+def sha(v):
+    if isinstance(v,str): v=v.encode()
+    return hashlib.sha256(v).hexdigest()
+def b64(v): return base64.urlsafe_b64encode(v).decode().rstrip("=")
+
+def fixture():
+    private=Ed25519PrivateKey.generate()
+    public=private.public_key()
+    pubder=public.public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
+    pin=sha(pubder)
+    attempt={
+        "kind":"ISSUE1968_ONE_SHOT_ATTEMPT_V1",
+        "ticketId":"a"*32,
+        "nonceSha256":"b"*64,
+        "ownerGoogleUid":UID,
+        "ownerAuthSessionId":"44444444-4444-4444-8444-444444444444",
+        "ownerInternalUserId":7,
+        "ownerEmailSha256":"e"*64,
+        "ownerSessionSha256":"c"*64,
+        "reviewReceiptSha256":"d"*64,
+        "rollbackPlanSha256":SIGNER.ROLLBACK,
+        "baselineSha":SIGNER.BASELINE,
+        "candidateSha":SIGNER.CANDIDATE,
+        "archiveSha256":SIGNER.ARCHIVE,
+    }
+    decision={
+        "kind":"ISSUE1968_OWNER_DEV_DECISION_V1",
+        "issue":1968,
+        "environment":"CST-DEV",
+        "action":SIGNER.ACTION,
+        "baselineSha":SIGNER.BASELINE,
+        "candidateSha":SIGNER.CANDIDATE,
+        "archiveSha256":SIGNER.ARCHIVE,
+        "decision":SIGNER.DECISION,
+        "issuedAtMs":NOW-500,
+        "otpAttemptSha256":sha(SIGNER.canonical(attempt)),
+        "otpTicketIdSha256":sha(attempt["ticketId"]),
+        "ownerSubjectSha256":sha(UID),
+        "reviewReceiptSha256":attempt["reviewReceiptSha256"],
+        "rollbackPlanSha256":SIGNER.ROLLBACK,
+    }
+    raw=SIGNER.PURPOSE+SIGNER.canonical(decision)
+    request={
+        "kind":SIGNER.REQ_KIND,
+        "signingBytes":b64(raw),
+        "decisionSha256":sha(SIGNER.canonical(decision)),
+        "signerSpkiSha256":pin,
+    }
+    evidence={
+        "kind":SIGNER.EVIDENCE_RES,
+        "verifiedAtMs":NOW,
+        "decisionSha256":request["decisionSha256"],
+        "otpAttempt":attempt,
+        "otpAttemptPersisted":True,
+        "otpAttemptConsumed":True,
+        "otpIssuedAtMs":NOW-60_000,
+        "otpExpiresAtMs":NOW+30_000,
+        "otpConsumedAtMs":NOW-1_000,
+        "otpTicketIdSha256":decision["otpTicketIdSha256"],
+        "ownerSubjectSha256":decision["ownerSubjectSha256"],
+        "ownerRole":"super_admin",
+        "ownerIdentityVerified":True,
+        "ownerSessionMatched":True,
+        "reviewReceiptSha256":decision["reviewReceiptSha256"],
+        "reviewReceiptPersisted":True,
+        "reviewReceiptSignatureVerified":True,
+        "reviewerAgent":"cst-engineering-reviewer",
+        "executorAgent":"gpt02-dev",
+        "reviewerDistinctFromExecutor":True,
+        "reviewedSignerSourceSha":"a"*40,
+        "reviewedBaselineSha":SIGNER.BASELINE,
+        "reviewedCandidateSha":SIGNER.CANDIDATE,
+        "reviewedArchiveSha256":SIGNER.ARCHIVE,
+        "reviewedRollbackPlanSha256":SIGNER.ROLLBACK,
+        "database":{
+            "environment":"CST-DEV",
+            "serverVersionNum":170000,
+            "currentUser":"issue1968_signer_evidence_reader",
+            "sessionUser":"issue1968_signer_evidence_reader",
+            "readOnly":True,
+            "rlsEnabled":True,
+            "forceRls":True,
+            "bypassRls":False,
+            "superuser":False,
+            "canInsert":False,
+            "canUpdate":False,
+            "canDelete":False,
+            "canTruncate":False,
+        },
+    }
+    return private,public,pin,request,evidence,decision,raw
+
+class SignerTests(unittest.TestCase):
+    def setUp(self):
+        os.environ["CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA"]="a"*40
+        self.private,self.public,self.pin,self.request,self.evidence,self.decision,self.raw=fixture()
+        self.temp=tempfile.TemporaryDirectory()
+        self.state=Path(self.temp.name)
+        os.chmod(self.state,0o700)
+        self.reader=lambda payload:self.evidence
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def call_sign(self,request=None,reader=None):
+        return SIGNER.process_sign_request(
+            self.request if request is None else request,
+            private_key=self.private,pin=self.pin,
+            evidence_reader=self.reader if reader is None else reader,
+            state_dir=self.state,now_ms=NOW,
+        )
+
+    def test_valid_request_requires_and_verifies_independent_evidence(self):
+        response=self.call_sign()
+        self.assertEqual(response["kind"],SIGNER.RES_KIND)
+        sig=base64.urlsafe_b64decode(response["signatureBase64url"]+"==")
+        self.public.verify(sig,self.raw)
+        self.assertEqual(response["decisionSha256"],self.request["decisionSha256"])
+        self.assertEqual(response["signerSpkiSha256"],self.pin)
+        self.assertTrue((self.state/(self.decision["otpAttemptSha256"]+".used")).exists())
+
+    def test_replay_of_same_otp_attempt_is_denied(self):
+        self.call_sign()
+        with self.assertRaisesRegex(SIGNER.SignerError,"OTP_ATTEMPT_ALREADY_SIGNED"):
+            self.call_sign()
+
+    def test_reader_unavailable_fails_before_reserving_attempt(self):
+        def missing(_): raise SIGNER.SignerError("INDEPENDENT_EVIDENCE_READER_UNAVAILABLE")
+        with self.assertRaisesRegex(SIGNER.SignerError,"INDEPENDENT_EVIDENCE_READER_UNAVAILABLE"):
+            self.call_sign(reader=missing)
+        self.assertEqual(list(self.state.iterdir()),[])
+
+    def test_unsigned_review_receipt_is_denied(self):
+        self.evidence["reviewReceiptSignatureVerified"]=False
+        with self.assertRaisesRegex(SIGNER.SignerError,"SIGNED_REVIEW_RECEIPT_READBACK_REQUIRED"):
+            self.call_sign()
+        self.assertEqual(list(self.state.iterdir()),[])
+
+    def test_wrong_owner_identity_is_denied(self):
+        self.evidence["ownerIdentityVerified"]=False
+        with self.assertRaisesRegex(SIGNER.SignerError,"OWNER_OTP_INDEPENDENT_READBACK_REQUIRED"):
+            self.call_sign()
+        self.assertEqual(list(self.state.iterdir()),[])
+
+    def test_wrong_owner_session_is_denied(self):
+        self.evidence["ownerSessionMatched"]=False
+        with self.assertRaisesRegex(SIGNER.SignerError,"OWNER_OTP_INDEPENDENT_READBACK_REQUIRED"):
+            self.call_sign()
+
+    def test_unconsumed_otp_is_denied(self):
+        self.evidence["otpAttemptConsumed"]=False
+        with self.assertRaisesRegex(SIGNER.SignerError,"OWNER_OTP_INDEPENDENT_READBACK_REQUIRED"):
+            self.call_sign()
+
+    def test_wrong_review_candidate_is_denied(self):
+        self.evidence["reviewedCandidateSha"]="f"*40
+        with self.assertRaisesRegex(SIGNER.SignerError,"SIGNED_REVIEW_RECEIPT_READBACK_REQUIRED"):
+            self.call_sign()
+
+    def test_wrong_attempt_record_digest_is_denied(self):
+        self.evidence["otpAttempt"]["nonceSha256"]="e"*64
+        with self.assertRaisesRegex(SIGNER.SignerError,"OTP_ATTEMPT_DIGEST_MISMATCH"):
+            self.call_sign()
+
+    def test_writer_capability_on_reader_role_is_denied(self):
+        self.evidence["database"]["canInsert"]=True
+        with self.assertRaisesRegex(SIGNER.SignerError,"EVIDENCE_DATABASE_LEAST_PRIVILEGE_REQUIRED"):
+            self.call_sign()
+
+    def test_rls_not_forced_is_denied(self):
+        self.evidence["database"]["forceRls"]=False
+        with self.assertRaisesRegex(SIGNER.SignerError,"EVIDENCE_DATABASE_LEAST_PRIVILEGE_REQUIRED"):
+            self.call_sign()
+
+    def test_wrong_database_role_is_denied(self):
+        self.evidence["database"]["currentUser"]="postgres"
+        with self.assertRaisesRegex(SIGNER.SignerError,"EVIDENCE_DATABASE_LEAST_PRIVILEGE_REQUIRED"):
+            self.call_sign()
+
+    def test_wrong_signer_pin_is_denied_before_reader(self):
+        req=dict(self.request)
+        req["signerSpkiSha256"]="0"*64
+        called=[]
+        def reader(_): called.append(True); return self.evidence
+        with self.assertRaisesRegex(SIGNER.SignerError,"SIGNER_PIN_MISMATCH"):
+            self.call_sign(req,reader)
+        self.assertEqual(called,[])
+
+    def test_wrong_decision_scope_is_denied(self):
+        req=dict(self.request)
+        raw=SIGNER.PURPOSE+SIGNER.canonical({**self.decision,"environment":"PROD"})
+        req["signingBytes"]=b64(raw)
+        req["decisionSha256"]=sha(SIGNER.canonical({**self.decision,"environment":"PROD"}))
+        with self.assertRaisesRegex(SIGNER.SignerError,"DECISION_SCOPE_MISMATCH"):
+            self.call_sign(req)
+
+    def test_stale_decision_is_denied(self):
+        req=dict(self.request)
+        d={**self.decision,"issuedAtMs":NOW-100_000}
+        raw=SIGNER.PURPOSE+SIGNER.canonical(d)
+        req["signingBytes"]=b64(raw)
+        req["decisionSha256"]=sha(SIGNER.canonical(d))
+        with self.assertRaisesRegex(SIGNER.SignerError,"DECISION_STALE"):
+            self.call_sign(req)
+
+    def test_default_off_refuses_startup(self):
+        with self.assertRaisesRegex(SIGNER.SignerError,"SIGNING_DEFAULT_OFF"):
+            SIGNER.startup_config({"CST_DEV_ISSUE1968_SIGNING_ENABLED":"false"},NOW)
+
+    def test_systemd_unit_candidate_is_dormant_and_af_unix_only(self):
+        unit=(HERE/"issue1968-ed25519-signer-dev.service.candidate").read_text(encoding="utf-8")
+        self.assertIn("Environment=CST_DEV_ISSUE1968_SIGNING_ENABLED=false",unit)
+        self.assertIn("Environment=CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA=",unit)
+        self.assertIn("PrivateNetwork=yes",unit)
+        self.assertIn("RestrictAddressFamilies=AF_UNIX",unit)
+        self.assertIn("DynamicUser=yes",unit)
+        self.assertIn("LoadCredentialEncrypted=cst-issue1968-dev-private-key.pkcs8:",unit)
+        self.assertNotIn("[Install]",unit)
+        self.assertNotIn("WantedBy=",unit)
+
+    def test_missing_trust_boundary_configuration_fails_closed(self):
+        env={
+            "CST_DEV_ISSUE1968_SIGNING_ENABLED":"true",
+            "CST_DEV_ISSUE1968_OWNER_SIGNER_SPKI_SHA256":self.pin,
+            "CST_DEV_ISSUE1968_EXPECTED_SPKI_SHA256":self.pin,
+            "CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA":"a"*40,
+        }
+        with self.assertRaisesRegex(SIGNER.SignerError,"SIGNER_TRUST_BOUNDARY_CONFIGURATION_MISSING"):
+            SIGNER.startup_config(env,NOW)
+
+    def test_owner_activation_permit_allows_only_one_signature_total(self):
+        self.call_sign()
+        attempt2=dict(self.evidence["otpAttempt"])
+        attempt2["ticketId"]="e"*32
+        attempt2["nonceSha256"]="f"*64
+        decision2=dict(self.decision)
+        decision2["otpAttemptSha256"]=sha(SIGNER.canonical(attempt2))
+        decision2["otpTicketIdSha256"]=sha(attempt2["ticketId"])
+        raw2=SIGNER.PURPOSE+SIGNER.canonical(decision2)
+        request2={"kind":SIGNER.REQ_KIND,"signingBytes":b64(raw2),
+            "decisionSha256":sha(SIGNER.canonical(decision2)),"signerSpkiSha256":self.pin}
+        evidence2=dict(self.evidence)
+        evidence2["otpAttempt"]=attempt2
+        evidence2["decisionSha256"]=request2["decisionSha256"]
+        evidence2["otpTicketIdSha256"]=decision2["otpTicketIdSha256"]
+        with self.assertRaisesRegex(SIGNER.SignerError,"SIGNER_ONE_SHOT_LIMIT_REACHED"):
+            self.call_sign(request2,lambda _payload:evidence2)
+
+    def test_two_concurrent_requests_only_one_signature(self):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures=[pool.submit(self.call_sign) for _ in range(2)]
+            results=[]
+            for f in futures:
+                try: results.append(("ok",f.result()))
+                except SIGNER.SignerError as e: results.append(("err",e.code))
+        self.assertEqual(sum(x[0]=="ok" for x in results),1)
+        self.assertEqual(sum(x[1]=="OTP_ATTEMPT_ALREADY_SIGNED" for x in results if x[0]=="err"),1)
+
+if __name__=="__main__":
+    unittest.main(verbosity=2)
