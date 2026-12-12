@@ -147,6 +147,7 @@ def make_fixture():
         "bypass_rls": False,
         "superuser": False,
         "can_create": False,
+        "can_read_auth_direct": False,
         "rls_enabled": True,
         "force_rls": True,
         "can_insert": False,
@@ -375,6 +376,18 @@ class EvidenceReaderTests(unittest.TestCase):
     def test_reader_role_must_be_read_only_with_force_rls(self):
         db = dict(self.f["database_row"], can_insert=True)
         self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
+
+    def test_reader_role_must_not_have_direct_auth_access(self):
+        for value in (True, None):
+            with self.subTest(can_read_auth_direct=value):
+                db = dict(self.f["database_row"], can_read_auth_direct=value)
+                self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
+
+    def test_database_facts_sql_explicitly_checks_auth_tables(self):
+        for relation in ("auth.users", "auth.sessions", "auth.identities"):
+            with self.subTest(relation=relation):
+                self.assertIn("'" + relation + "'::regclass", READER.DB_FACTS_SQL)
+        self.assertIn("AS can_read_auth_direct", READER.DB_FACTS_SQL)
 
     def test_reader_role_must_be_the_dedicated_login(self):
         db = dict(self.f["database_row"], current_user_name="postgres")
