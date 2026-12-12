@@ -132,7 +132,7 @@ def make_fixture():
         "account_type": "internal",
         "internal_status": "active",
         "must_change_password": False,
-        "google_provider_ids": ["google-provider-subject"],
+        "google_identities": [{"userId": UID, "provider": "google", "providerId": "google-provider-subject"}],
     }
     database_row = {
         "current_user_name": READER.DB_ROLE,
@@ -155,6 +155,10 @@ def make_fixture():
         "can_delete": False,
         "can_truncate": False,
         "can_read_required": True,
+        "evidence_role_inherit": False,
+        "session_user_inherit": False,
+        "exact_role_membership": True,
+        "reader_grants_exact": True,
     }
     request = {
         "kind": READER.REQUEST_KIND,
@@ -253,6 +257,8 @@ class EvidenceReaderTests(unittest.TestCase):
         self.assertEqual(result["kind"], READER.RESPONSE_KIND)
         self.assertTrue(result["otpAttemptPersisted"])
         self.assertTrue(result["otpAttemptConsumed"])
+        self.assertEqual(result["otpAttemptSha256"], self.f["otp_row"]["attempt_sha256"])
+        self.assertNotIn("otpAttempt", result)
         self.assertTrue(result["ownerIdentityVerified"])
         self.assertTrue(result["ownerSessionMatched"])
         self.assertTrue(result["reviewReceiptSignatureVerified"])
@@ -287,7 +293,26 @@ class EvidenceReaderTests(unittest.TestCase):
         self.denied("OWNER_GOOGLE_SESSION_OR_SUPER_ADMIN_BINDING_INVALID", owner_rows=[owner])
 
     def test_owner_must_have_linked_google_identity(self):
-        owner = dict(self.f["owner_row"], google_provider_ids=[])
+        owner = dict(self.f["owner_row"], google_identities=[])
+        self.denied("OWNER_GOOGLE_SESSION_OR_SUPER_ADMIN_BINDING_INVALID", owner_rows=[owner])
+
+    def test_owner_google_identity_must_bind_exact_supabase_user_id(self):
+        owner = dict(self.f["owner_row"], google_identities=[
+            {"userId": "22222222-2222-4222-8222-222222222222",
+             "provider": "google", "providerId": "google-provider-subject"}
+        ])
+        self.denied("OWNER_GOOGLE_SESSION_OR_SUPER_ADMIN_BINDING_INVALID", owner_rows=[owner])
+
+    def test_owner_google_identity_must_use_google_provider(self):
+        owner = dict(self.f["owner_row"], google_identities=[
+            {"userId": UID, "provider": "github", "providerId": "google-provider-subject"}
+        ])
+        self.denied("OWNER_GOOGLE_SESSION_OR_SUPER_ADMIN_BINDING_INVALID", owner_rows=[owner])
+
+    def test_owner_google_identity_must_have_exact_provider_subject(self):
+        owner = dict(self.f["owner_row"], google_identities=[
+            {"userId": UID, "provider": "google", "providerId": ""}
+        ])
         self.denied("OWNER_GOOGLE_SESSION_OR_SUPER_ADMIN_BINDING_INVALID", owner_rows=[owner])
 
     def test_owner_internal_role_must_be_active_super_admin(self):
@@ -389,6 +414,19 @@ class EvidenceReaderTests(unittest.TestCase):
                 self.assertIn("'" + relation + "'::regclass", READER.DB_FACTS_SQL)
         self.assertIn("AS can_read_auth_direct", READER.DB_FACTS_SQL)
 
+    def test_login_to_no_login_role_membership_must_be_exact(self):
+        db = dict(self.f["database_row"], exact_role_membership=False)
+        self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
+
+    def test_reader_role_must_not_have_extra_memberships_or_grants(self):
+        db = dict(self.f["database_row"], reader_grants_exact=False)
+        self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
+
+    def test_evidence_and_login_roles_must_be_noinherit(self):
+        for key in ("evidence_role_inherit", "session_user_inherit"):
+            db = dict(self.f["database_row"], **{key: True})
+            self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
+
     def test_reader_role_must_be_the_dedicated_login(self):
         db = dict(self.f["database_row"], current_user_name="postgres")
         self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
@@ -434,7 +472,11 @@ class EvidenceReaderTests(unittest.TestCase):
         }
         original = READER.read_evidence_from_database
         try:
-            READER.read_evidence_from_database = lambda *a, **k: {"otpAttempt": self.f["attempt"]}
+            READER.read_evidence_from_database = lambda *a, **k: {
+                "otpAttemptSha256": self.f["otp_row"]["attempt_sha256"],
+                "otpTicketIdSha256": self.f["otp_row"]["ticket_id_sha256"],
+                "ownerSubjectSha256": self.f["otp_row"]["owner_google_uid_sha256"],
+            }
             result = READER.read_attempt_readback(
                 request, conninfo="synthetic-only", reviewer_public_key_pem=self.f["public_pem"],
                 reviewer_pin=self.f["reviewer_pin"], expected_source_sha=SOURCE_SHA,
@@ -502,6 +544,21 @@ class EvidenceReaderTests(unittest.TestCase):
         owner = dict(self.f["owner_row"], internal_status="disabled")
         with self.assertRaisesRegex(READER.EvidenceError, "OWNER_GOOGLE_SESSION_OR_SUPER_ADMIN_BINDING_INVALID"):
             READER.build_owner_binding(request, owner_rows=[owner], now_ms=NOW)
+
+    def test_owner_binding_reader_rejects_missing_supabase_session_expiry(self):
+        request = {
+            "kind": READER.API_OWNER_BINDING_REQUEST_KIND,
+            "ownerGoogleUid": UID,
+            "ownerAuthSessionId": SESSION_ID,
+            "ownerEmailSha256": self.f["attempt"]["ownerEmailSha256"],
+        }
+        owner = dict(self.f["owner_row"], session_not_after=None)
+        with self.assertRaisesRegex(READER.EvidenceError, "OWNER_GOOGLE_SESSION_OR_SUPER_ADMIN_BINDING_INVALID"):
+            READER.build_owner_binding(request, owner_rows=[owner], now_ms=NOW)
+
+    def test_build_evidence_rejects_missing_supabase_session_expiry(self):
+        owner = dict(self.f["owner_row"], session_not_after=None)
+        self.denied("OWNER_GOOGLE_SESSION_OR_SUPER_ADMIN_BINDING_INVALID", owner_rows=[owner])
 
     def test_owner_binding_reader_rejects_expired_supabase_session(self):
         request = {
