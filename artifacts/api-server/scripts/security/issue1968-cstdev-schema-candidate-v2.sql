@@ -60,10 +60,19 @@ BEGIN
       'issue1968_owner_decision_writer','issue1968_owner_decision_reader'
     )
   LOOP
-    IF r.rolcanlogin OR r.rolbypassrls OR r.rolsuper OR r.rolcreatedb
+    IF (r.rolcanlogin AND r.rolname <> 'issue1968_evidence_reader_login')
+       OR r.rolbypassrls OR r.rolsuper OR r.rolcreatedb
        OR r.rolcreaterole OR r.rolinherit OR r.rolreplication
-       OR EXISTS (SELECT 1 FROM pg_auth_members m
-                  WHERE m.member=r.oid OR m.roleid=r.oid) THEN
+       OR EXISTS (
+         SELECT 1 FROM pg_auth_members m
+         WHERE (m.member=r.oid OR m.roleid=r.oid)
+           AND NOT (
+             m.member=(SELECT oid FROM pg_roles WHERE rolname='issue1968_evidence_reader_login')
+             AND m.roleid=(SELECT oid FROM pg_roles WHERE rolname='issue1968_signer_evidence_reader')
+             AND m.set_option IS TRUE AND m.inherit_option IS FALSE
+             AND m.admin_option IS FALSE
+           )
+       ) THEN
       RAISE EXCEPTION 'ISSUE1968_RESERVED_ROLE_PRIVILEGE_OR_MEMBERSHIP_DRIFT: %',r.rolname;
     END IF;
   END LOOP;
