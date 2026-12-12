@@ -427,6 +427,16 @@ class EvidenceReaderTests(unittest.TestCase):
             db = dict(self.f["database_row"], **{key: True})
             self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
 
+    def test_signer_peer_uid_resolves_only_the_dedicated_static_account(self):
+        account = type("Account", (), {"pw_name": "cst1968-signer", "pw_uid": 12345})()
+        self.assertEqual(READER.resolve_signer_uid("cst1968-signer", lookup=lambda name: account), 12345)
+
+    def test_signer_peer_uid_rejects_dynamic_or_unpinned_identity(self):
+        for configured in ("dynamic", "12345", "gpt02-issuer-reader", ""):
+            with self.subTest(configured=configured):
+                with self.assertRaisesRegex(READER.EvidenceError, "SIGNER_PEER_CONFIGURATION_REQUIRED"):
+                    READER.resolve_signer_uid(configured, lookup=lambda name: None)
+
     def test_reader_role_must_be_the_dedicated_login(self):
         db = dict(self.f["database_row"], current_user_name="postgres")
         self.denied("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED", database_row=db)
