@@ -356,7 +356,51 @@ SELECT
           OR has_sequence_privilege(current_user,s.oid,'UPDATE')
         )
     )
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_class c
+      JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname NOT IN ('pg_catalog','information_schema')
+        AND c.relkind IN ('r','p','v','m','f')
+        AND (
+          has_table_privilege(session_user,c.oid,'SELECT')
+          OR has_any_column_privilege(session_user,c.oid,'SELECT')
+          OR has_table_privilege(session_user,c.oid,'INSERT')
+          OR has_any_column_privilege(session_user,c.oid,'INSERT')
+          OR has_any_column_privilege(session_user,c.oid,'UPDATE')
+          OR has_table_privilege(session_user,c.oid,'UPDATE')
+          OR has_table_privilege(session_user,c.oid,'DELETE')
+          OR has_table_privilege(session_user,c.oid,'TRUNCATE')
+          OR has_table_privilege(session_user,c.oid,'REFERENCES')
+          OR has_table_privilege(session_user,c.oid,'TRIGGER')
+          OR has_any_column_privilege(session_user,c.oid,'REFERENCES')
+        )
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_class s
+      JOIN pg_namespace n ON n.oid=s.relnamespace
+      WHERE s.relkind='S'
+        AND n.nspname NOT IN ('pg_catalog','information_schema')
+        AND (
+          has_sequence_privilege(session_user,s.oid,'USAGE')
+          OR has_sequence_privilege(session_user,s.oid,'SELECT')
+          OR has_sequence_privilege(session_user,s.oid,'UPDATE')
+        )
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_proc p
+      JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname NOT IN ('pg_catalog','information_schema')
+        AND has_schema_privilege(session_user,n.oid,'USAGE')
+        AND p.prosecdef IS TRUE
+        AND has_function_privilege(session_user,p.oid,'EXECUTE')
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_namespace n
+      WHERE n.nspname NOT IN ('pg_catalog','information_schema')
+        AND has_schema_privilege(session_user,n.oid,'CREATE')
+    )
     AND NOT has_database_privilege(current_user,current_database(),'CREATE')
+    AND NOT has_database_privilege(session_user,current_database(),'CREATE')
     AND has_database_privilege(session_user,current_database(),'CONNECT')
   ) AS reader_grants_exact
 FROM pg_roles r
