@@ -259,6 +259,17 @@ class EvidenceReaderTests(unittest.TestCase):
         self.assertTrue(result["otpAttemptConsumed"])
         self.assertEqual(result["otpAttemptSha256"], self.f["otp_row"]["attempt_sha256"])
         self.assertNotIn("otpAttempt", result)
+        self.assertEqual(set(result), {
+            "kind","verifiedAtMs","decisionSha256","otpAttemptSha256",
+            "otpAttemptPersisted","otpAttemptConsumed","otpIssuedAtMs",
+            "otpExpiresAtMs","otpConsumedAtMs","otpTicketIdSha256",
+            "ownerSubjectSha256","ownerRole","ownerIdentityVerified",
+            "ownerSessionMatched","reviewReceiptSha256","reviewReceiptPersisted",
+            "reviewReceiptSignatureVerified","reviewerAgent","executorAgent",
+            "reviewerDistinctFromExecutor","reviewedSignerSourceSha",
+            "reviewedBaselineSha","reviewedCandidateSha","reviewedArchiveSha256",
+            "reviewedRollbackPlanSha256","database",
+        })
         self.assertTrue(result["ownerIdentityVerified"])
         self.assertTrue(result["ownerSessionMatched"])
         self.assertTrue(result["reviewReceiptSignatureVerified"])
