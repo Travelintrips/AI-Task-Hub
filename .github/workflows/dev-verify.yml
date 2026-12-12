@@ -80,11 +80,12 @@ jobs:
           if timeout --kill-after=10s 30s /tmp/issue1968-signer-venv/bin/python -B artifacts/api-server/scripts/security/issue1968-openclaw-snapshot-generator.py 2>/tmp/issue1968-openclaw-snapshot-default-off.log; then status=0; else status=$?; fi
           test "$status" -eq 78
           grep -qx 'ISSUE1968_OPENCLAW_SNAPSHOT_REFUSED=SNAPSHOT_GENERATOR_DEFAULT_OFF' /tmp/issue1968-openclaw-snapshot-default-off.log
-          cp artifacts/api-server/scripts/security/issue1968-openclaw-snapshot-dev.service.candidate /tmp/issue1968-openclaw-snapshot-dev.service
-          cp artifacts/api-server/scripts/security/issue1968-openclaw-snapshot-dev.timer.candidate /tmp/issue1968-openclaw-snapshot-dev.timer
-          cp artifacts/api-server/scripts/security/issue1968-openclaw-audit-reader-dev.service.candidate /tmp/issue1968-openclaw-audit-reader-dev.service
-          cp artifacts/api-server/scripts/security/issue1968-evidence-reader-dev.service.candidate /tmp/issue1968-evidence-reader-dev.service
-          systemd-analyze verify /tmp/issue1968-openclaw-snapshot-dev.service /tmp/issue1968-openclaw-snapshot-dev.timer /tmp/issue1968-openclaw-audit-reader-dev.service /tmp/issue1968-evidence-reader-dev.service
+          cp artifacts/api-server/scripts/security/issue1968-openclaw-snapshot-dev.service.candidate /tmp/cst1968-openclaw-snapshot-dev.service
+          cp artifacts/api-server/scripts/security/issue1968-openclaw-snapshot-dev.timer.candidate /tmp/cst1968-openclaw-snapshot-dev.timer
+          cp artifacts/api-server/scripts/security/issue1968-openclaw-audit-reader-dev.service.candidate /tmp/cst1968-audit-dev.service
+          cp artifacts/api-server/scripts/security/issue1968-evidence-reader-dev.service.candidate /tmp/cst1968-evidence-dev.service
+          cp artifacts/api-server/scripts/security/issue1968-evidence-reader-dev.socket.candidate /tmp/cst1968-evidence-dev.socket
+          systemd-analyze verify /tmp/cst1968-openclaw-snapshot-dev.service /tmp/cst1968-openclaw-snapshot-dev.timer /tmp/cst1968-audit-dev.service /tmp/cst1968-evidence-dev.socket /tmp/cst1968-evidence-dev.service
       - name: Verify Issue1968 PostgreSQL 17 receipt schema contract
         timeout-minutes: 5
         run: timeout --kill-after=10s 240s node artifacts/api-server/scripts/security/issue1968-schema-pg17-contract-qa.mjs
