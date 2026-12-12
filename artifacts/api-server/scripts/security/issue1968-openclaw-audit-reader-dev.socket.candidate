@@ -4,13 +4,13 @@ Description=CST-DEV Issue #1968 OpenClaw audit identity AF_UNIX socket (dormant 
 ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/enable-openclaw-audit-reader
 
 [Socket]
-ListenStream=/run/cst-issue1968-openclaw-audit-reader/read.sock
-SocketUser=cst-issue1968-openclaw-audit-reader
-SocketGroup=cst-issue1968-openclaw-audit-readers
+ListenStream=/run/cst1968-audit/read.sock
+SocketUser=cst1968-audit
+SocketGroup=cst1968-audits
 SocketMode=0660
 DirectoryMode=0750
 RemoveOnStop=yes
-Service=cst-issue1968-openclaw-audit-reader-dev.service
+Service=cst1968-audit-dev.service
 
 [Install]
 WantedBy=sockets.target
