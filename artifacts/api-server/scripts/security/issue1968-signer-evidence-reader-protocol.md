@@ -68,7 +68,7 @@ All digest fields are lowercase SHA-256 hex. The reader must locate a single con
 
 Exact top-level keys:
 - kind: ISSUE1968_SIGNER_INDEPENDENT_EVIDENCE_READBACK_V1
-- verifiedAtMs, decisionSha256, otpAttempt
+- verifiedAtMs, decisionSha256, otpAttemptSha256
 - otpAttemptPersisted, otpAttemptConsumed, otpIssuedAtMs, otpExpiresAtMs, otpConsumedAtMs
 - otpTicketIdSha256, ownerSubjectSha256, ownerRole, ownerIdentityVerified, ownerSessionMatched
 - reviewReceiptSha256, reviewReceiptPersisted, reviewReceiptSignatureVerified
@@ -76,15 +76,14 @@ Exact top-level keys:
 - reviewedBaselineSha, reviewedCandidateSha, reviewedArchiveSha256, reviewedRollbackPlanSha256
 - database
 
-otpAttempt must have exactly:
-kind, ticketId, nonceSha256, ownerGoogleUid, ownerAuthSessionId, ownerInternalUserId, ownerEmailSha256, ownerSessionSha256, reviewReceiptSha256, rollbackPlanSha256, baselineSha, candidateSha, archiveSha256.
+The response must not include the raw OTP attempt, ticket ID, nonce, Google UID, Auth session ID, internal user ID, email digest, or session digest. It returns only the exact attempt, ticket, and Owner-subject SHA-256 digests plus consumed/persisted status and timestamps.
 
 The reader must prove:
-- exactly one matching OTP reservation exists and its attempt was consumed before ticket expiry;
-- the owner Google UID is server-verified, the role is super_admin, and the stored owner session digest matches the consumed attempt;
+- exactly one matching OTP reservation exists and its attempt was consumed before ticket expiry; it recomputes the canonical attempt digest internally but never returns the raw attempt.
+- the Owner Auth user ID is exactly linked to one Google provider identity row (provider='google', identities.user_id equals the requested auth.users.id, provider_id is present), the session expiry is non-null and in the future, the role is owner/super_admin and active, and the stored Owner session digest matches the consumed attempt;
 - the review receipt is persisted and its signature verifies; reviewer is cst-engineering-reviewer, executor is gpt02-dev, and they are distinct;
 - reviewed baseline, candidate, archive, and rollback digests match the pinned Issue #1968 tuple;
-- the DB facts match the least-privilege read-only reader role.
+- the DB facts prove the exact LOGIN-to-NOLOGIN role membership, exact column grants, no direct Auth-schema/table access by the reader, and least-privilege read-only execution.
 
 No OTP code, bearer ticket, session token, email address, or private key may be returned to the signer or written to logs.
 
