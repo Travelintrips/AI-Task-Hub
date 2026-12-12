@@ -217,6 +217,37 @@ def main():
             check(owner_binding == f"{SESSION_ID}|{OWNER_UID}|{OWNER_INTERNAL_ID}|true|1|true|true|true",
                   "actual PG17 LOGIN-to-NOLOGIN reader helper proves exact current Google Owner binding")
 
+            mismatch_uid = "22222222-2222-4222-8222-222222222222"
+            mismatch_session = "55555555-5555-4555-8555-555555555555"
+            bad_seed = sql(f"""
+              INSERT INTO auth.users(id,email,email_confirmed_at,is_anonymous)
+              VALUES('{mismatch_uid}','different@invalid.example',clock_timestamp(),false);
+              INSERT INTO auth.sessions(id,user_id,created_at,not_after)
+              VALUES('{mismatch_session}','{mismatch_uid}',clock_timestamp()-interval '1 minute',
+                clock_timestamp()+interval '1 hour');
+            """)
+            check(bad_seed.returncode == 0, "mismatched Owner Auth fixture seeded", bad_seed.stderr)
+            mismatch_count = require(f"""
+              SET ROLE issue1968_signer_evidence_reader;
+              SELECT count(*) FROM ai_platform.issue1968_read_owner_auth_binding(
+                '{mismatch_session}','{mismatch_uid}',{OWNER_INTERNAL_ID},'{owner_email_sha}');
+            """, user="issue1968_evidence_reader_login")
+            check(mismatch_count == "0", "Auth/internal Owner email mismatch rejected by database helper")
+
+            expired_session = "66666666-6666-4666-8666-666666666666"
+            expired_seed = sql(f"""
+              INSERT INTO auth.sessions(id,user_id,created_at,not_after)
+              VALUES('{expired_session}','{OWNER_UID}',clock_timestamp()-interval '2 hours',
+                clock_timestamp()-interval '1 hour');
+            """)
+            check(expired_seed.returncode == 0, "expired Auth session fixture seeded", expired_seed.stderr)
+            expired_count = require(f"""
+              SET ROLE issue1968_signer_evidence_reader;
+              SELECT count(*) FROM ai_platform.issue1968_read_owner_auth_binding(
+                '{expired_session}','{OWNER_UID}',{OWNER_INTERNAL_ID},'{owner_email_sha}');
+            """, user="issue1968_evidence_reader_login")
+            check(expired_count == "0", "expired Auth session rejected by database helper")
+
             direct_auth = sql(
                 "SET ROLE issue1968_signer_evidence_reader; SELECT * FROM auth.users;",
                 user="issue1968_evidence_reader_login"
