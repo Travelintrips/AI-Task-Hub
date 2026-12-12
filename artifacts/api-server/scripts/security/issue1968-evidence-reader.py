@@ -404,6 +404,8 @@ def verify_database_facts(row: dict[str, Any]) -> dict[str, Any]:
         "canUpdate": False,
         "canDelete": False,
         "canTruncate": False,
+        "exactRoleMembership": True,
+        "readerGrantsExact": True,
     }
 
 
@@ -1029,7 +1031,27 @@ def send_frame(sock: socket.socket, value: dict[str, Any], limit: int = MAX_RESP
     sock.sendall(struct.pack("!I", len(raw)) + raw)
 
 
-def handle_client(conn: socket.socket, *, allowed_signer_uid: int | None,
+def resolve_signer_uid(configured_name: str, *, lookup=None) -> int:
+    if configured_name != "cst1968-signer":
+        deny("SIGNER_PEER_CONFIGURATION_REQUIRED")
+    if lookup is None:
+        try:
+            import pwd
+            lookup = pwd.getpwnam
+        except Exception:
+            deny("SIGNER_ACCOUNT_LOOKUP_UNAVAILABLE")
+    try:
+        account = lookup(configured_name)
+    except Exception:
+        deny("SIGNER_ACCOUNT_NOT_FOUND")
+    if (getattr(account, "pw_name", None) != configured_name
+            or type(getattr(account, "pw_uid", None)) is not int
+            or account.pw_uid <= 0):
+        deny("SIGNER_ACCOUNT_IDENTITY_INVALID")
+    return account.pw_uid
+
+
+def handle_client(conn: socket.socket, *, allowed_signer_uid: int,
                   allowed_signer_gid: int, allowed_api_uid: int,
                   allowed_api_gid: int, reader, review_reader,
                   attempt_reader, owner_binding_reader) -> None:
@@ -1037,9 +1059,7 @@ def handle_client(conn: socket.socket, *, allowed_signer_uid: int | None,
         peer = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
         _pid, uid, gid = struct.unpack("3i", peer)
         request = read_frame(conn, MAX_REQUEST)
-        if (gid == allowed_signer_gid
-                and (allowed_signer_uid is None and uid != 0
-                     or allowed_signer_uid is not None and uid == allowed_signer_uid)):
+        if gid == allowed_signer_gid and uid == allowed_signer_uid:
             if request.get("kind") != REQUEST_KIND:
                 deny("SIGNER_PEER_REQUEST_KIND_DENIED")
             response = reader(request)
@@ -1096,13 +1116,8 @@ def main() -> int:
         if not HEX64.fullmatch(reviewer_pin):
             deny("REVIEWER_PIN_REQUIRED")
         allowed_uid_raw = env.get("CST_DEV_ISSUE1968_ALLOWED_SIGNER_UID", "")
+        allowed_uid = resolve_signer_uid(allowed_uid_raw)
         allowed_gid_raw = env.get("CST_DEV_ISSUE1968_ALLOWED_SIGNER_GID", "")
-        if allowed_uid_raw == "dynamic":
-            allowed_uid = None
-        elif allowed_uid_raw.isdigit():
-            allowed_uid = int(allowed_uid_raw)
-        else:
-            deny("SIGNER_PEER_CONFIGURATION_REQUIRED")
         if not allowed_gid_raw.isdigit():
             deny("SIGNER_PEER_CONFIGURATION_REQUIRED")
         allowed_gid = int(allowed_gid_raw)
