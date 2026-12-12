@@ -13,7 +13,7 @@ const migration = await readFile(
   new URL('../../migrations/20261212_issue1968_evidence_reader_roles.sql', import.meta.url),
   'utf8'
 );
-const withoutHeader = (source) => source.replace(/^(?:--[^\\n]*\\n)+\\n/, '');
+const withoutHeader = (source) => source.replace(/^(?:--[^\n]*\n)+\n/, '');
 if (withoutHeader(ddl) !== withoutHeader(migration)) {
   throw new Error('ISSUE1968_MIGRATION_CANDIDATE_BODY_DRIFT');
 }
