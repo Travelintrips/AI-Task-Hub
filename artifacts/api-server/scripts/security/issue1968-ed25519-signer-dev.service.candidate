@@ -12,9 +12,9 @@ ConditionPathExists=/etc/credstore.encrypted/cst-issue1968-dev-private-key.pkcs8
 
 [Service]
 Type=simple
-DynamicUser=yes
+User=cst1968-signer
 Group=cst-issue1968-signer-clients
-SupplementaryGroups=cst-issue1968-evidence-readers
+SupplementaryGroups=cst1968-evidences
 LoadCredentialEncrypted=cst-issue1968-dev-private-key.pkcs8:/etc/credstore.encrypted/cst-issue1968-dev-private-key.pkcs8
 LoadCredential=signer-public.pem:/etc/cst-issue1968-dev/public/signer-public.pem
 Environment=CST_DEV_ISSUE1968_SIGNING_ENABLED=false
