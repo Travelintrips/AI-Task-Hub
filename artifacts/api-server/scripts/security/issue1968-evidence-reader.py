@@ -339,6 +339,7 @@ SELECT
       SELECT 1 FROM pg_proc p
       JOIN pg_namespace n ON n.oid=p.pronamespace
       WHERE n.nspname NOT IN ('pg_catalog','information_schema')
+        AND has_schema_privilege(current_user,n.oid,'USAGE')
         AND p.prosecdef IS TRUE
         AND p.oid <> 'ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)'::regprocedure
         AND has_function_privilege(current_user,p.oid,'EXECUTE')
