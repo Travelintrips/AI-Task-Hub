@@ -103,48 +103,13 @@ WHERE issue = 1968 AND environment = 'CST-DEV'
 """
 
 OWNER_SQL = """
-SELECT s.id::text AS session_id, s.user_id::text AS user_id,
-       s.created_at AS session_created_at, s.not_after AS session_not_after,
-       u.email AS auth_email, u.email_confirmed_at,
-       u.deleted_at, u.is_anonymous,
-       iu.id AS internal_user_id, iu.email AS internal_email,
-       iu.role AS internal_role, iu.account_type,
-       iu.status AS internal_status, iu.must_change_password,
-       COALESCE(array_agg(DISTINCT i.provider_id)
-         FILTER (WHERE i.provider = 'google'), ARRAY[]::text[]) AS google_provider_ids
-FROM auth.sessions s
-JOIN auth.users u ON u.id = s.user_id
-JOIN ai_platform.internal_users iu ON iu.id = %s
-  AND lower(iu.email) = lower(u.email)
-LEFT JOIN auth.identities i ON i.user_id = u.id AND i.provider = 'google'
-WHERE s.id = %s::uuid AND s.user_id = %s::uuid
-GROUP BY s.id, s.user_id, s.created_at, s.not_after,
-         u.email, u.email_confirmed_at, u.deleted_at, u.is_anonymous,
-         iu.id, iu.email, iu.role, iu.account_type,
-         iu.status, iu.must_change_password
+SELECT *
+FROM ai_platform.issue1968_read_owner_auth_binding(
+  %s::uuid, %s::uuid, %s::integer, %s::text
+)
 """
 
-OWNER_BINDING_SQL = """
-SELECT s.id::text AS session_id, s.user_id::text AS user_id,
-       s.created_at AS session_created_at, s.not_after AS session_not_after,
-       u.email AS auth_email, u.email_confirmed_at,
-       u.deleted_at, u.is_anonymous,
-       iu.id AS internal_user_id, iu.email AS internal_email,
-       iu.role AS internal_role, iu.account_type,
-       iu.status AS internal_status, iu.must_change_password,
-       COALESCE(array_agg(DISTINCT i.provider_id)
-         FILTER (WHERE i.provider = 'google'), ARRAY[]::text[]) AS google_provider_ids
-FROM auth.sessions s
-JOIN auth.users u ON u.id = s.user_id
-JOIN ai_platform.internal_users iu
-  ON lower(btrim(iu.email)) = lower(btrim(u.email))
-LEFT JOIN auth.identities i ON i.user_id = u.id AND i.provider = 'google'
-WHERE s.id = %s::uuid AND s.user_id = %s::uuid
-GROUP BY s.id, s.user_id, s.created_at, s.not_after,
-         u.email, u.email_confirmed_at, u.deleted_at, u.is_anonymous,
-         iu.id, iu.email, iu.role, iu.account_type,
-         iu.status, iu.must_change_password
-"""
+OWNER_BINDING_SQL = OWNER_SQL
 
 REVIEW_SQL = """
 SELECT receipt_sha256, receipt_claims_json,
@@ -214,14 +179,17 @@ SELECT
       'ai_platform.issue1968_review_receipt_revocations'::regclass,
       'ai_platform.issue1968_signed_owner_decisions'::regclass
     ])) AS can_truncate,
-  (SELECT bool_and(has_any_column_privilege(current_user, t, 'SELECT'))
+  ((SELECT bool_and(has_any_column_privilege(current_user, t, 'SELECT'))
     FROM unnest(ARRAY[
       'ai_platform.issue1968_owner_otp_reservations'::regclass,
       'ai_platform.issue1968_openclaw_review_receipts'::regclass,
-      'ai_platform.issue1968_review_receipt_revocations'::regclass,
-      'auth.sessions'::regclass, 'auth.users'::regclass,
-      'auth.identities'::regclass, 'ai_platform.internal_users'::regclass
-    ]) AS x(t)) AS can_read_required
+      'ai_platform.issue1968_review_receipt_revocations'::regclass
+    ]) AS x(t))
+    AND has_function_privilege(
+      current_user,
+      'ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)',
+      'EXECUTE'
+    )) AS can_read_required
 FROM pg_roles r
 WHERE r.rolname = current_user
 """
@@ -661,8 +629,8 @@ def read_evidence_from_database(request: dict[str, Any], *, conninfo: str,
                     )
                 otp = otp_rows[0]
                 owner_rows = conn.execute(OWNER_SQL, (
-                    otp["owner_internal_user_id"], otp["owner_auth_session_id"],
-                    otp["owner_google_uid"]
+                    otp["owner_auth_session_id"], otp["owner_google_uid"],
+                    otp["owner_internal_user_id"], otp["owner_email_sha256"]
                 )).fetchall()
                 review_rows = conn.execute(REVIEW_SQL, (
                     request["reviewReceiptSha256"],
@@ -830,7 +798,8 @@ def read_owner_binding_from_database(request: dict[str, Any], *, conninfo: str,
                 conn.execute("SET TRANSACTION READ ONLY")
                 verify_database_facts(conn.execute(DB_FACTS_SQL).fetchone())
                 rows = conn.execute(OWNER_BINDING_SQL, (
-                    request["ownerAuthSessionId"], request["ownerGoogleUid"]
+                    request["ownerAuthSessionId"], request["ownerGoogleUid"],
+                    None, request["ownerEmailSha256"]
                 )).fetchall()
                 return build_owner_binding(request, owner_rows=rows, now_ms=now_ms)
     except EvidenceError:
