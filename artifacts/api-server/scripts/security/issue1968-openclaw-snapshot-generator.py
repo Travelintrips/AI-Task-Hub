@@ -446,25 +446,40 @@ def generate_snapshot(
         with open(temp_output, "rb") as handle:
             os.fsync(handle.fileno())
         _validate_published_snapshot(Path(temp_output))
-        os.replace(temp_output, published_path)
-        temp_output = None
+
+        # Every check that can refuse publication must happen before os.replace.
+        # SQLite sidecars at the destination would otherwise make a post-replace
+        # refusal destructive to the previously published snapshot.
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(str(published_path) + suffix)
+            try:
+                os.lstat(sidecar)
+            except FileNotFoundError:
+                continue
+            deny("SNAPSHOT_PUBLISHED_SIDECAR_PRESENT")
+
+        staged_stat = os.lstat(temp_output)
+        if (
+            stat.S_ISLNK(staged_stat.st_mode)
+            or not stat.S_ISREG(staged_stat.st_mode)
+            or staged_stat.st_uid != output_uid
+            or staged_stat.st_gid != output_gid
+            or stat.S_IMODE(staged_stat.st_mode) != 0o440
+        ):
+            deny("SNAPSHOT_PUBLISHED_FILE_CUSTODY_INVALID")
+
+        # Open the directory before publication so an open failure also leaves
+        # the old snapshot intact. os.replace is the final publication step.
         dir_fd = os.open(output_path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         try:
+            os.fsync(dir_fd)
+            os.replace(temp_output, published_path)
+            temp_output = None
             os.fsync(dir_fd)
         finally:
             os.close(dir_fd)
 
-        final_stat = os.lstat(published_path)
-        if (
-            stat.S_ISLNK(final_stat.st_mode)
-            or not stat.S_ISREG(final_stat.st_mode)
-            or final_stat.st_uid != output_uid
-            or final_stat.st_gid != output_gid
-            or stat.S_IMODE(final_stat.st_mode) != 0o440
-        ):
-            deny("SNAPSHOT_PUBLISHED_FILE_CUSTODY_INVALID")
-        if Path(str(published_path) + "-wal").exists() or Path(str(published_path) + "-shm").exists():
-            deny("SNAPSHOT_PUBLISHED_SIDECAR_PRESENT")
+        final_stat = staged_stat
         return {
             "path": str(published_path),
             "generatedAtMs": generated_at,
