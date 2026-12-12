@@ -107,12 +107,12 @@ def fixture():
             "readerGrantsExact":True,
         },
     }
-    return private,public,pin,request,evidence,decision,raw
+    return private,public,pin,request,evidence,decision,raw,attempt
 
 class SignerTests(unittest.TestCase):
     def setUp(self):
         os.environ["CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA"]="a"*40
-        self.private,self.public,self.pin,self.request,self.evidence,self.decision,self.raw=fixture()
+        self.private,self.public,self.pin,self.request,self.evidence,self.decision,self.raw,self.attempt=fixture()
         self.temp=tempfile.TemporaryDirectory()
         self.state=Path(self.temp.name)
         os.chmod(self.state,0o700)
@@ -180,7 +180,7 @@ class SignerTests(unittest.TestCase):
             self.call_sign()
 
     def test_wrong_attempt_record_digest_is_denied(self):
-        self.evidence["otpAttempt"]["nonceSha256"]="e"*64
+        self.evidence["otpAttemptSha256"]="e"*64
         with self.assertRaisesRegex(SIGNER.SignerError,"OTP_ATTEMPT_DIGEST_MISMATCH"):
             self.call_sign()
 
@@ -250,12 +250,13 @@ class SignerTests(unittest.TestCase):
         self.assertNotIn("[Install]",unit)
         self.assertNotIn("WantedBy=",unit)
 
-    def test_protocol_otp_attempt_contract_matches_signer_exact_keys(self):
+    def test_protocol_evidence_response_is_digest_only(self):
         protocol=(HERE/"issue1968-signer-evidence-reader-protocol.md").read_text(encoding="utf-8")
-        block=protocol.split("otpAttempt must have exactly:",1)[1]
-        contract_line=next(line.strip() for line in block.splitlines() if line.strip())
-        documented={field.strip().rstrip(".") for field in contract_line.split(",")}
-        self.assertEqual(documented,SIGNER.ATTEMPT_KEYS)
+        self.assertIn("verifiedAtMs, decisionSha256, otpAttemptSha256",protocol)
+        self.assertIn("must not include the raw OTP attempt",protocol)
+        self.assertNotIn("otpAttempt must have exactly:",protocol)
+        self.assertIn('"otpAttemptSha256"',SIGNER.EVIDENCE_KEYS)
+        self.assertNotIn("otpAttempt",SIGNER.EVIDENCE_KEYS)
 
     def _write_test_credentials(self,*,directory_mode=0o500,private_mode=0o400,public_mode=0o400):
         root=self.state/"credentials"
@@ -448,7 +449,7 @@ class SignerTests(unittest.TestCase):
 
     def test_owner_activation_permit_allows_only_one_signature_total(self):
         self.call_sign()
-        attempt2=dict(self.evidence["otpAttempt"])
+        attempt2=dict(self.attempt)
         attempt2["ticketId"]="e"*32
         attempt2["nonceSha256"]="f"*64
         decision2=dict(self.decision)
@@ -458,9 +459,10 @@ class SignerTests(unittest.TestCase):
         request2={"kind":SIGNER.REQ_KIND,"signingBytes":b64(raw2),
             "decisionSha256":sha(SIGNER.canonical(decision2)),"signerSpkiSha256":self.pin}
         evidence2=dict(self.evidence)
-        evidence2["otpAttempt"]=attempt2
+        evidence2["otpAttemptSha256"]=decision2["otpAttemptSha256"]
         evidence2["decisionSha256"]=request2["decisionSha256"]
         evidence2["otpTicketIdSha256"]=decision2["otpTicketIdSha256"]
+        evidence2["ownerSubjectSha256"]=decision2["ownerSubjectSha256"]
         with self.assertRaisesRegex(SIGNER.SignerError,"SIGNER_ONE_SHOT_LIMIT_REACHED"):
             self.call_sign(request2,lambda _payload:evidence2)
 
