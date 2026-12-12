@@ -6,7 +6,7 @@
 [Unit]
 Description=CST-DEV Issue #1968 OpenClaw native audit identity reader (dormant candidate)
 ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/enable-openclaw-audit-reader
-ConditionPathExists=/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state/openclaw.sqlite
+ConditionPathExists=/var/lib/cst1968-audit-snapshot/openclaw-identity.sqlite
 
 [Service]
 Type=simple
@@ -15,16 +15,16 @@ Group=cst1968-audits
 RuntimeDirectory=cst1968-audit
 RuntimeDirectoryMode=0710
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_ENABLED=false
-Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_PATH=/var/lib/cst-issue1968-openclaw-audit/state/openclaw.sqlite
-Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_UID=
-Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_GID=
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_PATH=/var/lib/cst1968-audit-snapshot/openclaw-identity.sqlite
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_UID=0
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_GID=971
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_SOCKET=/run/cst1968-audit/read.sock
-Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_UID=
-Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_GID=
-Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_SOCKET_GID=
-Environment=CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_UID=
-Environment=CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_GID=
-BindReadOnlyPaths=/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state:/var/lib/cst-issue1968-openclaw-audit/state
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_UID=972
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_GID=971
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_SOCKET_GID=971
+Environment=CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_UID=971
+Environment=CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_GID=970
+BindReadOnlyPaths=/var/lib/cst1968-audit-snapshot:/var/lib/cst1968-audit-snapshot
 ExecStart=/usr/bin/python3 -I -B /opt/cst1968-audit/audit_reader.py
 UMask=0077
 Restart=no
@@ -41,7 +41,7 @@ ProtectHostname=yes
 ProtectKernelLogs=yes
 ProtectProc=invisible
 ProcSubset=pid
-ReadOnlyPaths=/var/lib/cst-issue1968-openclaw-audit/state
+ReadOnlyPaths=/var/lib/cst1968-audit-snapshot
 RestrictAddressFamilies=AF_UNIX
 CapabilityBoundingSet=
 AmbientCapabilities=
@@ -52,14 +52,11 @@ SystemCallArchitectures=native
 StandardOutput=journal
 StandardError=journal
 
-# The bind mount exposes only the OpenClaw state DB directory, read-only.
-# The dedicated reader UID requires an explicit read-only ACL on the volume
-# parent chain and state DB/WAL/SHM files; do not grant it membership in the
-# docker or githubrunner groups. The ACL preflight and numeric UID/GID pins
-# must be independently verified before enabling this candidate.
-# The process cannot see the Gateway config, tokens, workspaces or transcripts.
-# It queries execution_identity_contexts only and returns a minimal projection.
-# The evidence-reader UID/GID and audit-reader socket group must be provisioned.
+# The bind mount exposes only the root-owned filtered snapshot directory,
+# read-only. The service has no path or ACL to the live Docker volume.
+# Snapshot files are root:cst1968-audits 0440 and must be no older than 120s.
+# The generator publishes only reviewer identity contexts and start/finish
+# agent_run metadata; transcripts and unrelated audit tables are absent.
 # The service-owned socket is created in RuntimeDirectory; no .socket unit is used.
-# Pin the numeric UID/GID that actually own the Gateway SQLite DB before install;
-# the audit reader must never assume its own UID owns the Gateway state database.
+# Peer pins are the observed OS identities: Audit Reader 972:971 and Evidence
+# Reader 971:970. The database snapshot is pinned to owner 0:971.
