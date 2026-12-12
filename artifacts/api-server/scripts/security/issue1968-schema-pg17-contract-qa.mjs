@@ -66,8 +66,6 @@ try {
   await client.query("INSERT INTO auth.identities(user_id,provider,provider_id) VALUES ($1,'google','synthetic-google-provider-subject')", [ownerUid]);
   await client.query("INSERT INTO ai_platform.internal_users(id,email,role,account_type,status,must_change_password,password_hash) VALUES (7,$1,'owner','internal','active',false,'SYNTHETIC_HASH')", [ownerEmail]);
   await client.query("ALTER ROLE issue1968_evidence_reader_login LOGIN PASSWORD 'qa-issue1968-login-only'");
-
-  await client.query("ALTER ROLE issue1968_evidence_reader_login LOGIN PASSWORD 'qa-issue1968-login-only'");
   await client.query("SET SESSION AUTHORIZATION issue1968_evidence_reader_login");
   await client.query("SET ROLE issue1968_signer_evidence_reader");
   const principal = await client.query("SELECT current_user AS actor,session_user AS login,(SELECT rolcanlogin FROM pg_roles WHERE rolname=current_user) AS actor_can_login,(SELECT rolcanlogin FROM pg_roles WHERE rolname=session_user) AS login_can_login,has_schema_privilege(current_user,'auth','USAGE') AS auth_usage,has_table_privilege(current_user,'auth.users','SELECT') AS auth_select,has_function_privilege(current_user,'ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)','EXECUTE') AS helper_execute,has_column_privilege(current_user,'ai_platform.issue1968_owner_otp_reservations','ticket_id','SELECT') AS allowed_column_select,has_table_privilege(current_user,'ai_platform.issue1968_owner_otp_reservations','SELECT') AS table_select,has_any_column_privilege(current_user,'ai_platform.issue1968_signed_owner_decisions','SELECT') AS decision_table_select");
@@ -100,6 +98,132 @@ try {
   await client.query("RESET SESSION AUTHORIZATION");
 
   const regex = await client.query("SELECT 'resp_issue1968_pg17_qa_0001' ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}
+  if (regex.rows[0].valid !== true) throw new Error('RESP_RUN_ID_REGEX_REJECTED');
+  pass('RESP_PREFIX_RUN_ID_ACCEPTED');
+  const claims = {
+    kind: 'ISSUE1968_OPENCLAW_REVIEW_CLAIMS_V1',
+    issue: 1968,
+    environment: 'CST-DEV',
+    reviewerAgent: 'cst-engineering-reviewer',
+    executorAgent: 'gpt02-dev',
+    reviewedSignerSourceRepo: 'Travelintrips/AI-Task-Hub',
+    reviewedSignerSourcePr: 360,
+    reviewedSignerSourceSha: 'a'.repeat(40),
+    reviewBundleSha256: 'b'.repeat(64),
+    reviewedReleaseRepo: 'Travelintrips/Core-AI-Foundation',
+    reviewedBaselineSha: 'bd179706aa2ee578f01d630145249db7e4c28549',
+    reviewedCandidateSha: '823a17fcaa0edd047991dc327bfd39713ca8a649',
+    reviewedArchiveSha256: '9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5',
+    reviewedRollbackPlanSha256: 'c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2',
+    verdict: 'PASS_SCOPED_SOURCE_ONLY',
+    reviewRunId: 'resp_issue1968_pg17_qa_0001',
+    reviewExecutionId: '11111111-1111-4111-8111-111111111111',
+    reviewContextId: '22222222-2222-4222-8222-222222222222',
+    issuedAtMs: Date.now()
+  };
+  const receiptSha = 'c'.repeat(64);
+  await client.query('BEGIN');
+  await client.query(
+    "INSERT INTO ai_platform.issue1968_openclaw_review_receipts (receipt_sha256,issue,environment,review_run_id,reviewed_signer_source_sha,reviewed_candidate_sha,reviewed_baseline_sha,reviewed_archive_sha256,reviewed_rollback_plan_sha256,reviewer_agent,executor_agent,verdict,receipt_claims_json,reviewer_spki_sha256,signature_base64url) VALUES ($1,1968,'CST-DEV',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13)",
+    [receiptSha, claims.reviewRunId, claims.reviewedSignerSourceSha, claims.reviewedCandidateSha,
+      claims.reviewedBaselineSha, claims.reviewedArchiveSha256, claims.reviewedRollbackPlanSha256,
+      claims.reviewerAgent, claims.executorAgent, claims.verdict, JSON.stringify(claims),
+      'd'.repeat(64), 'A'.repeat(86)]
+  );
+  const stored = await client.query(
+    'SELECT review_run_id FROM ai_platform.issue1968_openclaw_review_receipts WHERE receipt_sha256=$1',
+    [receiptSha]
+  );
+  if (stored.rows.length !== 1 || stored.rows[0].review_run_id !== claims.reviewRunId) {
+    throw new Error('RESP_RUN_ID_INSERT_READBACK_MISMATCH');
+  }
+  const invalidClaims = { ...claims, reviewExecutionId: 'x'.repeat(257) };
+  let invalidExecutionRejected = false;
+  try {
+    await client.query(
+      "INSERT INTO ai_platform.issue1968_openclaw_review_receipts (receipt_sha256,issue,environment,review_run_id,reviewed_signer_source_sha,reviewed_candidate_sha,reviewed_baseline_sha,reviewed_archive_sha256,reviewed_rollback_plan_sha256,reviewer_agent,executor_agent,verdict,receipt_claims_json,reviewer_spki_sha256,signature_base64url) VALUES ($1,1968,'CST-DEV',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13)",
+      ['e'.repeat(64), invalidClaims.reviewRunId + '_invalid', invalidClaims.reviewedSignerSourceSha,
+        invalidClaims.reviewedCandidateSha, invalidClaims.reviewedBaselineSha, invalidClaims.reviewedArchiveSha256,
+        invalidClaims.reviewedRollbackPlanSha256, invalidClaims.reviewerAgent, invalidClaims.executorAgent,
+        invalidClaims.verdict, JSON.stringify(invalidClaims), 'd'.repeat(64), 'A'.repeat(86)]
+    );
+  } catch (error) {
+    invalidExecutionRejected = error.code === '23514';
+  }
+  if (!invalidExecutionRejected) throw new Error('OVERSIZED_EXECUTION_ID_NOT_REJECTED');
+  pass('OVERSIZED_EXECUTION_ID_REJECTED');
+
+  await client.query('ROLLBACK');
+  pass('RESP_PREFIX_RUN_ID_SYNTHETIC_INSERT_READBACK_ROLLBACK');
+
+  process.stdout.write('ISSUE1968_PG17_SCHEMA_QA_PASS\n');
+} finally {
+  await client.end().catch(() => {});
+}
+ AS valid");
+  if (regex.rows[0].valid !== true) throw new Error('RESP_RUN_ID_REGEX_REJECTED');
+  pass('RESP_PREFIX_RUN_ID_ACCEPTED');
+  const claims = {
+    kind: 'ISSUE1968_OPENCLAW_REVIEW_CLAIMS_V1',
+    issue: 1968,
+    environment: 'CST-DEV',
+    reviewerAgent: 'cst-engineering-reviewer',
+    executorAgent: 'gpt02-dev',
+    reviewedSignerSourceRepo: 'Travelintrips/AI-Task-Hub',
+    reviewedSignerSourcePr: 360,
+    reviewedSignerSourceSha: 'a'.repeat(40),
+    reviewBundleSha256: 'b'.repeat(64),
+    reviewedReleaseRepo: 'Travelintrips/Core-AI-Foundation',
+    reviewedBaselineSha: 'bd179706aa2ee578f01d630145249db7e4c28549',
+    reviewedCandidateSha: '823a17fcaa0edd047991dc327bfd39713ca8a649',
+    reviewedArchiveSha256: '9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5',
+    reviewedRollbackPlanSha256: 'c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2',
+    verdict: 'PASS_SCOPED_SOURCE_ONLY',
+    reviewRunId: 'resp_issue1968_pg17_qa_0001',
+    reviewExecutionId: '11111111-1111-4111-8111-111111111111',
+    reviewContextId: '22222222-2222-4222-8222-222222222222',
+    issuedAtMs: Date.now()
+  };
+  const receiptSha = 'c'.repeat(64);
+  await client.query('BEGIN');
+  await client.query(
+    "INSERT INTO ai_platform.issue1968_openclaw_review_receipts (receipt_sha256,issue,environment,review_run_id,reviewed_signer_source_sha,reviewed_candidate_sha,reviewed_baseline_sha,reviewed_archive_sha256,reviewed_rollback_plan_sha256,reviewer_agent,executor_agent,verdict,receipt_claims_json,reviewer_spki_sha256,signature_base64url) VALUES ($1,1968,'CST-DEV',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13)",
+    [receiptSha, claims.reviewRunId, claims.reviewedSignerSourceSha, claims.reviewedCandidateSha,
+      claims.reviewedBaselineSha, claims.reviewedArchiveSha256, claims.reviewedRollbackPlanSha256,
+      claims.reviewerAgent, claims.executorAgent, claims.verdict, JSON.stringify(claims),
+      'd'.repeat(64), 'A'.repeat(86)]
+  );
+  const stored = await client.query(
+    'SELECT review_run_id FROM ai_platform.issue1968_openclaw_review_receipts WHERE receipt_sha256=$1',
+    [receiptSha]
+  );
+  if (stored.rows.length !== 1 || stored.rows[0].review_run_id !== claims.reviewRunId) {
+    throw new Error('RESP_RUN_ID_INSERT_READBACK_MISMATCH');
+  }
+  const invalidClaims = { ...claims, reviewExecutionId: 'x'.repeat(257) };
+  let invalidExecutionRejected = false;
+  try {
+    await client.query(
+      "INSERT INTO ai_platform.issue1968_openclaw_review_receipts (receipt_sha256,issue,environment,review_run_id,reviewed_signer_source_sha,reviewed_candidate_sha,reviewed_baseline_sha,reviewed_archive_sha256,reviewed_rollback_plan_sha256,reviewer_agent,executor_agent,verdict,receipt_claims_json,reviewer_spki_sha256,signature_base64url) VALUES ($1,1968,'CST-DEV',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13)",
+      ['e'.repeat(64), invalidClaims.reviewRunId + '_invalid', invalidClaims.reviewedSignerSourceSha,
+        invalidClaims.reviewedCandidateSha, invalidClaims.reviewedBaselineSha, invalidClaims.reviewedArchiveSha256,
+        invalidClaims.reviewedRollbackPlanSha256, invalidClaims.reviewerAgent, invalidClaims.executorAgent,
+        invalidClaims.verdict, JSON.stringify(invalidClaims), 'd'.repeat(64), 'A'.repeat(86)]
+    );
+  } catch (error) {
+    invalidExecutionRejected = error.code === '23514';
+  }
+  if (!invalidExecutionRejected) throw new Error('OVERSIZED_EXECUTION_ID_NOT_REJECTED');
+  pass('OVERSIZED_EXECUTION_ID_REJECTED');
+
+  await client.query('ROLLBACK');
+  pass('RESP_PREFIX_RUN_ID_SYNTHETIC_INSERT_READBACK_ROLLBACK');
+
+  process.stdout.write('ISSUE1968_PG17_SCHEMA_QA_PASS\n');
+} finally {
+  await client.end().catch(() => {});
+}
+ AS valid");
   if (regex.rows[0].valid !== true) throw new Error('RESP_RUN_ID_REGEX_REJECTED');
   pass('RESP_PREFIX_RUN_ID_ACCEPTED');
   const claims = {
