@@ -1,7 +1,8 @@
 -- Issue #1968 CST-DEV schema candidate v2.
 -- SOURCE-ONLY: DO NOT APPLY to Supabase CST-DEV or PROD from this file.
--- This is reviewable DDL, not a migration. All roles are NOLOGIN. Passwords
--- and connection credentials require a separate approved provisioning step.
+-- This is reviewable DDL, not a migration. Service roles are NOLOGIN. A single
+-- dedicated LOGIN principal may connect and SET ROLE into the NOLOGIN evidence
+-- reader; its password/conninfo require separate secure provisioning.
 -- No B001-06 / Issue #1947 roles, tables, tickets, or approvals are reused.
 --
 -- Target: CST-DEV project xssrfshdrtdfupgqwfdw, database postgres, PG17+.
@@ -33,6 +34,9 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='issue1968_signer_evidence_reader') THEN
     EXECUTE 'CREATE ROLE issue1968_signer_evidence_reader NOLOGIN NOINHERIT NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='issue1968_evidence_reader_login') THEN
+    EXECUTE 'CREATE ROLE issue1968_evidence_reader_login LOGIN NOINHERIT NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='issue1968_owner_decision_writer') THEN
     EXECUTE 'CREATE ROLE issue1968_owner_decision_writer NOLOGIN NOINHERIT NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION';
@@ -70,6 +74,15 @@ BEGIN
              AND m.inherit_option IS FALSE
              AND m.set_option IS FALSE
            )
+           AND NOT (
+             r.rolname='issue1968_signer_evidence_reader'
+             AND m.member=(SELECT oid FROM pg_roles WHERE rolname='issue1968_evidence_reader_login')
+             AND m.roleid=r.oid
+             AND m.grantor=(SELECT oid FROM pg_roles WHERE rolname='postgres')
+             AND m.admin_option IS FALSE
+             AND m.inherit_option IS FALSE
+             AND m.set_option IS TRUE
+           )
        ) THEN
       RAISE EXCEPTION 'ISSUE1968_RESERVED_ROLE_PRIVILEGE_OR_MEMBERSHIP_DRIFT: %',r.rolname;
     END IF;
@@ -77,13 +90,52 @@ BEGIN
 END
 $role_guard$;
 
+-- The LOGIN role is deliberately separate from the NOLOGIN data role.
+-- It receives only database CONNECT and SET ROLE membership, not schema/table grants.
+DO $login_guard$
+DECLARE r record;
+BEGIN
+  SELECT oid,rolname,rolcanlogin,rolbypassrls,rolsuper,rolcreatedb,
+         rolcreaterole,rolinherit,rolreplication
+    INTO r FROM pg_roles WHERE rolname='issue1968_evidence_reader_login';
+  IF NOT FOUND OR NOT r.rolcanlogin OR r.rolbypassrls OR r.rolsuper
+     OR r.rolcreatedb OR r.rolcreaterole OR r.rolinherit OR r.rolreplication
+     OR EXISTS (
+       SELECT 1 FROM pg_auth_members m
+       WHERE (m.member=r.oid OR m.roleid=r.oid)
+         AND NOT (
+           m.member=(SELECT oid FROM pg_roles WHERE rolname='postgres')
+           AND m.roleid=r.oid
+           AND m.grantor=(SELECT oid FROM pg_roles WHERE rolname='supabase_admin')
+           AND m.admin_option IS TRUE
+           AND m.inherit_option IS FALSE
+           AND m.set_option IS FALSE
+         )
+         AND NOT (
+           m.member=r.oid
+           AND m.roleid=(SELECT oid FROM pg_roles WHERE rolname='issue1968_signer_evidence_reader')
+           AND m.grantor=(SELECT oid FROM pg_roles WHERE rolname='postgres')
+           AND m.admin_option IS FALSE
+           AND m.inherit_option IS FALSE
+           AND m.set_option IS TRUE
+         )
+     ) THEN
+    RAISE EXCEPTION 'ISSUE1968_EVIDENCE_LOGIN_ROLE_PRIVILEGE_OR_MEMBERSHIP_DRIFT';
+  END IF;
+END
+$login_guard$;
+
+GRANT issue1968_signer_evidence_reader TO issue1968_evidence_reader_login
+  WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
+
 GRANT CONNECT ON DATABASE postgres TO
   issue1968_owner_otp_issuer,
   issue1968_openclaw_review_receipt_writer,
   issue1968_review_receipt_revoker,
   issue1968_signer_evidence_reader,
   issue1968_owner_decision_writer,
-  issue1968_owner_decision_reader;
+  issue1968_owner_decision_reader,
+  issue1968_evidence_reader_login;
 GRANT USAGE ON SCHEMA ai_platform TO
   issue1968_owner_otp_issuer,
   issue1968_openclaw_review_receipt_writer,
