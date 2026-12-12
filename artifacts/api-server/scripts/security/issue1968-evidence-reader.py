@@ -162,11 +162,9 @@ SELECT
      OR has_any_column_privilege(current_user, c.oid, 'SELECT')
    )
    FROM pg_class c
-   WHERE c.oid = ANY(ARRAY[
-     'auth.users'::regclass,
-     'auth.sessions'::regclass,
-     'auth.identities'::regclass
-   ]))) AS can_read_auth_direct,
+   JOIN pg_namespace n ON n.oid=c.relnamespace
+   WHERE n.nspname='auth'
+     AND c.relname IN ('users','sessions','identities'))) AS can_read_auth_direct,
   (SELECT bool_and(c.relrowsecurity) FROM pg_class c
     WHERE c.oid = ANY(ARRAY[
       'ai_platform.issue1968_owner_otp_reservations'::regclass,
