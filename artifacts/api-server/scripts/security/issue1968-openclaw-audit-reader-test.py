@@ -428,6 +428,45 @@ class OpenClawAuditReaderTests(unittest.TestCase):
         self.assertEqual(response["agentId"], AGENT)
         self.assertEqual(response["executionId"], EXECUTION_ID)
 
+    def test_service_owned_socket_peer_credentials_match_audit_service(self):
+        with tempfile.TemporaryDirectory() as temp:
+            os.chmod(temp, 0o710)
+            os.chown(temp, os.geteuid(), os.getegid())
+            socket_path = Path(temp) / "audit-service.sock"
+            server = READER.create_listener(
+                str(socket_path), expected_uid=os.geteuid(),
+                expected_gid=os.getegid(), socket_gid=os.getegid()
+            )
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                client.connect(str(socket_path))
+                peer_pid, peer_uid, peer_gid = READER.peercred(client)
+                self.assertGreater(peer_pid, 0)
+                self.assertEqual(peer_uid, os.geteuid())
+                self.assertEqual(peer_gid, os.getegid())
+                self.assertEqual(os.stat(socket_path).st_uid, os.geteuid())
+                self.assertEqual(os.stat(socket_path).st_gid, os.getegid())
+                self.assertEqual(stat.S_IMODE(os.stat(socket_path).st_mode), 0o660)
+            finally:
+                client.close()
+                server.close()
+                READER.remove_owned_socket(
+                    str(socket_path), expected_uid=os.geteuid(),
+                    socket_gid=os.getegid()
+                )
+
+    def test_service_owned_socket_rejects_wrong_parent_mode(self):
+        with tempfile.TemporaryDirectory() as temp:
+            os.chmod(temp, 0o750)
+            os.chown(temp, os.geteuid(), os.getegid())
+            socket_path = Path(temp) / "audit-service.sock"
+            with self.assertRaisesRegex(READER.AuditReaderError,
+                                        "AUDIT_READER_SOCKET_PARENT_CUSTODY_INVALID"):
+                READER.create_listener(
+                    str(socket_path), expected_uid=os.geteuid(),
+                    expected_gid=os.getegid(), socket_gid=os.getegid()
+                )
+
     def test_unix_socket_rejects_wrong_server_peer_uid(self):
         socket_path = Path(self.temp.name) / "audit-peer.sock"
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -504,15 +543,18 @@ class OpenClawAuditReaderTests(unittest.TestCase):
         socket_unit = (HERE / "issue1968-openclaw-audit-reader-dev.socket.candidate").read_text()
         tmpfiles = (HERE / "issue1968-openclaw-audit-reader-dev.tmpfiles.conf.candidate").read_text()
         self.assertIn("OPENCLAW_AUDIT_READER_ENABLED=false", service)
+        self.assertIn("RuntimeDirectory=cst1968-audit", service)
+        self.assertIn("RuntimeDirectoryMode=0710", service)
+        self.assertNotIn("cst1968-audit-dev.socket", service)
         self.assertIn("BindReadOnlyPaths=", service)
         self.assertIn("ProtectHome=yes", service)
         self.assertIn("PrivateNetwork=yes", service)
         self.assertIn("RestrictAddressFamilies=AF_UNIX", service)
         self.assertIn("NoNewPrivileges=yes", service)
         self.assertNotIn("LoadCredential", service)
-        self.assertIn("SocketGroup=cst1968-audits", socket_unit)
-        self.assertIn("SocketMode=0660", socket_unit)
-        self.assertIn("0750 root cst1968-audits", tmpfiles)
+        self.assertIn("RETIRED", socket_unit)
+        self.assertIn("RETIRED", tmpfiles)
+        self.assertNotIn("LISTEN_FDS", (HERE / "issue1968-openclaw-audit-reader.py").read_text())
 
 
 if __name__ == "__main__":
