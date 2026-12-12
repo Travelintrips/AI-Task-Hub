@@ -1,0 +1,2 @@
+# CANDIDATE ONLY — create only after source review and explicit DEV admission.
+d /var/lib/cst1968-audit-snapshot 0750 root cst1968-audits -

@@ -7,6 +7,7 @@ import io
 import json
 import os
 import socket
+import stat
 import sqlite3
 import tempfile
 import threading
@@ -98,6 +99,23 @@ def make_database(path: Path, *, context=None, duplicate=False, raw_json=None, r
                 context_bytes INTEGER NOT NULL
             )
         """)
+        conn.execute("""
+            CREATE TABLE snapshot_metadata (
+                singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+                schema_version INTEGER NOT NULL CHECK (schema_version=1),
+                generated_at_ms INTEGER NOT NULL,
+                source_db_uid INTEGER NOT NULL,
+                source_db_gid INTEGER NOT NULL,
+                source_db_size_bytes INTEGER NOT NULL,
+                source_db_mtime_ns INTEGER NOT NULL
+            )
+        """)
+        conn.execute("PRAGMA application_id=1127299382")
+        conn.execute("PRAGMA user_version=1")
+        conn.execute(
+            "INSERT INTO snapshot_metadata VALUES (1, 1, ?, 1000, 1000, 1, 1)",
+            (NOW,),
+        )
         conn.execute(
             "INSERT INTO execution_identity_contexts VALUES (?, ?, ?, ?, ?, ?, ?)",
             tuple(row[k] for k in (
@@ -188,6 +206,29 @@ class OpenClawAuditReaderTests(unittest.TestCase):
         self.assertNotIn("runtimeRef", result)
         self.assertNotIn("message", result)
         self.assertEqual(len(result["contextSha256"]), 64)
+
+    def test_snapshot_metadata_is_required_and_schema_is_exact(self):
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("DROP TABLE snapshot_metadata")
+        self.denied("OPENCLAW_AUDIT_SNAPSHOT_SCHEMA_INVALID")
+
+    def test_snapshot_metadata_must_be_recent(self):
+        with sqlite3.connect(self.db) as conn:
+            conn.execute(
+                "UPDATE snapshot_metadata SET generated_at_ms=?",
+                (NOW - READER.SNAPSHOT_MAX_AGE_MS - 1,),
+            )
+        self.denied("OPENCLAW_AUDIT_SNAPSHOT_STALE")
+
+    def test_snapshot_rejects_unexpected_tables(self):
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("CREATE TABLE transcript_leak(message TEXT)")
+        self.denied("OPENCLAW_AUDIT_SNAPSHOT_SCHEMA_INVALID")
+
+    def test_snapshot_source_custody_metadata_must_be_valid(self):
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("UPDATE snapshot_metadata SET source_db_uid=-1")
+        self.denied("OPENCLAW_AUDIT_SNAPSHOT_SOURCE_CUSTODY_INVALID")
 
     def test_discovery_requires_one_exact_context_and_successful_gateway_terminal_events(self):
         add_successful_run_events(self.db)
@@ -428,6 +469,45 @@ class OpenClawAuditReaderTests(unittest.TestCase):
         self.assertEqual(response["agentId"], AGENT)
         self.assertEqual(response["executionId"], EXECUTION_ID)
 
+    def test_service_owned_socket_peer_credentials_match_audit_service(self):
+        with tempfile.TemporaryDirectory() as temp:
+            os.chmod(temp, 0o710)
+            os.chown(temp, os.geteuid(), os.getegid())
+            socket_path = Path(temp) / "audit-service.sock"
+            server = READER.create_listener(
+                str(socket_path), expected_uid=os.geteuid(),
+                expected_gid=os.getegid(), socket_gid=os.getegid()
+            )
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                client.connect(str(socket_path))
+                peer_pid, peer_uid, peer_gid = READER.peercred(client)
+                self.assertGreater(peer_pid, 0)
+                self.assertEqual(peer_uid, os.geteuid())
+                self.assertEqual(peer_gid, os.getegid())
+                self.assertEqual(os.stat(socket_path).st_uid, os.geteuid())
+                self.assertEqual(os.stat(socket_path).st_gid, os.getegid())
+                self.assertEqual(stat.S_IMODE(os.stat(socket_path).st_mode), 0o660)
+            finally:
+                client.close()
+                server.close()
+                READER.remove_owned_socket(
+                    str(socket_path), expected_uid=os.geteuid(),
+                    socket_gid=os.getegid()
+                )
+
+    def test_service_owned_socket_rejects_wrong_parent_mode(self):
+        with tempfile.TemporaryDirectory() as temp:
+            os.chmod(temp, 0o750)
+            os.chown(temp, os.geteuid(), os.getegid())
+            socket_path = Path(temp) / "audit-service.sock"
+            with self.assertRaisesRegex(READER.AuditReaderError,
+                                        "AUDIT_READER_SOCKET_PARENT_CUSTODY_INVALID"):
+                READER.create_listener(
+                    str(socket_path), expected_uid=os.geteuid(),
+                    expected_gid=os.getegid(), socket_gid=os.getegid()
+                )
+
     def test_unix_socket_rejects_wrong_server_peer_uid(self):
         socket_path = Path(self.temp.name) / "audit-peer.sock"
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -504,15 +584,38 @@ class OpenClawAuditReaderTests(unittest.TestCase):
         socket_unit = (HERE / "issue1968-openclaw-audit-reader-dev.socket.candidate").read_text()
         tmpfiles = (HERE / "issue1968-openclaw-audit-reader-dev.tmpfiles.conf.candidate").read_text()
         self.assertIn("OPENCLAW_AUDIT_READER_ENABLED=false", service)
+        self.assertIn("RuntimeDirectory=cst1968-audit", service)
+        self.assertIn("RuntimeDirectoryMode=0710", service)
+        self.assertNotIn("cst1968-audit-dev.socket", service)
         self.assertIn("BindReadOnlyPaths=", service)
         self.assertIn("ProtectHome=yes", service)
         self.assertIn("PrivateNetwork=yes", service)
         self.assertIn("RestrictAddressFamilies=AF_UNIX", service)
         self.assertIn("NoNewPrivileges=yes", service)
         self.assertNotIn("LoadCredential", service)
-        self.assertIn("SocketGroup=cst1968-audits", socket_unit)
-        self.assertIn("SocketMode=0660", socket_unit)
-        self.assertIn("0750 root cst1968-audits", tmpfiles)
+        self.assertIn(
+            "ConditionPathExists=/var/lib/cst1968-audit-snapshot/openclaw-identity.sqlite",
+            service,
+        )
+        self.assertIn(
+            "Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_UID=0", service
+        )
+        self.assertIn(
+            "Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_GID=971", service
+        )
+        self.assertIn(
+            "Environment=CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_UID=971", service
+        )
+        self.assertIn(
+            "Environment=CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_GID=970", service
+        )
+        self.assertIn(
+            "BindReadOnlyPaths=/var/lib/cst1968-audit-snapshot", service
+        )
+        self.assertNotIn("/var/lib/docker/volumes/", service)
+        self.assertIn("RETIRED", socket_unit)
+        self.assertIn("RETIRED", tmpfiles)
+        self.assertNotIn("LISTEN_FDS", (HERE / "issue1968-openclaw-audit-reader.py").read_text())
 
 
 if __name__ == "__main__":

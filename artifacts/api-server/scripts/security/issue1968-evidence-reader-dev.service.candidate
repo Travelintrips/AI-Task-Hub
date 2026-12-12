@@ -8,8 +8,8 @@ ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/reviewer-key-pinn
 ConditionPathExists=/etc/cst-issue1968-reviewer-dev/public/reviewer-public.pem
 ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/enable-openclaw-audit-reader
 ConditionPathExists=/etc/credstore.encrypted/cst1968-evidence-conninfo
-Requires=cst1968-evidence-dev.socket cst1968-audit-dev.socket
-After=network-online.target cst1968-audit-dev.socket
+Requires=cst1968-evidence-dev.socket cst1968-audit-dev.service
+After=network-online.target cst1968-audit-dev.service
 Wants=network-online.target
 
 [Service]
@@ -21,9 +21,9 @@ Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_ENABLED=false
 Environment=CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA=
 Environment=CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_BUNDLE_SHA256=
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_SOCKET=/run/cst1968-audit/read.sock
-Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_UID=
-Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_GID=
-Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_SOCKET_GID=
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_UID=972
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_GID=971
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_SOCKET_GID=971
 Environment=CST_DEV_ISSUE1968_REVIEWER_SPKI_SHA256=a447faa5b9e8214d29b345c83b3036a26289c0cf5b16d8d73603bf619fe372ab
 Environment=CST_DEV_ISSUE1968_REVIEWER_PUBLIC_KEY=/etc/cst-issue1968-reviewer-dev/public/reviewer-public.pem
 Environment=CST_DEV_ISSUE1968_ALLOWED_SIGNER_UID=dynamic

@@ -1,7 +1,8 @@
 -- Issue #1968 CST-DEV schema candidate v2.
 -- SOURCE-ONLY: DO NOT APPLY to Supabase CST-DEV or PROD from this file.
--- This is reviewable DDL, not a migration. All roles are NOLOGIN. Passwords
--- and connection credentials require a separate approved provisioning step.
+-- This is reviewable DDL, not a migration. Service roles are NOLOGIN. A single
+-- dedicated LOGIN principal may connect and SET ROLE into the NOLOGIN evidence
+-- reader; its password/conninfo require separate secure provisioning.
 -- No B001-06 / Issue #1947 roles, tables, tickets, or approvals are reused.
 --
 -- Target: CST-DEV project xssrfshdrtdfupgqwfdw, database postgres, PG17+.
@@ -34,6 +35,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='issue1968_signer_evidence_reader') THEN
     EXECUTE 'CREATE ROLE issue1968_signer_evidence_reader NOLOGIN NOINHERIT NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION';
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='issue1968_evidence_reader_login') THEN
+    EXECUTE 'CREATE ROLE issue1968_evidence_reader_login LOGIN NOINHERIT NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION';
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='issue1968_owner_decision_writer') THEN
     EXECUTE 'CREATE ROLE issue1968_owner_decision_writer NOLOGIN NOINHERIT NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION';
   END IF;
@@ -59,13 +63,70 @@ BEGIN
   LOOP
     IF r.rolcanlogin OR r.rolbypassrls OR r.rolsuper OR r.rolcreatedb
        OR r.rolcreaterole OR r.rolinherit OR r.rolreplication
-       OR EXISTS (SELECT 1 FROM pg_auth_members m
-                  WHERE m.member=r.oid OR m.roleid=r.oid) THEN
+       OR EXISTS (
+         SELECT 1 FROM pg_auth_members m
+         WHERE (m.member=r.oid OR m.roleid=r.oid)
+           AND NOT (
+             m.member=(SELECT oid FROM pg_roles WHERE rolname='postgres')
+             AND m.roleid=r.oid
+             AND m.grantor=(SELECT oid FROM pg_roles WHERE rolname='supabase_admin')
+             AND m.admin_option IS TRUE
+             AND m.inherit_option IS FALSE
+             AND m.set_option IS FALSE
+           )
+           AND NOT (
+             r.rolname='issue1968_signer_evidence_reader'
+             AND m.member=(SELECT oid FROM pg_roles WHERE rolname='issue1968_evidence_reader_login')
+             AND m.roleid=r.oid
+             AND m.grantor=(SELECT oid FROM pg_roles WHERE rolname='postgres')
+             AND m.admin_option IS FALSE
+             AND m.inherit_option IS FALSE
+             AND m.set_option IS TRUE
+           )
+       ) THEN
       RAISE EXCEPTION 'ISSUE1968_RESERVED_ROLE_PRIVILEGE_OR_MEMBERSHIP_DRIFT: %',r.rolname;
     END IF;
   END LOOP;
 END
 $role_guard$;
+
+-- The LOGIN role is deliberately separate from the NOLOGIN data role.
+-- It receives only database CONNECT and SET ROLE membership, not schema/table grants.
+DO $login_guard$
+DECLARE r record;
+BEGIN
+  SELECT oid,rolname,rolcanlogin,rolbypassrls,rolsuper,rolcreatedb,
+         rolcreaterole,rolinherit,rolreplication
+    INTO r FROM pg_roles WHERE rolname='issue1968_evidence_reader_login';
+  IF NOT FOUND OR NOT r.rolcanlogin OR r.rolbypassrls OR r.rolsuper
+     OR r.rolcreatedb OR r.rolcreaterole OR r.rolinherit OR r.rolreplication
+     OR EXISTS (
+       SELECT 1 FROM pg_auth_members m
+       WHERE (m.member=r.oid OR m.roleid=r.oid)
+         AND NOT (
+           m.member=(SELECT oid FROM pg_roles WHERE rolname='postgres')
+           AND m.roleid=r.oid
+           AND m.grantor=(SELECT oid FROM pg_roles WHERE rolname='supabase_admin')
+           AND m.admin_option IS TRUE
+           AND m.inherit_option IS FALSE
+           AND m.set_option IS FALSE
+         )
+         AND NOT (
+           m.member=r.oid
+           AND m.roleid=(SELECT oid FROM pg_roles WHERE rolname='issue1968_signer_evidence_reader')
+           AND m.grantor=(SELECT oid FROM pg_roles WHERE rolname='postgres')
+           AND m.admin_option IS FALSE
+           AND m.inherit_option IS FALSE
+           AND m.set_option IS TRUE
+         )
+     ) THEN
+    RAISE EXCEPTION 'ISSUE1968_EVIDENCE_LOGIN_ROLE_PRIVILEGE_OR_MEMBERSHIP_DRIFT';
+  END IF;
+END
+$login_guard$;
+
+GRANT issue1968_signer_evidence_reader TO issue1968_evidence_reader_login
+  WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
 
 GRANT CONNECT ON DATABASE postgres TO
   issue1968_owner_otp_issuer,
@@ -73,15 +134,16 @@ GRANT CONNECT ON DATABASE postgres TO
   issue1968_review_receipt_revoker,
   issue1968_signer_evidence_reader,
   issue1968_owner_decision_writer,
-  issue1968_owner_decision_reader;
+  issue1968_owner_decision_reader,
+  issue1968_evidence_reader_login;
 GRANT USAGE ON SCHEMA ai_platform TO
   issue1968_owner_otp_issuer,
   issue1968_openclaw_review_receipt_writer,
   issue1968_review_receipt_revoker,
   issue1968_signer_evidence_reader,
   issue1968_owner_decision_writer,
-  issue1968_owner_decision_reader;
-GRANT USAGE ON SCHEMA auth TO issue1968_signer_evidence_reader;
+  issue1968_owner_decision_reader,
+  issue1968_schema_owner;
 
 CREATE TABLE ai_platform.issue1968_openclaw_review_receipts (
   receipt_sha256 text PRIMARY KEY CHECK (receipt_sha256 ~ '^[a-f0-9]{64}$'),
@@ -141,7 +203,6 @@ CREATE TABLE ai_platform.issue1968_openclaw_review_receipts (
     AND receipt_claims_json->>'issuedAtMs' ~ '^[0-9]{10,16}$'
   )
 );
-ALTER TABLE ai_platform.issue1968_openclaw_review_receipts OWNER TO issue1968_schema_owner;
 ALTER TABLE ai_platform.issue1968_openclaw_review_receipts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ai_platform.issue1968_openclaw_review_receipts FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE ai_platform.issue1968_openclaw_review_receipts FROM PUBLIC,anon,authenticated,service_role;
@@ -154,7 +215,6 @@ CREATE TABLE ai_platform.issue1968_review_receipt_revocations (
   revoked_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   reason_sha256 text NOT NULL CHECK (reason_sha256 ~ '^[a-f0-9]{64}$')
 );
-ALTER TABLE ai_platform.issue1968_review_receipt_revocations OWNER TO issue1968_schema_owner;
 ALTER TABLE ai_platform.issue1968_review_receipt_revocations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ai_platform.issue1968_review_receipt_revocations FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE ai_platform.issue1968_review_receipt_revocations FROM PUBLIC,anon,authenticated,service_role;
@@ -190,7 +250,6 @@ CREATE TABLE ai_platform.issue1968_owner_otp_reservations (
     CHECK (attempt_sha256 IS NULL OR attempt_sha256 ~ '^[a-f0-9]{64}$'),
   CHECK ((attempt_used_at IS NULL)=(attempt_sha256 IS NULL))
 );
-ALTER TABLE ai_platform.issue1968_owner_otp_reservations OWNER TO issue1968_schema_owner;
 ALTER TABLE ai_platform.issue1968_owner_otp_reservations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ai_platform.issue1968_owner_otp_reservations FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE ai_platform.issue1968_owner_otp_reservations FROM PUBLIC,anon,authenticated,service_role;
@@ -221,7 +280,6 @@ CREATE TABLE ai_platform.issue1968_signed_owner_decisions (
     AND receipt_json->>'signatureBase64url' ~ '^[A-Za-z0-9_-]{86}$'
   )
 );
-ALTER TABLE ai_platform.issue1968_signed_owner_decisions OWNER TO issue1968_schema_owner;
 ALTER TABLE ai_platform.issue1968_signed_owner_decisions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ai_platform.issue1968_signed_owner_decisions FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE ai_platform.issue1968_signed_owner_decisions FROM PUBLIC,anon,authenticated,service_role;
@@ -267,19 +325,7 @@ GRANT INSERT(otp_attempt_sha256,receipt_sha256,issue,environment,scope,receipt_j
 GRANT SELECT(otp_attempt_sha256,receipt_sha256,issue,environment,scope,receipt_json,inserted_at)
   ON ai_platform.issue1968_signed_owner_decisions TO issue1968_owner_decision_reader;
 
-GRANT SELECT(id,user_id,created_at,not_after) ON auth.sessions
-  TO issue1968_signer_evidence_reader;
-GRANT SELECT(id,email,email_confirmed_at,deleted_at,is_anonymous) ON auth.users
-  TO issue1968_signer_evidence_reader;
-GRANT SELECT(user_id,provider,provider_id) ON auth.identities
-  TO issue1968_signer_evidence_reader;
-GRANT SELECT(id,email,role,account_type,status,must_change_password)
-  ON ai_platform.internal_users TO issue1968_signer_evidence_reader;
-CREATE POLICY issue1968_evidence_reader_owner_profile
-  ON ai_platform.internal_users FOR SELECT
-  TO issue1968_signer_evidence_reader
-  USING (role='owner' AND account_type='internal'
-    AND status='active' AND must_change_password IS FALSE);
+
 
 CREATE POLICY issue1968_review_receipt_writer_insert
   ON ai_platform.issue1968_openclaw_review_receipts FOR INSERT
@@ -348,6 +394,95 @@ CREATE POLICY issue1968_decision_reader_select
   TO issue1968_owner_decision_reader
   USING (issue=1968 AND environment='CST-DEV'
     AND scope='ISSUE1968_SIGNED_OWNER_DECISION_CST_DEV');
+
+-- Transfer ownership only after all tables, policies and grants are created.
+-- PostgreSQL requires the target owner to have CREATE on the schema and the
+-- current owner to be able to SET ROLE to it. Both permissions are temporary.
+GRANT CREATE ON SCHEMA ai_platform TO issue1968_schema_owner;
+GRANT issue1968_schema_owner TO postgres WITH SET TRUE, INHERIT FALSE;
+ALTER TABLE ai_platform.issue1968_openclaw_review_receipts OWNER TO issue1968_schema_owner;
+ALTER TABLE ai_platform.issue1968_review_receipt_revocations OWNER TO issue1968_schema_owner;
+ALTER TABLE ai_platform.issue1968_owner_otp_reservations OWNER TO issue1968_schema_owner;
+ALTER TABLE ai_platform.issue1968_signed_owner_decisions OWNER TO issue1968_schema_owner;
+REVOKE CREATE ON SCHEMA ai_platform FROM issue1968_schema_owner;
+REVOKE issue1968_schema_owner FROM postgres GRANTED BY postgres;
+
+-- Supabase Auth tables are RLS-enabled with no reader policies. Do not grant
+-- direct SELECT to the evidence reader. Instead expose one session/user/email-
+-- digest-bound read through a fixed-search-path definer owned by postgres.
+CREATE OR REPLACE FUNCTION ai_platform.issue1968_read_owner_auth_binding(
+  p_session_id uuid,
+  p_user_id uuid,
+  p_internal_user_id integer,
+  p_owner_email_sha256 text
+)
+RETURNS TABLE (
+  session_id text,
+  user_id text,
+  session_created_at timestamptz,
+  session_not_after timestamptz,
+  auth_email text,
+  email_confirmed_at timestamptz,
+  deleted_at timestamptz,
+  is_anonymous boolean,
+  internal_user_id integer,
+  internal_email text,
+  internal_role text,
+  account_type text,
+  internal_status text,
+  must_change_password boolean,
+  google_provider_ids text[]
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+  SELECT
+    s.id::text,
+    s.user_id::text,
+    s.created_at,
+    s.not_after,
+    u.email,
+    u.email_confirmed_at,
+    u.deleted_at,
+    u.is_anonymous,
+    iu.id,
+    iu.email,
+    iu.role,
+    iu.account_type,
+    iu.status,
+    iu.must_change_password,
+    COALESCE(
+      array_agg(DISTINCT i.provider_id) FILTER (WHERE i.provider = 'google'),
+      ARRAY[]::text[]
+    )
+  FROM auth.sessions AS s
+  JOIN auth.users AS u ON u.id = s.user_id
+  JOIN ai_platform.internal_users AS iu
+    ON lower(btrim(iu.email)) = lower(btrim(u.email))
+   AND (p_internal_user_id IS NULL OR iu.id = p_internal_user_id)
+  LEFT JOIN auth.identities AS i
+    ON i.user_id = u.id AND i.provider = 'google'
+  WHERE s.id = p_session_id
+    AND s.user_id = p_user_id
+    AND p_owner_email_sha256 ~ '^[a-f0-9]{64}$'
+    AND encode(
+      extensions.digest(lower(btrim(u.email)), 'sha256'),
+      'hex'
+    ) = p_owner_email_sha256
+  GROUP BY s.id, s.user_id, s.created_at, s.not_after,
+           u.email, u.email_confirmed_at, u.deleted_at, u.is_anonymous,
+           iu.id, iu.email, iu.role, iu.account_type,
+           iu.status, iu.must_change_password
+$function$;
+
+REVOKE ALL ON FUNCTION
+  ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION
+  ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)
+  TO issue1968_signer_evidence_reader;
 
 COMMIT;
 

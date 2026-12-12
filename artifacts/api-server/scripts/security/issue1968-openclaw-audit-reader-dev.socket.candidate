@@ -1,16 +1,3 @@
-# CANDIDATE ONLY — NOT INSTALLED OR ENABLED.
-[Unit]
-Description=CST-DEV Issue #1968 OpenClaw audit identity AF_UNIX socket (dormant candidate)
-ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/enable-openclaw-audit-reader
-
-[Socket]
-ListenStream=/run/cst1968-audit/read.sock
-SocketUser=cst1968-audit
-SocketGroup=cst1968-audits
-SocketMode=0660
-DirectoryMode=0750
-RemoveOnStop=yes
-Service=cst1968-audit-dev.service
-
-[Install]
-WantedBy=sockets.target
+# RETIRED — DO NOT INSTALL.
+# systemd socket activation makes SO_PEERCRED identify PID 1 to clients,
+# not the audit service. The audit reader now creates and owns its AF_UNIX socket.

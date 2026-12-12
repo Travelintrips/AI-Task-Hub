@@ -1,0 +1,59 @@
+# CANDIDATE ONLY — NOT INSTALLED, ENABLED, OR RUNNING.
+# Root-only read of the OpenClaw Gateway SQLite source; publishes a filtered
+# identity-only snapshot. No source database writes, network, transcript export,
+# OTP, signing, worker dispatch, or production access.
+[Unit]
+Description=CST-DEV Issue #1968 filtered OpenClaw identity snapshot generator (dormant)
+ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/enable-openclaw-audit-snapshot
+ConditionPathExists=/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state/openclaw.sqlite
+ConditionPathIsDirectory=/var/lib/cst1968-audit-snapshot
+
+[Service]
+Type=oneshot
+User=root
+Group=cst1968-audits
+RuntimeDirectory=cst1968-openclaw-snapshot-stage
+RuntimeDirectoryMode=0700
+Environment=CST_DEV_ISSUE1968_OPENCLAW_SNAPSHOT_GENERATOR_ENABLED=false
+ExecStart=/usr/bin/python3 -I -B /opt/cst1968-audit/snapshot_generator.py --source-db /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state/openclaw.sqlite --target-dir /var/lib/cst1968-audit-snapshot --staging-dir /run/cst1968-openclaw-snapshot-stage --source-uid 1000 --source-gid 1000 --output-uid 0 --output-gid 971
+UMask=0077
+TimeoutStartSec=45
+Restart=no
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+ProcSubset=pid
+ReadOnlyPaths=/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state
+ReadWritePaths=/var/lib/cst1968-audit-snapshot
+InaccessiblePaths=/etc/credstore.encrypted /etc/ssh /etc/shadow /etc/gshadow /etc/sudoers /etc/sudoers.d /etc/ssl/private /root /home /opt/actions-runner /var/lib/docker/containers /var/lib/docker/image -/var/lib/docker/overlay2 /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/agents /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/cache /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/logs /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/media /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/migration /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/plugin-skills /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/tmp /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/trajectory-exports /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/workspace /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/config-journal-fingerprint.key /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.backup-issue238-scoped-host-20261125 /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.bak /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.bak-auth-20261009 /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.bak-before-dell-trustedproxy-20261124 /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.bak-before-openai-fallback-20261009 /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.bak-issue1968-tokenref /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.bak.1 /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.bak.2 /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.bak.3 /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.bak.4 /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.before-bounded-coding-auto-20261124 /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.last-good /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.pre-ai-task-oneshot-20261211.bak /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.pre-exact-model-runtime-20261211.bak /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.pre-issue1968-audit-identity-20261211.bak /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.pre-issue1968-reviewer-readonly-20261211.bak /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.pre-openclaw-runtime-20261211.bak /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/openclaw.json.pre-windows-browser-20261012.bak /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/result-outbox.sqlite /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state/openclaw-quarantine.sqlite /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state/openclaw.sqlite.bak-stale-gateway-lease-20261008 /var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state/openclaw.sqlite.pre-startup-migration-995534c1-00e1-4dc6-b99e-a3d1da56ac6d.bak
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+StandardOutput=journal
+StandardError=journal
+
+# CAP_DAC_READ_SEARCH is the only elevated capability: it permits traversal
+# and reading of the private githubrunner-owned source path. It does not grant
+# writes, ownership changes, Docker access, or network access.
+# Runtime staging is root:cst1968-audits 0700 and is removed after each run.
+# The persistent output directory is root:cst1968-audits 0750; the published
+# SQLite file is root:cst1968-audits 0440 and atomically replaced.
+# The generator copies only execution_identity_contexts and reviewer agent_run
+# start/finish metadata. Full source backup exists only inside private /run
+# staging and is deleted before the service exits.
+# Enable requires a separate explicit marker and a reviewed drop-in changing
+# the generator enable environment from false to true. This candidate alone
+# does not create either authorization.
