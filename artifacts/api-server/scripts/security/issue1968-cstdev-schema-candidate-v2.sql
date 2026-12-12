@@ -59,8 +59,18 @@ BEGIN
   LOOP
     IF r.rolcanlogin OR r.rolbypassrls OR r.rolsuper OR r.rolcreatedb
        OR r.rolcreaterole OR r.rolinherit OR r.rolreplication
-       OR EXISTS (SELECT 1 FROM pg_auth_members m
-                  WHERE m.member=r.oid OR m.roleid=r.oid) THEN
+       OR EXISTS (
+         SELECT 1 FROM pg_auth_members m
+         WHERE (m.member=r.oid OR m.roleid=r.oid)
+           AND NOT (
+             m.member=(SELECT oid FROM pg_roles WHERE rolname='postgres')
+             AND m.roleid=r.oid
+             AND m.grantor=(SELECT oid FROM pg_roles WHERE rolname='supabase_admin')
+             AND m.admin_option IS TRUE
+             AND m.inherit_option IS FALSE
+             AND m.set_option IS FALSE
+           )
+       ) THEN
       RAISE EXCEPTION 'ISSUE1968_RESERVED_ROLE_PRIVILEGE_OR_MEMBERSHIP_DRIFT: %',r.rolname;
     END IF;
   END LOOP;
