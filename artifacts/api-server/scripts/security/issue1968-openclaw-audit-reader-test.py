@@ -463,8 +463,12 @@ class OpenClawAuditReaderTests(unittest.TestCase):
             return READER.read_frame(client)
 
     def test_peercred_returns_pid_uid_gid_in_linux_order(self):
-        with socket.socketpair() as (local, peer):
+        local, peer = socket.socketpair()
+        try:
             pid, uid, gid = READER.peercred(local)
+        finally:
+            local.close()
+            peer.close()
         self.assertEqual(pid, os.getpid())
         self.assertEqual(uid, os.geteuid())
         self.assertEqual(gid, os.getegid())
