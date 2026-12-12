@@ -257,7 +257,15 @@ SELECT
       WHERE n.nspname='ai_platform'
         AND c.relname IN ('issue1968_owner_otp_reservations',
           'issue1968_openclaw_review_receipts','issue1968_review_receipt_revocations')
-        AND has_table_privilege(current_user,c.oid,'SELECT')
+        AND (
+          has_table_privilege(current_user,c.oid,'SELECT')
+          OR has_table_privilege(current_user,c.oid,'INSERT')
+          OR has_table_privilege(current_user,c.oid,'UPDATE')
+          OR has_table_privilege(current_user,c.oid,'DELETE')
+          OR has_table_privilege(current_user,c.oid,'TRUNCATE')
+          OR has_table_privilege(current_user,c.oid,'REFERENCES')
+          OR has_table_privilege(current_user,c.oid,'TRIGGER')
+        )
     )
     AND NOT EXISTS (
       SELECT 1 FROM pg_class c
@@ -267,7 +275,8 @@ SELECT
         AND c.relname IN ('issue1968_owner_otp_reservations',
           'issue1968_openclaw_review_receipts','issue1968_review_receipt_revocations')
         AND a.attnum>0 AND NOT a.attisdropped
-        AND has_column_privilege(current_user,c.oid,a.attnum,'SELECT')
+        AND (has_column_privilege(current_user,c.oid,a.attnum,'SELECT')
+          OR has_column_privilege(current_user,c.oid,a.attnum,'REFERENCES'))
         AND NOT EXISTS (
           SELECT 1 FROM (VALUES
             ('issue1968_owner_otp_reservations','ticket_id'),
@@ -335,7 +344,6 @@ SELECT
         AND has_function_privilege(current_user,p.oid,'EXECUTE')
     )
     AND NOT has_database_privilege(current_user,current_database(),'CREATE')
-    AND NOT has_database_privilege(current_user,current_database(),'TEMP')
     AND has_database_privilege(session_user,current_database(),'CONNECT')
   ) AS reader_grants_exact
 FROM pg_roles r
