@@ -6,7 +6,8 @@ Status: protocol specification; no evidence-reader service, DB connection, migra
 
 - The signer holds only the Ed25519 private key and a local one-shot replay ledger.
 - The signer has no PostgreSQL, SMTP, HTTP, or worker-dispatch access.
-- The evidence reader is a separate process with a distinct PostgreSQL read-only login. It is the only authority that can attest persisted OTP and signed-review evidence.
+- The evidence reader is a separate process with a distinct PostgreSQL LOGIN principal `issue1968_evidence_reader_login`; it must execute `SET ROLE issue1968_signer_evidence_reader` into the NOLOGIN read-only data role. At runtime `session_user` remains the LOGIN principal and `current_user` is the NOLOGIN role. Exactly one membership is allowed, with SET TRUE, INHERIT FALSE, ADMIN FALSE.
+- The NOLOGIN role receives no direct Auth schema usage or Auth-table grants. A narrowly scoped SECURITY DEFINER helper owned by `issue1968_schema_owner`, with fixed `search_path` and RLS enabled, returns only the exact Owner session/profile binding and linked Google identity metadata.
 - The signer accepts the reader only over AF_UNIX. The socket parent must be root-owned, group-owned by cst-issue1968-evidence-readers, mode 0750; the socket must be owned by the configured reader UID, same group, mode 0660. Linux SO_PEERCRED UID/GID must match the socket owner/group.
 - The reader database role must be issue1968_signer_evidence_reader for both current_user and session_user, PostgreSQL 17+, CST-DEV, read-only, FORCE RLS, no BYPASSRLS/superuser, and no INSERT/UPDATE/DELETE/TRUNCATE privileges.
 - The reader must independently verify the reviewer receipt cryptographic signature using its own pinned reviewer trust root. A SHA-256 hash or an OpenClaw narrative alone is not a signed reviewer receipt.
@@ -83,7 +84,7 @@ The reader must prove:
 - the Owner Auth user ID is exactly linked to one Google provider identity row (provider='google', identities.user_id equals the requested auth.users.id, provider_id is present), the session expiry is non-null and in the future, the role is owner/super_admin and active, and the stored Owner session digest matches the consumed attempt;
 - the review receipt is persisted and its signature verifies; reviewer is cst-engineering-reviewer, executor is gpt02-dev, and they are distinct;
 - reviewed baseline, candidate, archive, and rollback digests match the pinned Issue #1968 tuple;
-- the DB facts prove the exact LOGIN-to-NOLOGIN role membership, exact column grants, no direct Auth-schema/table access by the reader, and least-privilege read-only execution.
+- the DB facts prove `current_user=issue1968_signer_evidence_reader`, `session_user=issue1968_evidence_reader_login`, the exact single LOGIN-to-NOLOGIN role membership, exact column grants, no direct Auth-schema/table access by the reader, and least-privilege read-only execution.
 
 No OTP code, bearer ticket, session token, email address, or private key may be returned to the signer or written to logs.
 
