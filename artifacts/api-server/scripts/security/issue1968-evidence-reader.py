@@ -140,6 +140,20 @@ SELECT
   (SELECT login_role.rolcanlogin FROM pg_roles login_role WHERE login_role.rolname = session_user) AS session_user_can_login,
   (SELECT login_role.rolbypassrls FROM pg_roles login_role WHERE login_role.rolname = session_user) AS session_user_bypass_rls,
   (SELECT login_role.rolsuper FROM pg_roles login_role WHERE login_role.rolname = session_user) AS session_user_superuser,
+  r.rolinherit AS evidence_role_inherit,
+  (SELECT login_role.rolinherit FROM pg_roles login_role WHERE login_role.rolname = session_user) AS session_user_inherit,
+  (
+    (SELECT count(*) FROM pg_auth_members m
+     WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = session_user)
+       AND m.roleid = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+       AND m.set_option IS TRUE AND m.inherit_option IS FALSE AND m.admin_option IS FALSE) = 1
+    AND (SELECT count(*) FROM pg_auth_members m
+         WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+            OR m.roleid = (SELECT oid FROM pg_roles WHERE rolname = current_user)) = 1
+    AND (SELECT count(*) FROM pg_auth_members m
+         WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = session_user)
+            OR m.roleid = (SELECT oid FROM pg_roles WHERE rolname = session_user)) = 1
+  ) AS exact_role_membership,
   (has_schema_privilege(current_user, 'ai_platform', 'CREATE')
    OR has_schema_privilege(current_user, 'auth', 'CREATE')) AS can_create,
   (has_schema_privilege(current_user, 'auth', 'USAGE')
@@ -205,7 +219,87 @@ SELECT
       current_user,
       'ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)',
       'EXECUTE'
-    )) AS can_read_required
+    )) AS can_read_required,
+  (
+    NOT EXISTS (
+      SELECT 1 FROM (VALUES
+        ('issue1968_owner_otp_reservations','ticket_id'),
+        ('issue1968_owner_otp_reservations','ticket_id_sha256'),
+        ('issue1968_owner_otp_reservations','nonce_sha256'),
+        ('issue1968_owner_otp_reservations','owner_google_uid'),
+        ('issue1968_owner_otp_reservations','owner_google_uid_sha256'),
+        ('issue1968_owner_otp_reservations','owner_auth_session_id'),
+        ('issue1968_owner_otp_reservations','owner_internal_user_id'),
+        ('issue1968_owner_otp_reservations','owner_email_sha256'),
+        ('issue1968_owner_otp_reservations','owner_session_sha256'),
+        ('issue1968_owner_otp_reservations','review_receipt_sha256'),
+        ('issue1968_owner_otp_reservations','rollback_plan_sha256'),
+        ('issue1968_owner_otp_reservations','baseline_sha'),
+        ('issue1968_owner_otp_reservations','candidate_sha'),
+        ('issue1968_owner_otp_reservations','archive_sha256'),
+        ('issue1968_owner_otp_reservations','scope'),
+        ('issue1968_owner_otp_reservations','issued_at'),
+        ('issue1968_owner_otp_reservations','expires_at'),
+        ('issue1968_owner_otp_reservations','attempt_used_at'),
+        ('issue1968_owner_otp_reservations','attempt_sha256'),
+        ('issue1968_openclaw_review_receipts','receipt_sha256'),
+        ('issue1968_openclaw_review_receipts','receipt_claims_json'),
+        ('issue1968_openclaw_review_receipts','reviewer_spki_sha256'),
+        ('issue1968_openclaw_review_receipts','signature_base64url'),
+        ('issue1968_review_receipt_revocations','receipt_sha256')
+      ) AS allowed(table_name,column_name)
+      WHERE NOT has_column_privilege(
+        current_user, 'ai_platform.' || allowed.table_name,
+        allowed.column_name, 'SELECT'
+      )
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='ai_platform'
+        AND c.relname IN ('issue1968_owner_otp_reservations',
+          'issue1968_openclaw_review_receipts','issue1968_review_receipt_revocations')
+        AND has_table_privilege(current_user,c.oid,'SELECT')
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_class c
+      JOIN pg_namespace n ON n.oid=c.relnamespace
+      JOIN pg_attribute a ON a.attrelid=c.oid
+      WHERE n.nspname='ai_platform'
+        AND c.relname IN ('issue1968_owner_otp_reservations',
+          'issue1968_openclaw_review_receipts','issue1968_review_receipt_revocations')
+        AND a.attnum>0 AND NOT a.attisdropped
+        AND has_column_privilege(current_user,c.oid,a.attnum,'SELECT')
+        AND NOT EXISTS (
+          SELECT 1 FROM (VALUES
+            ('issue1968_owner_otp_reservations','ticket_id'),
+            ('issue1968_owner_otp_reservations','ticket_id_sha256'),
+            ('issue1968_owner_otp_reservations','nonce_sha256'),
+            ('issue1968_owner_otp_reservations','owner_google_uid'),
+            ('issue1968_owner_otp_reservations','owner_google_uid_sha256'),
+            ('issue1968_owner_otp_reservations','owner_auth_session_id'),
+            ('issue1968_owner_otp_reservations','owner_internal_user_id'),
+            ('issue1968_owner_otp_reservations','owner_email_sha256'),
+            ('issue1968_owner_otp_reservations','owner_session_sha256'),
+            ('issue1968_owner_otp_reservations','review_receipt_sha256'),
+            ('issue1968_owner_otp_reservations','rollback_plan_sha256'),
+            ('issue1968_owner_otp_reservations','baseline_sha'),
+            ('issue1968_owner_otp_reservations','candidate_sha'),
+            ('issue1968_owner_otp_reservations','archive_sha256'),
+            ('issue1968_owner_otp_reservations','scope'),
+            ('issue1968_owner_otp_reservations','issued_at'),
+            ('issue1968_owner_otp_reservations','expires_at'),
+            ('issue1968_owner_otp_reservations','attempt_used_at'),
+            ('issue1968_owner_otp_reservations','attempt_sha256'),
+            ('issue1968_openclaw_review_receipts','receipt_sha256'),
+            ('issue1968_openclaw_review_receipts','receipt_claims_json'),
+            ('issue1968_openclaw_review_receipts','reviewer_spki_sha256'),
+            ('issue1968_openclaw_review_receipts','signature_base64url'),
+            ('issue1968_review_receipt_revocations','receipt_sha256')
+          ) AS allowed(table_name,column_name)
+          WHERE allowed.table_name=c.relname AND allowed.column_name=a.attname
+        )
+    )
+  ) AS reader_grants_exact
 FROM pg_roles r
 WHERE r.rolname = current_user
 """
@@ -281,6 +375,10 @@ def verify_database_facts(row: dict[str, Any]) -> dict[str, Any]:
             or row.get("session_user_can_login") is not True
             or row.get("session_user_bypass_rls") is not False
             or row.get("session_user_superuser") is not False
+            or row.get("evidence_role_inherit") is not False
+            or row.get("session_user_inherit") is not False
+            or row.get("exact_role_membership") is not True
+            or row.get("reader_grants_exact") is not True
             or row.get("can_create") is not False
             or row.get("rls_enabled") is not True
             or row.get("force_rls") is not True
@@ -538,8 +636,17 @@ def build_evidence(request: dict[str, Any], *, database_row: dict[str, Any],
     owner = owner_rows[0]
     email = owner.get("auth_email")
     normalized_email = email.strip().lower() if isinstance(email, str) else ""
-    google_ids = owner.get("google_provider_ids") or []
-    now_seconds = now / 1000
+    google_identities = owner.get("google_identities")
+    exact_google_identity = (
+        isinstance(google_identities, list) and len(google_identities) == 1
+        and type(google_identities[0]) is dict
+        and set(google_identities[0]) == {"userId", "provider", "providerId"}
+        and google_identities[0].get("userId") == owner_uid
+        and google_identities[0].get("provider") == "google"
+        and isinstance(google_identities[0].get("providerId"), str)
+        and bool(google_identities[0]["providerId"].strip())
+        and bool(IDENTITY_REF.fullmatch(google_identities[0]["providerId"]))
+    )
     not_after = owner.get("session_not_after")
     created_at = owner.get("session_created_at")
     if (owner.get("session_id") != attempt["ownerAuthSessionId"]
@@ -555,11 +662,11 @@ def build_evidence(request: dict[str, Any], *, database_row: dict[str, Any],
             or owner.get("email_confirmed_at") is None
             or owner.get("deleted_at") is not None
             or owner.get("is_anonymous") is not False
-            or not isinstance(google_ids, list)
-            or not any(isinstance(x, str) and x for x in google_ids)
+            or not exact_google_identity
             or created_at is None
             or timestamp_ms(created_at) > now + 30_000
-            or (not_after is not None and timestamp_ms(not_after) <= now)):
+            or not_after is None
+            or timestamp_ms(not_after) <= now):
         deny("OWNER_GOOGLE_SESSION_OR_SUPER_ADMIN_BINDING_INVALID")
 
     if len(review_rows) != 1:
@@ -587,7 +694,7 @@ def build_evidence(request: dict[str, Any], *, database_row: dict[str, Any],
         "kind": RESPONSE_KIND,
         "verifiedAtMs": now,
         "decisionSha256": request["decisionSha256"],
-        "otpAttempt": attempt,
+        "otpAttemptSha256": attempt_sha,
         "otpAttemptPersisted": True,
         "otpAttemptConsumed": True,
         "otpIssuedAtMs": issued_ms,
@@ -775,7 +882,17 @@ def build_owner_binding(request: dict[str, Any], *, owner_rows: list[dict[str, A
     owner = owner_rows[0]
     email = owner.get("auth_email")
     normalized_email = email.strip().lower() if isinstance(email, str) else ""
-    google_ids = owner.get("google_provider_ids") or []
+    google_identities = owner.get("google_identities")
+    exact_google_identity = (
+        isinstance(google_identities, list) and len(google_identities) == 1
+        and type(google_identities[0]) is dict
+        and set(google_identities[0]) == {"userId", "provider", "providerId"}
+        and google_identities[0].get("userId") == request["ownerGoogleUid"]
+        and google_identities[0].get("provider") == "google"
+        and isinstance(google_identities[0].get("providerId"), str)
+        and bool(google_identities[0]["providerId"].strip())
+        and bool(IDENTITY_REF.fullmatch(google_identities[0]["providerId"]))
+    )
     not_after = owner.get("session_not_after")
     created_at = owner.get("session_created_at")
     internal_id = owner.get("internal_user_id")
@@ -792,11 +909,11 @@ def build_owner_binding(request: dict[str, Any], *, owner_rows: list[dict[str, A
             or owner.get("email_confirmed_at") is None
             or owner.get("deleted_at") is not None
             or owner.get("is_anonymous") is not False
-            or not isinstance(google_ids, list)
-            or not any(isinstance(x, str) and x for x in google_ids)
+            or not exact_google_identity
             or created_at is None
             or timestamp_ms(created_at) > now + 30_000
-            or (not_after is not None and timestamp_ms(not_after) <= now)):
+            or not_after is None
+            or timestamp_ms(not_after) <= now):
         deny("OWNER_GOOGLE_SESSION_OR_SUPER_ADMIN_BINDING_INVALID")
     return {
         "kind": API_OWNER_BINDING_RESPONSE_KIND,
@@ -869,7 +986,9 @@ def read_attempt_readback(request: dict[str, Any], *, conninfo: str,
         expected_source_bundle_sha=expected_source_bundle_sha,
         audit_context_reader=audit_context_reader
     )
-    if evidence.get("otpAttempt") != attempt:
+    if (evidence.get("otpAttemptSha256") != attempt_sha
+            or evidence.get("otpTicketIdSha256") != signer_request["otpTicketIdSha256"]
+            or evidence.get("ownerSubjectSha256") != signer_request["ownerSubjectSha256"]):
         deny("OTP_ATTEMPT_READBACK_RECORD_MISMATCH")
     return {
         "kind": API_ATTEMPT_RESPONSE_KIND,
