@@ -431,6 +431,7 @@ class EvidenceReaderTests(unittest.TestCase):
         self.assertIn("AS reader_grants_exact", READER.DB_FACTS_SQL)
         self.assertIn("has_column_privilege", READER.DB_FACTS_SQL)
         self.assertIn("has_database_privilege", READER.DB_FACTS_SQL)
+        self.assertIn("has_sequence_privilege", READER.DB_FACTS_SQL)
         self.assertIn("prosecdef IS TRUE", READER.DB_FACTS_SQL)
         self.assertIn("'REFERENCES'", READER.DB_FACTS_SQL)
         self.assertIn("'TRIGGER'", READER.DB_FACTS_SQL)
