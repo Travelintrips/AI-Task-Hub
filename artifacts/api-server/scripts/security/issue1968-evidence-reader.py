@@ -399,6 +399,7 @@ SELECT
       WHERE n.nspname NOT IN ('pg_catalog','information_schema')
         AND has_schema_privilege(session_user,n.oid,'CREATE')
     )
+    AND NOT has_schema_privilege(session_user,'auth','USAGE')
     AND NOT has_database_privilege(current_user,current_database(),'CREATE')
     AND NOT has_database_privilege(session_user,current_database(),'CREATE')
     AND has_database_privilege(session_user,current_database(),'CONNECT')
