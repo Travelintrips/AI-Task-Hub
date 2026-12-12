@@ -33,6 +33,23 @@ INGRESS_KIND = "gateway-client"
 MAX_FRAME = 8 * 1024
 CONTEXT_MAX_BYTES = 16 * 1024
 RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+SNAPSHOT_SCHEMA_VERSION = 1
+SNAPSHOT_APPLICATION_ID = 0x43313936  # ASCII "C196"
+SNAPSHOT_MAX_AGE_MS = 120 * 1000
+SNAPSHOT_TABLES = {
+    "snapshot_metadata", "execution_identity_contexts", "audit_events",
+}
+SNAPSHOT_METADATA_COLUMNS = (
+    "singleton", "schema_version", "generated_at_ms", "source_db_uid",
+    "source_db_gid", "source_db_size_bytes", "source_db_mtime_ns",
+)
+SNAPSHOT_CONTEXT_COLUMNS = (
+    "context_id", "execution_id", "run_id", "created_at",
+    "coverage_state", "context_json", "context_bytes",
+)
+SNAPSHOT_EVENT_COLUMNS = (
+    "event_id", "kind", "action", "status", "agent_id", "run_id", "occurred_at",
+)
 
 UUID = re.compile(r"^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")
 RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$")
@@ -53,6 +70,77 @@ class AuditReaderError(Exception):
 
 def deny(code: str) -> None:
     raise AuditReaderError(code)
+
+
+def validate_snapshot_database(
+    conn: sqlite3.Connection, db_stat: os.stat_result, now_ms: int
+) -> None:
+    try:
+        application_id = conn.execute("PRAGMA application_id").fetchone()[0]
+        user_version = conn.execute("PRAGMA user_version").fetchone()[0]
+        tables = {
+            row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_schema WHERE type='table'"
+            )
+        }
+        views_or_triggers = conn.execute(
+            "SELECT count(*) FROM sqlite_schema WHERE type IN ('view','trigger')"
+        ).fetchone()[0]
+        metadata_columns = tuple(
+            row[1] for row in conn.execute("PRAGMA table_info(snapshot_metadata)")
+        )
+        context_columns = tuple(
+            row[1] for row in conn.execute("PRAGMA table_info(execution_identity_contexts)")
+        )
+        event_columns = tuple(
+            row[1] for row in conn.execute("PRAGMA table_info(audit_events)")
+        )
+        if (
+            application_id != SNAPSHOT_APPLICATION_ID
+            or user_version != SNAPSHOT_SCHEMA_VERSION
+            or tables != SNAPSHOT_TABLES
+            or views_or_triggers != 0
+            or metadata_columns != SNAPSHOT_METADATA_COLUMNS
+            or context_columns != SNAPSHOT_CONTEXT_COLUMNS
+            or event_columns != SNAPSHOT_EVENT_COLUMNS
+        ):
+            deny("OPENCLAW_AUDIT_SNAPSHOT_SCHEMA_INVALID")
+        metadata = conn.execute(
+            "SELECT singleton, schema_version, generated_at_ms, source_db_uid, "
+            "source_db_gid, source_db_size_bytes, source_db_mtime_ns "
+            "FROM snapshot_metadata"
+        ).fetchall()
+        if len(metadata) != 1:
+            deny("OPENCLAW_AUDIT_SNAPSHOT_METADATA_NOT_UNIQUE")
+        row = metadata[0]
+        values = (
+            row["singleton"], row["schema_version"], row["generated_at_ms"],
+            row["source_db_uid"], row["source_db_gid"],
+            row["source_db_size_bytes"], row["source_db_mtime_ns"],
+        )
+        if any(type(value) is not int for value in values):
+            deny("OPENCLAW_AUDIT_SNAPSHOT_METADATA_INVALID")
+        if (
+            row["singleton"] != 1
+            or row["schema_version"] != SNAPSHOT_SCHEMA_VERSION
+            or row["source_db_uid"] < 0
+            or row["source_db_gid"] < 0
+            or row["source_db_size_bytes"] <= 0
+            or row["source_db_mtime_ns"] <= 0
+        ):
+            deny("OPENCLAW_AUDIT_SNAPSHOT_SOURCE_CUSTODY_INVALID")
+        generated_at = row["generated_at_ms"]
+        if (
+            generated_at <= 0
+            or generated_at > now_ms + 30_000
+            or now_ms - generated_at > SNAPSHOT_MAX_AGE_MS
+            or db_stat.st_mtime_ns <= 0
+        ):
+            deny("OPENCLAW_AUDIT_SNAPSHOT_STALE")
+    except AuditReaderError:
+        raise
+    except Exception:
+        deny("OPENCLAW_AUDIT_SNAPSHOT_METADATA_INVALID")
 
 
 def exact(value: Any, keys: set[str]) -> bool:
@@ -201,6 +289,7 @@ def read_context_from_database(request: dict[str, Any], *, database_path: str,
         ).fetchone()
         if not exists:
             deny("OPENCLAW_AUDIT_IDENTITY_CONTEXT_TABLE_MISSING")
+        validate_snapshot_database(conn, st, now)
         rows = conn.execute(
             "SELECT context_id, execution_id, run_id, created_at, coverage_state, context_json, context_bytes "
             "FROM execution_identity_contexts WHERE execution_id=? AND context_id=? AND run_id=? LIMIT 2",
@@ -262,6 +351,7 @@ def discover_completed_review_execution(request: dict[str, Any], *, database_pat
             deny("OPENCLAW_AUDIT_IDENTITY_CONTEXT_TABLE_MISSING")
         if "audit_events" not in tables:
             deny("OPENCLAW_AUDIT_ACTIVITY_TABLE_MISSING")
+        validate_snapshot_database(conn, st, now)
         contexts = conn.execute(
             "SELECT context_id, execution_id, run_id, created_at, coverage_state, context_json, context_bytes "
             "FROM execution_identity_contexts WHERE run_id=? LIMIT 2",
