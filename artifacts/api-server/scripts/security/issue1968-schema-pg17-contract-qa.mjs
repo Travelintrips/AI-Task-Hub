@@ -58,7 +58,7 @@ try {
   pass('FOUR_TABLES_FORCE_RLS');
 
   const loginRole = await client.query(
-    "SELECT rolcanlogin,rolsuper,rolbypassrls,rolinherit,has_database_privilege('issue1968_evidence_reader_login',current_database(),'CONNECT') AS can_connect,pg_has_role('issue1968_evidence_reader_login','issue1968_signer_evidence_reader','SET') AS can_set_reader_role,has_schema_privilege('issue1968_evidence_reader_login','ai_platform','USAGE') AS direct_schema_usage,has_table_privilege('issue1968_evidence_reader_login','ai_platform.issue1968_openclaw_review_receipts','SELECT') AS direct_table_select"
+    "SELECT r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolinherit,has_database_privilege(r.rolname,current_database(),'CONNECT') AS can_connect,pg_has_role(r.rolname,'issue1968_signer_evidence_reader','SET') AS can_set_reader_role,has_schema_privilege(r.rolname,'ai_platform','USAGE') AS direct_schema_usage,has_table_privilege(r.rolname,'ai_platform.issue1968_openclaw_review_receipts','SELECT') AS direct_table_select FROM pg_roles r WHERE r.rolname='issue1968_evidence_reader_login'"
   );
   if (loginRole.rows.length !== 1 ||
       loginRole.rows[0].rolcanlogin !== true ||
