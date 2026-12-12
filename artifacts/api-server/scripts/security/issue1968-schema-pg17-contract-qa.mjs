@@ -94,6 +94,27 @@ try {
     throw new Error('ISSUE1968_EXACT_GOOGLE_OWNER_SESSION_BINDING_FAILED');
   }
   pass('SECURITY_DEFINER_RETURNS_EXACT_CURRENT_GOOGLE_OWNER_BINDING');
+
+  const mismatchUid = '22222222-2222-4222-8222-222222222222';
+  const mismatchSessionId = '55555555-5555-4555-8555-555555555555';
+  await client.query("INSERT INTO auth.users(id,email,email_confirmed_at,is_anonymous) VALUES ($1,'different@invalid.example',clock_timestamp(),false)", [mismatchUid]);
+  await client.query("INSERT INTO auth.sessions(id,user_id,created_at,not_after) VALUES ($1,$2,clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour')", [mismatchSessionId,mismatchUid]);
+  const mismatchedOwner = await client.query(
+    "SELECT count(*)::int AS n FROM ai_platform.issue1968_read_owner_auth_binding($1::uuid,$2::uuid,$3::integer,$4::text)",
+    [mismatchSessionId,mismatchUid,7,emailSha]
+  );
+  if (mismatchedOwner.rows[0].n !== 0) throw new Error('MISMATCHED_AUTH_EMAIL_OWNER_BINDING_NOT_REJECTED');
+  pass('MISMATCHED_AUTH_AND_INTERNAL_OWNER_EMAIL_REJECTED');
+
+  const expiredSessionId = '66666666-6666-4666-8666-666666666666';
+  await client.query("INSERT INTO auth.sessions(id,user_id,created_at,not_after) VALUES ($1,$2,clock_timestamp()-interval '2 hours',clock_timestamp()-interval '1 hour')", [expiredSessionId,ownerUid]);
+  const expiredOwner = await client.query(
+    "SELECT count(*)::int AS n FROM ai_platform.issue1968_read_owner_auth_binding($1::uuid,$2::uuid,$3::integer,$4::text)",
+    [expiredSessionId,ownerUid,7,emailSha]
+  );
+  if (expiredOwner.rows[0].n !== 0) throw new Error('EXPIRED_AUTH_SESSION_OWNER_BINDING_NOT_REJECTED');
+  pass('EXPIRED_AUTH_SESSION_REJECTED_BY_DATABASE_HELPER');
+
   await client.query("RESET ROLE");
   await client.query("RESET SESSION AUTHORIZATION");
 
