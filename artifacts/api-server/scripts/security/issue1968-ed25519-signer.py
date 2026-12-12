@@ -213,6 +213,11 @@ def peercred(sock:socket.socket)->tuple[int,int,int]:
     if not hasattr(socket,"SO_PEERCRED"): deny("SO_PEERCRED_REQUIRED")
     return struct.unpack("3i",sock.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
 
+def peer_identity(sock:socket.socket)->tuple[int,int]:
+    # Linux SO_PEERCRED is always (pid, uid, gid).
+    _pid, uid, gid = peercred(sock)
+    return uid, gid
+
 def read_evidence_socket(path:str,payload:dict,expected_gid:int,expected_uid:int,timeout:float=3.0)->dict:
     p=Path(path)
     try: parent=os.lstat(p.parent); st=os.lstat(p)
@@ -225,7 +230,7 @@ def read_evidence_socket(path:str,payload:dict,expected_gid:int,expected_uid:int
     s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.settimeout(timeout)
     try:
         s.connect(str(p))
-        uid,gid,_=peercred(s)
+        uid,gid=peer_identity(s)
         if uid!=expected_uid or gid!=expected_gid: deny("INDEPENDENT_READER_PEER_MISMATCH")
         send_frame(s,payload)
         return read_frame(s,MAX_EVIDENCE)
@@ -433,7 +438,7 @@ def run_server(path:str,client_uid:int,client_gid:int,private:Ed25519PrivateKey,
             conn,_=server.accept()
             try:
                 conn.settimeout(5.0)
-                uid,gid,_=peercred(conn)
+                uid,gid=peer_identity(conn)
                 if uid!=client_uid or gid!=client_gid: deny("SIGNER_CLIENT_PEER_DENIED")
                 req=read_frame(conn,MAX_FRAME)
                 response=process_sign_request(req,private_key=private,pin=pin,
