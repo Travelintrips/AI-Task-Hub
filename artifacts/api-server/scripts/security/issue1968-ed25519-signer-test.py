@@ -353,6 +353,13 @@ class SignerTests(unittest.TestCase):
             os.chmod(marker,0o600)
         return permit_path
 
+    def test_peer_identity_uses_linux_pid_uid_gid_order(self):
+        class FakeSocket:
+            def getsockopt(self, level, option, size):
+                return SIGNER.struct.pack("3i", 1234, 5678, 9012)
+        self.assertEqual(SIGNER.peercred(FakeSocket()), (1234, 5678, 9012))
+        self.assertEqual(SIGNER.peer_identity(FakeSocket()), (5678, 9012))
+
     def test_source_artifact_matches_separate_file_sha256_pin(self):
         root=self.state/"source"
         root.mkdir(mode=0o700)
