@@ -1,7 +1,7 @@
 name: AI Task DEV Verify
 on:
   push:
-    branches: [develop]
+    branches: [develop, 'fix/issue1968-evidence-reader-auth-rls-20261212']
   pull_request:
     branches: [develop]
   workflow_dispatch:
