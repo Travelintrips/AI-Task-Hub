@@ -142,6 +142,17 @@ SELECT
   (SELECT login_role.rolsuper FROM pg_roles login_role WHERE login_role.rolname = session_user) AS session_user_superuser,
   (has_schema_privilege(current_user, 'ai_platform', 'CREATE')
    OR has_schema_privilege(current_user, 'auth', 'CREATE')) AS can_create,
+  (has_schema_privilege(current_user, 'auth', 'USAGE')
+   OR (SELECT bool_or(
+     has_table_privilege(current_user, c.oid, 'SELECT')
+     OR has_any_column_privilege(current_user, c.oid, 'SELECT')
+   )
+   FROM pg_class c
+   WHERE c.oid = ANY(ARRAY[
+     'auth.users'::regclass,
+     'auth.sessions'::regclass,
+     'auth.identities'::regclass
+   ]))) AS can_read_auth_direct,
   (SELECT bool_and(c.relrowsecurity) FROM pg_class c
     WHERE c.oid = ANY(ARRAY[
       'ai_platform.issue1968_owner_otp_reservations'::regclass,
@@ -277,6 +288,7 @@ def verify_database_facts(row: dict[str, Any]) -> dict[str, Any]:
             or row.get("can_update") is not False
             or row.get("can_delete") is not False
             or row.get("can_truncate") is not False
+            or row.get("can_read_auth_direct") is not False
             or row.get("can_read_required") is not True):
         deny("DATABASE_LEAST_PRIVILEGE_OR_RLS_REQUIRED")
     return {
@@ -287,6 +299,7 @@ def verify_database_facts(row: dict[str, Any]) -> dict[str, Any]:
         "readOnly": True,
         "rlsEnabled": True,
         "forceRls": True,
+        "directAuthAccess": False,
         "bypassRls": False,
         "superuser": False,
         "canInsert": False,
