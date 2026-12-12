@@ -81,7 +81,6 @@ GRANT USAGE ON SCHEMA ai_platform TO
   issue1968_signer_evidence_reader,
   issue1968_owner_decision_writer,
   issue1968_owner_decision_reader;
-GRANT USAGE ON SCHEMA auth TO issue1968_signer_evidence_reader;
 
 CREATE TABLE ai_platform.issue1968_openclaw_review_receipts (
   receipt_sha256 text PRIMARY KEY CHECK (receipt_sha256 ~ '^[a-f0-9]{64}$'),
@@ -267,19 +266,166 @@ GRANT INSERT(otp_attempt_sha256,receipt_sha256,issue,environment,scope,receipt_j
 GRANT SELECT(otp_attempt_sha256,receipt_sha256,issue,environment,scope,receipt_json,inserted_at)
   ON ai_platform.issue1968_signed_owner_decisions TO issue1968_owner_decision_reader;
 
-GRANT SELECT(id,user_id,created_at,not_after) ON auth.sessions
-  TO issue1968_signer_evidence_reader;
-GRANT SELECT(id,email,email_confirmed_at,deleted_at,is_anonymous) ON auth.users
-  TO issue1968_signer_evidence_reader;
-GRANT SELECT(user_id,provider,provider_id) ON auth.identities
-  TO issue1968_signer_evidence_reader;
-GRANT SELECT(id,email,role,account_type,status,must_change_password)
-  ON ai_platform.internal_users TO issue1968_signer_evidence_reader;
-CREATE POLICY issue1968_evidence_reader_owner_profile
-  ON ai_platform.internal_users FOR SELECT
+-- Auth tables are RLS-enabled and intentionally have no direct reader policy.
+-- Expose only one caller-pinned session/user/internal-profile tuple through a
+-- fixed-search-path SECURITY DEFINER function owned by postgres (BYPASSRLS).
+CREATE OR REPLACE FUNCTION ai_platform.issue1968_read_owner_auth_binding(
+  p_session_id uuid,
+  p_user_id uuid,
+  p_internal_user_id integer,
+  p_owner_email_sha256 text
+)
+RETURNS TABLE (
+  session_id text,
+  user_id text,
+  session_created_at timestamptz,
+  session_not_after timestamptz,
+  auth_email text,
+  email_confirmed_at timestamptz,
+  deleted_at timestamptz,
+  is_anonymous boolean,
+  internal_user_id integer,
+  internal_email text,
+  internal_role text,
+  account_type text,
+  internal_status text,
+  must_change_password boolean,
+  google_provider_ids text[]
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+  SELECT
+    s.id::text,
+    s.user_id::text,
+    s.created_at,
+    s.not_after,
+    u.email,
+    u.email_confirmed_at,
+    u.deleted_at,
+    u.is_anonymous,
+    iu.id,
+    iu.email,
+    iu.role,
+    iu.account_type,
+    iu.status,
+    iu.must_change_password,
+    COALESCE(
+      array_agg(DISTINCT i.provider_id) FILTER (WHERE i.provider = 'google'),
+      ARRAY[]::text[]
+    )
+  FROM auth.sessions AS s
+  JOIN auth.users AS u ON u.id = s.user_id
+  JOIN ai_platform.internal_users AS iu
+    ON lower(btrim(iu.email)) = lower(btrim(u.email))
+   AND (p_internal_user_id IS NULL OR iu.id = p_internal_user_id)
+  LEFT JOIN auth.identities AS i
+    ON i.user_id = u.id AND i.provider = 'google'
+  WHERE s.id = p_session_id
+    AND s.user_id = p_user_id
+    AND p_owner_email_sha256 ~ '^[a-f0-9]{64}
+
+CREATE POLICY issue1968_review_receipt_writer_insert
+  ON ai_platform.issue1968_openclaw_review_receipts FOR INSERT
+  TO issue1968_openclaw_review_receipt_writer
+  WITH CHECK (issue=1968 AND environment='CST-DEV'
+    AND reviewer_agent='cst-engineering-reviewer'
+    AND executor_agent='gpt02-dev'
+    AND reviewed_baseline_sha='bd179706aa2ee578f01d630145249db7e4c28549'
+    AND reviewed_candidate_sha='823a17fcaa0edd047991dc327bfd39713ca8a649'
+    AND reviewed_archive_sha256='9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5'
+    AND reviewed_rollback_plan_sha256='c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2'
+    AND verdict='PASS_SCOPED_SOURCE_ONLY');
+CREATE POLICY issue1968_review_receipt_reader_select
+  ON ai_platform.issue1968_openclaw_review_receipts FOR SELECT
   TO issue1968_signer_evidence_reader
-  USING (role='owner' AND account_type='internal'
-    AND status='active' AND must_change_password IS FALSE);
+  USING (issue=1968 AND environment='CST-DEV');
+
+CREATE POLICY issue1968_review_revoker_insert
+  ON ai_platform.issue1968_review_receipt_revocations FOR INSERT
+  TO issue1968_review_receipt_revoker
+  WITH CHECK (issue=1968 AND environment='CST-DEV');
+CREATE POLICY issue1968_review_revocation_reader_select
+  ON ai_platform.issue1968_review_receipt_revocations FOR SELECT
+  TO issue1968_signer_evidence_reader
+  USING (issue=1968 AND environment='CST-DEV');
+
+CREATE POLICY issue1968_otp_issuer_insert
+  ON ai_platform.issue1968_owner_otp_reservations FOR INSERT
+  TO issue1968_owner_otp_issuer
+  WITH CHECK (issue=1968 AND environment='CST-DEV'
+    AND scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV'
+    AND attempt_used_at IS NULL AND attempt_sha256 IS NULL
+    AND expires_at>clock_timestamp()
+    AND expires_at<=clock_timestamp()+interval '90 seconds'
+    AND rollback_plan_sha256='c29f8c4cc2c500b21bc8b2954477e03b3ef76720e635ec1d7259f718c02e38b2'
+    AND baseline_sha='bd179706aa2ee578f01d630145249db7e4c28549'
+    AND candidate_sha='823a17fcaa0edd047991dc327bfd39713ca8a649'
+    AND archive_sha256='9251891a6da0c297d76f4a1400ca3549d959546b0270826e4e775c0940eccbb5');
+CREATE POLICY issue1968_otp_issuer_select
+  ON ai_platform.issue1968_owner_otp_reservations FOR SELECT
+  TO issue1968_owner_otp_issuer
+  USING (issue=1968 AND environment='CST-DEV'
+    AND scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV');
+CREATE POLICY issue1968_otp_issuer_consume
+  ON ai_platform.issue1968_owner_otp_reservations FOR UPDATE
+  TO issue1968_owner_otp_issuer
+  USING (issue=1968 AND environment='CST-DEV'
+    AND scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV'
+    AND attempt_used_at IS NULL AND attempt_sha256 IS NULL
+    AND expires_at>clock_timestamp())
+  WITH CHECK (attempt_used_at IS NOT NULL AND attempt_sha256 ~ '^[a-f0-9]{64}$'
+    AND attempt_used_at<=clock_timestamp()+interval '1 second');
+CREATE POLICY issue1968_otp_evidence_reader_select
+  ON ai_platform.issue1968_owner_otp_reservations FOR SELECT
+  TO issue1968_signer_evidence_reader
+  USING (issue=1968 AND environment='CST-DEV'
+    AND scope='ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV');
+
+CREATE POLICY issue1968_decision_writer_insert
+  ON ai_platform.issue1968_signed_owner_decisions FOR INSERT
+  TO issue1968_owner_decision_writer
+  WITH CHECK (issue=1968 AND environment='CST-DEV'
+    AND scope='ISSUE1968_SIGNED_OWNER_DECISION_CST_DEV');
+CREATE POLICY issue1968_decision_reader_select
+  ON ai_platform.issue1968_signed_owner_decisions FOR SELECT
+  TO issue1968_owner_decision_reader
+  USING (issue=1968 AND environment='CST-DEV'
+    AND scope='ISSUE1968_SIGNED_OWNER_DECISION_CST_DEV');
+
+COMMIT;
+
+-- Separate post-DDL steps; not performed by this candidate:
+-- 1. Provision role credentials via a secret manager, then enable LOGIN only
+--    for each approved service role.
+-- 2. Pin the independent OpenClaw reviewer public key and exact signer-source SHA.
+-- 3. Create the dedicated Linux evidence-reader OS identity and socket unit.
+-- 4. Verify direct TLS to db.xssrfshdrtdfupgqwfdw.supabase.co as
+--    issue1968_signer_evidence_reader; require current_user=session_user,
+--    PG17+, read-only transaction, FORCE RLS, and no write privileges.
+-- 5. No OTP, signing, worker dispatch, DEV deployment, or PROD change is
+--    authorized by this schema candidate.
+
+    AND encode(
+      extensions.digest(lower(btrim(u.email)), 'sha256'),
+      'hex'
+    ) = p_owner_email_sha256
+  GROUP BY s.id, s.user_id, s.created_at, s.not_after,
+           u.email, u.email_confirmed_at, u.deleted_at, u.is_anonymous,
+           iu.id, iu.email, iu.role, iu.account_type,
+           iu.status, iu.must_change_password
+$function$;
+
+REVOKE ALL ON FUNCTION
+  ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION
+  ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)
+  TO issue1968_signer_evidence_reader;
+
+
 
 CREATE POLICY issue1968_review_receipt_writer_insert
   ON ai_platform.issue1968_openclaw_review_receipts FOR INSERT
