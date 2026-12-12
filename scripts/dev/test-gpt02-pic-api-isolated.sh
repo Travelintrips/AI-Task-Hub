@@ -5,7 +5,7 @@ SUFFIX="$$"
 NET="gpt02-pic-e2e-net-$SUFFIX"
 PG="gpt02-pic-e2e-pg-$SUFFIX"
 API="gpt02-pic-e2e-api-$SUFFIX"
-cleanup() { local code=$?; if [ "$code" -ne 0 ]; then sleep 2; echo "API_ERROR_LOG"; docker logs --tail 65 "$API" 2>&1 | tail -n 50 || true; echo "PG_ERROR_LOG"; docker logs --tail 30 "$PG" 2>&1 | tail -n 20 || true; fi; docker rm -f "$API" "$PG" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; }
+cleanup() { local code=$?; if [ "$code" -ne 0 ]; then sleep 2; echo "API_ERROR_LOG"; docker logs --tail 65 "$API" 2>&1 | tail -n 50 || true; echo "PG_ERROR_LOG"; docker logs --tail 30 "$PG" 2>&1 | tail -n 20 || true; fi; docker rm -fv "$API" "$PG" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 docker image inspect "$IMAGE" >/dev/null
 docker network create --internal "$NET" >/dev/null
