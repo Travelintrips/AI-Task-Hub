@@ -148,22 +148,45 @@ def reserve_once(state_dir:str|Path,attempt_sha:str,dsha:str,now:int)->None:
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode): deny("SIGNER_STATE_DIRECTORY_CUSTODY_INVALID")
     if os.name!="nt" and stat.S_IMODE(st.st_mode)!=0o700: deny("SIGNER_STATE_DIRECTORY_CUSTODY_INVALID")
     if hasattr(os,"geteuid") and st.st_uid!=os.geteuid(): deny("SIGNER_STATE_DIRECTORY_OWNER_INVALID")
-    flags=os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_NOFOLLOW",0)
-    def create(path:Path,payload:dict,code:str)->None:
-        try: fd=os.open(path,flags,0o600)
-        except FileExistsError: deny(code)
-        except OSError: deny("SIGNER_REPLAY_LEDGER_WRITE_FAILED")
-        try:
-            os.write(fd,canonical(payload)); os.fsync(fd)
-        except Exception:
-            try: os.unlink(path)
-            except OSError: pass
-            deny("SIGNER_REPLAY_LEDGER_WRITE_FAILED")
-        finally: os.close(fd)
-    create(root/(attempt_sha+".used"),{"kind":"ISSUE1968_SIGNER_ATTEMPT_BURN_V1",
-        "otpAttemptSha256":attempt_sha,"decisionSha256":dsha,"reservedAtMs":now},"OTP_ATTEMPT_ALREADY_SIGNED")
-    create(root/"one-signature.used",{"kind":"ISSUE1968_SIGNER_ONE_SHOT_BURN_V1",
-        "otpAttemptSha256":attempt_sha,"decisionSha256":dsha,"reservedAtMs":now},"SIGNER_ONE_SHOT_LIMIT_REACHED")
+    dir_flags=os.O_RDONLY|getattr(os,"O_DIRECTORY",0)|getattr(os,"O_NOFOLLOW",0)
+    try: dir_fd=os.open(root,dir_flags)
+    except OSError: deny("SIGNER_STATE_DIRECTORY_CUSTODY_INVALID")
+    try:
+        opened=os.fstat(dir_fd)
+        if (not stat.S_ISDIR(opened.st_mode) or
+            (os.name!="nt" and (stat.S_IMODE(opened.st_mode)!=0o700 or opened.st_uid!=os.geteuid()))):
+            deny("SIGNER_STATE_DIRECTORY_CUSTODY_INVALID")
+        flags=os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_NOFOLLOW",0)
+        def create(name:str,payload:dict,code:str)->None:
+            try: fd=os.open(name,flags,0o600,dir_fd=dir_fd)
+            except FileExistsError: deny(code)
+            except OSError: deny("SIGNER_REPLAY_LEDGER_WRITE_FAILED")
+            try:
+                raw=canonical(payload)
+                view=memoryview(raw)
+                while view:
+                    written=os.write(fd,view)
+                    if written<=0: raise OSError("short replay-ledger write")
+                    view=view[written:]
+                os.fsync(fd)
+            except Exception:
+                try:
+                    os.unlink(name,dir_fd=dir_fd)
+                    os.fsync(dir_fd)
+                except OSError: pass
+                deny("SIGNER_REPLAY_LEDGER_WRITE_FAILED")
+            finally:
+                os.close(fd)
+            # A file fsync alone does not make its directory entry crash-durable.
+            # Persist the containing directory before any signature is produced.
+            try: os.fsync(dir_fd)
+            except OSError: deny("SIGNER_REPLAY_LEDGER_WRITE_FAILED")
+        create(attempt_sha+".used",{"kind":"ISSUE1968_SIGNER_ATTEMPT_BURN_V1",
+            "otpAttemptSha256":attempt_sha,"decisionSha256":dsha,"reservedAtMs":now},"OTP_ATTEMPT_ALREADY_SIGNED")
+        create("one-signature.used",{"kind":"ISSUE1968_SIGNER_ONE_SHOT_BURN_V1",
+            "otpAttemptSha256":attempt_sha,"decisionSha256":dsha,"reservedAtMs":now},"SIGNER_ONE_SHOT_LIMIT_REACHED")
+    finally:
+        os.close(dir_fd)
 
 def process_sign_request(req:dict,*,private_key:Ed25519PrivateKey,pin:str,
                          evidence_reader:Callable[[dict],dict],state_dir:str|Path,now_ms:int|None=None)->dict:
@@ -221,16 +244,61 @@ def read_evidence_socket(path:str,payload:dict,expected_gid:int,expected_uid:int
     except (OSError,TimeoutError): deny("INDEPENDENT_EVIDENCE_READER_UNAVAILABLE")
     finally: s.close()
 
+def _credential_custody_valid(st:os.stat_result,*,directory:bool)->bool:
+    if directory:
+        if not stat.S_ISDIR(st.st_mode): return False
+    elif not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_size>4096:
+        return False
+    uid=os.geteuid() if hasattr(os,"geteuid") else st.st_uid
+    gid=os.getegid() if hasattr(os,"getegid") else st.st_gid
+    root_owned=st.st_uid==0 and st.st_gid==0
+    service_owned=st.st_uid==uid and st.st_gid==gid
+    if not (root_owned or service_owned): return False
+    mode=stat.S_IMODE(st.st_mode)
+    # systemd LoadCredential* uses root-owned read-only files/directories with
+    # an ACL for DynamicUser, or service-owned private copies. Never accept
+    # group/other writes or any access by "other".
+    if mode & 0o222 or mode & 0o007: return False
+    if service_owned and mode & 0o070: return False
+    if directory: return (mode & 0o500)==0o500
+    return bool(mode & 0o400) and not bool(mode & 0o111)
+
+
+def _read_credential_at(dir_fd:int,name:str)->bytes:
+    flags=os.O_RDONLY|getattr(os,"O_NOFOLLOW",0)
+    try: fd=os.open(name,flags,dir_fd=dir_fd)
+    except FileNotFoundError: deny("SYSTEMD_CREDENTIAL_MISSING")
+    except OSError: deny("SYSTEMD_CREDENTIAL_CUSTODY_INVALID")
+    try:
+        st=os.fstat(fd)
+        if not _credential_custody_valid(st,directory=False):
+            deny("SYSTEMD_CREDENTIAL_CUSTODY_INVALID")
+        data=bytearray()
+        while True:
+            chunk=os.read(fd,4097-len(data))
+            if not chunk: break
+            data.extend(chunk)
+            if len(data)>4096: deny("SYSTEMD_CREDENTIAL_INVALID")
+        return bytes(data)
+    finally:
+        os.close(fd)
+
+
 def load_keys(credentials_dir:str,pin:str)->tuple[Ed25519PrivateKey,Ed25519PublicKey]:
     root=Path(credentials_dir)
-    paths=(root/"cst-issue1968-dev-private-key.pkcs8",root/"signer-public.pem")
-    for p in paths:
-        try: st=os.lstat(p)
-        except OSError: deny("SYSTEMD_CREDENTIAL_MISSING")
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_size>4096: deny("SYSTEMD_CREDENTIAL_INVALID")
+    dir_flags=os.O_RDONLY|getattr(os,"O_DIRECTORY",0)|getattr(os,"O_NOFOLLOW",0)
+    try: dir_fd=os.open(root,dir_flags)
+    except OSError: deny("SYSTEMD_CREDENTIAL_DIRECTORY_CUSTODY_INVALID")
     try:
-        private=serialization.load_der_private_key(paths[0].read_bytes(),password=None)
-        public=serialization.load_pem_public_key(paths[1].read_bytes())
+        if not _credential_custody_valid(os.fstat(dir_fd),directory=True):
+            deny("SYSTEMD_CREDENTIAL_DIRECTORY_CUSTODY_INVALID")
+        private_bytes=_read_credential_at(dir_fd,"cst-issue1968-dev-private-key.pkcs8")
+        public_bytes=_read_credential_at(dir_fd,"signer-public.pem")
+    finally:
+        os.close(dir_fd)
+    try:
+        private=serialization.load_der_private_key(private_bytes,password=None)
+        public=serialization.load_pem_public_key(public_bytes)
     except Exception: deny("SYSTEMD_CREDENTIAL_KEY_INVALID")
     if not isinstance(private,Ed25519PrivateKey) or not isinstance(public,Ed25519PublicKey): deny("ED25519_ONLY")
     a=private.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
