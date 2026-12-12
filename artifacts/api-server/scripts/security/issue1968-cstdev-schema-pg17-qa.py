@@ -7,6 +7,7 @@ Never connects to CST-DEV or PROD; shuts the cluster down and deletes PGDATA.
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import os
 import socket
 import subprocess
@@ -27,7 +28,7 @@ OWNER_INTERNAL_ID = 7
 OWNER_EMAIL = "owner@invalid.example"
 PASSWORDS = {
     "issue1968_owner_otp_issuer": "qa-issue1968-issuer-password",
-    "issue1968_signer_evidence_reader": "qa-issue1968-reader-password",
+    "issue1968_evidence_reader_login": "qa-issue1968-reader-login-password",
     "issue1968_owner_decision_writer": "qa-issue1968-decision-writer-password",
     "issue1968_owner_decision_reader": "qa-issue1968-decision-reader-password",
 }
@@ -160,19 +161,27 @@ def main():
               WHERE rolname IN ('issue1968_owner_otp_issuer',
                 'issue1968_openclaw_review_receipt_writer',
                 'issue1968_review_receipt_revoker',
-                'issue1968_signer_evidence_reader',
+                'issue1968_signer_evidence_reader','issue1968_evidence_reader_login',
                 'issue1968_owner_decision_writer','issue1968_owner_decision_reader')
                 AND NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls
                 AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit;
             """)
-            check(role_facts == "6", "all six service roles are NOLOGIN and least privilege")
+            check(role_facts == "7", "all seven service roles are NOLOGIN and least privilege")
 
             membership = require("""
               SELECT count(*) FROM pg_auth_members m
-              JOIN pg_roles r ON r.oid=m.member
-              WHERE r.rolname LIKE 'issue1968_%';
+              JOIN pg_roles member_role ON member_role.oid=m.member
+              JOIN pg_roles granted_role ON granted_role.oid=m.roleid
+              WHERE member_role.rolname='issue1968_evidence_reader_login'
+                AND granted_role.rolname='issue1968_signer_evidence_reader'
+                AND m.set_option AND NOT m.inherit_option AND NOT m.admin_option
+                AND (SELECT count(*) FROM pg_auth_members x
+                  WHERE x.member IN (SELECT oid FROM pg_roles WHERE rolname IN
+                    ('issue1968_evidence_reader_login','issue1968_signer_evidence_reader'))
+                     OR x.roleid IN (SELECT oid FROM pg_roles WHERE rolname IN
+                    ('issue1968_evidence_reader_login','issue1968_signer_evidence_reader'))) = 1;
             """)
-            check(membership == "0", "no Issue #1968 role membership escalation")
+            check(membership == "1", "one exact LOGIN-to-NOLOGIN SET ROLE membership")
 
             for role,password in PASSWORDS.items():
                 altered = sql(f"ALTER ROLE {role} LOGIN PASSWORD '{password}';")
@@ -193,31 +202,30 @@ def main():
             """)
             check(seed.returncode == 0, "synthetic linked Google Owner and current session seeded", seed.stderr)
 
+            owner_email_sha = hashlib.sha256(OWNER_EMAIL.lower().encode()).hexdigest()
             owner_binding = require(f"""
-              SELECT s.id::text||'|'||s.user_id::text||'|'||iu.id::text||'|'||
-                lower(btrim(u.email))||'|'||
-                (u.email_confirmed_at IS NOT NULL)::text||'|'||
-                (u.deleted_at IS NULL)::text||'|'||
-                (u.is_anonymous IS FALSE)::text||'|'||
-                (iu.role='owner' AND iu.account_type='internal' AND iu.status='active'
-                  AND iu.must_change_password IS FALSE)::text||'|'||
-                (s.not_after IS NULL OR s.not_after>clock_timestamp())::text||'|'||
-                count(DISTINCT i.provider_id)::text
-              FROM auth.sessions s
-              JOIN auth.users u ON u.id=s.user_id
-              JOIN ai_platform.internal_users iu
-                ON lower(btrim(iu.email))=lower(btrim(u.email))
-              LEFT JOIN auth.identities i ON i.user_id=u.id AND i.provider='google'
-              WHERE s.id='{SESSION_ID}' AND s.user_id='{OWNER_UID}'
-              GROUP BY s.id,s.user_id,s.not_after,u.email,u.email_confirmed_at,
-                u.deleted_at,u.is_anonymous,iu.id,iu.email,iu.role,
-                iu.account_type,iu.status,iu.must_change_password;
-            """, user="issue1968_signer_evidence_reader")
-            check(owner_binding == f"{SESSION_ID}|{OWNER_UID}|{OWNER_INTERNAL_ID}|{OWNER_EMAIL}|true|true|true|true|true|1",
-                  "actual PG17 read-only role resolves exact active Supabase Owner session and linked Google identity")
+              SET ROLE issue1968_signer_evidence_reader;
+              SELECT session_id::text||'|'||user_id::text||'|'||internal_user_id::text||'|'||
+                (session_not_after IS NOT NULL AND session_not_after>clock_timestamp())::text||'|'||
+                jsonb_array_length(google_identities)::text||'|'||
+                (google_identities->0->>'userId'='{OWNER_UID}')::text||'|'||
+                (google_identities->0->>'provider'='google')::text||'|'||
+                (google_identities->0->>'providerId'='synthetic-google-provider-subject')::text
+              FROM ai_platform.issue1968_read_owner_auth_binding(
+                '{SESSION_ID}','{OWNER_UID}',{OWNER_INTERNAL_ID},'{owner_email_sha}');
+            """, user="issue1968_evidence_reader_login")
+            check(owner_binding == f"{SESSION_ID}|{OWNER_UID}|{OWNER_INTERNAL_ID}|true|1|true|true|true",
+                  "actual PG17 LOGIN-to-NOLOGIN reader helper proves exact current Google Owner binding")
 
-            denied = sql("SELECT password_hash FROM ai_platform.internal_users;",
-                         user="issue1968_signer_evidence_reader")
+            direct_auth = sql(
+                "SET ROLE issue1968_signer_evidence_reader; SELECT * FROM auth.users;",
+                user="issue1968_evidence_reader_login"
+            )
+            check(direct_auth.returncode != 0, "evidence reader has no direct Auth schema/table access")
+            denied = sql(
+                "SET ROLE issue1968_signer_evidence_reader; SELECT password_hash FROM ai_platform.internal_users;",
+                user="issue1968_evidence_reader_login"
+            )
             check(denied.returncode != 0, "evidence reader cannot read internal password hashes")
 
             role_privs = require("""
