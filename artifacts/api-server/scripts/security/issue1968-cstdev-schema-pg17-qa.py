@@ -158,7 +158,7 @@ def main():
 
             role_facts = require("""
               SELECT count(*) FROM pg_roles
-              WHERE rolname IN ('issue1968_owner_otp_issuer',
+              WHERE rolname IN ('issue1968_schema_owner','issue1968_owner_otp_issuer',
                 'issue1968_openclaw_review_receipt_writer',
                 'issue1968_review_receipt_revoker',
                 'issue1968_signer_evidence_reader','issue1968_evidence_reader_login',
@@ -166,7 +166,7 @@ def main():
                 AND NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls
                 AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit;
             """)
-            check(role_facts == "7", "all seven service roles are NOLOGIN and least privilege")
+            check(role_facts == "8", "all eight service roles are NOLOGIN and least privilege")
 
             membership = require("""
               SELECT count(*) FROM pg_auth_members m
