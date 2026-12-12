@@ -306,29 +306,110 @@ def load_keys(credentials_dir:str,pin:str)->tuple[Ed25519PrivateKey,Ed25519Publi
     if a!=b or sha(b)!=pin: deny("SIGNER_KEYPAIR_OR_PIN_MISMATCH")
     return private,public
 
-def verify_activation_permit(path:str,pin:str,now:int)->dict:
+def _read_fd_limited(fd:int,limit:int,code:str)->bytes:
+    data=bytearray()
+    while True:
+        chunk=os.read(fd,min(4096,limit+1-len(data)))
+        if not chunk: break
+        data.extend(chunk)
+        if len(data)>limit: deny(code)
+    return bytes(data)
+
+
+def verify_source_artifact(path:str|Path,expected_sha256:str,*,expected_uid:int=0,expected_gid:int=0)->None:
+    if not HEX64.fullmatch(expected_sha256 or ""): deny("SIGNER_SOURCE_FILE_SHA_PIN_REQUIRED")
     p=Path(path)
-    try: st=os.lstat(p)
-    except OSError: deny("OWNER_SIGNER_ACTIVATION_PERMIT_MISSING")
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_gid!=0 or stat.S_IMODE(st.st_mode)!=0o600 or st.st_size>4096:
-        deny("OWNER_SIGNER_ACTIVATION_PERMIT_CUSTODY_INVALID")
-    try: v=json.loads(p.read_text())
-    except Exception: deny("OWNER_SIGNER_ACTIVATION_PERMIT_INVALID")
-    keys={"kind","issue","environment","signerSpkiSha256","ownerApprovalReceiptSha256","issuedAtMs","expiresAtMs","maxSignatures"}
-    if (not exact(v,keys) or v.get("kind")!="ISSUE1968_SIGNER_ACTIVATION_PERMIT_V1" or
-        v.get("issue")!=ISSUE or v.get("environment")!=ENV or v.get("signerSpkiSha256")!=pin or
-        not isinstance(v.get("ownerApprovalReceiptSha256"),str) or not HEX64.fullmatch(v["ownerApprovalReceiptSha256"]) or
-        not safe_int(v.get("issuedAtMs")) or not safe_int(v.get("expiresAtMs")) or
-        v["issuedAtMs"]>now or v["expiresAtMs"]<=now or v["expiresAtMs"]-v["issuedAtMs"]>300_000 or
-        v.get("maxSignatures")!=1):
-        deny("OWNER_SIGNER_ACTIVATION_PERMIT_SCOPE_INVALID")
-    for name in ("owner-otp-verification.json","independent-review-readback.json","reviewer-receipt.json"):
-        q=p.parent/name
-        try: x=os.lstat(q)
-        except OSError: deny("ACTIVATION_EVIDENCE_MARKER_MISSING")
-        if stat.S_ISLNK(x.st_mode) or not stat.S_ISREG(x.st_mode) or x.st_uid!=0 or x.st_gid!=0 or stat.S_IMODE(x.st_mode) not in (0o600,0o640):
-            deny("ACTIVATION_EVIDENCE_MARKER_CUSTODY_INVALID")
-    return v
+    parent=p.parent
+    try: parent_st=os.lstat(parent)
+    except OSError: deny("SIGNER_SOURCE_ARTIFACT_CUSTODY_INVALID")
+    if (stat.S_ISLNK(parent_st.st_mode) or not stat.S_ISDIR(parent_st.st_mode) or
+        parent_st.st_uid!=expected_uid or parent_st.st_gid!=expected_gid or
+        stat.S_IMODE(parent_st.st_mode)&0o022):
+        deny("SIGNER_SOURCE_ARTIFACT_CUSTODY_INVALID")
+    dir_flags=os.O_RDONLY|getattr(os,"O_DIRECTORY",0)|getattr(os,"O_NOFOLLOW",0)
+    try: dir_fd=os.open(parent,dir_flags)
+    except OSError: deny("SIGNER_SOURCE_ARTIFACT_CUSTODY_INVALID")
+    try:
+        opened_parent=os.fstat(dir_fd)
+        if (not stat.S_ISDIR(opened_parent.st_mode) or opened_parent.st_uid!=expected_uid or
+            opened_parent.st_gid!=expected_gid or stat.S_IMODE(opened_parent.st_mode)&0o022):
+            deny("SIGNER_SOURCE_ARTIFACT_CUSTODY_INVALID")
+        try: fd=os.open(p.name,os.O_RDONLY|getattr(os,"O_NOFOLLOW",0),dir_fd=dir_fd)
+        except OSError: deny("SIGNER_SOURCE_ARTIFACT_CUSTODY_INVALID")
+        try:
+            st=os.fstat(fd)
+            if (not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or
+                st.st_uid!=expected_uid or st.st_gid!=expected_gid or
+                stat.S_IMODE(st.st_mode)!=0o555 or st.st_size>1_048_576):
+                deny("SIGNER_SOURCE_ARTIFACT_CUSTODY_INVALID")
+            raw=_read_fd_limited(fd,1_048_576,"SIGNER_SOURCE_ARTIFACT_TOO_LARGE")
+            if sha(raw)!=expected_sha256: deny("SIGNER_SOURCE_FILE_SHA_MISMATCH")
+        finally:
+            os.close(fd)
+    finally:
+        os.close(dir_fd)
+
+
+def _open_authorization_directory(path:Path,expected_uid:int=0,expected_gid:int=0)->int:
+    for directory in (path.parent.parent,path.parent):
+        try: st=os.lstat(directory)
+        except OSError: deny("OWNER_SIGNER_ACTIVATION_DIRECTORY_CUSTODY_INVALID")
+        mode=stat.S_IMODE(st.st_mode)
+        if (stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode) or
+            st.st_uid!=expected_uid or st.st_gid!=expected_gid or
+            mode&0o022 or mode&0o007):
+            deny("OWNER_SIGNER_ACTIVATION_DIRECTORY_CUSTODY_INVALID")
+    flags=os.O_RDONLY|getattr(os,"O_DIRECTORY",0)|getattr(os,"O_NOFOLLOW",0)
+    try: fd=os.open(path.parent,flags)
+    except OSError: deny("OWNER_SIGNER_ACTIVATION_DIRECTORY_CUSTODY_INVALID")
+    st=os.fstat(fd); mode=stat.S_IMODE(st.st_mode)
+    if (not stat.S_ISDIR(st.st_mode) or st.st_uid!=expected_uid or st.st_gid!=expected_gid or
+        mode&0o022 or mode&0o007):
+        os.close(fd)
+        deny("OWNER_SIGNER_ACTIVATION_DIRECTORY_CUSTODY_INVALID")
+    return fd
+
+
+def _open_root_control_file(dir_fd:int,name:str,allowed_modes:set[int],limit:int,
+                            missing_code:str,custody_code:str)->int:
+    try: fd=os.open(name,os.O_RDONLY|getattr(os,"O_NOFOLLOW",0),dir_fd=dir_fd)
+    except FileNotFoundError: deny(missing_code)
+    except OSError: deny(custody_code)
+    st=os.fstat(fd)
+    if (not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_uid!=0 or
+        st.st_gid!=0 or stat.S_IMODE(st.st_mode) not in allowed_modes or st.st_size>limit):
+        os.close(fd)
+        deny(custody_code)
+    return fd
+
+
+def verify_activation_permit(path:str,pin:str,now:int,*,expected_uid:int=0,expected_gid:int=0)->dict:
+    p=Path(path)
+    dir_fd=_open_authorization_directory(p,expected_uid,expected_gid)
+    try:
+        fd=_open_root_control_file(dir_fd,p.name,{0o600},4096,
+            "OWNER_SIGNER_ACTIVATION_PERMIT_MISSING","OWNER_SIGNER_ACTIVATION_PERMIT_CUSTODY_INVALID")
+        try:
+            raw=_read_fd_limited(fd,4096,"OWNER_SIGNER_ACTIVATION_PERMIT_INVALID")
+        finally:
+            os.close(fd)
+        try: v=json.loads(raw.decode("utf-8"))
+        except Exception: deny("OWNER_SIGNER_ACTIVATION_PERMIT_INVALID")
+        keys={"kind","issue","environment","signerSpkiSha256","ownerApprovalReceiptSha256","issuedAtMs","expiresAtMs","maxSignatures"}
+        if (not exact(v,keys) or v.get("kind")!="ISSUE1968_SIGNER_ACTIVATION_PERMIT_V1" or
+            v.get("issue")!=ISSUE or v.get("environment")!=ENV or v.get("signerSpkiSha256")!=pin or
+            not isinstance(v.get("ownerApprovalReceiptSha256"),str) or not HEX64.fullmatch(v["ownerApprovalReceiptSha256"]) or
+            not safe_int(v.get("issuedAtMs")) or not safe_int(v.get("expiresAtMs")) or
+            v["issuedAtMs"]>now or v["expiresAtMs"]<=now or v["expiresAtMs"]-v["issuedAtMs"]>300_000 or
+            v.get("maxSignatures")!=1):
+            deny("OWNER_SIGNER_ACTIVATION_PERMIT_SCOPE_INVALID")
+        for name in ("owner-otp-verification.json","independent-review-readback.json","reviewer-receipt.json"):
+            marker_fd=_open_root_control_file(dir_fd,name,{0o600,0o640},16_384,
+                "ACTIVATION_EVIDENCE_MARKER_MISSING","ACTIVATION_EVIDENCE_MARKER_CUSTODY_INVALID")
+            os.close(marker_fd)
+        return v
+    finally:
+        os.close(dir_fd)
 
 def startup_config(env:dict[str,str],now:int)->dict:
     if env.get("CST_DEV_ISSUE1968_SIGNING_ENABLED")!="true": deny("SIGNING_DEFAULT_OFF")
@@ -336,13 +417,15 @@ def startup_config(env:dict[str,str],now:int)->dict:
     if pin!=env.get("CST_DEV_ISSUE1968_EXPECTED_SPKI_SHA256") or not HEX64.fullmatch(pin): deny("SIGNER_PIN_CONFIGURATION_MISMATCH")
     source_sha=env.get("CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA","")
     if not GIT40.fullmatch(source_sha): deny("SIGNER_SOURCE_SHA_PIN_REQUIRED")
+    source_file_sha=env.get("CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_FILE_SHA256","")
+    if not HEX64.fullmatch(source_file_sha): deny("SIGNER_SOURCE_FILE_SHA_PIN_REQUIRED")
     nums={}
     for name in ("CST_DEV_ISSUE1968_ALLOWED_CLIENT_UID","CST_DEV_ISSUE1968_ALLOWED_CLIENT_GID","CST_DEV_ISSUE1968_EVIDENCE_READER_UID","CST_DEV_ISSUE1968_EVIDENCE_READER_GID"):
         v=env.get(name,"")
         if not v.isdigit(): deny("SIGNER_TRUST_BOUNDARY_CONFIGURATION_MISSING")
         nums[name]=int(v)
     permit=verify_activation_permit(env.get("CST_DEV_ISSUE1968_ACTIVATION_PERMIT","/etc/cst-issue1968-dev/authorized/enable-signing"),pin,now)
-    return {"pin":pin,"permit":permit,"uids":nums}
+    return {"pin":pin,"permit":permit,"uids":nums,"sourceFileSha256":source_file_sha}
 
 def run_server(path:str,client_uid:int,client_gid:int,private:Ed25519PrivateKey,pin:str,
                reader:Callable[[dict],dict],state_dir:str)->None:
@@ -375,22 +458,61 @@ def run_server(path:str,client_uid:int,client_gid:int,private:Ed25519PrivateKey,
         try: p.unlink()
         except OSError: pass
 
+def create_durable_marker(state_dir:str|Path,name:str,payload:dict,already_exists_code:str)->None:
+    if not name or Path(name).name!=name or name in (".",".."): deny("SIGNER_STATE_MARKER_NAME_INVALID")
+    root=Path(state_dir)
+    try: st=os.lstat(root)
+    except OSError: deny("SIGNER_STATE_DIRECTORY_MISSING")
+    if (stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode) or
+        stat.S_IMODE(st.st_mode)!=0o700 or st.st_uid!=os.geteuid()):
+        deny("SIGNER_STATE_DIRECTORY_CUSTODY_INVALID")
+    dir_flags=os.O_RDONLY|getattr(os,"O_DIRECTORY",0)|getattr(os,"O_NOFOLLOW",0)
+    try: dir_fd=os.open(root,dir_flags)
+    except OSError: deny("SIGNER_STATE_DIRECTORY_CUSTODY_INVALID")
+    try:
+        opened=os.fstat(dir_fd)
+        if (not stat.S_ISDIR(opened.st_mode) or stat.S_IMODE(opened.st_mode)!=0o700 or
+            opened.st_uid!=os.geteuid()):
+            deny("SIGNER_STATE_DIRECTORY_CUSTODY_INVALID")
+        flags=os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_NOFOLLOW",0)
+        try: fd=os.open(name,flags,0o600,dir_fd=dir_fd)
+        except FileExistsError: deny(already_exists_code)
+        except OSError: deny("SIGNER_ACTIVATION_MARKER_WRITE_FAILED")
+        try:
+            view=memoryview(canonical(payload))
+            while view:
+                written=os.write(fd,view)
+                if written<=0: raise OSError("short activation marker write")
+                view=view[written:]
+            os.fsync(fd)
+        except Exception:
+            try:
+                os.unlink(name,dir_fd=dir_fd)
+                os.fsync(dir_fd)
+            except OSError: pass
+            deny("SIGNER_ACTIVATION_MARKER_WRITE_FAILED")
+        finally:
+            os.close(fd)
+        try: os.fsync(dir_fd)
+        except OSError: deny("SIGNER_ACTIVATION_MARKER_WRITE_FAILED")
+    finally:
+        os.close(dir_fd)
+
+
 def main()->int:
     try:
         env=dict(os.environ); now=int(time.time()*1000)
+        if env.get("CST_DEV_ISSUE1968_SIGNING_ENABLED")!="true": deny("SIGNING_DEFAULT_OFF")
+        verify_source_artifact(__file__,env.get("CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_FILE_SHA256",""))
         cfg=startup_config(env,now)
         creds=env.get("CREDENTIALS_DIRECTORY","")
         state=env.get("STATE_DIRECTORY","")
         if not creds or not state: deny("SYSTEMD_CREDENTIAL_OR_STATE_DIRECTORY_REQUIRED")
         private,_=load_keys(creds,cfg["pin"])
-        state_dir=Path(state); st=os.lstat(state_dir)
-        if (stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode) or
-            stat.S_IMODE(st.st_mode)!=0o700 or st.st_uid!=os.geteuid()):
-            deny("SIGNER_STATE_DIRECTORY_CUSTODY_INVALID")
-        marker=state_dir/"activation-used"
-        fd=os.open(marker,os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_NOFOLLOW",0),0o600)
-        os.write(fd,canonical({"permitIssuedAtMs":cfg["permit"]["issuedAtMs"],"startedAtMs":now,"maxSignatures":1}))
-        os.fsync(fd); os.close(fd)
+        state_dir=Path(state)
+        create_durable_marker(state_dir,"activation-used",
+            {"permitIssuedAtMs":cfg["permit"]["issuedAtMs"],"startedAtMs":now,"maxSignatures":1},
+            "SIGNER_ACTIVATION_ALREADY_USED")
         reader_path=env.get("CST_DEV_ISSUE1968_EVIDENCE_READER_SOCKET","/run/cst-issue1968-evidence-reader/verify.sock")
         reader_gid=cfg["uids"]["CST_DEV_ISSUE1968_EVIDENCE_READER_GID"]
         reader_uid=cfg["uids"]["CST_DEV_ISSUE1968_EVIDENCE_READER_UID"]
