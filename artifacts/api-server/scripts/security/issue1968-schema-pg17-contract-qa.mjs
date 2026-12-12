@@ -49,6 +49,24 @@ try {
   if (rls.rows[0].n !== 4) throw new Error('ISSUE1968_FORCE_RLS_MISMATCH');
   pass('FOUR_TABLES_FORCE_RLS');
 
+  const helper = await client.query(
+    "SELECT pg_get_userbyid(p.proowner) AS owner,p.prosecdef,p.proconfig,has_function_privilege('issue1968_signer_evidence_reader',p.oid,'EXECUTE') AS reader_execute FROM pg_proc p WHERE p.oid='ai_platform.issue1968_read_owner_auth_binding(uuid,uuid,integer,text)'::regprocedure"
+  );
+  if (helper.rows.length !== 1 ||
+      helper.rows[0].owner !== 'postgres' ||
+      helper.rows[0].prosecdef !== true ||
+      !helper.rows[0].proconfig?.includes('search_path=pg_catalog') ||
+      helper.rows[0].reader_execute !== true) {
+    throw new Error('AUTH_BINDING_DEFINER_FUNCTION_CONTRACT_MISMATCH');
+  }
+  const directAuth = await client.query(
+    "SELECT has_schema_privilege('issue1968_signer_evidence_reader','auth','USAGE') AS auth_usage, has_table_privilege('issue1968_signer_evidence_reader','auth.sessions','SELECT') AS sessions_select, has_table_privilege('issue1968_signer_evidence_reader','auth.users','SELECT') AS users_select, has_table_privilege('issue1968_signer_evidence_reader','auth.identities','SELECT') AS identities_select, has_table_privilege('issue1968_signer_evidence_reader','ai_platform.internal_users','SELECT') AS internal_users_select"
+  );
+  if (Object.values(directAuth.rows[0]).some(Boolean)) {
+    throw new Error('DIRECT_AUTH_OR_INTERNAL_PROFILE_SELECT_GRANT_PRESENT');
+  }
+  pass('AUTH_READ_ONLY_THROUGH_PINNED_DEFINER_FUNCTION');
+
   const ownerUid = '11111111-1111-4111-8111-111111111111';
   const sessionId = '22222222-2222-4222-8222-222222222222';
   const ownerEmail = 'owner@cst.example';
