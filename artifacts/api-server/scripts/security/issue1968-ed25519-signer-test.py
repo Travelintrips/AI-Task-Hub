@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
-import base64, hashlib, json, os, tempfile, unittest
+import base64, hashlib, json, os, stat, tempfile, unittest
+from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives import serialization
@@ -231,8 +232,80 @@ class SignerTests(unittest.TestCase):
         self.assertIn("RestrictAddressFamilies=AF_UNIX",unit)
         self.assertIn("DynamicUser=yes",unit)
         self.assertIn("LoadCredentialEncrypted=cst-issue1968-dev-private-key.pkcs8:",unit)
+        self.assertIn("ConditionPathExists=/opt/cst-issue1968-signer-dev/issue1968-ed25519-signer.py",unit)
+        self.assertIn("ExecStart=/usr/bin/python3 /opt/cst-issue1968-signer-dev/issue1968-ed25519-signer.py",unit)
+        self.assertNotIn("/opt/cst-issue1968-signer-dev/signer.py",unit)
         self.assertNotIn("[Install]",unit)
         self.assertNotIn("WantedBy=",unit)
+
+    def test_protocol_otp_attempt_contract_matches_signer_exact_keys(self):
+        protocol=(HERE/"issue1968-signer-evidence-reader-protocol.md").read_text(encoding="utf-8")
+        block=protocol.split("otpAttempt must have exactly:",1)[1]
+        contract_line=next(line.strip() for line in block.splitlines() if line.strip())
+        documented={field.strip().rstrip(".") for field in contract_line.split(",")}
+        self.assertEqual(documented,SIGNER.ATTEMPT_KEYS)
+
+    def _write_test_credentials(self,*,directory_mode=0o500,private_mode=0o400,public_mode=0o400):
+        root=self.state/"credentials"
+        root.mkdir(mode=0o700)
+        private_bytes=self.private.private_bytes(
+            serialization.Encoding.DER,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        public_bytes=self.public.public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        private_path=root/"cst-issue1968-dev-private-key.pkcs8"
+        public_path=root/"signer-public.pem"
+        private_path.write_bytes(private_bytes)
+        public_path.write_bytes(public_bytes)
+        os.chmod(private_path,private_mode)
+        os.chmod(public_path,public_mode)
+        os.chmod(root,directory_mode)
+        return root
+
+    def test_load_keys_accepts_private_read_only_service_credentials(self):
+        root=self._write_test_credentials()
+        private,public=SIGNER.load_keys(str(root),self.pin)
+        self.assertEqual(
+            private.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo),
+            public.public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo),
+        )
+
+    def test_load_keys_rejects_group_or_other_readable_private_key(self):
+        root=self._write_test_credentials(private_mode=0o444)
+        with self.assertRaisesRegex(SIGNER.SignerError,"SYSTEMD_CREDENTIAL_CUSTODY_INVALID"):
+            SIGNER.load_keys(str(root),self.pin)
+
+    def test_load_keys_rejects_writable_or_public_credentials_directory(self):
+        root=self._write_test_credentials(directory_mode=0o755)
+        with self.assertRaisesRegex(SIGNER.SignerError,"SYSTEMD_CREDENTIAL_DIRECTORY_CUSTODY_INVALID"):
+            SIGNER.load_keys(str(root),self.pin)
+
+    def test_replay_burn_fsyncs_directory_after_each_marker(self):
+        original=SIGNER.os.fsync
+        directory_syncs=[]
+        def record(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                directory_syncs.append(fd)
+            return original(fd)
+        with patch.object(SIGNER.os,"fsync",side_effect=record):
+            self.call_sign()
+        self.assertEqual(len(directory_syncs),2)
+
+    def test_replay_directory_fsync_failure_prevents_signature(self):
+        original=SIGNER.os.fsync
+        def fail_directory(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError("simulated directory fsync failure")
+            return original(fd)
+        with patch.object(SIGNER.os,"fsync",side_effect=fail_directory):
+            with self.assertRaisesRegex(SIGNER.SignerError,"SIGNER_REPLAY_LEDGER_WRITE_FAILED"):
+                self.call_sign()
+        attempt_sha=self.decision["otpAttemptSha256"]
+        self.assertTrue((self.state/(attempt_sha+".used")).exists())
 
     def test_missing_trust_boundary_configuration_fails_closed(self):
         env={
