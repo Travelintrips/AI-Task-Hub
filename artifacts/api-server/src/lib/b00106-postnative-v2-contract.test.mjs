@@ -1553,6 +1553,7 @@ test('recovery HTTP fixture rejects rate denial, unverified owner and wrong OTP 
  });
 });
 
+import './b00106-successor-namespace.test.mjs';
 import {canonicalJson} from './b00106-openai-solution.mjs';
 import {inspectB00106RecoveryFourthClaim,RECOVERY_CONSENT_KIND,RECOVERY_CONSENT_EVENT_ID,
  RECOVERY_SCOPE,RECOVERY_ACTION} from './b00106-recovery-claim-lineage.mjs';

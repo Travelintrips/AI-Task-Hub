@@ -79,6 +79,50 @@ try{
  sql("INSERT INTO autonomous_batches(id,company_id,label) VALUES('"+batchId+"','default','Disposable B006 solution fixture')");
  for(let i=1;i<=12;i++){const key='B001-'+String(i).padStart(2,'0');sql("INSERT INTO autonomous_batch_jobs(batch_id,job_key,title,status,checkpoint,evidence) VALUES('"+batchId+"','"+key+"','Synthetic fixture "+key+"','"+(i<=5?'PASS':'PENDING')+"','historical fixture checkpoint','[\"historical fixture evidence\"]')");}
  await start(false);
+ await check('generic registration rejects reserved successor identities even while B6 is disabled',async()=>{
+  const otherBatch=randomUUID(),key='b00106-successor:'+randomUUID(),child=key+':'+randomUUID();
+  const before=rows('SELECT * FROM ai_task_bridge.jobs ORDER BY id');
+  for(const [source,externalId,idempotencyKey] of [
+   ['OPENCLAW',child,'ordinary-key'],['OPENCLAW','ordinary-external',key],
+   ['AI_CORE',child.toUpperCase(),'ordinary-key'],['OPENCLAW','batch:'+otherBatch+':job:B001-06','ordinary-key'],
+   ['OPENCLAW',('batch:'+batchId+':job:'+jobKey).toLowerCase(),'ordinary-key']
+  ]){
+   const reply=await call('POST','/bridge/jobs',{source,externalId,idempotencyKey,title:'Synthetic reserved namespace'},producerHeader);
+   assert.equal(reply.status,409);assert.equal(reply.data.error,'B00106_SUCCESSOR_DEDICATED_LIFECYCLE_REQUIRED');
+  }
+  assert.deepEqual(rows('SELECT * FROM ai_task_bridge.jobs ORDER BY id'),before);
+ });
+ await check('generic endpoints cannot mutate a reserved bridge, including duplicate event replay',async()=>{
+  // Seed only this disposable test database; a reserved row is not actually
+  // registered by an application API and has no genuine Owner approval.
+  const child=randomUUID(),lease=randomUUID(),key='b00106-successor:'+randomUUID();
+  const callback='fixture-successor:'+child,path='/bridge/jobs/'+child,prior='fixture-reservation:'+child;
+  sql("INSERT INTO ai_task_bridge.jobs(id,source,external_id,idempotency_key,title,status,owner,lease_token,lease_until) VALUES("+
+    [child,'OPENCLAW',key+':'+child,key,'Reserved fixture','RUNNING','gpt02-dev',lease].map(quote).join(',')+",clock_timestamp()+interval '5 minutes')");
+  sql("INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload) VALUES("+
+    [child,prior,'SUCCESSOR_RESERVED_FIXTURE','fixture','{}'].map(quote).join(',')+")");
+  const state=()=>({jobs:rows("SELECT * FROM ai_task_bridge.jobs WHERE id="+quote(child)),
+   events:rows("SELECT * FROM ai_task_bridge.job_events WHERE job_id="+quote(child)+" ORDER BY id")});
+  const running=state();
+  for(const id of ['new-result',prior]){
+   assert.equal((await call('POST',path+'/result',{eventId:id,owner:'gpt02-dev',leaseToken:lease,callbackId:callback,resultSummary:'fixture'},producerHeader)).status,409);
+   assert.equal((await call('POST',path+'/fail',{eventId:id,owner:'gpt02-dev',leaseToken:lease,reason:'fixture'},producerHeader)).status,409);
+  }
+  assert.equal((await call('POST',path+'/renew',{owner:'gpt02-dev',leaseToken:lease,leaseSeconds:900},producerHeader)).status,409);
+  assert.deepEqual(state(),running);
+  sql("UPDATE ai_task_bridge.jobs SET status='WAITING_FOR_ACK',callback_id="+quote(callback)+" WHERE id="+quote(child));
+  const waiting=state();
+  for(const eventId of ['new-ack',prior]){
+   assert.equal((await call('POST',path+'/ack',{eventId,callbackId:callback,receiver:'fixture-receiver',accepted:true},receiverHeader)).status,409);
+  }
+  assert.deepEqual(state(),waiting);
+  sql("UPDATE ai_task_bridge.jobs SET status='QUEUED',lease_until=NULL,lease_token=NULL,callback_id=NULL WHERE id="+quote(child));
+  const queued=state();
+  assert.equal((await call('POST',path+'/claim',{owner:'gpt02-dev',leaseSeconds:900},producerHeader)).status,409);
+  assert.deepEqual(state(),queued);
+  sql("DELETE FROM ai_task_bridge.job_events WHERE job_id="+quote(child));
+  sql("DELETE FROM ai_task_bridge.jobs WHERE id="+quote(child));
+ });
  await check('default-off functional routes and UUID-case progress guards preserve every batch row',async()=>{
   const before=batchRows();assert.deepEqual((await call('GET',jobPath+'/openai-solution-admission')).data,{enabled:false,proposal:true,predecessorReady:false,config:null});
   for(const suffix of ['openai-solution-preflight','openai-solution-failure','openai-solution-claim','openai-solution-plan','openai-solution-result'])assert.equal((await call(suffix.endsWith('preflight')?'GET':'POST',workerPath(suffix),suffix.endsWith('preflight')?undefined:{},producerHeader)).status,404);

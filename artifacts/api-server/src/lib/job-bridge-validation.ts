@@ -88,3 +88,31 @@ export function validLeaseSeconds(input: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 30 && value <= 900
     ? value : null;
 }
+
+// Reserved for the reviewed B001-06 successor lifecycle; no generic write
+// endpoint may create or operate on this namespace. The canonical legacy
+// identifier continues through its existing dedicated guards.
+const b00106CanonicalExternalId = "batch:cca69bba-0582-474b-aec8-1c478afbf09e:job:B001-06";
+export function isReservedB00106SuccessorIdentifier(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized === "b00106-successor" || normalized.startsWith("b00106-successor:") ||
+    (normalized.startsWith("batch:") && normalized.endsWith(":job:b001-06") &&
+      value !== b00106CanonicalExternalId);
+}
+export function isReservedB00106SuccessorBridge(row: {external_id?: unknown; idempotency_key?: unknown} | null | undefined): boolean {
+  return !!row && (isReservedB00106SuccessorIdentifier(row.external_id) ||
+    isReservedB00106SuccessorIdentifier(row.idempotency_key));
+}
+// Fixed trusted columns only; used inside the same SQL statement that changes
+// a lease, not solely in a separate, potentially stale identity lookup.
+export function b00106SuccessorGenericWriteDeniedSql(alias: "" | "b" = ""): string {
+  if (alias !== "" && alias !== "b") throw Error("B00106_SUCCESSOR_SQL_ALIAS_INVALID");
+  const prefix = alias ? alias + "." : "";
+  return ["external_id", "idempotency_key"].map(name => {
+    const column = prefix + name;
+    const norm = "lower(regexp_replace(" + column + ", '^[[:space:]]+|[[:space:]]+$', '', 'g'))";
+    return "(" + norm + " = 'b00106-successor' OR " + norm + " LIKE 'b00106-successor:%' OR (" +
+      norm + " LIKE 'batch:%:job:b001-06' AND " + column + " <> '" + b00106CanonicalExternalId + "'))";
+  }).join(" OR ");
+}

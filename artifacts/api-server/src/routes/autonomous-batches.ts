@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { requireAuth, getCompanyIdForWrite } from '../middleware/auth';
 import { supabasePool } from '../lib/supabase-db';
 import { assertBatchRecord, type BatchRecord } from '../lib/autonomous-batch-contract';
-import { matchServiceSecret } from '../lib/job-bridge-validation';
+import { matchServiceSecret, isReservedB00106SuccessorBridge } from '../lib/job-bridge-validation';
 import { evaluateVerifiedAutonomousBatchAcceptance } from '../lib/verified-autonomous-batch-accept.mjs';
 import { isB00104, B00104_NORMAL_WORKER, B00104_RECOVERY_WORKER, parseControlledCheckpoint, checkpointInputHash, makeCheckpointProof, readCheckpointProof, validateFunctionalSummary } from '../lib/b00104-worker-evidence.mjs';
 
@@ -93,8 +93,9 @@ router.post('/autonomous-batches/:id/jobs/:jobKey/bridge-link', requireAuth, asy
   if(!job.rowCount){await c.query('ROLLBACK');res.status(404).json({error:'JOB_NOT_FOUND'});return;}
   const old=job.rows[0];
   if(old.bridge_job_id && (old.bridge_job_id!==bridgeJobId||old.bridge_callback_id!==callbackId)){await c.query('ROLLBACK');res.status(409).json({error:'BRIDGE_LINK_ALREADY_SET'});return;}
-  const bridge=await c.query(`SELECT id,source,external_id,status,callback_id FROM ai_task_bridge.jobs WHERE id=$1`,[bridgeJobId]);
+  const bridge=await c.query(`SELECT id,source,external_id,status,callback_id,idempotency_key FROM ai_task_bridge.jobs WHERE id=$1`,[bridgeJobId]);
   const b=bridge.rows[0];
+  if(isReservedB00106SuccessorBridge(b)){await c.query('ROLLBACK');res.status(409).json({error:'B00106_SUCCESSOR_DEDICATED_LIFECYCLE_REQUIRED'});return;}
   if(!b||b.source!=='OPENCLAW'||b.external_id!==`batch:${batchId}:job:${jobKey}`|| (b.callback_id!==null&&b.callback_id!==callbackId)) {await c.query('ROLLBACK');res.status(409).json({error:'BRIDGE_IDENTITY_NOT_VERIFIED'});return;}
   const updated=await c.query(`UPDATE autonomous_batch_jobs SET bridge_job_id=$3,bridge_callback_id=$4,updated_at=now() WHERE batch_id=$1 AND job_key=$2 AND (bridge_job_id IS NULL OR (bridge_job_id=$3 AND bridge_callback_id=$4)) RETURNING job_key,bridge_job_id`,[batchId,jobKey,bridgeJobId,callbackId]);
   await c.query('COMMIT');res.json({linked:true,job:updated.rows[0]});
@@ -197,9 +198,10 @@ router.post('/autonomous-batches/:id/jobs/:jobKey/accept-verified-bridge', requi
    await c.query('ROLLBACK');res.status(409).json({error:'VERIFIED_BRIDGE_LINK_REQUIRED'});return;
   }
   const found=await c.query(`SELECT id,source,external_id,status,owner,callback_id,
-    result_verified_at,callback_received_at,result_summary,lease_token
+    result_verified_at,callback_received_at,result_summary,lease_token,idempotency_key
     FROM ai_task_bridge.jobs WHERE id=$1 FOR SHARE`,[job.bridge_job_id]);
   const bridge=found.rows[0]??null;
+  if(isReservedB00106SuccessorBridge(bridge)){await c.query('ROLLBACK');res.status(409).json({error:'B00106_SUCCESSOR_DEDICATED_LIFECYCLE_REQUIRED'});return;}
   if(!bridge){await c.query('ROLLBACK');res.status(409).json({error:'ORIGINAL_BRIDGE_NOT_FOUND'});return;}
   const receipt=await c.query(`SELECT
     COUNT(*) FILTER(WHERE kind='RESULT_RECORDED' AND payload->>'callbackId'=$2 AND sender=$3)::integer AS result_count,
