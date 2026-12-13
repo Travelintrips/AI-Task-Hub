@@ -54,10 +54,11 @@ async function secureSocket(){
  const s=await lstat(SOCKET);
  if(!s.isSocket()||s.uid!==0||(s.mode&0o002)!==0||await realpath(SOCKET)!==SOCKET)deny('UNTRUSTED_SOCKET');
 }
-function read(){
+function read(path='/v1/successor-checkpoint'){
+ if(!['/v1/successor-checkpoint','/v1/successor-receiver','/v1/successor-final-readback'].includes(path))deny('FIXED_SOCKET_PATH_REQUIRED');
  return new Promise((resolve,reject)=>{
   let size=0;const parts=[];
-  const req=request({socketPath:SOCKET,path:'/v1/successor-checkpoint',method:'GET',
+  const req=request({socketPath:SOCKET,path,method:'GET',
    headers:{Accept:'application/json',Connection:'close'},signal:AbortSignal.timeout(10000)},res=>{
    if(res.statusCode!==200){res.resume();reject(Error('B00106_SUCCESSOR_CHECKPOINT_UNAVAILABLE'));return}
    res.on('data',b=>{size+=b.length;if(size>8192){req.destroy(Error('B00106_SUCCESSOR_CHECKPOINT_TOO_LARGE'));return}parts.push(b)});
@@ -95,4 +96,49 @@ export function requireCurrentSuccessorAuthorization({checkpoint,reviewEvidence,
   successorAuthorizationManifest(expected).manifestSha256)deny('MANIFEST_CHANGED');
  if(requireUnreserved&&p.successor!==null)deny('ALREADY_RESERVED');
  return Object.freeze({checkpoint:p,reviewEvidence:review,manifest:expected});
+}
+
+// This module is the only ingress for live receiver proof. An object with
+// correct shape, including one produced by a test, is not an admitted proof.
+const receiverAdmitted=new WeakSet();
+const receiverFields=['kind','version','environment','successorId','parentBridgeId','candidateSha','mergeSha',
+ 'configSha256','exclusionSha256','reservationSha256','archiveManifestSha256','adminReceiptSha256',
+ 'failureProofHash','solutionProofHash','executionProofHash','resultReceiptId','callbackId','summaryHash',
+ 'observedAt','independentDbAuthenticated','rootCustodyVerified','nativeAndQaCrossMatched','syntheticNativeAllowed',
+ 'grantsClaim','grantsExecution','grantsAck'];
+const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v);
+export function inspectSuccessorReceiverSocketProof(p,{terminal=false,now=Date.now()}={}){
+ const fields=terminal?[...receiverFields,'ackReceiptId','acceptanceReceiptId','acceptanceProofHash','bridgeStatus','logicalStatus','eventCount']:receiverFields;
+ if(!exact(p,fields)||p.kind!==(terminal?'B00106_SUCCESSOR_FINAL_READBACK_V1':'B00106_SUCCESSOR_RECEIVER_READBACK_V1')||
+  p.version!==1||p.environment!=='CST-DEV'||!commit(p.candidateSha)||!commit(p.mergeSha)||p.parentBridgeId!==PARENT||
+  !uuid(p.resultReceiptId)||!Number.isFinite(Date.parse(p.observedAt))||new Date(p.observedAt).toISOString()!==p.observedAt||
+  Math.abs(now-Date.parse(p.observedAt))>120000||
+  fields.filter(k=>k.endsWith('Sha256')||k.endsWith('ProofHash')||k==='summaryHash').some(k=>!hex(p[k]))||
+  p.independentDbAuthenticated!==true||p.rootCustodyVerified!==true||p.nativeAndQaCrossMatched!==true||
+  p.syntheticNativeAllowed!==false||p.grantsClaim!==false||p.grantsExecution!==false||p.grantsAck!==false)
+  deny('INDEPENDENT_RECEIVER_PROOF_REQUIRED');
+ const s=successorIdentity(p.successorId);
+ if(p.callbackId!==s.callbackId||new Set([p.failureProofHash,p.solutionProofHash,p.executionProofHash]).size!==3)deny('RECEIVER_IDENTITY_CHANGED');
+ if(terminal&&(!uuid(p.ackReceiptId)||!uuid(p.acceptanceReceiptId)||new Set([p.resultReceiptId,p.ackReceiptId,p.acceptanceReceiptId]).size!==3||
+  p.bridgeStatus!=='COMPLETED'||p.logicalStatus!=='PASS'||p.eventCount!==8))deny('FINAL_READBACK_REQUIRED');
+ return deepFreeze(structuredClone(p));
+}
+export async function readB00106SuccessorReceiverProof({terminal=false}={}){
+ if(!isB00106SuccessorLiveEnabled())deny('DEFAULT_OFF');
+ await secureSocket();
+ const p=inspectSuccessorReceiverSocketProof(await read(terminal?'/v1/successor-final-readback':'/v1/successor-receiver'),{terminal});
+ const r=successorReviewSettings(),config=b006Admission(process.env);
+ if(p.candidateSha!==r.candidateSha||p.mergeSha!==r.expectedMergeSha||!config||evidenceHash(config)!==p.configSha256)
+  deny('RECEIVER_REVIEWED_IMAGE_CHANGED');
+ receiverAdmitted.add(p);return p;
+}
+export function requireB00106SuccessorReceiverProof(p,authority,now=Date.now()){
+ if(!receiverAdmitted.has(p)||p.kind!=='B00106_SUCCESSOR_RECEIVER_READBACK_V1'||
+    Math.abs(now-Date.parse(p.observedAt))>120000)deny('AUTHENTICATED_RECEIVER_REQUIRED');
+ const a=requireCurrentSuccessorAuthorization({...authority,now});
+ if(a.checkpoint.successor?.status!=='WAITING_FOR_ACK'||p.successorId!==a.checkpoint.successor.id||
+  p.candidateSha!==a.checkpoint.candidateSha||p.mergeSha!==a.checkpoint.mergeSha||
+  p.configSha256!==a.checkpoint.configSha256||p.exclusionSha256!==a.checkpoint.exclusionSha256)
+  deny('RECEIVER_CHECKPOINT_CHANGED');
+ return p;
 }

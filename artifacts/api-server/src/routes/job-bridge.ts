@@ -907,7 +907,9 @@ router.get(successorBase+"/preflight",requireBridge,createB00106SuccessorBridgeH
 for(const phase of ["reserve","claim-initial","failure","claim-remedial","plan","result"] as const){
  router.post(successorBase+"/"+phase,requireBridge,createB00106SuccessorBridgeHandler(phase));
 }
-// Independent live receiver and acceptance remain unmounted. No generic ACK fallback.
+// Separate receiver service principal; no producer token, request body or generic ACK fallback.
+router.post(successorBase+"/complete",requireReceipt,createB00106SuccessorBridgeHandler("complete"));
+router.get(successorBase+"/final-readback",requireReceipt,createB00106SuccessorBridgeHandler("final-readback"));
 attachB006NoEffectReclaimRoutes(router,{requireProducer:requireBridge,requireCustodian:requireDevBatchRecovery});
 attachB006PostnativeRoutes(router,{requireProducer:requireBridge,requireCustodian:requireDevBatchRecovery});
 attachB006Retry1Routes(router,{requireProducer:requireBridge,requireCustodian:requireDevBatchRecovery});

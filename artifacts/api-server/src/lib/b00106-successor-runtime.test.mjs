@@ -5,11 +5,11 @@ import {inspectExistingSuccessorDevDsn,connectSuccessorRuntimeWriter} from './b0
 import {isB00106SuccessorLiveEnabled,isB00106SuccessorLifecycleEnabled} from './b00106-successor-runtime-gate.mjs';
 import {requireB00106SuccessorHostCheckpoint} from './b00106-successor-checkpoint-client.mjs';
 
-test('unmounted receiver blocks all live successor operations including OTP',async()=>{
+test('release hold blocks all live successor operations including OTP',async()=>{
  assert.equal(isB00106SuccessorLiveEnabled(),false);
  assert.equal(isB00106SuccessorLifecycleEnabled(),false);
  await assert.rejects(connectSuccessorRuntimeWriter(),/WRITER_DEFAULT_OFF/);
- for(const action of ['reserve','claim-initial','preflight','failure','claim-remedial','plan','result']){
+ for(const action of ['reserve','claim-initial','preflight','failure','claim-remedial','plan','result','complete','final-readback']){
   const response={set(){return this},status(value){this.code=value;return this},json(value){this.body=value;return this}};
   await createB00106SuccessorBridgeHandler(action)({get body(){throw Error('must deny before reading input')}},response);
   assert.equal(response.code,404);
@@ -19,7 +19,7 @@ test('unmounted receiver blocks all live successor operations including OTP',asy
  assert.throws(()=>createB00106SuccessorBridgeHandler('accept'),/OPERATION_NOT_MOUNTED/);
 });
 test('producer accepts no caller authority, or arbitrary job or command fields',()=>{
- for(const phase of ['reserve','claim-initial','claim-remedial','preflight']){
+ for(const phase of ['reserve','claim-initial','claim-remedial','preflight','complete','final-readback']){
   assert.equal(validateSuccessorRuntimeInput(phase,{}),undefined);
   assert.throws(()=>validateSuccessorRuntimeInput(phase,{consent:true}),/CALLER_AUTHORITY_FORBIDDEN/);
  }

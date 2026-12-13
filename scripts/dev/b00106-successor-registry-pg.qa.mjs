@@ -7,14 +7,18 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {mkdtemp,rm,readFile} from 'node:fs/promises';
+import {mkdtemp,rm,readFile,mkdir,writeFile,copyFile,rename,open,unlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createSuccessorLifecycleFixture,observeSuccessorResultFixture} from '../../artifacts/api-server/src/lib/b00106-successor-lifecycle.mjs';
+import {createSuccessorLifecycleFixture,observeSuccessorResultFixture,readSuccessorResultRegistry} from '../../artifacts/api-server/src/lib/b00106-successor-lifecycle.mjs';
 import {CONFIG,initialFixture,solverFixture,executionFixture,fixtureNative} from './b00106-evidence-fixture.mjs';
+import {B006_SOURCE_FILES,sourceManifest} from './b00106-openai-solution-orchestration.mjs';
+import {readSuccessorDellPhase,inspectSuccessorNativePhase} from './b00106-successor-native-readback.mjs';
+import {inspectSuccessorReceiverArchive} from './b00106-successor-root-receiver.mjs';
+import {createSuccessorCoordinator} from './b00106-successor-coordinator.mjs';
 import {runB006Qa,stageB006Solution} from './b00106-qa-operation.mjs';
 import {prepareSuccessorOtpRegistryFixture} from './b00106-successor-otp-pg.fixture.mjs';
-import {B006_BATCH,B006_JOB,scopeFor,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {B006_BATCH,B006_JOB,scopeFor,evidenceHash,canonicalJson,projectB006Native} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE as PARENT,B006_RECLAIM_CALLBACK} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
 import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,inspectB00106SuccessorPredecessor}
  from '../../artifacts/api-server/src/lib/b00106-successor-predecessor.mjs';
@@ -213,7 +217,67 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  const candidateRoot=await mkdtemp(join(tmpdir(),'b00106-full-local-'));
  t.after(()=>rm(candidateRoot,{recursive:true,force:true}));
  const localScope=scopeFor(child);
- const dbNow=async()=>new Date(await one(admin,'SELECT clock_timestamp()')).toISOString();
+ const captureRoot=await mkdtemp(join(tmpdir(),'b00106-receiver-bytes-'));
+ t.after(()=>rm(captureRoot,{recursive:true,force:true}));
+ const captureDir=join(captureRoot,child);await mkdir(captureDir);
+ const manifest=sourceManifest(config.sourceCommit,Object.fromEntries(B006_SOURCE_FILES.map(p=>[p,'synthetic source '+p])));
+ const reservation={parentBridgeId:PARENT,successorId:child,reservationSha256:(await life.preflight()).reservationSha256};
+ const bundles={};
+ const journalRoot=await mkdtemp(join(tmpdir(),'b00106-successor-journal-'));
+ t.after(()=>rm(journalRoot,{recursive:true,force:true}));
+ const readEntry=async name=>{
+  try{return {found:true,value:JSON.parse(await readFile(join(journalRoot,name),'utf8'))}}catch(e){if(e.code==='ENOENT')return {found:false};throw e}
+ };
+ const store={readEntry,async writeState(state){
+   const tmp=join(journalRoot,'state-'+randomUUID()+'.tmp'),f=await open(tmp,'wx',0o600);
+   try{await f.writeFile(canonicalJson(state)+'\n');await f.sync()}finally{await f.close()}
+   await rename(tmp,join(journalRoot,'state.json'));
+  },async withLock(work){
+   const name=join(journalRoot,'lock'),f=await open(name,'wx',0o600);
+   try{return await work()}finally{await f.close();await unlink(name)}
+  }};
+ const calls=[],handoffs={};let failureDeliveryUncertain=true,remedialDeliveryCount=0;
+ const options={config,manifest,successorId:child,store,
+  async request(action,body){
+   calls.push(action);
+   if(action==='reserve'){
+    assert.equal((await readSuccessorReservationFromScopedObserver({client:observer,plan,receiptId:receipt.receiptId})).reservationSha256,receipt.reservationSha256);
+    return receipt; // The actual one-winner reservation has already been committed and read back above.
+   }
+   if(action==='claim-initial'){
+    const claims=await Promise.allSettled([life.claimInitial(),concurrentLife.claimInitial()]);
+    assert.equal(claims.filter(x=>x.status==='fulfilled').length,1);return claims.find(x=>x.status==='fulfilled').value;
+   }
+   if(action==='failure'){
+    const r=await life.recordFailure(body);if(failureDeliveryUncertain){failureDeliveryUncertain=false;throw Error('B00106_TEST_TRANSPORT_UNCERTAIN')}return r;
+   }
+   if(action==='claim-remedial'){remedialDeliveryCount++;return life.claimRemedial()}
+   if(action==='plan')return life.recordSolution(body);
+   if(action==='result')return life.recordResult(body);
+   if(action==='preflight')return life.preflight();
+   throw Error('producer must not call receiver or generic path');
+  },async readBundle(phase){return structuredClone(bundles[phase])},
+  async writeHandoff(phase,ins){
+   handoffs[phase]=structuredClone(ins);const file=join(captureDir,phase+'-instruction.json'),bytes=canonicalJson(ins)+'\n';
+   try{await writeFile(file,bytes,{flag:'wx'})}catch(e){if(e.code!=='EEXIST'||await readFile(file,'utf8')!==bytes)throw e}
+   return {instructionSha256:evidenceHash(bytes)};
+  },async stageSolution(value){
+   const r=await stageB006Solution({root:candidateRoot,operationId:child,sourceCommit:config.sourceCommit,solutionBytes:value.bytes});
+   return {path:value.path,sha256:r.solutionHash};
+  }
+ };
+ let coordinator=createSuccessorCoordinator(options);
+ const journal=async()=> (await readEntry('state.json')).value;
+ async function capturePhase(phase,fixture,failure,solution){
+  const ins=handoffs[phase];assert.ok(ins);
+  assert.equal(ins.release.releaseHash,fixture.report.release.releaseHash);
+  const json=value=>canonicalJson(value)+'\n',instruction=json(ins),raw=json(fixture.workerRun);
+  const nativeIntent={kind:'B00106_NATIVE_ONCE_INTENT',phase,operationId:child,sourceCommit:config.sourceCommit,instructionHash:evidenceHash(instruction),releaseHash:ins.release.releaseHash};
+  for(const [name,value] of Object.entries({'native-intent.json':json(nativeIntent),'native.stdout.json':raw,'native.capture.json':json({...nativeIntent,kind:'B00106_NATIVE_CAPTURE',exitCode:0,uncertain:false,stdoutSha256:evidenceHash(raw)}),'native.receipt.json':json(projectB006Native(fixture.workerRun,phase,config))}))await writeFile(join(captureDir,phase+'-'+name),value,{flag:'wx'});
+  for(const n of phase==='initial'?['original.json','attempt1.json','initial-intent.json']:phase==='execute'?['attempt2.json','solution.json','repaired.json','repair-intent.json']:[])await copyFile(join(candidateRoot,n),join(captureDir,n));
+  const bundle=await readSuccessorDellPhase({phase,successorId:child,root:captureRoot});
+  bundles[phase]=bundle;return inspectSuccessorNativePhase({bundle,phase,config,reservation,failure,solution}).observed;
+ }
  const runQaChild=(phase,at,expected)=>{
   const result=spawnSync(process.execPath,[fileURLToPath(new URL('./b00106-successor-qa-child.fixture.mjs',import.meta.url)),candidateRoot,child,config.sourceCommit,phase,at],{
    env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,USERPROFILE:process.env.USERPROFILE,TEMP:process.env.TEMP,TMP:process.env.TMP,NODE_ENV:'test',B00106_SUCCESSOR_DISPOSABLE_REGISTRY:'true',B00106_QA_CHILD_FIXTURE:'true'},encoding:'utf8',timeout:15000,windowsHide:true});
@@ -222,53 +286,93 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  };
  await assert.rejects(life.accept(),/PHASE_ORDER/);
  await assert.rejects(invalidLife.claimInitial(),/LEDGER_CONFIRMATION_CHANGED/);
- const claims=await Promise.allSettled([life.claimInitial(),concurrentLife.claimInitial()]);
- assert.equal(claims.filter(x=>x.status==='fulfilled').length,1);
- const normal=claims.find(x=>x.status==='fulfilled').value.task;
- const first=initialFixture({scope:localScope,config,task:normal,issuedAt:await dbNow()});
+ const initialHandoff=await coordinator.initial();
+ assert.equal(initialHandoff.pending,true);
+ const normal=(await journal()).steps['claim-initial'].result.task;
+ const first=initialFixture({scope:localScope,config,task:normal,issuedAt:handoffs.initial.release.issuedAt});
  const actualFirst=runQaChild('initial',first.report.release.issuedAt,65);
  assert.equal(actualFirst.exitCode,65);assert.equal(actualFirst.cached,false);
  first.observation={exitCode:actualFirst.exitCode,artifactBytes:await readFile(join(candidateRoot,'attempt1.json'),'utf8'),originalSha256:actualFirst.originalSha256,outputAbsent:actualFirst.outputAbsent};
  first.report.artifact.sha256=evidenceHash(first.observation.artifactBytes);
  first.workerRun=fixtureNative(first.report,'initial',{config});
  await assert.rejects(life.recordFailure({...first,leaseToken:randomUUID()}),/ACTIVE_EXACT_LEASE_REQUIRED/);
- const fail=await life.recordFailure({...first,leaseToken:normal.lease_token});
+ const initialObserved=await capturePhase('initial',first);
+ await assert.rejects(coordinator['record-initial'](),/B00106_TEST_TRANSPORT_UNCERTAIN/);
+ coordinator=createSuccessorCoordinator(options); // Reopen the same on-disk journal.
+ const fail=await coordinator['record-initial']();
+ assert.equal(calls.filter(x=>x==='failure').length,1);
+ assert.equal(fail.duplicate,true);
  assert.equal(fail.status,'FAILED');
  await assert.rejects(life.recordFailure({...first,leaseToken:normal.lease_token}),/PHASE_ORDER/);
  await assert.rejects(life.claimRemedial(),/WAIT_FOR_ORIGINAL_LEASE_EXPIRY/);
+ assert.equal((await coordinator.solve()).waiting,true);assert.equal(remedialDeliveryCount,0);
  // Advance only the isolated fixture lease, not a real production clock.
  await admin.query("UPDATE ai_task_bridge.jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",[child]);
- const remedy=await life.claimRemedial();
+ const solveHandoff=await coordinator.solve();assert.equal(solveHandoff.pending,true);
+ const remedy=(await journal()).steps['claim-remedial'].result;
  assert.notEqual(remedy.task.lease_token,normal.lease_token);
- const solver=solverFixture(fail.proof,{config,task:remedy.task,issuedAt:await dbNow()});
+ const solver=solverFixture(fail.proof,{config,task:remedy.task,issuedAt:handoffs.solve.release.issuedAt});
  await assert.rejects(life.recordSolution({...solver,leaseToken:normal.lease_token}),/ACTIVE_EXACT_LEASE_REQUIRED/);
- const solved=await life.recordSolution({...solver,leaseToken:remedy.task.lease_token});
- await stageB006Solution({root:candidateRoot,operationId:child,sourceCommit:config.sourceCommit,solutionBytes:solved.proof.solutionBytes});
- const run=executionFixture(fail.proof,solved.proof,{config,task:remedy.task,issuedAt:await dbNow()});
+ const solveObserved=await capturePhase('solve',solver,fail.proof);
+ const solved=await coordinator['record-solve']();
+ const executeHandoff=await coordinator.execute();assert.equal(executeHandoff.pending,true);
+ const run=executionFixture(fail.proof,solved.proof,{config,task:remedy.task,issuedAt:handoffs.execute.release.issuedAt});
  const actual=runQaChild('execute',run.report.release.issuedAt,0);
  assert.equal(actual.exitCode,0);assert.equal(actual.effectPerformed,true);
  run.observation={exitCode:actual.exitCode,artifactBytes:await readFile(join(candidateRoot,'attempt2.json'),'utf8'),originalSha256:actual.originalSha256,outputSha256:actual.outputSha256,solutionBytes:await readFile(join(candidateRoot,'solution.json'),'utf8')};
  run.report.artifact.sha256=evidenceHash(run.observation.artifactBytes);
  run.workerRun=fixtureNative(run.report,'execute',{config});
- const result=await life.recordResult({...run,leaseToken:remedy.task.lease_token});
+ const executeObserved=await capturePhase('execute',run,fail.proof,solved.proof);
+ const result=await coordinator['record-execute']();
+ const again=await coordinator['record-execute']();assert.equal(again.receiptId,result.receiptId);
+ assert.equal(calls.filter(x=>x==='result').length,1);
+ assert.equal(remedialDeliveryCount,1);
+ assert.ok(Object.values((await coordinator.inspect()).steps).every(x=>x.completed));
+ assert.equal(calls.includes('complete'),false);
+ console.log('DURABLE_SUCCESSOR_COORDINATOR=PASS; on-disk journal; one claim per lease; reconcile uncertain failure by readback; no duplicate POST; receiver separate');
  assert.equal(result.status,'WAITING_FOR_ACK');
  await assert.rejects(life.accept(),/PHASE_ORDER/);
  await assert.rejects(life.ack({resultReceiptId:result.receiptId}),/INDEPENDENT_CURRENT_RECEIVER_REQUIRED/);
  // Independent receiver reads filesystem bytes AGAIN, not worker-provided
  // observation hashes, and reads registry via the separate observer login.
- const observed={
-  initial:{workerRun:structuredClone(first.workerRun),observation:{...first.observation,artifactBytes:await readFile(join(candidateRoot,'attempt1.json'),'utf8'),originalSha256:evidenceHash(await readFile(join(candidateRoot,'original.json')))}},
-  solve:{workerRun:structuredClone(solver.workerRun),observation:{solutionBytes:await readFile(join(candidateRoot,'solution.json'),'utf8')}},
-  execute:{workerRun:structuredClone(run.workerRun),observation:{...run.observation,artifactBytes:await readFile(join(candidateRoot,'attempt2.json'),'utf8'),originalSha256:evidenceHash(await readFile(join(candidateRoot,'original.json'))),outputSha256:evidenceHash(await readFile(join(candidateRoot,'repaired.json'))),solutionBytes:await readFile(join(candidateRoot,'solution.json'),'utf8')}}
- };
+ const observed={initial:initialObserved,solve:solveObserved,execute:executeObserved};
+ const registry=await readSuccessorResultRegistry({client:observer,config});
+ const planForReceiver={successorId:child,candidateSha:config.sourceCommit,mergeSha:'b'.repeat(40),config,configSha256:evidenceHash(config),exclusionSha256:registry.exclusionSha256};
+ const receiverArchiveReceipt={kind:'B00106_SUCCESSOR_ADMINISTRATIVE_RECEIVER_RECEIPT',version:1,environment:'CST-DEV',host:'DELL',successorId:child,
+  candidateSha:config.sourceCommit,mergeSha:planForReceiver.mergeSha,exclusionSha256:registry.exclusionSha256,
+  reservationSha256:registry.reservationSha256,resultReceiptId:registry.resultReceiptId,
+  phaseBundleSha256:Object.fromEntries(Object.entries(bundles).map(([k,v])=>[k,evidenceHash(v)])),
+  observationId:'fixture-administrator-only',observedAt:new Date().toISOString(),captureMethod:'INDEPENDENT_ADMINISTRATIVE_DELL_READBACK_V1',
+  independentAdministratorReadback:true,initialAbsenceObservedBeforeRepair:true,nativeAndQaBytesCollected:true,
+  grantsClaim:false,grantsExecution:false,grantsAck:false};
+ const archiveArgs={plan:planForReceiver,registry,bundles,receipt:receiverArchiveReceipt};
+ const archive=inspectSuccessorReceiverArchive(archiveArgs);
+ assert.equal(archive.independentOriginAuthenticated,false);
+ assert.equal(archive.resultReceiptId,result.receiptId);
+ assert.throws(()=>inspectSuccessorReceiverArchive({...archiveArgs,receipt:{...receiverArchiveReceipt,independentAdministratorReadback:false}}));
+ const damaged=structuredClone(bundles);damaged.execute.files['repaired.json']=Buffer.from('changed').toString('base64');
+ assert.throws(()=>inspectSuccessorReceiverArchive({...archiveArgs,bundles:damaged}));
+ await assert.rejects(readSuccessorDellPhase({phase:'initial',successorId:child,root:captureRoot}),/INITIAL_ALREADY_ADVANCED/);
  await assert.rejects(observeSuccessorResultFixture({client:admin,config,observed}),/EXACT_FIXTURE_CLIENT_REQUIRED/);
  const wrong=structuredClone(observed);wrong.execute.observation.outputSha256=h('a');
  await assert.rejects(observeSuccessorResultFixture({client:observer,config,observed:wrong}));
  const receiptProof=await observeSuccessorResultFixture({client:observer,config,observed});
- await assert.rejects(life.ack({...receiptProof}),/INDEPENDENT_CURRENT_RECEIVER_REQUIRED/);
- const ack=await life.ack(receiptProof);assert.equal(ack.status,'COMPLETED');
- await assert.rejects(life.ack(receiptProof),/PHASE_ORDER/);
- const accepted=await life.accept();assert.equal(accepted.status,'PASS');assert.equal(accepted.nextJobIntentQueued,false);
+ await assert.rejects(life.complete({...receiptProof}),/INDEPENDENT_CURRENT_RECEIVER_REQUIRED/);
+ // Failure of the last acceptance INSERT must roll back BOTH ACK and PASS.
+ await admin.query("ALTER TABLE ai_task_bridge.job_events ADD CONSTRAINT fixture_reject_acceptance CHECK(kind<>'B00106_SUCCESSOR_ACCEPTED')");
+ await assert.rejects(life.complete(receiptProof));
+ assert.equal(await one(admin,"SELECT status FROM ai_task_bridge.jobs WHERE id=$1",[child]),'WAITING_FOR_ACK');
+ assert.equal(await one(admin,"SELECT count(*)::int FROM ai_task_bridge.job_events WHERE job_id=$1 AND kind='CALLBACK_ACK'",[child]),0);
+ assert.equal((await facts(admin)).batchStatus,'PENDING');
+ await admin.query('ALTER TABLE ai_task_bridge.job_events DROP CONSTRAINT fixture_reject_acceptance');
+ const accepted=await life.complete(receiptProof);
+ assert.equal(accepted.status,'PASS');assert.equal(accepted.nextJobIntentQueued,false);
+ await assert.rejects(life.complete(receiptProof),/PHASE_ORDER/);
+ const final=await readSuccessorResultRegistry({client:observer,config,terminal:true});
+ assert.equal(final.ackReceiptId,accepted.ackReceiptId);assert.equal(final.acceptanceReceiptId,accepted.acceptanceReceiptId);
+ assert.equal(final.acceptanceProofHash,accepted.proof.proofHash);
+ assert.equal(inspectSuccessorReceiverArchive({...archiveArgs,registry:final}).archiveManifestSha256,archive.archiveManifestSha256);
+ console.log('INDEPENDENT_NATIVE_ARCHIVE_AND_ATOMIC_ACK_ACCEPTANCE=PASS; real file reads; reject changed bytes and producer proof; rollback ACK on acceptance failure; terminal readback');
  const finalParent=await facts(admin);
  assert.equal(finalParent.batchStatus,'PASS');assert.equal(finalParent.bridgeStatus,'BLOCKED');
  for(const key of ['parentRowSha256','historySha256','oldFenceSha256','eventCount','claimCount'])assert.equal(finalParent[key],initial[key]);

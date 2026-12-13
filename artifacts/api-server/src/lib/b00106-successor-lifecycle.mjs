@@ -1,7 +1,7 @@
 // Dedicated B001-06 successor lifecycle using the existing registry and
 // normal-worker native validators. Historical parent is never a mutable
-// operation. This first integration runs ONLY in the marked local fixture.
-// No HTTP mount, live credential, producer/receiver grant or dispatch.
+// operation. The complete runtime remains behind the reviewed DEV release
+// hold; fixtures must prove actual transaction behavior without live IO.
 import {randomUUID} from 'node:crypto';
 import {B006_BATCH,B006_JOB,B006_WORKER,scopeFor,evidenceHash,canonicalJson,
  parseInitialFailure,parseSolver,parseExecution,phaseChronology,sealProof,findProof,functionalSummary}
@@ -16,7 +16,7 @@ import {SUCCESSOR_KEY,SUCCESSOR_EVENT_ID,SUCCESSOR_EVENT_KIND,SUCCESSOR_PARENT_L
 import {requireParentDatabaseFence} from './b00106-parent-database-fence.mjs';
 import {requireSuccessorObserverScope} from './b00106-successor-observer-scope.mjs';
 import {requireSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
-import {requireCurrentSuccessorAuthorization} from './b00106-successor-checkpoint-client.mjs';
+import {requireCurrentSuccessorAuthorization,requireB00106SuccessorReceiverProof} from './b00106-successor-checkpoint-client.mjs';
 import {isB00106SuccessorLifecycleEnabled} from './b00106-successor-runtime-gate.mjs';
 const DENY=code=>{throw Error('B00106_SUCCESSOR_LIFECYCLE_'+code)};
 const exact=(o,fields)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join('|')===fields.slice().sort().join('|');
@@ -142,6 +142,46 @@ async function tx(c,fn,reader=false,live=false){
 const publicProof=(s)=>Object.freeze({successorId:s.j.id,parentBridgeId:PARENT,status:s.j.status,
  eventCount:s.events.length,reservationSha256:s.plan.reservationSha256,grantsExecution:false,fixtureOnly:true});
 const admittedReceiver=new WeakMap();
+// Read-only result view for the independent observer. No raw token, writable
+// connection, claim or ACK. The root connector separately authenticates TLS.
+export async function readSuccessorResultRegistry({client,config,terminal=false}={}){
+ if(!client||typeof client.query!=='function')DENY('READER_REQUIRED');
+ let begun=false;
+ try{
+  await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;
+  await client.query("SET LOCAL TIME ZONE 'UTC'");
+  await requireSuccessorObserverScope(client);
+  const s=await load(client,config,{terminal});
+  phase(s,terminal?8:6);
+  const p=s.proofs;
+  const initial=s.events[1];
+  const firstClaimAt=stamp(initial.received_at);
+  if(firstClaimAt<stamp(s.plan.payload.confirmedAt)||firstClaimAt>=stamp(s.plan.payload.expiresAt)||
+     firstClaimAt-stamp(s.plan.payload.confirmedAt)>120000)DENY('ORIGINAL_CONSENT_CLAIM_MISMATCH');
+  const data={successorId:s.j.id,parentBridgeId:PARENT,bridgeStatus:s.j.status,logicalStatus:s.parent.batchStatus,
+   reservationSha256:s.plan.reservationSha256,authorizationManifestSha256:s.plan.payload.authorizationManifestSha256,
+   exclusionSha256:s.plan.payload.exclusionSha256,candidateSha:s.plan.payload.candidateSha,
+   failureProof:p.failure,solutionProof:p.solution,executionProof:p.execution,
+   resultReceiptId:p.execution.resultReceiptId,callbackId:s.s.callbackId,summaryHash:evidenceHash(s.j.result_summary),
+   eventCount:s.events.length,dbObservedAt:(await clock(client)).toISOString(),
+   independentDbAuthenticated:false,grantsClaim:false,grantsExecution:false,grantsAck:false};
+  if(terminal){
+   const ack=s.events[6],accept=s.events[7];
+   const q=one(await client.query('SELECT evidence,checkpoint,bridge_job_id,bridge_callback_id FROM public.autonomous_batch_jobs WHERE batch_id=$1 AND job_key=$2',[B006_BATCH,B006_JOB]));
+   const proof=findProof(q.evidence,'B00106_FUNCTIONAL_ACCEPTANCE',s.s,config);
+   if(accept.sender!==OWNER||!same(accept.payload.proof,proof)||proof.parentBridgeId!==PARENT||
+    proof.reservationSha256!==s.plan.reservationSha256||proof.resultReceiptId!==p.execution.resultReceiptId||
+    proof.ackReceiptId!==ack.id||proof.executionProofHash!==p.execution.proofHash||
+    proof.failureProofHash!==p.failure.proofHash||proof.solutionProofHash!==p.solution.proofHash||
+    ack.payload.executionProofHash!==p.execution.proofHash||ack.payload.resultReceiptId!==p.execution.resultReceiptId||
+    ack.payload.summaryHash!==data.summaryHash||q.bridge_job_id!==PARENT||q.bridge_callback_id!=='b00106-owner-'+PARENT||
+    q.checkpoint!=='FUNCTIONAL_COMPLETE_B00106 successor '+s.j.id)DENY('FINAL_ACCEPTANCE_CHANGED');
+   Object.assign(data,{ackReceiptId:ack.id,acceptanceReceiptId:accept.id,acceptanceProofHash:proof.proofHash,receiverProof:ack.payload});
+  }
+  await client.query('ROLLBACK');begun=false;return Object.freeze(data);
+ }finally{if(begun)await client.query('ROLLBACK').catch(()=>{})}
+}
+
 // Explicit isolated integration: the distinct observer reads actual rows, and
 // an independent file adapter supplies observations. A plain result/callback
 // or caller-constructed proof cannot be passed to the ACK method.
@@ -200,6 +240,40 @@ function createLifecycle({client,config,consentReadback,authority}={},live=false
   return {accepted:true,task:{...task,lease_until:new Date(task.lease_until).toISOString()},fixtureOnly:!live,
    reservationSha256:s.plan.reservationSha256,...(remedial?{failureProof:s.proofs.failure,config}:{})};
  };
+ const verifyReceiver=(s,observation,at)=>{
+  phase(s,6);
+  if(live)requireB00106SuccessorReceiverProof(observation,authority,stamp(at));
+  else {
+   const trusted=admittedReceiver.get(observation);
+   if(!trusted||trusted.client===client||!same(trusted.config,config))DENY('INDEPENDENT_CURRENT_RECEIVER_REQUIRED');
+  }
+  const p=s.proofs;
+  if(observation.successorId!==s.j.id||observation.reservationSha256!==s.plan.reservationSha256||
+     observation.callbackId!==s.s.callbackId||observation.resultReceiptId!==p.execution.resultReceiptId||
+     observation.executionProofHash!==p.execution.proofHash||observation.failureProofHash!==p.failure.proofHash||
+     observation.solutionProofHash!==p.solution.proofHash||observation.summaryHash!==evidenceHash(s.j.result_summary)||
+     stamp(at)-stamp(observation.observedAt)>120000||stamp(at)<stamp(observation.observedAt))
+   DENY('INDEPENDENT_CURRENT_RECEIVER_REQUIRED');
+ };
+ async function commitAck(c,s,at,observation){
+  verifyReceiver(s,observation,at);
+  const id=await insert(c,s,{eventId:'b00106-successor-ack:'+s.j.id,kind:'CALLBACK_ACK',sender:RECEIVER,at,payload:{...observation}});
+  await c.query("UPDATE ai_task_bridge.jobs SET status='COMPLETED',callback_received_at=$2,result_verified_at=$2,updated_at=$2 WHERE id=$1",[s.j.id,at]);
+  return {id,payload:observation,status:'COMPLETED'};
+ }
+ async function commitAcceptance(c,s,at,ack){
+   const {failure,solution,execution}=s.proofs;
+   if(ack.payload.resultReceiptId!==execution.resultReceiptId||ack.payload.executionProofHash!==execution.proofHash||
+    ack.payload.failureProofHash!==failure.proofHash||ack.payload.solutionProofHash!==solution.proofHash||
+    ack.payload.summaryHash!==evidenceHash(s.j.result_summary))DENY('ACK_PROOF_MISMATCH');
+   const proof=sealProof('B00106_FUNCTIONAL_ACCEPTANCE',{...s.s,...config,recordedAt:at.toISOString(),parentBridgeId:PARENT,
+    reservationSha256:s.plan.reservationSha256,failureProofHash:failure.proofHash,solutionProofHash:solution.proofHash,
+    executionProofHash:execution.proofHash,resultReceiptId:execution.resultReceiptId,ackReceiptId:ack.id,receiver:RECEIVER});
+   const changed=await c.query("UPDATE public.autonomous_batch_jobs SET status='PASS',checkpoint=$3,evidence=evidence||jsonb_build_array($4::text),assigned_worker=$5,updated_at=$6 WHERE batch_id=$1 AND job_key=$2 AND status='PENDING' AND bridge_job_id=$7 AND bridge_callback_id=$8",[B006_BATCH,B006_JOB,'FUNCTIONAL_COMPLETE_B00106 successor '+s.j.id,JSON.stringify(proof),B006_WORKER,at,PARENT,'b00106-owner-'+PARENT]);
+   if(changed.rowCount!==1)DENY('LOGICAL_ACCEPTANCE_CHANGED');
+   const acceptanceReceiptId=await insert(c,s,{eventId:'b00106-successor-accepted:'+s.j.id,kind:'B00106_SUCCESSOR_ACCEPTED',sender:OWNER,at,payload:{proof}});
+   return {status:'PASS',successorId:s.j.id,proof,ackReceiptId:ack.id,acceptanceReceiptId,nextJobIntentQueued:false,fixtureOnly:!live};
+ }
  return Object.freeze({
   preflight:()=>write(async(c,s,at)=>({successorId:s.j.id,parentBridgeId:PARENT,bridgeStatus:s.j.status,
    reservationSha256:s.plan.reservationSha256,proofs:s.proofs,config,leaseExpiresAt:s.j.lease_until,
@@ -235,32 +309,19 @@ function createLifecycle({client,config,consentReadback,authority}={},live=false
    await c.query("UPDATE ai_task_bridge.jobs SET status='WAITING_FOR_ACK',callback_id=$2,result_summary=$3,updated_at=$4 WHERE id=$1",[s.j.id,s.s.callbackId,summary,at]);
    return {recorded:true,proof,receiptId:id,status:'WAITING_FOR_ACK'};
   }),
+  // Separate legacy fixture methods remain for regressions; the live
+  // receiver uses ONE transaction for ACK and logical acceptance.
   ack:observation=>write(async(c,s,at)=>{
-   phase(s,6);
-   if(live)DENY('LIVE_INDEPENDENT_RECEIVER_REQUIRED');
-   const trusted=admittedReceiver.get(observation),p=s.proofs;
-   if(!trusted||trusted.client===client||!same(trusted.config,config)||observation.successorId!==s.j.id||
-    observation.reservationSha256!==s.plan.reservationSha256||observation.callbackId!==s.s.callbackId||
-    observation.resultReceiptId!==p.execution.resultReceiptId||observation.executionProofHash!==p.execution.proofHash||
-    observation.failureProofHash!==p.failure.proofHash||observation.solutionProofHash!==p.solution.proofHash||
-    observation.summaryHash!==evidenceHash(s.j.result_summary)||stamp(at)-stamp(observation.observedAt)>120000||
-    stamp(at)<stamp(observation.observedAt))DENY('INDEPENDENT_CURRENT_RECEIVER_REQUIRED');
-   const id=await insert(c,s,{eventId:'b00106-successor-ack:'+s.j.id,kind:'CALLBACK_ACK',sender:RECEIVER,at,payload:{...observation}});
-   await c.query("UPDATE ai_task_bridge.jobs SET status='COMPLETED',callback_received_at=$2,result_verified_at=$2,updated_at=$2 WHERE id=$1",[s.j.id,at]);
-   return {receiptId:id,status:'COMPLETED'};
+   if(live)DENY('ATOMIC_COMPLETION_REQUIRED');
+   const r=await commitAck(c,s,at,observation);return {receiptId:r.id,status:r.status};
   }),
   accept:()=>write(async(c,s,at)=>{
-   phase(s,7);const {failure,solution,execution}=s.proofs,ack=s.events[6];
-   if(ack.payload.resultReceiptId!==execution.resultReceiptId||ack.payload.executionProofHash!==execution.proofHash||
-    ack.payload.failureProofHash!==failure.proofHash||ack.payload.solutionProofHash!==solution.proofHash||
-    ack.payload.summaryHash!==evidenceHash(s.j.result_summary))DENY('ACK_PROOF_MISMATCH');
-   const proof=sealProof('B00106_FUNCTIONAL_ACCEPTANCE',{...s.s,...config,recordedAt:at.toISOString(),parentBridgeId:PARENT,
-    reservationSha256:s.plan.reservationSha256,failureProofHash:failure.proofHash,solutionProofHash:solution.proofHash,
-    executionProofHash:execution.proofHash,resultReceiptId:execution.resultReceiptId,ackReceiptId:ack.id,receiver:RECEIVER});
-   const changed=await c.query("UPDATE public.autonomous_batch_jobs SET status='PASS',checkpoint=$3,evidence=evidence||jsonb_build_array($4::text),assigned_worker=$5,updated_at=$6 WHERE batch_id=$1 AND job_key=$2 AND status='PENDING' AND bridge_job_id=$7 AND bridge_callback_id=$8",[B006_BATCH,B006_JOB,'FUNCTIONAL_COMPLETE_B00106 successor '+s.j.id,JSON.stringify(proof),B006_WORKER,at,PARENT,'b00106-owner-'+PARENT]);
-   if(changed.rowCount!==1)DENY('LOGICAL_ACCEPTANCE_CHANGED');
-   await insert(c,s,{eventId:'b00106-successor-accepted:'+s.j.id,kind:'B00106_SUCCESSOR_ACCEPTED',sender:OWNER,at,payload:{proof}});
-   return {status:'PASS',successorId:s.j.id,proof,nextJobIntentQueued:false,fixtureOnly:!live};
+   if(live)DENY('ATOMIC_COMPLETION_REQUIRED');
+   phase(s,7);return commitAcceptance(c,s,at,s.events[6]);
+  }),
+  complete:observation=>write(async(c,s,at)=>{
+   const ack=await commitAck(c,s,at,observation);
+   return commitAcceptance(c,s,at,ack);
   })
  });
 }

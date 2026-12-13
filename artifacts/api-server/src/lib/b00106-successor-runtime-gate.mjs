@@ -2,8 +2,8 @@
 // Nothing is enabled by import or by a local fixture.
 import {lstatSync,readFileSync} from 'node:fs';
 const BUILD='/app/artifacts/api-server/dist/build-sha';
-// A real independent receiver is a release prerequisite, not an env override.
-// Keep even OTP issuance closed while the receiver/acceptance is unmounted.
+// RELEASE HOLD: keep even OTP issuance closed until the actual administrative
+// exclusion/receiver readiness, full verification and final review are complete.
 const completeLiveChain=()=>false;
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{40}$/.test(x);
 function exactImageBuild(merge){

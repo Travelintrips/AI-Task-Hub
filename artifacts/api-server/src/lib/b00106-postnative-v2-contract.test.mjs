@@ -1603,3 +1603,5 @@ for(const [name,mutate] of [
 
 // Ensure successor runtime fail-closed boundaries remain in the required composition suite.
 import './b00106-successor-runtime.test.mjs';
+
+import '../../../../scripts/dev/b00106-successor-coordinator.test.mjs';
