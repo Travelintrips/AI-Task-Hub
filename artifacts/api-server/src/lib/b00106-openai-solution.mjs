@@ -6,6 +6,14 @@ export const B006_JOB = 'B001-06';
 export const B006_WORKER = 'gpt02-dev';
 export const B006_PROJECT = 'xssrfshdrtdfupgqwfdw';
 export const B006_SCENARIO = 'B00106_JSON_BOM_REMEDIATION_V1';
+// Permanent NO_GO for the historical operation in new executable entrypoints.
+// Pure historical readers and proof validation remain available.
+export const B006_RETIRED_OPERATION='978fd789-c82f-487a-8a6c-ba5039f0bf5c';
+export function requireB006ExecutableOperation(operationId){
+ if(typeof operationId==='string'&&operationId.toLowerCase()===B006_RETIRED_OPERATION)
+  throw Error('B00106_RETIRED_OPERATION_NO_GO');
+ return scopeFor(operationId);
+}
 export const B006_SOURCE = String.raw`C:\Users\user\AppData\Local\AI-Core\b00106-source` + '\\';
 export const B006_EVIDENCE = String.raw`C:\Users\user\AppData\Local\AI-Core\b00106-evidence` + '\\';
 export const B006_ACTIONS = Object.freeze(['STRIP_UTF8_BOM_TO_NEW_FILE', 'NORMALIZE_LINE_ENDINGS_TO_NEW_FILE']);

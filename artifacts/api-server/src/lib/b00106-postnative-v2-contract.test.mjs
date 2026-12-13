@@ -1553,6 +1553,10 @@ test('recovery HTTP fixture rejects rate denial, unverified owner and wrong OTP 
  });
 });
 
+import './b00106-successor-namespace.test.mjs';
+import './b00106-successor-predecessor.test.mjs';
+import './b00106-successor-reservation.test.mjs';
+import './b00106-successor-otp.test.mjs';
 import {canonicalJson} from './b00106-openai-solution.mjs';
 import {inspectB00106RecoveryFourthClaim,RECOVERY_CONSENT_KIND,RECOVERY_CONSENT_EVENT_ID,
  RECOVERY_SCOPE,RECOVERY_ACTION} from './b00106-recovery-claim-lineage.mjs';
@@ -1596,3 +1600,8 @@ for(const [name,mutate] of [
  test('recovery lineage rejects '+name,()=>{const f=recoveryClaimFixture();mutate(f);
  assert.throws(()=>inspectB00106RecoveryFourthClaim({events:f.events,leaseToken:next}),/B00106_/);});
 }
+
+// Ensure successor runtime fail-closed boundaries remain in the required composition suite.
+import './b00106-successor-runtime.test.mjs';
+
+import '../../../../scripts/dev/b00106-successor-coordinator.test.mjs';

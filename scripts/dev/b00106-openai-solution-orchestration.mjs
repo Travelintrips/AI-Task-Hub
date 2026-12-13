@@ -2,7 +2,7 @@
 // Importing this file does not execute a worker, read credentials, or mutate anything.
 import {B006_BATCH,B006_JOB,B006_WORKER,B006_SOURCE,B006_ACTIONS,B006_SCENARIO,B006_INPUT,B006_JSON,
   b006Admission,scopeFor,releaseContext,b006Command,artifactPath,evidenceHash,canonicalJson,
-  parseInitialFailure,parseSolver,parseExecution,findProof} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+  parseInitialFailure,parseSolver,parseExecution,findProof,B006_RETIRED_OPERATION} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {POSTNATIVE_RUN} from '../../artifacts/api-server/src/lib/b00106-postnative-recovery.mjs';
 
 export const B006_INTERNAL_BASE='http://127.0.0.1:18181';
@@ -29,7 +29,14 @@ export function assertBudget(task,phase,now=Date.now()) {
   const remaining=Date.parse(task?.lease_until)-now;
   if(!B006_MINIMUM_SECONDS[phase]||!Number.isFinite(remaining)||remaining<B006_MINIMUM_SECONDS[phase]*1000)fail('B00106_INSUFFICIENT_LEASE_BUDGET_RECONCILE');
 }
-export function workerInstruction({config,manifest,scope,phase,task,failureProof,solutionProof,now=Date.now()}) {
+export function workerInstruction({config,manifest,scope,phase,task,failureProof,solutionProof,successorReservation,now=Date.now()}) {
+  if(successorReservation!==undefined){
+   const r=successorReservation;
+   if(!r||Object.keys(r).sort().join('|')!=='parentBridgeId|reservationSha256|successorId'||
+    r.parentBridgeId!==B006_RETIRED_OPERATION||r.successorId!==scope.operationId||
+    r.successorId.toLowerCase()===B006_RETIRED_OPERATION||!/^[a-f0-9]{64}$/.test(r.reservationSha256??''))
+    fail('B00106_SUCCESSOR_SESSION_BINDING_REQUIRED');
+  }
   assertBudget(task,phase,now);
   const release=releaseContext({scope,phase,config,task,issuedAt:new Date(now).toISOString(),now}),plan=sourcePlan(config,manifest);
   const command=phase==='solve'?null:b006Command({scope,sourceCommit:config.sourceCommit,node:config.node,phase});
@@ -69,10 +76,11 @@ export function workerInstruction({config,manifest,scope,phase,task,failureProof
   return {kind:'B00106_WORKER_INSTRUCTION',version:1,phase,...scope,config,release,sourcePlan:plan,command,
     openClaw:{agent:B006_WORKER,
       sessionKey:'batch-'+B006_BATCH+'-'+B006_JOB+'-'+phase+
-       (failureProof?.kind==='B00106_POSTNATIVE_FAILURE_PROOF'?
+       (successorReservation?'-successor-'+scope.operationId:failureProof?.kind==='B00106_POSTNATIVE_FAILURE_PROOF'?
         '-signed-postnative-'+failureProof.generationId:''),
       timeoutSeconds:B006_TIMEOUTS[phase]},
     allowedActions:phase==='solve'?[...B006_ACTIONS]:phase==='execute'?[solutionProof.solution.action]:['VALIDATE_QA_INPUT'],
+    ...(successorReservation?{successorReservation:{...successorReservation}}:{}),
     ...(phase==='initial'?{}:{failureProof}),...(phase==='execute'?{solutionProof}:{}),resultContract,
     instructions:[
       'OTORISASI EKSEKUSI SUDAH AKTIF: coordinator VPS telah memperoleh lease resmi untuk bridge/job/phase pada releaseContext ini. Anda sudah dirilis untuk mengerjakan cakupan ini sekarang; tidak diperlukan instruksi pengguna "lanjut" atau konfirmasi baru.',

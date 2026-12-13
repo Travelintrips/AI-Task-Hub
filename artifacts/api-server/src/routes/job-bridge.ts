@@ -2,6 +2,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { createHash } from "node:crypto";
 import { attachB005WorkerRoutes } from "./b00105-failed-recovery";
 import { attachB006WorkerRoutes } from "./b00106-openai-solution";
+import { createB00106SuccessorBridgeHandler } from "../lib/b00106-successor-runtime.mjs";
 import { attachB006NoEffectReclaimRoutes } from "./b00106-noeffect-reclaim";
 import { attachB006PostnativeRoutes } from "./b00106-postnative-recovery";
 import { attachB006Retry1Routes } from "./b00106-reclaim-retry1";
@@ -12,7 +13,8 @@ import { requireAuth, requireRole } from "../middleware/auth";
 import {
   bridgeSources, sessionStates, requiredString, inList,
   safeUuid, isTerminal, matchServiceSecret, validLeaseSeconds,
-  projectAiCoreObservedStatus,
+  projectAiCoreObservedStatus, isReservedB00106SuccessorIdentifier,
+  isReservedB00106SuccessorBridge, b00106SuccessorGenericWriteDeniedSql,
 } from "../lib/job-bridge-validation";
 
 import { attachBridgeCleanupRoutes } from "./job-bridge-admin-cleanup";
@@ -84,6 +86,9 @@ function registerBridgeJob(scoped: boolean | "automatic" = false) { return async
     res.status(400).json({ error: "Invalid source, externalId, idempotencyKey, title or sessionId" });
     return;
   }
+  if (isReservedB00106SuccessorIdentifier(externalId) || isReservedB00106SuccessorIdentifier(key)) {
+    res.status(409).json({error:'B00106_SUCCESSOR_DEDICATED_LIFECYCLE_REQUIRED'});return;
+  }
   try {
     if (scoped) {
       const autoSince = scoped === "automatic" ? automaticDevPingSyncSince(process.env, req.hostname) : null;
@@ -152,9 +157,10 @@ function observeBridgeSourceEvent(scoped: boolean | "automatic" = false) { retur
     const locked = await client.query(
       scoped
         ? `SELECT id,source,external_id,status,callback_id,idempotency_key,owner,lease_token,lease_until,source_session_id FROM ${schema}.jobs WHERE id=$1 FOR UPDATE`
-        : `SELECT id,source,external_id,status,callback_id FROM ${schema}.jobs WHERE id=$1 FOR UPDATE`, [id],
+        : `SELECT id,source,external_id,status,callback_id,idempotency_key FROM ${schema}.jobs WHERE id=$1 FOR UPDATE`, [id],
     );
     const job = locked.rows[0];
+    if (isReservedB00106SuccessorBridge(job)) { await client.query("ROLLBACK"); res.status(409).json({error:'B00106_SUCCESSOR_DEDICATED_LIFECYCLE_REQUIRED'});return; }
     const key = job && job.source === "AI_CORE" ? parseAiCoreExternalId(job.external_id) : null;
     if (!key) {
       await client.query("ROLLBACK");
@@ -281,6 +287,7 @@ router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/dispatch-claim",requireBr
  if(process.env.AI_TASK_DEV_OPENCLAW_QUEUE_ENABLED!=='true'||process.env.APP_ENV==='production'){res.status(404).json({error:'DEV_ONLY'});return;}
  const batchId=req.params.batchId,jobKey=req.params.jobKey,seconds=validLeaseSeconds(req.body?.leaseSeconds);
  if(typeof batchId!=='string'||!safeUuid(batchId)||typeof jobKey!=='string'||!/^B[0-9]{3}-[0-9]{2}$/.test(jobKey)||seconds===null){res.status(400).json({error:'INVALID_DISPATCH_CLAIM'});return;}
+ if(jobKey===B006_JOB&&batchId.toLowerCase()!==B006_BATCH){res.status(409).json({error:'B00106_SUCCESSOR_DEDICATED_LIFECYCLE_REQUIRED'});return;}
  try{const r=await pool.query(`SELECT autonomous_batch_claim_dispatch($1,$2,$3) AS lease_token`,[batchId,jobKey,seconds]);
   if(!r.rows[0]?.lease_token){res.status(409).json({error:'DISPATCH_NOT_CLAIMABLE'});return;}
   res.json({batchId,jobKey,leaseToken:r.rows[0].lease_token});
@@ -290,6 +297,7 @@ router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/dispatch-confirm",require
  if(process.env.AI_TASK_DEV_OPENCLAW_QUEUE_ENABLED!=='true'||process.env.APP_ENV==='production'){res.status(404).json({error:'DEV_ONLY'});return;}
  const batchId=req.params.batchId,jobKey=req.params.jobKey,token=req.body?.leaseToken;
  if(typeof batchId!=='string'||!safeUuid(batchId)||typeof jobKey!=='string'||!/^B[0-9]{3}-[0-9]{2}$/.test(jobKey)||!safeUuid(token)){res.status(400).json({error:'INVALID_DISPATCH_CONFIRM'});return;}
+ if(jobKey===B006_JOB&&batchId.toLowerCase()!==B006_BATCH){res.status(409).json({error:'B00106_SUCCESSOR_DEDICATED_LIFECYCLE_REQUIRED'});return;}
  try{const r=await pool.query(`SELECT autonomous_batch_confirm_dispatch($1,$2,$3) AS confirmed`,[batchId,jobKey,token]);
   if(r.rows[0]?.confirmed!==true){res.status(409).json({error:'DISPATCH_NOT_VERIFIED'});return;}
   res.json({confirmed:true,batchId,jobKey});
@@ -308,6 +316,7 @@ router.get("/bridge/dev/openclaw-batch-queue", requireBridge, async (req:Request
    JOIN autonomous_batch_dispatch_outbox o ON o.batch_id=j.batch_id AND o.job_key=j.job_key
    WHERE o.status='DELIVERED' AND a.id=$1 AND a.company_id='default' AND b.source='OPENCLAW'
    AND b.external_id=('batch:' || a.id::text || ':job:' || j.job_key)
+   AND NOT (${b00106SuccessorGenericWriteDeniedSql('b')})
    AND b.status IN ('QUEUED','WAITING_FOR_WORKER') AND j.status='PENDING'
    ORDER BY b.created_at ASC LIMIT 20`,[batchId]);
   res.json({jobs:result.rows});
@@ -372,6 +381,7 @@ router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/recovery-claim", requireD
  const batchId=req.params.batchId,jobKey=req.params.jobKey;
  const owner=devBatchRecoveryWorkerId(process.env),seconds=validLeaseSeconds(req.body?.leaseSeconds);
  if(typeof batchId!=='string'||!safeUuid(batchId)||!devBatchRecoveryBatchAllowed(process.env,batchId)||typeof jobKey!=='string'||!/^B[0-9]{3}-[0-9]{2}$/.test(jobKey)||!owner||seconds===null){res.status(400).json({error:'INVALID_RECOVERY_CLAIM'});return;}
+ if(jobKey===B006_JOB){res.status(409).json({error:'B00106_SUCCESSOR_DEDICATED_LIFECYCLE_REQUIRED'});return;}
  try{
   const result=await pool.query(`WITH claimed AS (
    UPDATE ${schema}.jobs b SET owner=$3,lease_token=gen_random_uuid(),lease_until=now()+($4 * interval '1 second'),status='RUNNING',updated_at=now()
@@ -380,6 +390,7 @@ router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/recovery-claim", requireD
     AND j.bridge_job_id=b.id AND j.bridge_callback_id IS NOT NULL
     AND length(j.bridge_callback_id) BETWEEN 1 AND 180 AND btrim(j.bridge_callback_id)<>''
     AND b.source='OPENCLAW' AND b.external_id=('batch:' || j.batch_id::text || ':job:' || j.job_key)
+    AND NOT (${b00106SuccessorGenericWriteDeniedSql('b')})
     AND b.status IN ('QUEUED','WAITING_FOR_WORKER','RUNNING','SUSPECTED_STALL')
     AND (b.lease_until IS NULL OR b.lease_until<=now())
     AND b.callback_id IS NULL AND b.result_verified_at IS NULL
@@ -401,6 +412,7 @@ router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/recovery-result", require
  const eventId=requiredString(input.eventId,180),leaseToken=input.leaseToken,callbackId=requiredString(input.callbackId,180),summary=requiredString(input.resultSummary,2000);
  const worker=devBatchRecoveryWorkerId(process.env);
  if(typeof batchId!=="string"||!safeUuid(batchId)||!devBatchRecoveryBatchAllowed(process.env,batchId)||typeof jobKey!=="string"||!/^B[0-9]{3}-[0-9]{2}$/.test(jobKey)||!safeUuid(leaseToken)||!eventId||!callbackId||!summary||!worker){res.status(400).json({error:"INVALID_RECOVERY_RESULT"});return;}
+ if(jobKey===B006_JOB){res.status(409).json({error:'B00106_SUCCESSOR_DEDICATED_LIFECYCLE_REQUIRED'});return;}
  const client=await pool.connect().catch(()=>null);
  if(!client){res.status(503).json({error:"Job registry temporarily unavailable"});return;}
  try{
@@ -413,6 +425,7 @@ router.post("/bridge/dev/batches/:batchId/jobs/:jobKey/recovery-result", require
    JOIN autonomous_batches a ON a.id=j.batch_id
    WHERE a.id=$1 AND a.company_id='default' AND j.job_key=$2
     AND b.source='OPENCLAW' AND b.external_id=('batch:' || j.batch_id::text || ':job:' || j.job_key)
+    AND NOT (${b00106SuccessorGenericWriteDeniedSql('b')})
    FOR UPDATE OF j,b`,[batchId,jobKey]);
   const job=locked.rows[0];
   if(!job){await client.query("ROLLBACK");res.status(409).json({error:"RECOVERY_LEASE_NOT_VALID"});return;}
@@ -460,7 +473,8 @@ router.post("/bridge/jobs/:id/claim", requireBridge, async (req: Request, res: R
     res.status(400).json({ error: "Invalid job ID, owner or leaseSeconds" }); return;
   }
   try {
-    const identity = (await pool.query(`SELECT source,external_id FROM ${schema}.jobs WHERE id=$1`,[id])).rows[0];
+    const identity = (await pool.query(`SELECT source,external_id,idempotency_key FROM ${schema}.jobs WHERE id=$1`,[id])).rows[0];
+    if (isReservedB00106SuccessorBridge(identity)) { res.status(409).json({error:'B00106_SUCCESSOR_DEDICATED_LIFECYCLE_REQUIRED'});return; }
     const b006 = identity?.source==='OPENCLAW' && identity.external_id===`batch:${B006_BATCH}:job:${B006_JOB}`;
     // Non-B006 claims retain their original query and do not require the batch registry.
     const b006Guard = b006 ? `AND $4::boolean AND $2='gpt02-dev' AND status IN ('QUEUED','WAITING_FOR_WORKER')
@@ -478,6 +492,7 @@ router.post("/bridge/jobs/:id/claim", requireBridge, async (req: Request, res: R
              status='RUNNING', updated_at=now()
          WHERE id=$1 AND status IN ('QUEUED','WAITING_FOR_WORKER','RUNNING','SUSPECTED_STALL')
            AND (lease_until IS NULL OR lease_until <= now())
+           AND NOT (${b00106SuccessorGenericWriteDeniedSql()})
            ${b006Guard}
          RETURNING id, owner, lease_token, lease_until, status
        ), recorded AS (
@@ -505,7 +520,8 @@ router.post("/bridge/jobs/:id/renew", requireBridge, async (req: Request, res: R
       `UPDATE ${schema}.jobs SET lease_until=now()+($4 * interval '1 second'),
        updated_at=now() WHERE id=$1 AND owner=$2 AND lease_token=$3
         AND status='RUNNING' AND lease_until>now()
-        AND NOT(source='OPENCLAW' AND external_id=$5) RETURNING id,lease_until`,
+        AND NOT(source='OPENCLAW' AND external_id=$5)
+        AND NOT (${b00106SuccessorGenericWriteDeniedSql()}) RETURNING id,lease_until`,
       [id,owner,req.body.leaseToken,seconds,`batch:${B006_BATCH}:job:${B006_JOB}`],
     );
     if (!result.rows[0]) { res.status(409).json({ error: "Lease no longer owned by worker" }); return; }
@@ -529,6 +545,11 @@ router.post("/bridge/jobs/:id/result", requireBridge, async (req: Request, res: 
   if (!client) { res.status(503).json({ error: "Job registry temporarily unavailable" }); return; }
   try {
     await client.query("BEGIN");
+    const locked = await client.query(
+      `SELECT id, source, external_id, status, owner, lease_token, lease_until, idempotency_key FROM ${schema}.jobs WHERE id=$1 FOR UPDATE`, [id],
+    );
+    const job = locked.rows[0];
+    if (isReservedB00106SuccessorBridge(job)) { await client.query("ROLLBACK"); res.status(409).json({error:'B00106_SUCCESSOR_DEDICATED_LIFECYCLE_REQUIRED'});return; }
     const previous = await client.query(
       `SELECT id, job_id FROM ${schema}.job_events WHERE event_id=$1`, [eventId],
     );
@@ -537,10 +558,7 @@ router.post("/bridge/jobs/:id/result", requireBridge, async (req: Request, res: 
       if (previous.rows[0].job_id !== id) { res.status(409).json({ error: "Event ID collision" }); return; }
       res.json({ accepted: true, duplicate: true, receiptId: previous.rows[0].id }); return;
     }
-    const locked = await client.query(
-      `SELECT id, source, external_id, status, owner, lease_token, lease_until FROM ${schema}.jobs WHERE id=$1 FOR UPDATE`, [id],
-    );
-    const job = locked.rows[0];
+
     if (job?.source === 'OPENCLAW' && job.external_id === `batch:${B006_BATCH}:job:${B006_JOB}`) {
       await client.query('ROLLBACK'); res.status(409).json({error:'B00106_GUARDED_RESULT_REQUIRED'}); return;
     }
@@ -589,8 +607,9 @@ router.post("/bridge/jobs/:id/ack", requireReceipt, async (req: Request, res: Re
     // The generic receiver credential is NOT enough to authenticate the
     // native result and may never ACK B001-06 post-native work.
     const current = await client.query(
-      `SELECT source,external_id,status,callback_id FROM ${schema}.jobs WHERE id=$1 FOR UPDATE`, [id],
+      `SELECT source,external_id,status,callback_id,idempotency_key FROM ${schema}.jobs WHERE id=$1 FOR UPDATE`, [id],
     );
+    if (isReservedB00106SuccessorBridge(current.rows[0])) { await client.query("ROLLBACK"); res.status(409).json({error:'B00106_SUCCESSOR_DEDICATED_LIFECYCLE_REQUIRED'});return; }
     if (current.rows[0]?.source === 'OPENCLAW' &&
         current.rows[0]?.external_id === `batch:${B006_BATCH}:job:${B006_JOB}`) {
       const found = await client.query(
@@ -645,6 +664,11 @@ router.post("/bridge/jobs/:id/fail", requireBridge, async (req: Request, res: Re
   if (!client) { res.status(503).json({ error: "Job registry temporarily unavailable" }); return; }
   try {
     await client.query("BEGIN");
+    const current = await client.query(
+      `SELECT source,external_id,status,owner,lease_token,lease_until,idempotency_key FROM ${schema}.jobs WHERE id=$1 FOR UPDATE`, [id],
+    );
+    const job = current.rows[0];
+    if (isReservedB00106SuccessorBridge(job)) { await client.query("ROLLBACK"); res.status(409).json({error:'B00106_SUCCESSOR_DEDICATED_LIFECYCLE_REQUIRED'});return; }
     const prior = await client.query(`SELECT id,job_id FROM ${schema}.job_events WHERE event_id=$1`, [eventId]);
     if (prior.rows[0]) {
       await client.query("COMMIT");
@@ -652,10 +676,6 @@ router.post("/bridge/jobs/:id/fail", requireBridge, async (req: Request, res: Re
         prior.rows[0].job_id === id ? { accepted: true, duplicate: true, receiptId: prior.rows[0].id } :
           { error: "Event ID collision" }); return;
     }
-    const current = await client.query(
-      `SELECT source,external_id,status,owner,lease_token,lease_until FROM ${schema}.jobs WHERE id=$1 FOR UPDATE`, [id],
-    );
-    const job = current.rows[0];
     if (job?.source === 'OPENCLAW' && job.external_id === `batch:${B006_BATCH}:job:${B006_JOB}`) {
       await client.query('ROLLBACK'); res.status(409).json({error:'B00106_GUARDED_FAILURE_REQUIRED'}); return;
     }
@@ -881,6 +901,15 @@ attachBridgeDashboardVisibilityRoutes(router);
 
 attachB005WorkerRoutes(router,requireDevBatchRecovery);
 attachB006WorkerRoutes(router,requireBridge);
+// Fixed new-generation routes, using the existing producer service principal.
+const successorBase="/bridge/dev/batches/"+B006_BATCH+"/jobs/"+B006_JOB+"/successor";
+router.get(successorBase+"/preflight",requireBridge,createB00106SuccessorBridgeHandler("preflight"));
+for(const phase of ["reserve","claim-initial","failure","claim-remedial","plan","result"] as const){
+ router.post(successorBase+"/"+phase,requireBridge,createB00106SuccessorBridgeHandler(phase));
+}
+// Separate receiver service principal; no producer token, request body or generic ACK fallback.
+router.post(successorBase+"/complete",requireReceipt,createB00106SuccessorBridgeHandler("complete"));
+router.get(successorBase+"/final-readback",requireReceipt,createB00106SuccessorBridgeHandler("final-readback"));
 attachB006NoEffectReclaimRoutes(router,{requireProducer:requireBridge,requireCustodian:requireDevBatchRecovery});
 attachB006PostnativeRoutes(router,{requireProducer:requireBridge,requireCustodian:requireDevBatchRecovery});
 attachB006Retry1Routes(router,{requireProducer:requireBridge,requireCustodian:requireDevBatchRecovery});

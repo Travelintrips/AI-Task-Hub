@@ -5,6 +5,7 @@ import {pool} from '@workspace/db';
 import {requireAuth,getCompanyIdForWrite} from '../middleware/auth';
 import {safeUuid,validLeaseSeconds} from '../lib/job-bridge-validation';
 import {planNextVerifiedBatchJob} from '../lib/autonomous-batch-bridge-identity';
+import {successorReleaseRequested} from '../lib/b00106-successor-runtime-gate.mjs';
 import {B006_BATCH,B006_JOB,B006_WORKER,b006Admission,scopeFor,evidenceHash,canonicalJson,parseInitialFailure,parseSolver,parseExecution,
   sealProof,findProof,functionalSummary,phaseChronology,type B006Configuration} from '../lib/b00106-openai-solution.mjs';
 import {enabledB00106PostnativeSolverBridge,
@@ -86,7 +87,7 @@ function liveLease(j:any,input:any,release:any,at:Date) {
       j.callback_id||j.result_verified_at||j.callback_received_at)deny('B00106_ACTIVE_RELEASE_LEASE_REQUIRED');
 }
 async function transaction(res:Response,work:(c:PoolClient,config:B006Configuration)=>Promise<any>) {
-  const config=b006Admission(process.env);if(!config){res.status(404).json({error:'B00106_ADMISSION_DISABLED'});return;}
+  const config=successorReleaseRequested()?null:b006Admission(process.env);if(!config){res.status(404).json({error:'B00106_ADMISSION_DISABLED'});return;}
   const c=await pool.connect().catch(()=>null);if(!c){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
   try{await c.query('BEGIN');if(!await predecessorReady(c))deny('B00106_B00105_FUNCTIONAL_COMPLETE_REQUIRED');const result=await work(c,config);await c.query('COMMIT');res.json(result);}
   catch(error){await c.query('ROLLBACK').catch(()=>undefined);const e=error as Error&{httpStatus?:number};const known=/^B00106_[A-Z0-9_]+$/.test(e.message);
@@ -189,7 +190,7 @@ function owner(req:Request,res:Response) {
 }
 export function attachB006OwnerRoutes(router:Router) {
   router.get(ownerPath+'/openai-solution-admission',requireAuth,async(req:Request,res:Response)=>{
-    if(!owner(req,res))return;const config=b006Admission(process.env);
+    if(!owner(req,res))return;const config=successorReleaseRequested()?null:b006Admission(process.env);
     if(!config){res.json({enabled:false,proposal:true,predecessorReady:false,config:null});return;}
     const c=await pool.connect().catch(()=>null);if(!c){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
     try{const ready=await predecessorReady(c);res.json({enabled:ready,proposal:false,predecessorReady:ready,config});}
