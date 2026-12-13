@@ -31,7 +31,8 @@ test('B001-07 synthetic selection requires persisted B001-06 PASS and matching v
 const syntheticPlan=()=>{
  const scope={batchId:'batch-a',companyId:'tenant-a'};
  return {scope,snapshot:{...scope,jobs:Array.from({length:8},(_,i)=>({
-  job_key:'B001-0'+(i+1),status:i<6?'PASS':'PENDING',evidence:i<6?['synthetic persisted proof']:[]}))},
+  job_key:'B001-0'+(i+1),status:i<6?'PASS':'PENDING',evidence:i<6?['synthetic persisted proof']:[],
+  bridge_job_id:i===5?identity.bridgeJobId:null,bridge_callback_id:i===5?identity.callbackId:null}))},
   identity:{...identity,jobKey:'B001-06'},ack:{...ack}};
 };
 test('advisory B001-07 plan binds predecessor, successor and persisted tenant scope',()=>{
@@ -56,4 +57,11 @@ test('advisory plan is read-only and deterministic on duplicate delivery',()=>{
  const p=syntheticPlan(),before=JSON.stringify(p);
  assert.deepEqual(planNextVerifiedBatchJob(p),planNextVerifiedBatchJob(p));
  assert.equal(JSON.stringify(p),before);
+});
+
+test('advisory plan requires persisted predecessor bridge and callback link',()=>{
+ for(const field of ['bridge_job_id','bridge_callback_id'])for(const value of [null,'other']){
+  const p=syntheticPlan();p.snapshot.jobs[5][field]=value;
+  assert.equal(planNextVerifiedBatchJob(p),null);
+ }
 });

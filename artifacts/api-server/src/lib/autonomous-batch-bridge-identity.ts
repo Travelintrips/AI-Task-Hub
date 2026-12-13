@@ -26,7 +26,7 @@ export function nextAfterVerifiedBridgeAck(identity:BatchBridgeIdentity|null,ack
 // recheck the current database state before any mutation.
 export function planNextVerifiedBatchJob(input: {
  scope: {batchId:string;companyId:string};
- snapshot: {batchId:string;companyId:string;jobs:readonly {job_key:string;status:string;evidence:readonly string[]}[]};
+ snapshot: {batchId:string;companyId:string;jobs:readonly {job_key:string;status:string;evidence:readonly string[];bridge_job_id:string|null;bridge_callback_id:string|null}[]};
  identity: BatchBridgeIdentity|null;
  ack: BridgeAck;
 }): {batchId:string;companyId:string;predecessor:string;nextJobKey:string}|null {
@@ -35,6 +35,9 @@ export function planNextVerifiedBatchJob(input: {
    snapshot.batchId!==scope.batchId||snapshot.companyId!==scope.companyId||
    identity.batchId!==scope.batchId||identity.companyId!==scope.companyId||
    !identity.bridgeJobId||!identity.callbackId) return null;
+ const predecessor=snapshot.jobs.find(j=>j.job_key===identity.jobKey);
+ if(!predecessor||predecessor.bridge_job_id!==identity.bridgeJobId||
+   predecessor.bridge_callback_id!==identity.callbackId) return null;
  if(snapshot.jobs.some(j=>j.status==='PASS'&&
    (!Array.isArray(j.evidence)||!j.evidence.some(e=>typeof e==='string'&&e.trim().length>0)))) return null;
  const nextJobKey=nextAfterVerifiedBridgeAck(identity,ack,snapshot.jobs);

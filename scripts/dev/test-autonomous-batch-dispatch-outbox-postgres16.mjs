@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {planNextVerifiedBatchJob} from '../../artifacts/api-server/src/lib/autonomous-batch-bridge-identity.ts';
 import {execFileSync} from 'node:child_process';
 import {setTimeout as sleep} from 'node:timers/promises';
 const name=`batch-outbox-${process.pid}`;
@@ -54,9 +55,23 @@ try{
  assert.equal(enqueue('J02','J03'),'f');
  sql(`UPDATE autonomous_batch_jobs SET status='PENDING',evidence='[]' WHERE batch_id='${seq}' AND job_key='J04'`);
  assert.equal(sql(`SELECT count(*) FROM autonomous_batch_dispatch_outbox WHERE batch_id='${seq}'`),'0');
- assert.equal(enqueue('J02','J03'),'t');
- assert.equal(enqueue('J02','J03'),'t');
+ // Compose the advisory plan and existing enqueue function using only
+ // synthetic persisted rows in this disposable database. Not live authorization.
+ const scope={batchId:seq,companyId:'default'};
+ const priorBridge='44444444-4444-4444-8444-444444444444';
+ const priorCallback='synthetic-sequence-callback';
+ sql(`UPDATE autonomous_batch_jobs SET bridge_job_id='${priorBridge}',bridge_callback_id='${priorCallback}' WHERE batch_id='${seq}' AND job_key='J02'`);
+ const identity={...scope,jobKey:'J02',bridgeJobId:priorBridge,callbackId:priorCallback};
+ const ack={bridgeJobId:priorBridge,callbackId:priorCallback,status:'COMPLETED',verifiedAt:'2026-01-01T00:00:00Z'};
+ const readSnapshot=()=>({...scope,jobs:JSON.parse(sql(`SELECT json_agg(row_to_json(j) ORDER BY j.job_key) FROM (SELECT job_key,status,evidence,bridge_job_id,bridge_callback_id FROM autonomous_batch_jobs WHERE batch_id='${seq}') j`))});
+ const plan=(receipt=ack)=>planNextVerifiedBatchJob({scope,snapshot:readSnapshot(),identity,ack:receipt});
+ assert.equal(plan({...ack,callbackId:'wrong'}),null);
+ assert.equal(sql(`SELECT count(*) FROM autonomous_batch_dispatch_outbox WHERE batch_id='${seq}'`),'0');
+ const candidate=plan();
+ assert.deepEqual(candidate,{...scope,predecessor:'J02',nextJobKey:'J03'});
+ assert.equal(enqueue(candidate.predecessor,candidate.nextJobKey),'t');
+ assert.equal(enqueue(candidate.predecessor,candidate.nextJobKey),'t');
  assert.equal(sql(`SELECT count(*) FROM autonomous_batch_dispatch_outbox WHERE batch_id='${seq}'`),'1');
- console.log('B00107_SEQUENTIAL_OUTBOX_PASS: EARLIER_PENDING_DENIED SKIP_DENIED STALE_PASS_DENIED EXACT_NEXT_ACCEPTED REPLAY_SINGLE_ROW');
+ console.log('B00107_SEQUENTIAL_OUTBOX_PASS: EARLIER_PENDING_DENIED SKIP_DENIED STALE_PASS_DENIED EXACT_NEXT_ACCEPTED REPLAY_SINGLE_ROW ADVISORY_DATABASE_COMPOSITION');
  console.log('BATCH_DISPATCH_OUTBOX_PG16_PASS: DURABLE UNIQUE IDEMPOTENT FK SELF_TRIGGER_GUARD PASS_EVIDENCE_REQUIRED ACTIVE_JOB_BLOCKED LEASE_FENCING_PASS BRIDGE_REGISTRATION_REQUIRED');
 }finally{try{run('rm','-f',name)}catch{}}
