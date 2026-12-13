@@ -38,7 +38,7 @@ DECISION_KEYS={"action","archiveSha256","baselineSha","candidateSha","decision",
 REQUEST_KEYS={"kind","signingBytes","decisionSha256","signerSpkiSha256"}
 ATTEMPT_KEYS={"kind","ticketId","nonceSha256","ownerGoogleUid","ownerAuthSessionId","ownerInternalUserId","ownerEmailSha256","ownerSessionSha256","reviewReceiptSha256","rollbackPlanSha256","baselineSha","candidateSha","archiveSha256"}
 EVIDENCE_KEYS={"kind","verifiedAtMs","decisionSha256","otpAttemptSha256","otpAttemptPersisted","otpAttemptConsumed","otpIssuedAtMs","otpExpiresAtMs","otpConsumedAtMs","otpTicketIdSha256","ownerSubjectSha256","ownerRole","ownerIdentityVerified","ownerSessionMatched","reviewReceiptSha256","reviewReceiptPersisted","reviewReceiptSignatureVerified","reviewerAgent","executorAgent","reviewerDistinctFromExecutor","reviewedSignerSourceSha","reviewedBaselineSha","reviewedCandidateSha","reviewedArchiveSha256","reviewedRollbackPlanSha256","database"}
-DB_KEYS={"environment","serverVersionNum","currentUser","sessionUser","readOnly","rlsEnabled","forceRls","bypassRls","superuser","canInsert","canUpdate","canDelete","canTruncate","exactRoleMembership","readerGrantsExact"}
+DB_KEYS={"environment","serverVersionNum","currentUser","sessionUser","readOnly","rlsEnabled","forceRls","directAuthAccess","bypassRls","superuser","canInsert","canUpdate","canDelete","canTruncate","exactRoleMembership","readerGrantsExact"}
 
 class SignerError(Exception):
     def __init__(self,code:str): super().__init__(code); self.code=code
@@ -123,7 +123,7 @@ def validate_evidence(e:Any,d:dict,dsha:str,now:int)->None:
     if (db.get("currentUser")!="issue1968_signer_evidence_reader" or
         db.get("sessionUser")!="issue1968_evidence_reader_login" or
         db.get("readOnly") is not True or db.get("rlsEnabled") is not True or
-        db.get("forceRls") is not True or db.get("bypassRls") is not False or
+        db.get("forceRls") is not True or db.get("directAuthAccess") is not False or db.get("bypassRls") is not False or
         db.get("superuser") is not False or db.get("exactRoleMembership") is not True or
         db.get("readerGrantsExact") is not True or
         any(db.get(k) is not False for k in ("canInsert","canUpdate","canDelete","canTruncate"))):
@@ -508,7 +508,7 @@ def main()->int:
         create_durable_marker(state_dir,"activation-used",
             {"permitIssuedAtMs":cfg["permit"]["issuedAtMs"],"startedAtMs":now,"maxSignatures":1},
             "SIGNER_ACTIVATION_ALREADY_USED")
-        reader_path=env.get("CST_DEV_ISSUE1968_EVIDENCE_READER_SOCKET","/run/cst-issue1968-evidence-reader/verify.sock")
+        reader_path=env.get("CST_DEV_ISSUE1968_EVIDENCE_READER_SOCKET","/run/cst1968-evidence/verify.sock")
         reader_gid=cfg["uids"]["CST_DEV_ISSUE1968_EVIDENCE_READER_GID"]
         reader_uid=cfg["uids"]["CST_DEV_ISSUE1968_EVIDENCE_READER_UID"]
         def reader(payload): return read_evidence_socket(reader_path,payload,reader_gid,reader_uid)

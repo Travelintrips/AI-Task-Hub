@@ -94,6 +94,24 @@ try {
     throw new Error('ISSUE1968_EXACT_GOOGLE_OWNER_SESSION_BINDING_FAILED');
   }
   pass('SECURITY_DEFINER_RETURNS_EXACT_CURRENT_GOOGLE_OWNER_BINDING');
+  const discovered = await client.query(
+    "SELECT internal_user_id FROM ai_platform.issue1968_read_owner_auth_binding($1::uuid,$2::uuid,$3::integer,$4::text)",
+    [sessionId,ownerUid,null,emailSha]
+  );
+  if (discovered.rowCount!==1 || discovered.rows[0].internal_user_id!==7)
+    throw new Error('OWNER_NULL_DISCOVERY_FAILED');
+  pass('OWNER_DISCOVERY_NULL_ID_RESOLVES_UNIQUE_PROFILE');
+  const wrongEmailDigest = await client.query(
+    "SELECT count(*)::int AS n FROM ai_platform.issue1968_read_owner_auth_binding($1::uuid,$2::uuid,$3::integer,$4::text)",
+    [sessionId,ownerUid,null,'0'.repeat(64)]
+  );
+  if (wrongEmailDigest.rows[0].n!==0) throw new Error('OWNER_WRONG_EMAIL_DIGEST_ACCEPTED');
+  const wrongId = await client.query(
+    "SELECT count(*)::int AS n FROM ai_platform.issue1968_read_owner_auth_binding($1::uuid,$2::uuid,$3::integer,$4::text)",
+    [sessionId,ownerUid,999,emailSha]
+  );
+  if (wrongId.rows[0].n!==0) throw new Error('OWNER_WRONG_EXPLICIT_ID_ACCEPTED');
+  pass('OWNER_WRONG_EMAIL_DIGEST_AND_EXPLICIT_ID_REJECTED');
   await client.query("RESET ROLE");
   await client.query("RESET SESSION AUTHORIZATION");
 

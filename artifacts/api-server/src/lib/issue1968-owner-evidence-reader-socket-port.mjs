@@ -119,7 +119,7 @@ export function createIssue1968OwnerEvidenceReaderSocketPort({
     path.basename(socketPath).endsWith('.sock');
   if(process.platform==='win32'
     ? !socketPath.startsWith('\\\\.\\pipe\\')
-    : !(socketPath.startsWith('/run/cst-issue1968-evidence-reader/')||testSocketPath))
+    : !(socketPath==='/run/cst1968-evidence/verify.sock'||testSocketPath))
     deny('AF_UNIX_SOCKET_PATH_REQUIRED');
   if(!GIT40.test(expectedSignerSourceSha||''))deny('EXPECTED_SIGNER_SOURCE_SHA_REQUIRED');
   if(!Number.isSafeInteger(timeoutMs)||timeoutMs<250||timeoutMs>10000)

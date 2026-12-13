@@ -26,7 +26,7 @@ Environment=CST_DEV_ISSUE1968_ALLOWED_CLIENT_UID=
 Environment=CST_DEV_ISSUE1968_ALLOWED_CLIENT_GID=
 Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_UID=
 Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_GID=
-Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_SOCKET=/run/cst-issue1968-evidence-reader/verify.sock
+Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_SOCKET=/run/cst1968-evidence/verify.sock
 Environment=CST_DEV_ISSUE1968_SIGNER_SOCKET=/run/cst-issue1968-signer-dev/sign.sock
 Environment=CST_DEV_ISSUE1968_ACTIVATION_PERMIT=/etc/cst-issue1968-dev/authorized/enable-signing
 ExecStart=/usr/bin/python3 /opt/cst-issue1968-signer-dev/issue1968-ed25519-signer.py

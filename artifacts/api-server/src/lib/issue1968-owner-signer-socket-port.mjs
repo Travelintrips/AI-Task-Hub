@@ -60,7 +60,7 @@ export function validateIssue1968SignerRequest(request,pin){
     otpAttemptSha256:decision.otpAttemptSha256,signerSpkiSha256:pin});
 }
 function frame(value){
-  const body=Buffer.from(JSON.stringify(value),'utf8');
+  const body=Buffer.from(canonical(value),'utf8');
   if(body.length<2||body.length>MAX_FRAME)deny('FRAME_SIZE');
   const header=Buffer.alloc(4);header.writeUInt32BE(body.length);
   return Buffer.concat([header,body]);

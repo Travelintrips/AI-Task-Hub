@@ -142,6 +142,7 @@ test("prepares pinned review evidence across Gateway capture and independent ful
     const prepared = await prepareOpenClawReviewEvidence({
       callGateway,
       auditSocketPath: socket.socketPath,
+      testOnlyAuditSocket: true,
       expected,
       reviewPrompt: "Review all 45 changed files in the pinned source bundle.",
       sessionKey,

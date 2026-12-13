@@ -85,7 +85,14 @@ export async function captureOpenClawReview({
 
   const matching = history.messages.filter((message) => {
     const meta = readOpenClawMeta(message);
-    return message?.role === "assistant" && meta?.runId === runId;
+    // Tool-call-only assistant messages share the same native runId.
+    // Keep only a visible final reply candidate; never select a tool call.
+    const content = message?.content;
+    const hasToolCall = Array.isArray(content) && content.some(
+      (block) => isRecord(block) && ["toolCall", "tool_use", "tool_call"].includes(block.type)
+    );
+    return message?.role === "assistant" && meta?.runId === runId &&
+      !hasToolCall && (extractVisibleAssistantText(message) !== undefined || meta?.truncated === true);
   });
   if (matching.length !== 1) deny("GATEWAY_REVIEW_ASSISTANT_OCCURRENCE_NOT_UNIQUE");
 
@@ -110,6 +117,9 @@ export async function captureOpenClawReview({
 
   const resultText = extractVisibleAssistantText(message);
   if (typeof resultText !== "string" || !resultText.trim()) deny("GATEWAY_REVIEW_RESULT_EMPTY");
+  if (Array.isArray(message.content) && message.content.some(
+    (block) => isRecord(block) && ["toolCall", "tool_use", "tool_call"].includes(block.type)
+  )) deny("GATEWAY_REVIEW_FINAL_MESSAGE_CONTAINS_TOOL_CALL");
   const bytes = Buffer.byteLength(resultText, "utf8");
   if (bytes > MAX_RESULT_BYTES) deny("GATEWAY_REVIEW_RESULT_TOO_LARGE");
 

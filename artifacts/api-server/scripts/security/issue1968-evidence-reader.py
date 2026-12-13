@@ -96,8 +96,7 @@ SELECT ticket_id, ticket_id_sha256, nonce_sha256,
        candidate_sha, archive_sha256, scope, issued_at, expires_at,
        attempt_used_at, attempt_sha256
 FROM ai_platform.issue1968_owner_otp_reservations
-WHERE issue = 1968 AND environment = 'CST-DEV'
-  AND ticket_id_sha256 = %s
+WHERE ticket_id_sha256 = %s
   AND owner_google_uid_sha256 = %s
   AND review_receipt_sha256 = %s
   AND baseline_sha = %s AND candidate_sha = %s
@@ -117,8 +116,7 @@ REVIEW_SQL = """
 SELECT receipt_sha256, receipt_claims_json,
        reviewer_spki_sha256, signature_base64url
 FROM ai_platform.issue1968_openclaw_review_receipts
-WHERE issue = 1968 AND environment = 'CST-DEV'
-  AND receipt_sha256 = %s
+WHERE receipt_sha256 = %s
 """
 REVOCATION_SQL = """
 SELECT receipt_sha256
@@ -1291,7 +1289,7 @@ def main() -> int:
             deny("SYSTEMD_SOCKET_ACTIVATION_REQUIRED")
         socket_path = env.get(
             "CST_DEV_ISSUE1968_EVIDENCE_READER_SOCKET",
-            "/run/cst-issue1968-evidence-reader/verify.sock"
+            "/run/cst1968-evidence/verify.sock"
         )
         parent = os.lstat(str(Path(socket_path).parent))
         sock_stat = os.lstat(socket_path)

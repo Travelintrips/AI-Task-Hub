@@ -211,7 +211,7 @@ export function createIssue1968OwnerPostgresRuntimePorts({env=process.env}={}){
         const q=await client.query(
           'INSERT INTO '+DECISION_TABLE+
           '(otp_attempt_sha256,receipt_sha256,issue,environment,scope,receipt_json) '+
-          'VALUES($1,$2,1968,\'CST-DEV\',$3,$4::jsonb) ON CONFLICT DO NOTHING RETURNING otp_attempt_sha256',
+          'VALUES($1,$2,1968,\'CST-DEV\',$3,$4::jsonb) ON CONFLICT DO NOTHING',
           [entry.otpAttemptSha256,entry.receiptSha256,DECISION_SCOPE,JSON.stringify(entry.receipt)]
         );
         return Object.freeze({

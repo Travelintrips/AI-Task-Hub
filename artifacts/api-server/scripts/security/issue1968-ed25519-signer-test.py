@@ -97,6 +97,7 @@ def fixture():
             "readOnly":True,
             "rlsEnabled":True,
             "forceRls":True,
+            "directAuthAccess":False,
             "bypassRls":False,
             "superuser":False,
             "canInsert":False,

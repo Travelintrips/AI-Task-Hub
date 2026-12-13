@@ -103,7 +103,7 @@ test("sends exact bundle-pinned request and validates complete native read cover
     });
   });
   try {
-    const read = createOpenClawAuditDiscoveryReader({ socketPath: server.socketPath });
+    const read = createOpenClawAuditDiscoveryReader({ socketPath: server.socketPath, testOnlySocket: true });
     const result = await read(request());
     assert.deepEqual(received, request());
     assert.deepEqual(result, response);
@@ -118,7 +118,7 @@ test("rejects native audit reader errors", async () => {
     code: "OPENCLAW_AUDIT_REVIEW_BUNDLE_READ_COVERAGE_INCOMPLETE",
   }));
   try {
-    const read = createOpenClawAuditDiscoveryReader({ socketPath: server.socketPath });
+    const read = createOpenClawAuditDiscoveryReader({ socketPath: server.socketPath, testOnlySocket: true });
     await assert.rejects(read(request()), {
       code: "AUDIT_READER_OPENCLAW_AUDIT_REVIEW_BUNDLE_READ_COVERAGE_INCOMPLETE",
     });
@@ -130,7 +130,7 @@ test("rejects native audit reader errors", async () => {
 test("rejects extra response fields", async () => {
   const server = await serverFor((socket) => send(socket, { ...response, prompt: "must not pass" }));
   try {
-    const read = createOpenClawAuditDiscoveryReader({ socketPath: server.socketPath });
+    const read = createOpenClawAuditDiscoveryReader({ socketPath: server.socketPath, testOnlySocket: true });
     await assert.rejects(read(request()), { code: "AUDIT_DISCOVERY_RESPONSE_SHAPE_INVALID" });
   } finally {
     await server.close();
@@ -140,7 +140,7 @@ test("rejects extra response fields", async () => {
 test("rejects response bound to a different bundle digest", async () => {
   const server = await serverFor((socket) => send(socket, { ...response, bundleSha256: "e".repeat(64) }));
   try {
-    const read = createOpenClawAuditDiscoveryReader({ socketPath: server.socketPath });
+    const read = createOpenClawAuditDiscoveryReader({ socketPath: server.socketPath, testOnlySocket: true });
     await assert.rejects(read(request()), { code: "AUDIT_DISCOVERY_RESPONSE_SHAPE_INVALID" });
   } finally {
     await server.close();
@@ -156,7 +156,7 @@ test("rejects response that reports incomplete coverage or a line gap", async ()
   ]) {
     const server = await serverFor((socket) => send(socket, altered));
     try {
-      const read = createOpenClawAuditDiscoveryReader({ socketPath: server.socketPath });
+      const read = createOpenClawAuditDiscoveryReader({ socketPath: server.socketPath, testOnlySocket: true });
       await assert.rejects(read(request()), { code: "AUDIT_DISCOVERY_RESPONSE_SHAPE_INVALID" });
     } finally {
       await server.close();
@@ -167,7 +167,7 @@ test("rejects response that reports incomplete coverage or a line gap", async ()
 test("rejects path traversal, paths outside the reviewer workspace and invalid bundle pins", async () => {
   const server = await serverFor((socket) => send(socket, response));
   try {
-    const read = createOpenClawAuditDiscoveryReader({ socketPath: server.socketPath });
+    const read = createOpenClawAuditDiscoveryReader({ socketPath: server.socketPath, testOnlySocket: true });
     for (const altered of [
       { bundlePath: "/etc/passwd" },
       { bundlePath: BUNDLE_PATH + "/../secret" },
@@ -180,4 +180,22 @@ test("rejects path traversal, paths outside the reviewer workspace and invalid b
   } finally {
     await server.close();
   }
+});
+
+test("rejects arbitrary sockets without an explicit test-only override", async () => {
+  const server=await serverFor(socket=>socket.destroy());
+  try {
+    assert.throws(()=>createOpenClawAuditDiscoveryReader({socketPath:server.socketPath}),
+      {code:"AUDIT_SOCKET_PATH_NOT_PINNED"});
+  } finally { await server.close(); }
+});
+test("rejects kernel peer UID mismatch before sending an audit request", async () => {
+  let received=false;
+  const server=await serverFor(socket=>socket.on("data",()=>{received=true;}));
+  try {
+    const read=createOpenClawAuditDiscoveryReader({socketPath:server.socketPath,
+      testOnlySocket:true,testOnlyPeerUid:process.getuid()+1});
+    await assert.rejects(read(request()),{code:"AUDIT_SOCKET_SERVER_PEER_MISMATCH"});
+    assert.equal(received,false);
+  } finally { await server.close(); }
 });

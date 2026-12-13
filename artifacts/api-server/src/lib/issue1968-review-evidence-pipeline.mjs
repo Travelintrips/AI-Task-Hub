@@ -86,6 +86,7 @@ function createPinnedReviewPrompt(reviewPrompt, expected) {
 export async function prepareOpenClawReviewEvidence({
   callGateway,
   auditSocketPath,
+  testOnlyAuditSocket = false,
   expected,
   reviewPrompt,
   sessionKey,
@@ -105,6 +106,7 @@ export async function prepareOpenClawReviewEvidence({
   });
   const readAuditDiscovery = createOpenClawAuditDiscoveryReader({
     socketPath: auditSocketPath,
+    testOnlySocket: testOnlyAuditSocket,
   });
   const evidence = await bindOpenClawReviewEvidence({
     capture,

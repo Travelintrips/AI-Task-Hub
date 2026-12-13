@@ -263,7 +263,7 @@ GRANT INSERT(ticket_id,ticket_id_sha256,nonce_sha256,owner_google_uid,
   ON ai_platform.issue1968_owner_otp_reservations TO issue1968_owner_otp_issuer;
 GRANT UPDATE(attempt_used_at,attempt_sha256)
   ON ai_platform.issue1968_owner_otp_reservations TO issue1968_owner_otp_issuer;
-GRANT SELECT(ticket_id,nonce_sha256,owner_google_uid,owner_auth_session_id,
+GRANT SELECT(ticket_id,ticket_id_sha256,nonce_sha256,owner_google_uid,owner_google_uid_sha256,owner_auth_session_id,
   owner_internal_user_id,owner_email_sha256,owner_session_sha256,
   review_receipt_sha256,rollback_plan_sha256,baseline_sha,candidate_sha,
   archive_sha256,attempt_used_at,attempt_sha256,expires_at,scope)
@@ -325,7 +325,7 @@ AS $function$
     ) ORDER BY i.provider_id) FILTER (WHERE i.user_id IS NOT NULL),'[]'::jsonb)
   FROM auth.sessions s
   JOIN auth.users u ON u.id=s.user_id
-  JOIN ai_platform.internal_users iu ON iu.id=p_internal_user_id
+  JOIN ai_platform.internal_users iu ON lower(btrim(iu.email))=lower(btrim(u.email))
   LEFT JOIN auth.identities i ON i.user_id=u.id AND i.provider='google'
     AND i.provider_id IS NOT NULL AND btrim(i.provider_id)<>''
   WHERE s.id=p_session_id AND s.user_id=p_user_id
@@ -333,8 +333,11 @@ AS $function$
     AND u.email_confirmed_at IS NOT NULL AND u.deleted_at IS NULL
     AND u.is_anonymous IS FALSE
     AND lower(btrim(iu.email))=lower(btrim(u.email))
-    AND iu.id=p_internal_user_id
+    AND (p_internal_user_id IS NULL OR iu.id=p_internal_user_id)
+    AND iu.role='owner' AND iu.account_type='internal'
+    AND iu.status='active' AND iu.must_change_password IS FALSE
     AND p_owner_email_sha256 ~ '^[a-f0-9]{64}$'
+    AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(lower(btrim(u.email)),'UTF8')),'hex')=p_owner_email_sha256
   GROUP BY s.id,s.user_id,s.created_at,s.not_after,
     u.email,u.email_confirmed_at,u.deleted_at,u.is_anonymous,
     iu.id,iu.email,iu.role,iu.account_type,iu.status,iu.must_change_password

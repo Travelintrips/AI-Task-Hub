@@ -119,3 +119,22 @@ test("rejects empty and oversized results", async () => {
   });
   await assert.rejects(captureOpenClawReview(args(oversized)), { code: "GATEWAY_REVIEW_RESULT_TOO_LARGE" });
 });
+
+test("captures the unique final reply after 32 same-run tool-only messages", async () => {
+  const toolMessages = Array.from({ length: 32 }, (_, i) => ({
+    role: "assistant",
+    content: [{ type: "toolCall", id: "call-" + i, name: "read", arguments: { offset: i * 400 + 1 } }],
+    __openclaw: { id: "tool-" + i, runId: RUN },
+  }));
+  const final = { role: "assistant", content: [{ type: "text", text: RESULT }],
+    __openclaw: { id: "assistant-1", runId: RUN } };
+  const result = await captureOpenClawReview(args(makeGateway({ messages: [...toolMessages, final] })));
+  assert.equal(result.assistantMessageId, "assistant-1");
+  assert.equal(result.resultText, RESULT);
+});
+test("rejects a tool-only run even if it contains interim text", async () => {
+  const messages = [{ role: "assistant", content: [{type:"text",text:RESULT},{type:"toolCall",name:"read"}],
+    __openclaw: { id: "tool-1", runId: RUN } }];
+  await assert.rejects(captureOpenClawReview(args(makeGateway({messages}))),
+    {code:"GATEWAY_REVIEW_ASSISTANT_OCCURRENCE_NOT_UNIQUE"});
+});

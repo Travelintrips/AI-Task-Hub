@@ -37,7 +37,10 @@ async function withServer(handler,run){
       if(buf.length<4)return;
       const n=buf.readUInt32BE(0);
       if(buf.length<4+n)return;
-      const req=JSON.parse(buf.subarray(4,4+n).toString('utf8'));
+      const raw=buf.subarray(4,4+n).toString('utf8');
+      const req=JSON.parse(raw);
+      // Match the Python signer's exact sorted-key wire contract.
+      if(raw!==canonical(req)){socket.destroy();return;}
       Promise.resolve(handler(req)).then(response=>socket.end(frame(response))).catch(()=>socket.destroy());
     });
   });
