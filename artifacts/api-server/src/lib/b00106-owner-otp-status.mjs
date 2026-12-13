@@ -49,7 +49,7 @@ export function createB00106OwnerOtpStatusHandler({
     releaseDecision:'NO_GO'
    });
 
-  let configured=false;
+  let configured=false,priorConsent=null,priorConsentStatus;
   // The old status gate accepted only consent OFF while the issue/confirm
   // router requires consent ON to persist Owner approval: that made an
   // authenticated, durable Owner consent impossible through the UI.
@@ -65,11 +65,25 @@ export function createB00106OwnerOtpStatusHandler({
     const ports=getPorts();
     const adequate=!!ports&&needed.every(k=>typeof ports[k]==='function')&&
       (consentMode==='false'||(
+       typeof ports.readExistingConfirmedConsent==='function'&&
        typeof ports.preflightConfirmedConsent==='function'&&
        typeof ports.recordConfirmedConsentOnce==='function'))&&
       typeof ports.serverReviewSecretBase64url==='string'&&
       typeof ports.secretBase64url==='string';
     if(adequate){
+     if(consentMode==='true'){
+      priorConsent=await ports.readExistingConfirmedConsent({
+       ownerId:String(req.user.id),googleSubjectId:req.user.authSupabaseId});
+      if(priorConsent!==null){
+       if(!exact(priorConsent,['sourceSha256','reviewSha256','confirmedAt'])||
+          !hex64(priorConsent.sourceSha256)||!hex64(priorConsent.reviewSha256)||
+          typeof priorConsent.confirmedAt!=='string'||
+          !Number.isFinite(Date.parse(priorConsent.confirmedAt)))
+        deny('EXISTING_CONSENT_READBACK_INVALID');
+       priorConsentStatus=priorConsent.sourceSha256===env.B00106_REVIEW_SOURCE_SHA256
+        ?'RECORDED_REVIEW_UNVERIFIED':'RECORDED_DIFFERENT_SOURCE';
+      }
+     }
      // Only the existing trusted root-owned review file reader is used.
      // It performs POSIX custody/source/HMAC/expiry verification itself;
      // recheck cryptography before exposing an actionable Owner button.
@@ -110,7 +124,14 @@ export function createB00106OwnerOtpStatusHandler({
       const reviewReady=renewalReady&&verified.cryptographicReceiptMacMatched===true&&
        verified.ownerApprovalRecorded===false&&
        verified.grantsClaim===false&&verified.grantsAck===false;
-      if(reviewReady&&consentMode==='true'){
+      if(priorConsent!==null){
+       // History is not a new authorization. Even an exact match must not
+       // issue another one-shot ticket or grant execution.
+       if(reviewReady&&priorConsentStatus!=='RECORDED_DIFFERENT_SOURCE')
+        priorConsentStatus=priorConsent.reviewSha256===verified.reviewDigestSha256
+         ?'RECORDED_SAME_REVIEW':'RECORDED_DIFFERENT_REVIEW';
+       configured=false;
+      }else if(reviewReady&&consentMode==='true'){
        // One read-only, independent DEV DB preflight. Never infer a
        // usable consent writer/reader from env flags or callable ports.
        // The issue/confirm handler repeats this same guard before OTP DML.
@@ -128,6 +149,7 @@ export function createB00106OwnerOtpStatusHandler({
   return res.status(200).json({
    kind:'B00106_DEV_OWNER_OTP_HTTP_STATUS_V1',
    configured,requiresFreshGoogleLogin:true,
+   ...(priorConsentStatus?{priorConsentStatus,priorConsentConfirmedAt:priorConsent.confirmedAt}:{}),
    ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false,
    releaseDecision:'NO_GO'
   });

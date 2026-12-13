@@ -64,6 +64,7 @@ const consentProof=()=>({
 });
 const consentPorts=(p=ports(),preflight=async()=>consentProof())=>({
  ...p,preflightConfirmedConsent:preflight,
+ readExistingConfirmedConsent:async()=>null,
  recordConfirmedConsentOnce:()=>{throw Error('CONSENT_MUST_NOT_WRITE_DURING_STATUS')}
 });
 const status=async({
@@ -329,7 +330,9 @@ test('browser rechecks selected OTP readiness; identity and consent remain disti
  assert.match(page,/const assertIdentityReadyNow = async/);
  assert.match(page,/await assertIdentityReadyNow\(token\)/);
  assert.match(page,/mode === "identity" \? getB00106OwnerIdentityOtpStatus : getB00106OwnerOtpStatus/);
- assert.match(page,/mode === "identity"\s*\? assertB00106IdentityOtpStatus\(reply\)\.configured\s*:\s*assertB00106OtpStatus\(reply\)\.configured/);
+ assert.match(page,/mode === "identity"\s*\? assertB00106IdentityOtpStatus\(reply\)\s*:\s*assertB00106OtpStatus\(reply\)/);
+ assert.match(page,/const ready = result\.configured/);
+ assert.match(page,/if \("priorConsentStatus" in result/);
  assert.match(page,/if \(!ready\)/);
  assert.match(page,/mode === "identity"\)\s*await issueB00106IdentityOnlyOtpFromFreshGoogle/);
  assert.match(page,/else\s*await issueB00106OwnerOtpFromFreshGoogle/);
@@ -358,4 +361,46 @@ test('actual global NULL-company Super Admin may inspect SOURCE_ONLY OTP readine
  const numeric=await status({env:envOn,user:{...owner,companyId:2},p:ports()});
  assert.equal(numeric.ok.status,403);
  assert.equal(numeric.state.portCalls,0);
+});
+
+test('historical consent blocks repeated OTP even when active review differs',async()=>{
+ const proof=hmacProof();
+ const p={...consentPorts(ports(proof)),
+  readExistingConfirmedConsent:async()=>({sourceSha256:SRC,reviewSha256:'f'.repeat(64),
+   confirmedAt:'2026-12-09T07:13:55.221Z'})};
+ const r=await status({env:{...envOn,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true'},p});
+ assert.equal(r.ok.body.configured,false);
+ assert.equal(r.ok.body.priorConsentStatus,'RECORDED_DIFFERENT_REVIEW');
+ assert.equal(r.ok.body.ownerApprovalRecorded,false);
+ assert.equal(r.ok.body.grantsClaim,false);
+});
+test('historical consent same review does not authorize fresh OTP or release',async()=>{
+ const proof=hmacProof();
+ const p={...consentPorts(ports(proof)),
+  readExistingConfirmedConsent:async()=>({sourceSha256:SRC,reviewSha256:proof.reviewReceipt.reviewSha256,
+   confirmedAt:'2026-12-09T07:13:55.221Z'})};
+ const r=await status({env:{...envOn,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true'},p});
+ assert.equal(r.ok.body.configured,false);
+ assert.equal(r.ok.body.priorConsentStatus,'RECORDED_SAME_REVIEW');
+ assert.equal(r.ok.body.releaseDecision,'NO_GO');
+});
+
+test('existing consent remains historical when the current review is missing',async()=>{
+ const p={...consentPorts(ports()),
+  readExistingConfirmedConsent:async()=>({sourceSha256:SRC,reviewSha256:'f'.repeat(64),
+   confirmedAt:'2026-12-09T07:13:55.221Z'}),
+  loadTrustedReview:async()=>{throw Error('REVIEW_UNAVAILABLE')}};
+ const r=await status({env:{...envOn,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true'},p});
+ assert.equal(r.ok.body.configured,false);
+ assert.equal(r.ok.body.priorConsentStatus,'RECORDED_REVIEW_UNVERIFIED');
+ assert.equal(r.ok.body.ownerApprovalRecorded,false);
+ assert.equal(r.ok.body.grantsClaim,false);
+});
+test('historical consent reader failure never enables fresh OTP',async()=>{
+ const p={...consentPorts(ports()),
+  readExistingConfirmedConsent:async()=>{throw Error('READBACK_UNAVAILABLE')}};
+ const r=await status({env:{...envOn,B00106_CONFIRMED_CONSENT_STAGE_ENABLED:'true'},p});
+ assert.equal(r.ok.body.configured,false);
+ assert.equal(r.ok.body.priorConsentStatus,undefined);
+ assert.equal(r.ok.body.releaseDecision,'NO_GO');
 });

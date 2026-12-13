@@ -10,7 +10,7 @@ import {loadB00106TrustedReviewFile,loadB00106HistoricalReviewFile} from './b001
 import {createB00106OwnerReviewRenewalPort} from './b00106-owner-review-renewal-port.mjs';
 import {createB00106OwnerMailPort} from './b00106-owner-smtp-mail.mjs';
 import {connectB00106ConsentClient,makeB00106ConfirmedConsentPort,
- makeB00106ConsentPreflightPort} from './b00106-owner-confirmed-consent-db.mjs';
+ makeB00106ConsentPreflightPort,makeB00106ExistingConsentReader} from './b00106-owner-confirmed-consent-db.mjs';
 import {createHash} from 'node:crypto';
 const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const secret=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{43}$/.test(x);
@@ -115,6 +115,9 @@ export function createB00106OwnerRuntimePorts({env=process.env}={}){
     env,verifiedOwnerEmail:owner?.verifiedOwnerEmail
    }),
   ...(confirmedConsentEnabled?{
+   readExistingConfirmedConsent:makeB00106ExistingConsentReader({
+    withReader:()=>connectB00106ConsentClient({kind:'reader',settings:consentReader})
+   }),
    preflightConfirmedConsent:makeB00106ConsentPreflightPort({
     withWriter:()=>connectB00106ConsentClient({kind:'writer',settings:consentWriter}),
     withReader:()=>connectB00106ConsentClient({kind:'reader',settings:consentReader})
