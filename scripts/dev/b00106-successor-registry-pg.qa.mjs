@@ -3,9 +3,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {B006_BATCH,B006_JOB} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {mkdtemp,rm,readFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createSuccessorLifecycleFixture,observeSuccessorResultFixture} from '../../artifacts/api-server/src/lib/b00106-successor-lifecycle.mjs';
+import {CONFIG,initialFixture,solverFixture,executionFixture,fixtureNative} from './b00106-evidence-fixture.mjs';
+import {runB006Qa,stageB006Solution} from './b00106-qa-operation.mjs';
+import {prepareSuccessorOtpRegistryFixture} from './b00106-successor-otp-pg.fixture.mjs';
+import {B006_BATCH,B006_JOB,scopeFor,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE as PARENT,B006_RECLAIM_CALLBACK} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
 import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,inspectB00106SuccessorPredecessor}
  from '../../artifacts/api-server/src/lib/b00106-successor-predecessor.mjs';
@@ -13,7 +22,7 @@ import {predecessorFixture} from '../../artifacts/api-server/src/lib/b00106-succ
 import {readSuccessorObserverPolicyFingerprint} from '../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs';
 import {SUCCESSOR_ACTION,SUCCESSOR_KEY,SUCCESSOR_EVENT_KIND,SUCCESSOR_PARENT_FACTS_SQL,
  inspectSuccessorReservationIntent,reserveSuccessorDisposableRegistry,readSuccessorReservation,
- readSuccessorReservationFromScopedObserver,readSuccessorObserverSnapshot}
+ readSuccessorReservationFromScopedObserver,readSuccessorObserverSnapshot,reserveSuccessorFromConfirmedConsentFixture}
  from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
 const raw=process.env.B00106_SUCCESSOR_TEST_DSN;
 if(process.env.NODE_ENV!=='test'||process.env.NODE_TEST_CONTEXT!=='child-v8'||
@@ -100,12 +109,11 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  const unchanged=await facts(admin);
  for(const key of ['parentRowSha256','historySha256','oldFenceSha256','eventCount','claimCount'])assert.equal(unchanged[key],initial[key]);
  console.log('PARENT_DATABASE_QUARANTINE=PASS; exact old state; ten ALWAYS triggers; no re-claim/result/ACK/event/heartbeat/re-link/redispatch; original evidence preserved');
+ const consent=await prepareSuccessorOtpRegistryFixture({admin,Client,dsn:raw,successorId:child});
  const timestamp=Date.now(),stamp=d=>new Date(timestamp+d).toISOString();
- const intent={successorId:child,action:SUCCESSOR_ACTION,candidateSha:'a'.repeat(40),reviewEvidenceSha256:h('a'),
- parentRowSha256:initial.parentRowSha256,historySha256:initial.historySha256,oldFenceSha256:initial.oldFenceSha256,
- predecessorAcceptanceSha256:predecessor.acceptanceSha256,exclusionSha256:h('b'),consentSha256:h('c'),issueNonceSha256:h('d'),
- issuedAt:stamp(-5000),confirmedAt:stamp(-1000),expiresAt:stamp(110000)};
- const call=(client,extra={})=>reserveSuccessorDisposableRegistry({client,intent:{...intent,...extra}});
+ const intent=consent.intent;
+ const call=(client,extra={})=>reserveSuccessorFromConfirmedConsentFixture({client,readback:{...consent,intent:{...intent,...extra}}});
+ await assert.rejects(reserveSuccessorFromConfirmedConsentFixture({client:a,readback:{...consent,confirmationRecordSha256:h('8')}}),/LEDGER_CONFIRMATION_CHANGED/);
  await assert.rejects(call(a,{action:'APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1'}),/NEW_CONSENT/);
  await assert.rejects(call(a,{historySha256:h('e')}),/PARENT_NOT_EXCLUDED_OR_CHANGED/);
  await assert.rejects(call(a,{predecessorAcceptanceSha256:h('e')}),/PREDECESSOR_BINDING_CHANGED/);
@@ -123,7 +131,7 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  await assert.rejects(call(a),/EXACT_ROW_REQUIRED/);
  const after=await facts(admin);
  for(const key of ['parentRowSha256','historySha256','oldFenceSha256','eventCount','claimCount'])assert.equal(after[key],initial[key]);
- const plan=inspectSuccessorReservationIntent(intent,initial.dbObservedAt);
+ const plan=inspectSuccessorReservationIntent(intent,after.dbObservedAt);
  const readback=await readSuccessorReservation({client:reader,plan,receiptId:receipt.receiptId});
  assert.equal(readback.parentUnchanged,true);assert.equal(readback.independentDbAuthenticated,false);
  assert.equal(await one(admin,'SELECT count(*)::int FROM ai_task_bridge.jobs WHERE idempotency_key=$1 AND status=\'BLOCKED\' AND lease_token IS NULL AND callback_id IS NULL',[SUCCESSOR_KEY]),1);
@@ -194,4 +202,83 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  assert.equal(await one(admin,'SELECT count(*)::int FROM public.autonomous_batch_dispatch_outbox'),4);
  await admin.query('RESET ROLE');
  console.log('SUCCESSOR_OBSERVER_SCOPE=PASS; exact separate login and readback; foreign rows and secret columns denied; existing outbox readers and writers preserved');
+ // Execute the complete successor state machine on this same isolated
+ // database. Use real QA file effects and the real parser/receipt validators.
+ // Native OpenClaw envelopes, Owner identity and mail are explicit fixtures;
+ // the actual HMAC OTP and committed role-separated ledger are real.
+ const config={...CONFIG,sourceCommit:intent.candidateSha};
+ const life=createSuccessorLifecycleFixture({client:a,config,consentReadback:consent});
+ const concurrentLife=createSuccessorLifecycleFixture({client:b,config,consentReadback:consent});
+ const invalidLife=createSuccessorLifecycleFixture({client:a,config,consentReadback:{...consent,confirmationRecordSha256:h('9')}});
+ const candidateRoot=await mkdtemp(join(tmpdir(),'b00106-full-local-'));
+ t.after(()=>rm(candidateRoot,{recursive:true,force:true}));
+ const localScope=scopeFor(child);
+ const dbNow=async()=>new Date(await one(admin,'SELECT clock_timestamp()')).toISOString();
+ const runQaChild=(phase,at,expected)=>{
+  const result=spawnSync(process.execPath,[fileURLToPath(new URL('./b00106-successor-qa-child.fixture.mjs',import.meta.url)),candidateRoot,child,config.sourceCommit,phase,at],{
+   env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,USERPROFILE:process.env.USERPROFILE,TEMP:process.env.TEMP,TMP:process.env.TMP,NODE_ENV:'test',B00106_SUCCESSOR_DISPOSABLE_REGISTRY:'true',B00106_QA_CHILD_FIXTURE:'true'},encoding:'utf8',timeout:15000,windowsHide:true});
+  assert.equal(result.error,undefined);assert.equal(result.signal,null);assert.equal(result.status,expected,result.stderr);
+  const report=JSON.parse(result.stdout.trim());assert.equal(report.exitCode,expected);return report;
+ };
+ await assert.rejects(life.accept(),/PHASE_ORDER/);
+ await assert.rejects(invalidLife.claimInitial(),/LEDGER_CONFIRMATION_CHANGED/);
+ const claims=await Promise.allSettled([life.claimInitial(),concurrentLife.claimInitial()]);
+ assert.equal(claims.filter(x=>x.status==='fulfilled').length,1);
+ const normal=claims.find(x=>x.status==='fulfilled').value.task;
+ const first=initialFixture({scope:localScope,config,task:normal,issuedAt:await dbNow()});
+ const actualFirst=runQaChild('initial',first.report.release.issuedAt,65);
+ assert.equal(actualFirst.exitCode,65);assert.equal(actualFirst.cached,false);
+ first.observation={exitCode:actualFirst.exitCode,artifactBytes:await readFile(join(candidateRoot,'attempt1.json'),'utf8'),originalSha256:actualFirst.originalSha256,outputAbsent:actualFirst.outputAbsent};
+ first.report.artifact.sha256=evidenceHash(first.observation.artifactBytes);
+ first.workerRun=fixtureNative(first.report,'initial',{config});
+ await assert.rejects(life.recordFailure({...first,leaseToken:randomUUID()}),/ACTIVE_EXACT_LEASE_REQUIRED/);
+ const fail=await life.recordFailure({...first,leaseToken:normal.lease_token});
+ assert.equal(fail.status,'FAILED');
+ await assert.rejects(life.recordFailure({...first,leaseToken:normal.lease_token}),/PHASE_ORDER/);
+ await assert.rejects(life.claimRemedial(),/WAIT_FOR_ORIGINAL_LEASE_EXPIRY/);
+ // Advance only the isolated fixture lease, not a real production clock.
+ await admin.query("UPDATE ai_task_bridge.jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",[child]);
+ const remedy=await life.claimRemedial();
+ assert.notEqual(remedy.task.lease_token,normal.lease_token);
+ const solver=solverFixture(fail.proof,{config,task:remedy.task,issuedAt:await dbNow()});
+ await assert.rejects(life.recordSolution({...solver,leaseToken:normal.lease_token}),/ACTIVE_EXACT_LEASE_REQUIRED/);
+ const solved=await life.recordSolution({...solver,leaseToken:remedy.task.lease_token});
+ await stageB006Solution({root:candidateRoot,operationId:child,sourceCommit:config.sourceCommit,solutionBytes:solved.proof.solutionBytes});
+ const run=executionFixture(fail.proof,solved.proof,{config,task:remedy.task,issuedAt:await dbNow()});
+ const actual=runQaChild('execute',run.report.release.issuedAt,0);
+ assert.equal(actual.exitCode,0);assert.equal(actual.effectPerformed,true);
+ run.observation={exitCode:actual.exitCode,artifactBytes:await readFile(join(candidateRoot,'attempt2.json'),'utf8'),originalSha256:actual.originalSha256,outputSha256:actual.outputSha256,solutionBytes:await readFile(join(candidateRoot,'solution.json'),'utf8')};
+ run.report.artifact.sha256=evidenceHash(run.observation.artifactBytes);
+ run.workerRun=fixtureNative(run.report,'execute',{config});
+ const result=await life.recordResult({...run,leaseToken:remedy.task.lease_token});
+ assert.equal(result.status,'WAITING_FOR_ACK');
+ await assert.rejects(life.accept(),/PHASE_ORDER/);
+ await assert.rejects(life.ack({resultReceiptId:result.receiptId}),/INDEPENDENT_CURRENT_RECEIVER_REQUIRED/);
+ // Independent receiver reads filesystem bytes AGAIN, not worker-provided
+ // observation hashes, and reads registry via the separate observer login.
+ const observed={
+  initial:{workerRun:structuredClone(first.workerRun),observation:{...first.observation,artifactBytes:await readFile(join(candidateRoot,'attempt1.json'),'utf8'),originalSha256:evidenceHash(await readFile(join(candidateRoot,'original.json')))}},
+  solve:{workerRun:structuredClone(solver.workerRun),observation:{solutionBytes:await readFile(join(candidateRoot,'solution.json'),'utf8')}},
+  execute:{workerRun:structuredClone(run.workerRun),observation:{...run.observation,artifactBytes:await readFile(join(candidateRoot,'attempt2.json'),'utf8'),originalSha256:evidenceHash(await readFile(join(candidateRoot,'original.json'))),outputSha256:evidenceHash(await readFile(join(candidateRoot,'repaired.json'))),solutionBytes:await readFile(join(candidateRoot,'solution.json'),'utf8')}}
+ };
+ await assert.rejects(observeSuccessorResultFixture({client:admin,config,observed}),/EXACT_FIXTURE_CLIENT_REQUIRED/);
+ const wrong=structuredClone(observed);wrong.execute.observation.outputSha256=h('a');
+ await assert.rejects(observeSuccessorResultFixture({client:observer,config,observed:wrong}));
+ const receiptProof=await observeSuccessorResultFixture({client:observer,config,observed});
+ await assert.rejects(life.ack({...receiptProof}),/INDEPENDENT_CURRENT_RECEIVER_REQUIRED/);
+ const ack=await life.ack(receiptProof);assert.equal(ack.status,'COMPLETED');
+ await assert.rejects(life.ack(receiptProof),/PHASE_ORDER/);
+ const accepted=await life.accept();assert.equal(accepted.status,'PASS');assert.equal(accepted.nextJobIntentQueued,false);
+ const finalParent=await facts(admin);
+ assert.equal(finalParent.batchStatus,'PASS');assert.equal(finalParent.bridgeStatus,'BLOCKED');
+ for(const key of ['parentRowSha256','historySha256','oldFenceSha256','eventCount','claimCount'])assert.equal(finalParent[key],initial[key]);
+ assert.equal(await one(admin,"SELECT count(*)::int FROM ai_task_bridge.job_events WHERE job_id=$1",[child]),8);
+ assert.equal(await one(admin,"SELECT count(*)::int FROM ai_task_bridge.job_events WHERE job_id=$1 AND kind='CALLBACK_ACK'",[child]),1);
+ assert.equal(await one(admin,"SELECT status FROM public.autonomous_batch_jobs WHERE batch_id=$1 AND job_key='B001-07'",[B006_BATCH]),'PENDING');
+ // The B001-07 row/outbox in this fixture was seeded earlier as a foreign
+ // access probe. Its original status has not been modified or dispatched.
+ assert.equal(await one(admin,"SELECT status FROM public.autonomous_batch_dispatch_outbox WHERE batch_id=$1 AND job_key='B001-07'",[B006_BATCH]),'PENDING');
+ const replay=await runB006Qa({root:candidateRoot,operationId:child,sourceCommit:config.sourceCommit,phase:'execute'});
+ assert.equal(replay.cached,true);assert.equal(replay.effectPerformed,false);
+ console.log('SUCCESSOR_FULL_LOCAL_LIFECYCLE=PASS; real QA exit65->exit0, one repair, atomic claims and separate receiver/ACK, parent preserved; SYNTHETIC_NATIVE_AND_CONSENT_ONLY');
 });

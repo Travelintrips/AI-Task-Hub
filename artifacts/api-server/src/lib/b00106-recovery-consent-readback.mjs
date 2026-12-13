@@ -101,7 +101,7 @@ async function readGenerationConsent({client,checkpoint,reviewEvidence,authoriza
   const p=principal?.rows?.[0];
   if(principal?.rowCount!==1||p?.actor!==ROLE||p.login!==ROLE||p.readonly!=='on'||p.tls!==true||p.scoped!==true)
    fail('EXACT_READ_ONLY_PRINCIPAL_REQUIRED');
-  const matrix=await client.query("SELECT c.relrowsecurity AND c.relforcerowsecurity AS rls,has_any_column_privilege(current_user,c.oid,'SELECT') AS sel,has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER,MAINTAIN') AS extra FROM pg_class c WHERE c.oid IN ('ai_task_bridge.b00106_recovery_otp_issues'::regclass,'ai_task_bridge.b00106_recovery_otp_attempts'::regclass,'ai_task_bridge.b00106_recovery_otp_confirmations'::regclass)");
+  const matrix=await client.query("SELECT c.relrowsecurity AND c.relforcerowsecurity AS rls,has_any_column_privilege(current_user,c.oid,'SELECT') AS sel,has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER') OR CASE WHEN current_setting('server_version_num')::int>=170000 THEN has_table_privilege(current_user,c.oid,'MAINTAIN') ELSE false END AS extra FROM pg_class c WHERE c.oid IN ('ai_task_bridge.b00106_recovery_otp_issues'::regclass,'ai_task_bridge.b00106_recovery_otp_attempts'::regclass,'ai_task_bridge.b00106_recovery_otp_confirmations'::regclass)");
   if(matrix.rowCount!==3||matrix.rows.some(x=>x.rls!==true||x.sel!==true||x.extra!==false))
    fail('READ_ONLY_LEDGER_GRANTS_REQUIRED');
   const records={};

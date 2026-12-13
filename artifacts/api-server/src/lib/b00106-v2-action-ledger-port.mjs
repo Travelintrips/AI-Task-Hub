@@ -44,8 +44,15 @@ const identitySql=`SELECT current_user::text AS current_role,session_user::text 
  current_database()::text AS db,current_setting('transaction_isolation')::text AS isolation,
  current_setting('transaction_read_only')::text AS readonly,
  coalesce((SELECT ssl FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid()),false) AS tls,
- r.rolcanlogin,r.rolconnlimit,r.rolsuper,r.rolbypassrls,r.rolinherit
+ r.rolcanlogin,r.rolconnlimit,r.rolsuper,r.rolbypassrls,r.rolinherit,
+ current_setting('cst.b00106_successor_fixture',true) AS fixture,
+ (inet_server_addr() IS NULL OR inet_server_addr() IN ('127.0.0.1'::inet,'::1'::inet) OR inet_server_addr() <<= '172.16.0.0/12'::inet) AS local_fixture
  FROM pg_catalog.pg_roles r WHERE r.rolname=current_user`;
+// Only the existing explicitly gated successor test adapters may use the
+// marked disposable registry database. Even there TLS remains mandatory.
+const allowedDb=(a,successor)=>a?.db==='postgres'||successor&&successorFixture()&&
+ process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY==='true'&&a?.db==='b00106_successor_registry_qa'&&
+ a.fixture==='DISPOSABLE_REGISTRY_ONLY'&&a.local_fixture===true;
 export const B00106_V2_ACTION_ISSUE_INSERT=`INSERT INTO ${ISSUE}
 (job_id,action,custodian_receipt_sha256,owner_session_sha256,
  ticket_sha256,issue_nonce_sha256,issued_at,expires_at)
@@ -94,7 +101,7 @@ async function writeOnce({client,record,kind,recovery=false}={},successor=false)
   const auth=await client.query(identitySql),a=auth?.rows?.[0];
   const expectedRole=recovery&&kind==='confirm'?RECOVERY_CONFIRM_WRITER:ISSUER;
   if(auth?.rowCount!==1||a?.current_role!==expectedRole||a.login_role!==expectedRole||
-     a.db!=='postgres'||a.isolation!=='serializable'||a.readonly!=='off'||
+     !allowedDb(a,successor)||a.isolation!=='serializable'||a.readonly!=='off'||
      a.tls!==true||a.rolcanlogin!==true||a.rolconnlimit!==(recovery&&kind==='confirm'?2:1)||
      a.rolsuper!==false||a.rolbypassrls!==false||a.rolinherit!==false)
    fail('EXACT_DIRECT_TLS_ISSUER_REQUIRED');
@@ -147,7 +154,7 @@ async function readRecoveryRecord({client,record,kind}={},successor=false){
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');started=true;
   const auth=await client.query(identitySql),a=auth?.rows?.[0];
   if(auth?.rowCount!==1||a?.current_role!==RECOVERY_READER||a.login_role!==RECOVERY_READER||
-    a.db!=='postgres'||a.isolation!=='repeatable read'||a.readonly!=='on'||
+    !allowedDb(a,successor)||a.isolation!=='repeatable read'||a.readonly!=='on'||
     a.tls!==true||a.rolcanlogin!==true||a.rolconnlimit!==1||
     a.rolsuper!==false||a.rolbypassrls!==false||a.rolinherit!==false)
    fail('EXACT_DIRECT_TLS_READER_REQUIRED');

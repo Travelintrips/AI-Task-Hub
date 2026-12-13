@@ -391,3 +391,34 @@ test('nonzero or uncertain native delivery is durably recorded and never retried
     assert.equal(calls,1);
   }
 });
+
+test('distinct successor binds each native session to its exact new operation; old operation is denied before IO',async()=>{
+ const scope=scopeFor(randomUUID()),config={...CONFIG,node:NODE};
+ const task={id:scope.operationId,status:'RUNNING',owner:B006_WORKER,lease_token:randomUUID(),
+  lease_until:new Date(NOW+900000).toISOString()};
+ const manifest=sourceManifest(sourceCommit,Object.fromEntries(B006_SOURCE_FILES.map(path=>[path,'fixture-only '+path])));
+ const first=initialFixture({scope,config,task,issuedAt:new Date(NOW).toISOString()});
+ const failureProof=fixtureFailureProof(first),solutionProof=fixtureSolutionProof(solverFixture(failureProof,{config}),failureProof);
+ const successorReservation={parentBridgeId:B006_RECLAIM_BRIDGE,successorId:scope.operationId,reservationSha256:'a'.repeat(64)};
+ const keys=[];
+ for(const phase of ['initial','solve','execute']){
+  const args={config,manifest,scope,phase,task,failureProof,solutionProof,successorReservation,now:NOW};
+  const i=workerInstruction(args);keys.push(i.openClaw.sessionKey);
+  assert.equal(i.openClaw.sessionKey,'batch-'+scope.batchId+'-'+scope.jobKey+'-'+phase+'-successor-'+scope.operationId);
+  assert.deepEqual(validate(i),i);
+  for(const change of [
+   v=>{v.successorReservation.parentBridgeId=randomUUID()},
+   v=>{v.successorReservation.successorId=B006_RECLAIM_BRIDGE},
+   v=>{v.successorReservation.reservationSha256='invalid'},
+   v=>{delete v.successorReservation},
+   v=>{v.openClaw.sessionKey='batch-'+scope.batchId+'-'+scope.jobKey+'-'+phase}
+  ]){const v=clone(i);change(v);assert.throws(()=>validate(v),/B00106_/)}
+ }
+ assert.equal(new Set(keys).size,3);
+ let nativeCalls=0;
+ for(const operationId of [B006_RECLAIM_BRIDGE,B006_RECLAIM_BRIDGE.toUpperCase()]){
+  await assert.rejects(runB006Worker({phase:'initial',operationId,sourceCommit,platform:'win32',
+   env:{AI_TASK_DEV_B00106_WORKER_EXECUTE:'true'},runNative:async()=>{nativeCalls++;throw Error('unexpected native invocation')}}),code('B00106_RETIRED_OPERATION_NO_GO'));
+ }
+ assert.equal(nativeCalls,0);
+});

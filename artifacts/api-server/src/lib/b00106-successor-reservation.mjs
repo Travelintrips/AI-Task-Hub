@@ -173,7 +173,39 @@ function fixtureContext(){
 }
 // Intentionally no live entrypoint. Future runtime must use a reviewed
 // independent authorization port, not accept this test input from HTTP.
-export async function reserveSuccessorDisposableRegistry({client,intent}={}){
+// Recheck the durable, exact-action consent ledger inside the same locked
+// registry transaction, not just a hash received from a caller. The
+// independent consent reader supplies the confirmation-record digest.
+async function verifyConfirmedLedger(c,plan,expected){
+ const p=plan.payload;
+ if(!expected||expected.kind!=='B00106_SUCCESSOR_CONSENT_READBACK_SOURCE_ONLY'||
+  expected.manifestSha256!==p.authorizationManifestSha256||
+  expected.successorId!==plan.identity.bridgeJobId||expected.exactLedgerBinding!==true||
+  !sha(expected.confirmationRecordSha256))deny('EXACT_LEDGER_READBACK_REQUIRED');
+ const q=await c.query(`SELECT to_jsonb(k) AS confirmation,i.issued_at,i.expires_at
+  FROM ai_task_bridge.b00106_recovery_otp_issues i
+  JOIN ai_task_bridge.b00106_recovery_otp_attempts a USING(job_id,action)
+  JOIN ai_task_bridge.b00106_recovery_otp_confirmations k USING(job_id,action)
+  WHERE i.job_id=$1::uuid AND i.action=$2 AND i.snapshot_sha256=$3 AND i.candidate_sha=$4
+   AND i.review_evidence_sha256=$5 AND i.issue_nonce_sha256=$6
+   AND k.consent_sha256=$7 AND k.issue_nonce_sha256=i.issue_nonce_sha256
+   AND k.snapshot_sha256=i.snapshot_sha256 AND k.candidate_sha=i.candidate_sha
+   AND k.review_evidence_sha256=i.review_evidence_sha256 AND k.ticket_sha256=i.ticket_sha256
+   AND k.historical_receipt_sha256=i.historical_receipt_sha256
+   AND a.consent_sha256=k.consent_sha256 AND a.otp_attempt_sha256=k.otp_attempt_sha256
+   AND a.attempted_at<=k.confirmed_at AND k.confirmed_at<i.expires_at
+   AND i.expires_at>clock_timestamp() AND k.confirmed_at>clock_timestamp()-interval '120 seconds'`,
+  [PARENT,SUCCESSOR_ACTION,p.authorizationManifestSha256,p.candidateSha,p.reviewEvidenceSha256,p.issueNonceSha256,p.consentSha256]);
+ const result=row(q,'confirmation'),record={...result,confirmed_at:iso(result.confirmed_at)};
+ if(evidenceHash(record)!==expected.confirmationRecordSha256||
+  record.confirmed_at!==p.confirmedAt||iso(q.rows[0].issued_at)!==p.issuedAt||
+  iso(q.rows[0].expires_at)!==p.expiresAt)deny('LEDGER_CONFIRMATION_CHANGED');
+}
+export async function requireConfirmedSuccessorLedgerFixture(client,plan,readback){
+ fixtureContext();
+ await verifyConfirmedLedger(client,plan,readback);
+}
+async function reserveDisposable({client,intent}={},confirmedLedger=null){
  fixtureContext();
  if(!client||typeof client.query!=='function')deny('CLIENT_REQUIRED');
  const pre=await client.query("SELECT current_database() AS name,current_setting('cst.b00106_successor_fixture',true) AS fixture,(inet_server_addr() IS NULL OR inet_server_addr() IN ('127.0.0.1'::inet,'::1'::inet) OR inet_server_addr() <<= '172.16.0.0/12'::inet) AS local_socket,current_user='postgres' AND session_user='postgres' AS fixture_admin");
@@ -191,6 +223,7 @@ export async function reserveSuccessorDisposableRegistry({client,intent}={}){
   inspectSuccessorParentFacts(facts,plan);
   await requireParentDatabaseFence(client);
   await verifyPredecessor(client,plan);
+  if(confirmedLedger!==null)await verifyConfirmedLedger(client,plan,confirmedLedger);
   // Future runtime still requires an authenticated exclusion and generation-
   // specific Owner ledger. Test context provides synthetic consent only.
   const inserted=await client.query(SUCCESSOR_INSERT_SQL,[plan.identity.bridgeJobId,
@@ -206,6 +239,13 @@ export async function reserveSuccessorDisposableRegistry({client,intent}={}){
    grantsClaim:false,grantsExecution:false,grantsAck:false,fixtureOnly:true});
  }finally{if(begun)await client.query('ROLLBACK').catch(()=>{})}
 }
+// Old source-only negative tests retain the synthetic intent port. The
+// combined local lifecycle uses ONLY the exact committed consent path.
+export const reserveSuccessorDisposableRegistry=input=>reserveDisposable(input,null);
+export const reserveSuccessorFromConfirmedConsentFixture=({client,readback}={})=>{
+ if(!readback||typeof readback!=='object')deny('EXACT_LEDGER_READBACK_REQUIRED');
+ return reserveDisposable({client,intent:readback.intent},readback);
+};
 // Read-only composition can inspect exact persisted reservation after a
 // separate authorized client is provided. Present observer RLS is insufficient.
 async function readSuccessorReservationInternal({client,plan,receiptId}={},scoped=false){

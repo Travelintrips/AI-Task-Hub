@@ -3,7 +3,7 @@
 import {mkdir,lstat,open,readFile} from 'node:fs/promises';
 import {join,resolve,dirname,parse} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {B006_INPUT,B006_JSON,B006_EVIDENCE,B006_ACTIONS,scopeFor,evidenceHash,canonicalJson,validateSolutionPlan} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {B006_INPUT,B006_JSON,B006_EVIDENCE,B006_ACTIONS,scopeFor,evidenceHash,canonicalJson,validateSolutionPlan,requireB006ExecutableOperation} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 
 const COMMIT=/^[a-f0-9]{40}$/;
 const fail=code=>{throw Error(code);};
@@ -134,6 +134,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
   try {
     if(process.platform!=='win32'||process.argv.length!==5)fail('B00106_DELL_QA_RUNTIME_REQUIRED');
     const [phase,operationId,sourceCommit]=process.argv.slice(2);scopeAndSource(operationId,sourceCommit);
+    requireB006ExecutableOperation(operationId);
     const result=await runB006Qa({phase,operationId,sourceCommit,root:join(B006_EVIDENCE,operationId)});
     process.stdout.write(JSON.stringify(result)+'\n');process.exitCode=result.exitCode;
   } catch(error) {process.stderr.write(JSON.stringify({error:/^B00106_[A-Z0-9_]+$/.test(error?.message??'')?error.message:'B00106_QA_RECONCILIATION_REQUIRED'})+'\n');process.exitCode=70;}

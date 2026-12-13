@@ -2,6 +2,9 @@
 // No hosted database, OpenClaw invocation, native provider request or live acceptance occurs.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
+import {mkdtempSync,rmSync,readFileSync,chmodSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {findFixtureLoopbackPort,isDisposableLoopbackPortCollision} from './disposable-http-loopback.mjs';
@@ -71,10 +74,31 @@ try{
   // Same disposable Docker cluster; separate empty, explicitly marked database.
   sql('CREATE DATABASE b00106_successor_registry_qa');
   sql("ALTER DATABASE b00106_successor_registry_qa SET cst.b00106_successor_fixture='DISPOSABLE_REGISTRY_ONLY'");
-  execFileSync(process.execPath,['--test','scripts/dev/b00106-successor-registry-pg.qa.mjs'],{
-   stdio:'inherit',timeout:60000,env:{PATH:process.env.PATH,NODE_ENV:'test',
-    B00106_SUCCESSOR_DISPOSABLE_REGISTRY:'true',
-    B00106_SUCCESSOR_TEST_DSN:'postgres://postgres@127.0.0.1:'+pgPort+'/b00106_successor_registry_qa'}});
+  // A short-lived, synthetic CA enables real TLS for the three existing
+  // OTP principals in this exact local registry. No hosted credentials.
+  const tlsDir=mkdtempSync(join(tmpdir(),'b00106-successor-fixture-tls-'));
+  try{
+   const cert=join(tlsDir,'server.crt'),key=join(tlsDir,'server.key');
+   execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1','-keyout',key,'-out',cert],{stdio:'ignore',timeout:20000});
+   chmodSync(key,0o600);
+   run('cp',key,name+':/var/lib/postgresql/server.key');
+   run('cp',cert,name+':/var/lib/postgresql/server.crt');
+   run('exec','-u','root',name,'sh','-c','chmod 600 /var/lib/postgresql/server.key && chown postgres:postgres /var/lib/postgresql/server.key /var/lib/postgresql/server.crt');
+   sql("ALTER SYSTEM SET ssl='on'");
+   sql("ALTER SYSTEM SET ssl_cert_file='/var/lib/postgresql/server.crt'");
+   sql("ALTER SYSTEM SET ssl_key_file='/var/lib/postgresql/server.key'");
+   assert.equal(sql('SELECT pg_reload_conf()'),'t');
+   let sslReady=false;
+   for(let n=0;n<40;n++){
+    if(sql('SHOW ssl')==='on'){sslReady=true;break}
+    await delay(100);
+   }
+   assert.equal(sslReady,true,'Disposable PostgreSQL TLS not ready');
+   execFileSync(process.execPath,['--test','scripts/dev/b00106-successor-registry-pg.qa.mjs'],{
+    stdio:'inherit',timeout:60000,env:{PATH:process.env.PATH,NODE_ENV:'test',APP_ENV:'development',
+     B00106_SUCCESSOR_DISPOSABLE_REGISTRY:'true',B00106_SUCCESSOR_TEST_CA_PEM:readFileSync(cert,'utf8'),
+     B00106_SUCCESSOR_TEST_DSN:'postgres://postgres@127.0.0.1:'+pgPort+'/b00106_successor_registry_qa'}});
+  }finally{rmSync(tlsDir,{recursive:true,force:true})}
  }
  sql('CREATE TABLE IF NOT EXISTS ai_tasks(id INTEGER PRIMARY KEY)');
  for(const file of ['20261129_dev_autonomous_batches.sql','20261130_dev_batch_bridge_identity.sql','20261130_dev_batch_dispatch_outbox.sql']){

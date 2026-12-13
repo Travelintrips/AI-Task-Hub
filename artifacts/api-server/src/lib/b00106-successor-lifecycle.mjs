@@ -1,0 +1,238 @@
+// Dedicated B001-06 successor lifecycle using the existing registry and
+// normal-worker native validators. Historical parent is never a mutable
+// operation. This first integration runs ONLY in the marked local fixture.
+// No HTTP mount, live credential, producer/receiver grant or dispatch.
+import {randomUUID} from 'node:crypto';
+import {B006_BATCH,B006_JOB,B006_WORKER,scopeFor,evidenceHash,canonicalJson,
+ parseInitialFailure,parseSolver,parseExecution,phaseChronology,sealProof,findProof,functionalSummary}
+ from './b00106-openai-solution.mjs';
+import {B006_RECLAIM_BRIDGE as PARENT} from './b00106-noeffect-reclaim.mjs';
+import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,inspectB00106SuccessorPredecessor}
+ from './b00106-successor-predecessor.mjs';
+import {SUCCESSOR_KEY,SUCCESSOR_EVENT_ID,SUCCESSOR_EVENT_KIND,SUCCESSOR_PARENT_LOCK_SQL,SUCCESSOR_PARENT_FACTS_SQL,
+ successorIdentity,inspectSuccessorParentFacts,inspectSuccessorReservationIntent,requireConfirmedSuccessorLedgerFixture}
+ from './b00106-successor-reservation.mjs';
+import {requireParentDatabaseFence} from './b00106-parent-database-fence.mjs';
+import {requireSuccessorObserverScope} from './b00106-successor-observer-scope.mjs';
+const DENY=code=>{throw Error('B00106_SUCCESSOR_LIFECYCLE_'+code)};
+const exact=(o,fields)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join('|')===fields.slice().sort().join('|');
+const same=(a,b)=>canonicalJson(a)===canonicalJson(b);
+const stamp=v=>{const n=new Date(v).getTime();if(!Number.isFinite(n))DENY('CLOCK_INVALID');return n};
+const one=q=>{if(q.rowCount!==1||q.rows?.length!==1)DENY('EXACT_ROW_REQUIRED');return q.rows[0]};
+const FIXTURE_DB='b00106_successor_registry_qa';
+const parentArgs=[B006_BATCH,B006_JOB,PARENT],predArgs=[B006_BATCH,'B001-05',PREDECESSOR];
+const predecessorLock=`SELECT b.id::text AS id FROM public.autonomous_batch_jobs j
+ JOIN public.autonomous_batches a ON a.id=j.batch_id JOIN ai_task_bridge.jobs b ON b.id=j.bridge_job_id
+ WHERE a.id=$1::uuid AND a.company_id='default' AND j.job_key=$2 AND b.id=$3::uuid FOR SHARE OF j,b`;
+const eventSequence=[SUCCESSOR_EVENT_KIND,'JOB_CLAIMED','WORKER_FAILED','JOB_CLAIMED','B00106_SUCCESSOR_SOLUTION','RESULT_RECORDED','CALLBACK_ACK','B00106_SUCCESSOR_ACCEPTED'];
+const OWNER='cst-dev-successor-owner',RECEIVER='cst-dev-successor-receiver';
+const intentFields=['successorId','candidateSha','reviewEvidenceSha256','parentRowSha256','historySha256','oldFenceSha256','predecessorAcceptanceSha256','exclusionSha256','action','consentSha256','issueNonceSha256','issuedAt','confirmedAt','expiresAt'];
+function configCheck(config,p){
+ if(!exact(config,['releaseId','sourceCommit','provider','model','node'])||
+ config.sourceCommit!==p.candidateSha||config.provider!=='openai'||typeof config.releaseId!=='string'||
+ !/^[A-Za-z0-9._:-]{1,120}$/.test(config.releaseId)||typeof config.model!=='string'||
+ !/^[A-Za-z0-9._:-]{1,100}$/.test(config.model)||/codex/i.test(config.model)||
+ typeof config.node!=='string'||! /^[a-z]:\\[^\r\n"'<>|]*\\node\.exe$/i.test(config.node))
+ DENY('REVIEWED_CONFIGURATION_REQUIRED');
+}
+function historyProofs(j,events,config){
+ const s=scopeFor(j.id),p={};
+ if(events.length>=3){
+  p.failure=findProof([JSON.stringify(events[2].payload.proof)],'B00106_FAILURE_PROOF',s,config);
+  const q=parseInitialFailure({workerRun:p.failure.native,observation:p.failure.observation},s,config);
+  if(!same(q.report,p.failure.report)||p.failure.failureReceiptId!==events[2].id||
+     p.failure.normalClaimReceiptId!==events[1].id||p.failure.leaseFenceHash!==events[1].payload.leaseFenceHash||
+     p.failure.report.release.leaseFenceHash!==p.failure.leaseFenceHash)DENY('FAILURE_CHAIN_CHANGED');
+ }
+ if(events.length>=5){
+  p.solution=findProof([JSON.stringify(events[4].payload.proof)],'B00106_SOLUTION_PROOF',s,config);
+  const q=parseSolver({workerRun:p.solution.native,observation:{solutionBytes:p.solution.solutionBytes}},s,config,p.failure);
+  if(q.solutionHash!==p.solution.solutionHash||!same(q.solution,p.solution.solution)||
+     p.solution.failureProofHash!==p.failure.proofHash||p.solution.claimReceiptId!==events[3].id||
+     p.solution.leaseFenceHash!==events[3].payload.leaseFenceHash)DENY('SOLUTION_CHAIN_CHANGED');
+ }
+ if(events.length>=6){
+  p.execution=findProof([JSON.stringify(events[5].payload.proof)],'B00106_EXECUTION_PROOF',s,config);
+  const q=parseExecution({workerRun:p.execution.native,observation:p.execution.observation},s,config,p.failure,p.solution);
+  if(p.execution.resultReceiptId!==events[5].id||p.execution.claimReceiptId!==events[3].id||
+     p.execution.failureProofHash!==p.failure.proofHash||p.execution.solutionProofHash!==p.solution.proofHash||
+     p.execution.summary!==functionalSummary(q,p.failure,p.solution)||j.result_summary!==p.execution.summary)
+   DENY('RESULT_CHAIN_CHANGED');
+ }
+ return p;
+}
+async function load(c,config,{lock=false,terminal=false}={}){
+ if(lock){
+  if(one(await c.query(predecessorLock,predArgs)).id!==PREDECESSOR)DENY('PREDECESSOR_LOCK');
+  if(one(await c.query(SUCCESSOR_PARENT_LOCK_SQL,parentArgs)).id!==PARENT)DENY('PARENT_LOCK');
+ }
+ const parent=one(await c.query(SUCCESSOR_PARENT_FACTS_SQL,parentArgs)).facts;
+ await requireParentDatabaseFence(c);
+ const j=one(await c.query("SELECT * FROM ai_task_bridge.jobs WHERE source='OPENCLAW' AND idempotency_key=$1"+(lock?' FOR UPDATE':''),[SUCCESSOR_KEY]));
+ const s=successorIdentity(j.id);
+ if(j.external_id!==s.externalId)DENY('CHILD_IDENTITY_CHANGED');
+ const events=(await c.query('SELECT id::text,event_id,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 ORDER BY received_at,id LIMIT 9',[j.id])).rows;
+ if(events.length<1||events.length>8||events.some((e,i)=>e.kind!==eventSequence[i]||
+   i>0&&stamp(e.received_at)<stamp(events[i-1].received_at)))DENY('EXACT_HISTORY_REQUIRED');
+ const first=events[0],p=first.payload;
+ if(first.event_id!==SUCCESSOR_EVENT_ID||first.sender!=='cst-dev-successor-producer')DENY('RESERVATION_RECEIPT_REQUIRED');
+ const plan=inspectSuccessorReservationIntent(Object.fromEntries(intentFields.map(k=>[k,p[k]])),first.received_at);
+ if(!same(plan.payload,p)||plan.identity.bridgeJobId!==j.id)DENY('RESERVATION_CHANGED');
+ configCheck(config,p);
+ // Logical progress remains PENDING until exact independent ACK acceptance.
+ if(terminal&&events.length===8){
+  if(parent.batchStatus!=='PASS')DENY('ACCEPTED_LOGICAL_STATE_CHANGED');
+  inspectSuccessorParentFacts({...parent,batchStatus:'PENDING'},plan);
+ }else inspectSuccessorParentFacts(parent,plan);
+ const predecessor=inspectB00106SuccessorPredecessor(one(await c.query(B00106_PREDECESSOR_SQL,predArgs)).snapshot);
+ if(predecessor.acceptanceSha256!==p.predecessorAcceptanceSha256)DENY('PREDECESSOR_CHANGED');
+ const expectedStatus=['BLOCKED','RUNNING','FAILED','RUNNING','RUNNING','WAITING_FOR_ACK','COMPLETED','COMPLETED'][events.length-1];
+ if(j.status!==expectedStatus||events.length===1&&(j.owner!==null||j.lease_token!==null||j.lease_until!==null)||
+    events.length>1&&j.owner!==B006_WORKER||events.length<6&&(j.callback_id!==null||j.callback_received_at!==null||j.result_verified_at!==null)||
+    events.length>=6&&j.callback_id!==s.callbackId||events.length>=7&&(!j.result_verified_at||!j.callback_received_at))
+ DENY('STATE_HISTORY_MISMATCH');
+ for(const idx of [1,3])if(events[idx]&&(events[idx].sender!==B006_WORKER||
+   events[idx].payload.candidateSha!==config.sourceCommit||
+   events[idx].payload.reservationSha256!==plan.reservationSha256||
+   !/^[a-f0-9]{64}$/.test(events[idx].payload.leaseFenceHash??'')))DENY('CLAIM_CHAIN_CHANGED');
+ if(events.length>=2&&!/^[a-f0-9]{64}$/.test(events[1].payload.confirmationRecordSha256??''))DENY('INITIAL_CONSENT_BINDING_REQUIRED');
+ for(const idx of [2,4,5])if(events[idx]&&events[idx].sender!==B006_WORKER)DENY('WORKER_SENDER_CHANGED');
+ if(events.length>=7&&(events[6].sender!==RECEIVER||events[6].payload.callbackId!==s.callbackId))DENY('RECEIVER_CHAIN_CHANGED');
+ const proofs=historyProofs(j,events,config);
+ return {j,s,events,plan,parent,proofs,predecessor};
+}
+function lease(s,input,report,at,claim){
+ const j=s.j;
+ if(j.status!=='RUNNING'||j.lease_token!==input.leaseToken||!j.lease_until||stamp(j.lease_until)<=stamp(at)||
+ report.release.leaseFenceHash!==evidenceHash(input.leaseToken)||claim.payload.leaseFenceHash!==evidenceHash(input.leaseToken)||
+ stamp(report.release.leaseExpiresAt)!==stamp(j.lease_until)||stamp(report.release.issuedAt)<stamp(claim.received_at)||
+ stamp(report.release.issuedAt)>stamp(at)+5000)DENY('ACTIVE_EXACT_LEASE_REQUIRED');
+}
+const clock=async c=>one(await c.query('SELECT clock_timestamp() AS at')).at;
+function phase(s,n){if(s.events.length!==n)DENY('PHASE_ORDER_OR_REPLAY');}
+async function insert(c,s,{id=randomUUID(),eventId,kind,sender,payload,at}){
+ const r=one(await c.query('INSERT INTO ai_task_bridge.job_events(id,job_id,event_id,kind,sender,payload,received_at) VALUES($1,$2,$3,$4,$5,$6::jsonb,GREATEST($7::timestamptz,clock_timestamp())) RETURNING id::text AS id',[id,s.j.id,eventId,kind,sender,JSON.stringify(payload),at]));
+ return r.id;
+}
+function inputHash(input,parsed){return evidenceHash({native:parsed.native,observation:input.observation,leaseFenceHash:evidenceHash(input.leaseToken)});}
+function fixtureGate(){
+ if(process.env.NODE_ENV!=='test'||process.env.NODE_TEST_CONTEXT!=='child-v8'||
+ process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY!=='true')DENY('UNMOUNTED_TEST_ONLY');
+}
+async function fixtureClient(c,reader){
+ fixtureGate();
+ const q=one(await c.query("SELECT current_database() AS db,current_setting('cst.b00106_successor_fixture',true) AS marker,(inet_server_addr() IS NULL OR inet_server_addr() IN ('127.0.0.1'::inet,'::1'::inet) OR inet_server_addr() <<= '172.16.0.0/12'::inet) AS local, current_user::text AS actor,session_user::text AS login"));
+ if(q.db!==FIXTURE_DB||q.marker!=='DISPOSABLE_REGISTRY_ONLY'||q.local!==true||
+ q.actor!==(reader?'ai_task_b00106_observer_dev':'postgres')||q.actor!==q.login)DENY('EXACT_FIXTURE_CLIENT_REQUIRED');
+}
+async function tx(c,fn,reader=false){
+ await fixtureClient(c,reader);
+ let begun=false;
+ try{
+  await c.query(reader?'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY':'BEGIN ISOLATION LEVEL READ COMMITTED');begun=true;
+  await c.query("SET LOCAL TIME ZONE 'UTC'");
+  if(reader)await requireSuccessorObserverScope(c);
+  const r=await fn(c);await c.query(reader?'ROLLBACK':'COMMIT');begun=false;return r;
+ }finally{if(begun)await c.query('ROLLBACK').catch(()=>{})}
+}
+const publicProof=(s)=>Object.freeze({successorId:s.j.id,parentBridgeId:PARENT,status:s.j.status,
+ eventCount:s.events.length,reservationSha256:s.plan.reservationSha256,grantsExecution:false,fixtureOnly:true});
+const admittedReceiver=new WeakMap();
+// Explicit isolated integration: the distinct observer reads actual rows, and
+// an independent file adapter supplies observations. A plain result/callback
+// or caller-constructed proof cannot be passed to the ACK method.
+export async function observeSuccessorResultFixture({client,config,observed}={}){
+ return tx(client,async c=>{
+  const s=await load(c,config);phase(s,6);
+  const {failure,solution,execution}=s.proofs;
+  const a=parseInitialFailure(observed?.initial,s.s,config);
+  const b=parseSolver(observed?.solve,s.s,config,failure);
+  const d=parseExecution(observed?.execute,s.s,config,failure,solution);
+  if(!same(a.native,failure.native)||!same(b.native,solution.native)||!same(d.native,execution.native)||
+   !same(a.observation,failure.observation)||b.solutionHash!==solution.solutionHash||
+   !same(d.observation,execution.observation))DENY('INDEPENDENT_OBSERVATION_MISMATCH');
+  const proof=Object.freeze({kind:'B00106_SUCCESSOR_INDEPENDENT_FIXTURE_OBSERVATION',...publicProof(s),
+   failureProofHash:failure.proofHash,solutionProofHash:solution.proofHash,executionProofHash:execution.proofHash,
+   resultReceiptId:execution.resultReceiptId,callbackId:s.s.callbackId,summaryHash:evidenceHash(s.j.result_summary),
+   observedAt:(await clock(c)).toISOString(),independentDbRoleChecked:true,syntheticNativeAllowed:true});
+  admittedReceiver.set(proof,{client,config});return proof;
+ },true);
+}
+export function createSuccessorLifecycleFixture({client,config,consentReadback}={}){
+ fixtureGate();
+ config=Object.freeze({...config});
+ const write=fn=>tx(client,async c=>fn(c,await load(c,config,{lock:true,terminal:true}),await clock(c)));
+ const claim=async(c,s,at,remedial)=>{
+  phase(s,remedial?3:1);
+  if(remedial&&stamp(s.j.lease_until)>stamp(at))DENY('WAIT_FOR_ORIGINAL_LEASE_EXPIRY');
+  if(!remedial){
+   if(stamp(at)>=stamp(s.plan.payload.expiresAt)||stamp(at)-stamp(s.plan.payload.confirmedAt)>120000)DENY('FRESH_INITIAL_CONSENT_REQUIRED');
+   await requireConfirmedSuccessorLedgerFixture(c,s.plan,consentReadback);
+  }
+  const leaseToken=randomUUID(),leaseUntil=new Date(stamp(at)+(remedial?900000:600000));
+  const task=one(await c.query("UPDATE ai_task_bridge.jobs SET status='RUNNING',owner=$2,lease_token=$3,lease_until=$4,updated_at=$5 WHERE id=$1 RETURNING id,status,owner,lease_token,lease_until",[s.j.id,B006_WORKER,leaseToken,leaseUntil,at]));
+  await insert(c,s,{eventId:(remedial?'b00106-solution-claimed:':'claimed:')+leaseToken,kind:'JOB_CLAIMED',sender:B006_WORKER,at,
+   payload:{candidateSha:config.sourceCommit,reservationSha256:s.plan.reservationSha256,leaseFenceHash:evidenceHash(leaseToken),
+   ...(remedial?{failureProofHash:s.proofs.failure.proofHash}:{initial:true,confirmationRecordSha256:consentReadback.confirmationRecordSha256})}});
+  return {accepted:true,task:{...task,lease_until:new Date(task.lease_until).toISOString()},fixtureOnly:true};
+ };
+ return Object.freeze({
+  claimInitial:()=>write((c,s,at)=>claim(c,s,at,false)),
+  recordFailure:input=>write(async(c,s,at)=>{
+   phase(s,2);const parsed=parseInitialFailure(input,s.s,config);
+   lease(s,input,parsed.report,at,s.events[1]);phaseChronology(parsed.artifact.recordedAt,parsed.report.release,at);
+   const id=randomUUID(),proof=sealProof('B00106_FAILURE_PROOF',{...s.s,...config,recordedAt:at.toISOString(),native:parsed.native,report:parsed.report,observation:parsed.observation,
+    normalClaimReceiptId:s.events[1].id,failureReceiptId:id,leaseFenceHash:evidenceHash(input.leaseToken),inputHash:inputHash(input,parsed),previousCheckpoint:null});
+   await insert(c,s,{id,eventId:'b00106-failure:'+parsed.native.runId,kind:'WORKER_FAILED',sender:B006_WORKER,at,payload:{proof}});
+   await c.query("UPDATE ai_task_bridge.jobs SET status='FAILED',result_summary=$2,updated_at=$3 WHERE id=$1",[s.j.id,JSON.stringify({kind:'B00106_WORKER_FAILURE',failureProofHash:proof.proofHash,exitCode:65}),at]);
+   return {proof,status:'FAILED'};
+  }),
+  claimRemedial:()=>write((c,s,at)=>claim(c,s,at,true)),
+  recordSolution:input=>write(async(c,s,at)=>{
+   phase(s,4);const failure=s.proofs.failure,parsed=parseSolver(input,s.s,config,failure);
+   lease(s,input,parsed.report,at,s.events[3]);
+   const proof=sealProof('B00106_SOLUTION_PROOF',{...s.s,...config,recordedAt:at.toISOString(),native:parsed.native,report:parsed.report,
+    solution:parsed.solution,solutionBytes:parsed.solutionBytes,solutionHash:parsed.solutionHash,failureProofHash:failure.proofHash,
+    claimReceiptId:s.events[3].id,leaseFenceHash:evidenceHash(input.leaseToken),inputHash:inputHash(input,parsed)});
+   await insert(c,s,{eventId:'b00106-solution:'+parsed.native.runId,kind:'B00106_SUCCESSOR_SOLUTION',sender:B006_WORKER,at,payload:{proof}});
+   return {proof,status:'SOLUTION_READY'};
+  }),
+  recordResult:input=>write(async(c,s,at)=>{
+   phase(s,5);const {failure,solution}=s.proofs,parsed=parseExecution(input,s.s,config,failure,solution);
+   lease(s,input,parsed.report,at,s.events[3]);phaseChronology(parsed.artifact.recordedAt,parsed.report.release,at);
+   if(stamp(parsed.report.release.issuedAt)<stamp(solution.recordedAt))DENY('EXECUTION_PRECEDES_SOLUTION');
+   const id=randomUUID(),summary=functionalSummary(parsed,failure,solution),proof=sealProof('B00106_EXECUTION_PROOF',{...s.s,...config,
+    recordedAt:at.toISOString(),native:parsed.native,report:parsed.report,observation:parsed.observation,failureProofHash:failure.proofHash,
+    solutionProofHash:solution.proofHash,claimReceiptId:s.events[3].id,resultReceiptId:id,inputHash:inputHash(input,parsed),summary});
+   await insert(c,s,{id,eventId:'b00106-result:'+parsed.native.runId,kind:'RESULT_RECORDED',sender:B006_WORKER,at,payload:{proof}});
+   await c.query("UPDATE ai_task_bridge.jobs SET status='WAITING_FOR_ACK',callback_id=$2,result_summary=$3,updated_at=$4 WHERE id=$1",[s.j.id,s.s.callbackId,summary,at]);
+   return {proof,receiptId:id,status:'WAITING_FOR_ACK'};
+  }),
+  ack:observation=>write(async(c,s,at)=>{
+   phase(s,6);
+   const trusted=admittedReceiver.get(observation),p=s.proofs;
+   if(!trusted||trusted.client===client||!same(trusted.config,config)||observation.successorId!==s.j.id||
+    observation.reservationSha256!==s.plan.reservationSha256||observation.callbackId!==s.s.callbackId||
+    observation.resultReceiptId!==p.execution.resultReceiptId||observation.executionProofHash!==p.execution.proofHash||
+    observation.failureProofHash!==p.failure.proofHash||observation.solutionProofHash!==p.solution.proofHash||
+    observation.summaryHash!==evidenceHash(s.j.result_summary)||stamp(at)-stamp(observation.observedAt)>120000||
+    stamp(at)<stamp(observation.observedAt))DENY('INDEPENDENT_CURRENT_RECEIVER_REQUIRED');
+   const id=await insert(c,s,{eventId:'b00106-successor-ack:'+s.j.id,kind:'CALLBACK_ACK',sender:RECEIVER,at,payload:{...observation}});
+   await c.query("UPDATE ai_task_bridge.jobs SET status='COMPLETED',callback_received_at=$2,result_verified_at=$2,updated_at=$2 WHERE id=$1",[s.j.id,at]);
+   return {receiptId:id,status:'COMPLETED'};
+  }),
+  accept:()=>write(async(c,s,at)=>{
+   phase(s,7);const {failure,solution,execution}=s.proofs,ack=s.events[6];
+   if(ack.payload.resultReceiptId!==execution.resultReceiptId||ack.payload.executionProofHash!==execution.proofHash||
+    ack.payload.failureProofHash!==failure.proofHash||ack.payload.solutionProofHash!==solution.proofHash||
+    ack.payload.summaryHash!==evidenceHash(s.j.result_summary))DENY('ACK_PROOF_MISMATCH');
+   const proof=sealProof('B00106_FUNCTIONAL_ACCEPTANCE',{...s.s,...config,recordedAt:at.toISOString(),parentBridgeId:PARENT,
+    reservationSha256:s.plan.reservationSha256,failureProofHash:failure.proofHash,solutionProofHash:solution.proofHash,
+    executionProofHash:execution.proofHash,resultReceiptId:execution.resultReceiptId,ackReceiptId:ack.id,receiver:RECEIVER});
+   const changed=await c.query("UPDATE public.autonomous_batch_jobs SET status='PASS',checkpoint=$3,evidence=evidence||jsonb_build_array($4::text),assigned_worker=$5,updated_at=$6 WHERE batch_id=$1 AND job_key=$2 AND status='PENDING' AND bridge_job_id=$7 AND bridge_callback_id=$8",[B006_BATCH,B006_JOB,'FUNCTIONAL_COMPLETE_B00106 successor '+s.j.id,JSON.stringify(proof),B006_WORKER,at,PARENT,'b00106-owner-'+PARENT]);
+   if(changed.rowCount!==1)DENY('LOGICAL_ACCEPTANCE_CHANGED');
+   await insert(c,s,{eventId:'b00106-successor-accepted:'+s.j.id,kind:'B00106_SUCCESSOR_ACCEPTED',sender:OWNER,at,payload:{proof}});
+   return {status:'PASS',successorId:s.j.id,proof,nextJobIntentQueued:false,fixtureOnly:true};
+  })
+ });
+}
