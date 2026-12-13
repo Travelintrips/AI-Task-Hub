@@ -1293,3 +1293,58 @@ test('Issue #413: recorded OTP refuses forged source and alternate session befor
   assert.equal(attempts,0);
  });
 });
+
+
+import {inspectB00106ExpiredV2RecoveryCheckpoint as expiredCheckpoint}
+ from './b00106-v2-recorded-custodian-otp-window.mjs';
+
+test('expired V2 checkpoint preserves authentic event13 without creating authority',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const events=args.events.slice(0,13),observed=stamped(Date.parse(events[12].received_at)+600001);
+  const input={...args,events,dbObservedAt:observed};
+  const before=JSON.stringify({row:args.row,events});
+  const r=expiredCheckpoint(input);
+  assert.equal(r.historicalSignatureVerifiedAtReceipt,true);
+  assert.equal(r.eventCount,13);assert.equal(r.historicalClaimCount,3);
+  assert.match(r.snapshotSha256,/^[a-f0-9]{64}$/);
+  assert.equal(r.requiresNewReviewedGeneration,true);
+  assert.equal(r.requiresFreshOwnerConsent,true);
+  for(const k of ['oldReceiptReusableForOtp','oldReceiptReusableForExecution',
+   'databaseTransportAuthenticatedByThisModule','generationReserved','ownerApprovalRecorded',
+   'ownerOtpIssued','grantsClaim','grantsLease','grantsWorker','grantsAck'])assert.equal(r[k],false,k);
+  assert.equal(r.writesPerformed,0);
+  assert.equal(r.releaseDecision,'NO_GO_NEW_GENERATION_AND_FRESH_CONSENT_REQUIRED');
+  assert.equal(JSON.stringify({row:args.row,events}),before);
+  assert.equal(expiredCheckpoint(input).snapshotSha256,r.snapshotSha256);
+  assert.equal(Object.hasOwn(r,'lease_token'),false);
+  assert.equal(Object.hasOwn(r,'custodianNonce'),false);
+ });
+});
+
+test('expired V2 checkpoint refuses fresh window, missing/extra event, and forged historical signature',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const events=args.events.slice(0,13),at=Date.parse(events[12].received_at);
+  const base={...args,events,dbObservedAt:stamped(at+600001)};
+  assert.throws(()=>expiredCheckpoint({...base,dbObservedAt:stamped(at+600000)}),/EXISTING_V2_WINDOW_NOT_EXHAUSTED/);
+  assert.throws(()=>expiredCheckpoint({...base,dbObservedAt:'invalid'}),/DATABASE_CLOCK_REQUIRED/);
+  assert.throws(()=>expiredCheckpoint({...base,events:events.slice(0,12)}),/EXACT_THIRTEENTH_EVENT_REQUIRED/);
+  assert.throws(()=>expiredCheckpoint({...base,events:args.events}),/EXACT_THIRTEENTH_EVENT_REQUIRED/);
+  const forged=structuredClone(events);forged[12].payload.authProof.signature='A'.repeat(86);
+  assert.throws(()=>expiredCheckpoint({...base,events:forged}),/SIGNATURE_INVALID/);
+ });
+});
+
+test('expired V2 checkpoint rejects changed live lease or any result/callback state',()=>{
+ const f=signedConsentFixture();
+ testTrust(f,args=>{
+  const events=args.events.slice(0,13),at=Date.parse(events[12].received_at);
+  const base={...args,events,dbObservedAt:stamped(at+600001)};
+  for(const change of [{lease_until:stamped(at+900000)}, {callback_id:'unexpected'},
+   {callback_received_at:stamped(at+1000)},{result_verified_at:stamped(at+1000)},
+   {batch_status:'PASS'},{bridge_status:'COMPLETED'}]){
+   assert.throws(()=>expiredCheckpoint({...base,row:{...args.row,...change}}),/B00106_/);
+  }
+ });
+});

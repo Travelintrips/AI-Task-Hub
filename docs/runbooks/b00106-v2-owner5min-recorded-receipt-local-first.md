@@ -25,3 +25,28 @@ Status: **SOURCE ONLY / RUNTIME DEFAULT OFF**. The implementation is only a cand
 4. Event14/lease/worker/result/ACK require their **own** existing authorization and independent readback. PROD remains untouched.
 
 Release decision: **NO_GO** for live event13/event14, migration, Owner OTP runtime, claim, worker, ACK, and PROD.
+
+## 13 December — exhausted event13 reconciliation (SOP v1.1.0)
+
+CST-DEV readback after observer credential renewal verifies exactly 13 events,
+three old claims, no result/ACK, and the original event13 Ed25519 signature
+at its recorded database receipt time. The OTP V2 issue and consumption
+ledgers were empty. The original receipt window is exhausted; the old nonce
+and event are never reused. The recorded-signature check does not extend any
+expiry. `inspectB00106ExpiredV2RecoveryCheckpoint` verifies the historical
+signature and current expired-lease/no-result state and exports only an
+explicit source-only checkpoint with a snapshot digest. It neither authenticates
+its caller nor reserves a generation, records consent, or grants execution.
+
+Use the existing authenticated read-only observer to collect a current snapshot.
+Record the checkpoint separately from historical authority. Do not trigger OTP
+from this status. The next implementation must be a separately reviewed recovery
+generation with a distinct action, fresh current-state proof, current reviewed
+candidate SHA, and one purpose-bound Owner confirmation. Prefer existing
+identity, ledger and dispatch components; do not extend the expired V2 window,
+repeat event13, overwrite historical receipts, or add an automatic paid AI reviewer.
+Before any activation, verify all required downstream claim/worker/result/ACK
+paths recognize the authorized generation. Sensitive source changes require
+exact-SHA CI and distinct human GitHub review under Core SOP v1.1.0
+(`da56059a0da39d2a2fb62cef4ee5012a4049cbea`). This checkpoint does not change
+any existing endpoint, RLS policy, deployment, signer or claim authority.
