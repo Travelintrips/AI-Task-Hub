@@ -74,3 +74,27 @@ recovery generation are bound and reviewed. The new action is not currently
 accepted by the existing production-shaped V2 action ledger. Do not weaken
 the legacy action check to make this pass. All outputs remain NO_GO for
 claim, execution and ACK. No paid AI reviewer is required by this candidate.
+
+### Recovery-action ledger fixture and port
+
+The existing exact-action database adapter now has fixed, distinct recovery
+issue/attempt exports. They are test-only and reject legacy action aliases.
+The disposable-only SQL defines two new append-only tables without modifying
+the historic V2 ledger. The composite foreign key and freshness trigger bind
+every attempt to the reserved snapshot, candidate, historical receipt, review
+digest, ticket and fresh nonce. Both tables use FORCE RLS with the existing
+issuer/reader role names (synthetic fixture principals). No new live role or
+credential is introduced. An attempt row, including an invalid-code attempt,
+is NOT proof of successful OTP or Owner authorization.
+
+Local verification:
+`python3 -B scripts/dev/b00106-recovery-action-ledger-pg17.py DISPOSABLE_PG17_RECOVERY_LEDGER_ONLY`
+runs actual PostgreSQL 17 in a temporary Docker container with no network or
+published port. It tests default-off DDL, exact scope, one issue and one
+attempt, expiry, six distinct binding mismatches, read-only/insert-only access,
+and independent readback. The JavaScript adapter is tested with mock ports;
+this does not prove a live TLS connector, authenticated reviewer, HTTP route,
+SMTP delivery, successful consent persistence or execution generation.
+The fixture SQL deliberately rejects the hosted database name. Do not apply
+it to CST-DEV/PROD. A separately reviewed live migration and runtime binding
+remain necessary.

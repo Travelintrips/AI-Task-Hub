@@ -104,3 +104,57 @@ test('Issue #413: 299-second Owner OTP issue is accepted, 301-second issue is re
   expiresAt:'2026-12-09T08:05:01.000Z'}}),/BOUNDED_TICKET_TIME_REQUIRED/);
  assert.equal(rejected.queries.length,0);
 });
+
+import {reserveB00106RecoveryIssueOnce as recoveryIssue,
+ consumeB00106RecoveryAttemptOnce as recoveryAttempt,
+ B00106_RECOVERY_ISSUE_INSERT,B00106_RECOVERY_ATTEMPT_INSERT}
+ from './b00106-v2-action-ledger-port.mjs';
+const recoveryAction='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1';
+const recoveryCommon={jobId,action:recoveryAction,historicalReceiptSha256:H('a'),
+ snapshotSha256:H('b'),candidateSha:'9'.repeat(40),reviewEvidenceSha256:H('c'),
+ ticketSha256:H('d'),issueNonceSha256:H('e')};
+const recoveryIssueRecord={...recoveryCommon,ownerSessionSha256:H('f'),
+ issuedAt:'2026-12-13T10:00:00.000Z',expiresAt:'2026-12-13T10:05:00.000Z'};
+const recoveryAttemptRecord={...recoveryCommon,consentSha256:H('1'),otpAttemptSha256:H('2')};
+async function recoveryTest(fn){
+ const node=process.env.NODE_ENV,app=process.env.APP_ENV;
+ process.env.NODE_ENV='test';process.env.APP_ENV='development';
+ try{return await fn()}finally{
+  if(node===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=node;
+  if(app===undefined)delete process.env.APP_ENV;else process.env.APP_ENV=app;
+ }
+}
+test('recovery ledger uses fixed distinct tables and full binding, never grants approval',()=>recoveryTest(async()=>{
+ const c=mock(),r=await recoveryIssue({client:c,record:recoveryIssueRecord});
+ assert.equal(r.kind,'B00106_RECOVERY_ISSUE_RECORDED');
+ assert.equal(r.grantsOwnerApproval,false);
+ assert.deepEqual(c.queries.find(q=>q.sql===B00106_RECOVERY_ISSUE_INSERT).params,
+ [jobId,recoveryAction,H('a'),H('b'),'9'.repeat(40),H('c'),H('f'),H('d'),H('e'),
+  recoveryIssueRecord.issuedAt,recoveryIssueRecord.expiresAt]);
+ const a=mock(),result=await recoveryAttempt({client:a,record:recoveryAttemptRecord});
+ assert.equal(result.kind,'B00106_RECOVERY_ATTEMPT_CONSUMED');
+ assert.equal(result.otpValidated,false);assert.equal(result.grantsClaim,false);
+ assert.deepEqual(a.queries.find(q=>q.sql===B00106_RECOVERY_ATTEMPT_INSERT).params,
+ [jobId,recoveryAction,H('a'),H('b'),'9'.repeat(40),H('c'),H('d'),H('e'),H('1'),H('2')]);
+}));
+test('recovery binding or legacy action mismatch is rejected before SQL',()=>recoveryTest(async()=>{
+ for(const change of [{action},{candidateSha:H('a')},{snapshotSha256:'invalid'},{expiresAt:'2026-12-13T10:05:01.000Z'}]){
+  const c=mock();await assert.rejects(recoveryIssue({client:c,record:{...recoveryIssueRecord,...change}}),/B00106_V2_ACTION_LEDGER_/);
+  assert.equal(c.queries.length,0);
+ }
+ const c=mock();await assert.rejects(issue({client:c,record:recoveryIssueRecord}),/EXACT_ACTION/);
+ assert.equal(c.queries.length,0);
+}));
+test('recovery refuses writable/readable issuer, duplicate attempt and uncertain commit',()=>recoveryTest(async()=>{
+ for(const opts of [{priv:{can_select:true}},{priv:{can_update:true}},{auth:{tls:false}}]){
+  const c=mock(opts);await assert.rejects(recoveryIssue({client:c,record:recoveryIssueRecord}),/B00106_/);
+  assert.equal(c.queries.some(q=>q.sql.startsWith('INSERT')),false);
+ }
+ const r=await recoveryAttempt({client:mock({duplicate:true}),record:recoveryAttemptRecord});
+ assert.equal(r.accepted,false);assert.equal(r.grantsOwnerApproval,false);
+ await assert.rejects(recoveryAttempt({client:mock({commitFails:true}),record:recoveryAttemptRecord}),/COMMIT_OUTCOME_UNCERTAIN_NO_RETRY/);
+}));
+test('recovery ledger is default off outside isolated test mode',async()=>{
+ const c=mock();await assert.rejects(recoveryIssue({client:c,record:recoveryIssueRecord}),/RECOVERY_RUNTIME_NOT_ENABLED/);
+ assert.equal(c.queries.length,0);
+});
