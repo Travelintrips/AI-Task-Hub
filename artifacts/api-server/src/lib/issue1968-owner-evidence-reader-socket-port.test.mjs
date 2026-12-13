@@ -108,17 +108,18 @@ test('review receipt readback becomes trusted OTP review evidence',async()=>{
 });
 test('OTP attempt readback is hash-bound and one-shot',async()=>{
   await withServer(req=>{
-    assert.equal(req.kind,'ISSUE1968_OWNER_OTP_ATTEMPT_READBACK_REQUEST_V1');
+    assert.equal(req.kind,'ISSUE1968_OWNER_OTP_ATTEMPT_READBACK_REQUEST_V2');
     assert.equal(req.attemptSha256,attemptSha);
     assert.deepEqual(req.attempt,attempt);
+    assert.equal(req.otp,'18374629');
     return {
-      kind:'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V1',
-      matched:true,verifiedDistinctReader:true,
+      kind:'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V2',
+      matched:true,verifiedDistinctReader:true,otpCodeVerifiedIndependently:true,otpVerifiedAtMs:Date.now(),
       persistedNonceSha256:attempt.nonceSha256,otpAttemptSha256:attemptSha
     };
   },async p=>{
-    const result=await port(p).readAttemptOnce(attempt);
-    assert.equal(result.kind,'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V1');
+    const result=await port(p).readAttemptOnce(attempt,'18374629');
+    assert.equal(result.kind,'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V2');
     assert.equal(result.matched,true);
     assert.equal(result.otpAttemptSha256,attemptSha);
   });
@@ -204,4 +205,17 @@ test('malformed OTP attempt is rejected before connecting',async()=>{
   const p=port(socketPath());
   await assert.rejects(p.readAttemptOnce({...attempt,ticketId:'bad'}),
     /ISSUE1968_EVIDENCE_READER_SOCKET_ATTEMPT_TICKET_INVALID/);
+});
+
+test('independent OTP issue request does not carry an OTP value or email',async()=>{
+  await withServer(req=>{
+    assert.deepEqual(req,{kind:'ISSUE1968_OWNER_OTP_ISSUE_REQUEST_V2',attempt,attemptSha256:attemptSha});
+    return {kind:'ISSUE1968_OWNER_OTP_ISSUED_READBACK_V2',delivered:true,otpAttemptSha256:attemptSha};
+  },async p=>assert.equal((await port(p).issueOtp(attempt)).delivered,true));
+});
+test('legacy consumed-only evidence is refused',async()=>{
+  await withServer(()=>({kind:'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V2',matched:true,
+    verifiedDistinctReader:true,persistedNonceSha256:attempt.nonceSha256,otpAttemptSha256:attemptSha}),
+    async p=>await assert.rejects(port(p).readAttemptOnce(attempt,'18374629'),
+      /OTP_ATTEMPT_READBACK_INVALID/));
 });

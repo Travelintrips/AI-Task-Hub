@@ -151,7 +151,14 @@ test('isolated Owner OTP core can use scoped synthetic SMTP with NO_GO result', 
     env:{...env(),CST_DEV_ISSUE1968_OWNER_GOOGLE_UIDS:uid,CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA:'a'.repeat(40)},
     nowMs:issuedAt,secretBase64url:randomBytes(32).toString('base64url'),
     reserveIssueOnce:async () => ({accepted:true,rowCount:1,persistedInScopedDevDatabase:true}),
-    deliverOtp:port
+    issueOtp:async attempt=>{
+      const delivery=await port({to:email,subject:'Persetujuan rilis OpenAI Default-OFF CST-DEV #1968',
+        text:'Kode persetujuan DEV #1968: 18374629'});
+      const {createHash}=await import('node:crypto');
+      const canonical=JSON.stringify(Object.fromEntries(Object.keys(attempt).sort().map(k=>[k,attempt[k]])));
+      return {kind:'ISSUE1968_OWNER_OTP_ISSUED_READBACK_V2',delivered:delivery.ok,
+        otpAttemptSha256:createHash('sha256').update(canonical).digest('hex')};
+    }
   });
   assert.equal(sent.length,1);
   assert.equal(sent[0].to,email);

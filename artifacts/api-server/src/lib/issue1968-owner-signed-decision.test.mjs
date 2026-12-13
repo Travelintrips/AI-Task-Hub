@@ -59,10 +59,11 @@ async function fixture(){
     ...base,reserveIssueOnce:async () => ({
       accepted:true,rowCount:1,persistedInScopedDevDatabase:true
     }),
-    deliverOtp:async message => {
-      code=message.text.slice(-8);
-      assert.equal(message.to,'owner@invalid.example');
-      return {ok:true};
+    issueOtp:async attempt => {
+      code='18374629';
+      assert.equal(attempt.ownerEmailSha256,hash('owner@invalid.example'));
+      return {kind:'ISSUE1968_OWNER_OTP_ISSUED_READBACK_V2',delivered:true,
+        otpAttemptSha256:hash(canonical(attempt))};
     }
   });
   const args={
@@ -73,12 +74,13 @@ async function fixture(){
       attemptUsed=true;
       return {accepted:true,rowCount:1,persistedInScopedDevDatabase:true};
     },
-    readAttemptOnce:async attempt => ({
-      kind:'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V1',
-      matched:true,verifiedDistinctReader:true,
-      persistedNonceSha256:attempt.nonceSha256,
-      otpAttemptSha256:hash(canonical(attempt))
-    }),
+    readAttemptOnce:async (attempt,otp) => {
+      if(otp!==code)throw Error('ISSUE1968_EVIDENCE_READER_SOCKET_REMOTE_OTP_WRONG_ATTEMPT_BURNED');
+      return {kind:'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V2',
+        matched:true,verifiedDistinctReader:true,otpCodeVerifiedIndependently:true,
+        otpVerifiedAtMs:time,persistedNonceSha256:attempt.nonceSha256,
+        otpAttemptSha256:hash(canonical(attempt))};
+    },
     signDecision:async request => {
       signed++;
       assert.equal(request.kind,'ISSUE1968_DECISION_ED25519_SIGN_REQUEST_V1');

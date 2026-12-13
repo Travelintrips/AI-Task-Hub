@@ -132,7 +132,7 @@ export async function recordIssue1968OwnerDecisionOnce({
     baselineSha:S.baselineSha,candidateSha:S.candidateSha,
     archiveSha256:S.archiveSha256,
     decision:'APPROVE_DEV_DEFAULT_OFF_CANDIDATE_ONLY',
-    issuedAtMs:nowMs,
+    issuedAtMs:Math.max(nowMs,confirmed.otpVerifiedAtMs),
     otpAttemptSha256:confirmed.otpAttemptSha256,
     otpTicketIdSha256:confirmed.otpTicketIdSha256,
     ownerSubjectSha256:confirmed.verifiedOwnerSubjectSha256,

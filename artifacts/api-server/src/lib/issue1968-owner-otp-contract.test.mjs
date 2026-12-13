@@ -46,12 +46,14 @@ function fixture(){
       state.issued=entry;
       return {accepted:true,rowCount:1,persistedInScopedDevDatabase:true};
     },
-    deliverOtp:async payload=>{
-      state.to=payload.to;
-      state.deliveredOtp=payload.text.slice(-8);
-      assert.match(payload.subject,/1968/);
-      assert.match(state.deliveredOtp,/^[0-9]{8}$/);
-      return {ok:true};
+    issueOtp:async attempt=>{
+      assert.equal(attempt.ticketId,state.issued.ticketId);
+      assert.equal(attempt.ownerEmailSha256,sha(owner().email));
+      assert.equal(Object.hasOwn(attempt,'otp'),false);
+      state.to=owner().email;
+      state.deliveredOtp='18374629';
+      return {kind:'ISSUE1968_OWNER_OTP_ISSUED_READBACK_V2',delivered:true,
+        otpAttemptSha256:sha(canonical(attempt))};
     },
     reserveAttemptOnce:async record=>{
       state.burnCount++;
@@ -61,10 +63,12 @@ function fixture(){
       state.consumed=true;
       return {accepted:true,rowCount:1,persistedInScopedDevDatabase:true};
     },
-    readAttemptOnce:async record=>{
+    readAttemptOnce:async (record,otp)=>{
       state.readCount++;
-      return {kind:'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V1',
-        matched:state.consumed,verifiedDistinctReader:true,
+      if(otp!==state.deliveredOtp)throw Error('ISSUE1968_EVIDENCE_READER_SOCKET_REMOTE_OTP_WRONG_ATTEMPT_BURNED');
+      return {kind:'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V2',
+        matched:state.consumed,verifiedDistinctReader:true,otpCodeVerifiedIndependently:true,
+        otpVerifiedAtMs:time,
         persistedNonceSha256:record.nonceSha256,
         otpAttemptSha256:sha(canonical(record))};
     }
@@ -75,7 +79,7 @@ function fixture(){
 }
 async function issued(f){
   const ticket=await issue({...f.common,reserveIssueOnce:f.ports.reserveIssueOnce,
-    deliverOtp:f.ports.deliverOtp});
+    issueOtp:f.ports.issueOtp});
   return ticket;
 }
 async function confirmed(f,token,otp=f.state.deliveredOtp,overrides={}){
@@ -125,7 +129,7 @@ test('source-only issue reserves durable challenge before trusted mail, never ap
   assert.equal(issuedTicket.releaseDecision,'NO_GO');
   assert.equal(issuedTicket.otpValueNeverReturned,true);
   assert.ok(!JSON.stringify(issuedTicket).includes(f.state.deliveredOtp));
-  assert.match(issuedTicket.ticket,/^issue1968-owner-otp-v1\./);
+  assert.match(issuedTicket.ticket,/^issue1968-owner-otp-v2\./);
 });
 test('correct OTP requires atomic burn and independent readback, never grants release',async()=>{
   const f=fixture();const t=await issued(f);
@@ -144,7 +148,7 @@ test('wrong OTP is burned before compare and repeat cannot become valid',async()
   const wrong=(Number(f.state.deliveredOtp)+1)%100000000;
   await blocked(confirmed(f,t.ticket,String(wrong).padStart(8,'0')),'OTP_WRONG_ATTEMPT_BURNED');
   assert.equal(f.state.burnCount,1);
-  assert.equal(f.state.readCount,0);
+  assert.equal(f.state.readCount,1);
   await blocked(confirmed(f,t.ticket),'REPLAY_OR_ATOMIC_BURN_DENIED');
 });
 test('correct OTP is also irrevocably one-time',async()=>{
@@ -189,7 +193,7 @@ test('missing/malformed OTP is still burned',async()=>{
 });
 test('independent readback mismatch prevents OTP success',async()=>{
   const f=fixture();const t=await issued(f);
-  f.ports.readAttemptOnce=async()=>({kind:'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V1',matched:false,verifiedDistinctReader:true});
+  f.ports.readAttemptOnce=async()=>({kind:'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V2',matched:false,verifiedDistinctReader:true});
   await blocked(confirmed(f,t.ticket),'INDEPENDENT_ATTEMPT_READBACK_FAILED');
 });
 test('default OFF: no issue is reserved and no email sent',async()=>{
@@ -249,7 +253,7 @@ test('durable issue reservation absent/mismatched denied, no email',async()=>{
   await blocked(issued(f),'DURABLE_ISSUE_NOT_VERIFIED');assert.equal(f.state.to,null);
 });
 test('email delivery failure produces no ticket',async()=>{
-  const f=fixture();f.ports.deliverOtp=async()=>({ok:false});
+  const f=fixture();f.ports.issueOtp=async()=>({ok:false});
   await blocked(issued(f),'EMAIL_DELIVERY_FAILED');
 });
 test('missing durable consume port rejected',async()=>{
@@ -266,4 +270,20 @@ test('consume port reporting only in-memory acceptance cannot succeed',async()=>
 test('malformed server HMAC key rejected before issuance',async()=>{
   const f=fixture();f.common.secretBase64url='wrong';
   await blocked(issued(f),'KEY_MISSING');assert.equal(f.state.issuedCount,0);
+});
+
+test('consumed DB row without independent code success cannot approve',async()=>{
+  const f=fixture();const t=await issued(f);
+  f.ports.readAttemptOnce=async record=>({
+    kind:'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V2',matched:true,
+    verifiedDistinctReader:true,persistedNonceSha256:record.nonceSha256,
+    otpAttemptSha256:sha(canonical(record)),otpVerifiedAtMs:time
+  });
+  await blocked(confirmed(f,t.ticket),'INDEPENDENT_ATTEMPT_READBACK_FAILED');
+});
+test('API cannot issue OTP through the legacy mail-only callback',async()=>{
+  const f=fixture();
+  await blocked(issue({...f.common,reserveIssueOnce:f.ports.reserveIssueOnce,
+    deliverOtp:async()=>({ok:true})}),'PERSISTENT_ISSUER_AND_MAIL_REQUIRED');
+  assert.equal(f.state.issuedCount,0);
 });

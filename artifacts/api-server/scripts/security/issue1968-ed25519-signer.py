@@ -37,7 +37,7 @@ B64=re.compile(r"^[A-Za-z0-9_-]+$")
 DECISION_KEYS={"action","archiveSha256","baselineSha","candidateSha","decision","environment","issuedAtMs","issue","kind","otpAttemptSha256","otpTicketIdSha256","ownerSubjectSha256","reviewReceiptSha256","rollbackPlanSha256"}
 REQUEST_KEYS={"kind","signingBytes","decisionSha256","signerSpkiSha256"}
 ATTEMPT_KEYS={"kind","ticketId","nonceSha256","ownerGoogleUid","ownerAuthSessionId","ownerInternalUserId","ownerEmailSha256","ownerSessionSha256","reviewReceiptSha256","rollbackPlanSha256","baselineSha","candidateSha","archiveSha256"}
-EVIDENCE_KEYS={"kind","verifiedAtMs","decisionSha256","otpAttemptSha256","otpAttemptPersisted","otpAttemptConsumed","otpIssuedAtMs","otpExpiresAtMs","otpConsumedAtMs","otpTicketIdSha256","ownerSubjectSha256","ownerRole","ownerIdentityVerified","ownerSessionMatched","reviewReceiptSha256","reviewReceiptPersisted","reviewReceiptSignatureVerified","reviewerAgent","executorAgent","reviewerDistinctFromExecutor","reviewedSignerSourceSha","reviewedBaselineSha","reviewedCandidateSha","reviewedArchiveSha256","reviewedRollbackPlanSha256","database"}
+EVIDENCE_KEYS={"kind","verifiedAtMs","decisionSha256","otpAttemptSha256","otpAttemptPersisted","otpAttemptConsumed","otpCodeVerifiedIndependently","otpVerifiedAtMs","otpVerificationSha256","otpIssuedAtMs","otpExpiresAtMs","otpConsumedAtMs","otpTicketIdSha256","ownerSubjectSha256","ownerRole","ownerIdentityVerified","ownerSessionMatched","reviewReceiptSha256","reviewReceiptPersisted","reviewReceiptSignatureVerified","reviewerAgent","executorAgent","reviewerDistinctFromExecutor","reviewedSignerSourceSha","reviewedBaselineSha","reviewedCandidateSha","reviewedArchiveSha256","reviewedRollbackPlanSha256","database"}
 DB_KEYS={"environment","serverVersionNum","currentUser","sessionUser","readOnly","rlsEnabled","forceRls","directAuthAccess","bypassRls","superuser","canInsert","canUpdate","canDelete","canTruncate","exactRoleMembership","readerGrantsExact"}
 
 class SignerError(Exception):
@@ -101,9 +101,18 @@ def validate_evidence(e:Any,d:dict,dsha:str,now:int)->None:
         e.get("ownerIdentityVerified") is not True or e.get("ownerSessionMatched") is not True or
         e.get("ownerRole")!="super_admin"):
         deny("OWNER_OTP_INDEPENDENT_READBACK_REQUIRED")
+    verified=e.get("otpVerifiedAtMs")
+    if (e.get("otpCodeVerifiedIndependently") is not True or not safe_int(verified)):
+        deny("OTP_INDEPENDENT_SUCCESS_PROOF_REQUIRED")
+    proof={k:e[k] for k in ("decisionSha256","otpAttemptSha256","otpTicketIdSha256",
+                           "ownerSubjectSha256","reviewReceiptSha256")}
+    proof.update(kind="ISSUE1968_OWNER_OTP_VERIFICATION_PROOF_V1",otpVerifiedAtMs=verified)
+    if e.get("otpVerificationSha256")!=sha(canonical(proof)):
+        deny("OTP_INDEPENDENT_SUCCESS_PROOF_REQUIRED")
     issued,expires,consumed=e.get("otpIssuedAtMs"),e.get("otpExpiresAtMs"),e.get("otpConsumedAtMs")
     if (not all(safe_int(x) for x in (issued,expires,consumed)) or expires<=issued or
-        expires-issued>90_000 or consumed<issued or consumed>expires or d["issuedAtMs"]<consumed):
+        expires-issued>90_000 or consumed<issued or consumed>verified or verified>=expires or
+        verified>now+10_000 or d["issuedAtMs"]<verified):
         deny("OTP_CONSUMPTION_TIME_INVALID")
     if (e.get("reviewReceiptPersisted") is not True or
         e.get("reviewReceiptSignatureVerified") is not True or

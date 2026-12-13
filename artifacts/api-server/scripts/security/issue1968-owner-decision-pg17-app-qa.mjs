@@ -77,17 +77,27 @@ try {
 
   let code='';
   const issued=await issueIssue1968OwnerOtp({...base,...otpPorts,
-    deliverOtp:async message=>{
-      code=message.text.slice(-8);return {ok:true};
+    issueOtp:async attempt=>{
+      const {createHash}=await import('node:crypto');
+      code='18374629';
+      const canonical=JSON.stringify(Object.fromEntries(Object.keys(attempt).sort().map(k=>[k,attempt[k]])));
+      return {kind:'ISSUE1968_OWNER_OTP_ISSUED_READBACK_V2',delivered:true,
+        otpAttemptSha256:createHash('sha256').update(canonical).digest('hex')};
     }
   });
   check(issued.kind==='ISSUE1968_OWNER_OTP_ISSUED_SOURCE_ONLY' &&
     code.length===8 && issued.releaseAuthorized===false,
     'real PG OTP reservation with synthetic mail only');
 
+  const verifyAttempt=async(attempt,otp)=>{
+    const read=await otpPorts.readAttemptOnce(attempt);
+    if(otp!==code)throw Error('ISSUE1968_EVIDENCE_READER_SOCKET_REMOTE_OTP_WRONG_ATTEMPT_BURNED');
+    return {...read,kind:'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V2',
+      otpCodeVerifiedIndependently:true,otpVerifiedAtMs:time};
+  };
   let storedEntry;
   const result=await recordIssue1968OwnerDecisionOnce({
-    ...base,ticket:issued.ticket,otp:code,...otpPorts,...decisionPorts,
+    ...base,ticket:issued.ticket,otp:code,...otpPorts,...decisionPorts,readAttemptOnce:verifyAttempt,
     signerPublicKeyPem,
     signDecision:async request=>({
       signatureBase64url:sign(
@@ -130,7 +140,7 @@ try {
   check(true,'mismatched archived checksum invalidates Ed25519 receipt');
 
   await assert.rejects(recordIssue1968OwnerDecisionOnce({
-    ...base,ticket:issued.ticket,otp:code,...otpPorts,...decisionPorts,
+    ...base,ticket:issued.ticket,otp:code,...otpPorts,...decisionPorts,readAttemptOnce:verifyAttempt,
     signerPublicKeyPem,
     signDecision:async()=>{throw Error('SHOULD_NOT_SIGN');}
   }),/ISSUE1968_OWNER_OTP_REPLAY_OR_ATOMIC_BURN_DENIED/);

@@ -7,8 +7,10 @@ const REVIEW_REQUEST_KIND='ISSUE1968_OWNER_REVIEW_RECEIPT_READ_REQUEST_V1';
 const REVIEW_RESPONSE_KIND='ISSUE1968_OWNER_REVIEW_RECEIPT_READBACK_V1';
 const OWNER_BINDING_REQUEST_KIND='ISSUE1968_OWNER_AUTH_SESSION_BINDING_READ_REQUEST_V1';
 const OWNER_BINDING_RESPONSE_KIND='ISSUE1968_OWNER_AUTH_SESSION_BINDING_READBACK_V1';
-const ATTEMPT_REQUEST_KIND='ISSUE1968_OWNER_OTP_ATTEMPT_READBACK_REQUEST_V1';
-const ATTEMPT_RESPONSE_KIND='ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V1';
+const ISSUE_REQUEST_KIND='ISSUE1968_OWNER_OTP_ISSUE_REQUEST_V2';
+const ISSUE_RESPONSE_KIND='ISSUE1968_OWNER_OTP_ISSUED_READBACK_V2';
+const ATTEMPT_REQUEST_KIND='ISSUE1968_OWNER_OTP_ATTEMPT_READBACK_REQUEST_V2';
+const ATTEMPT_RESPONSE_KIND='ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V2';
 const MAX_FRAME=32*1024;
 const HEX64=/^[a-f0-9]{64}$/;
 const GIT40=/^[a-f0-9]{40}$/;
@@ -209,23 +211,35 @@ export function createIssue1968OwnerEvidenceReaderSocketPort({
     });
   }
 
-  async function readAttemptOnce(attempt){
+  async function issueOtp(attempt){
+    const attemptSha256=validateAttempt(attempt);
+    const response=await exchange(socketPath,{kind:ISSUE_REQUEST_KIND,attempt,attemptSha256},timeoutMs);
+    if(!exact(response,['kind','delivered','otpAttemptSha256'])||
+       response.kind!==ISSUE_RESPONSE_KIND||response.delivered!==true||
+       response.otpAttemptSha256!==attemptSha256)deny('OTP_ISSUE_READBACK_INVALID');
+    return Object.freeze(response);
+  }
+
+  async function readAttemptOnce(attempt,otp){
     const attemptSha256=validateAttempt(attempt);
     const response=await exchange(socketPath,{
-      kind:ATTEMPT_REQUEST_KIND,attempt,attemptSha256
+      kind:ATTEMPT_REQUEST_KIND,attempt,attemptSha256,
+      otp:typeof otp==='string'&&/^[0-9]{8}$/.test(otp)?otp:null
     },timeoutMs);
-    const keys=['kind','matched','verifiedDistinctReader','persistedNonceSha256','otpAttemptSha256'];
+    const keys=['kind','matched','verifiedDistinctReader','otpCodeVerifiedIndependently','otpVerifiedAtMs','persistedNonceSha256','otpAttemptSha256'];
     if(!exact(response,keys)||response.kind!==ATTEMPT_RESPONSE_KIND||
       response.matched!==true||response.verifiedDistinctReader!==true||
+      response.otpCodeVerifiedIndependently!==true||!Number.isSafeInteger(response.otpVerifiedAtMs)||response.otpVerifiedAtMs<=0||
       response.persistedNonceSha256!==attempt.nonceSha256||
       response.otpAttemptSha256!==attemptSha256)
       deny('OTP_ATTEMPT_READBACK_INVALID');
     return Object.freeze({
-      kind:'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V1',
-      matched:true,verifiedDistinctReader:true,
+      kind:'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V2',
+      matched:true,verifiedDistinctReader:true,otpCodeVerifiedIndependently:true,
+      otpVerifiedAtMs:response.otpVerifiedAtMs,
       persistedNonceSha256:response.persistedNonceSha256,
       otpAttemptSha256:response.otpAttemptSha256
     });
   }
-  return Object.freeze({readReviewReceipt,readOwnerBinding,readAttemptOnce});
+  return Object.freeze({readReviewReceipt,readOwnerBinding,issueOtp,readAttemptOnce});
 }

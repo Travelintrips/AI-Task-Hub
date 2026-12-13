@@ -18,6 +18,12 @@ User=cst1968-evidence
 Group=cst1968-evidences
 SupplementaryGroups=cst1968-audits
 Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_ENABLED=false
+Environment=CST_DEV_ISSUE1968_OWNER_OTP_AUTHORITY_ENABLED=false
+Environment=CST_DEV_ISSUE1968_OWNER_GOOGLE_UIDS=
+StateDirectory=cst1968-evidence-otp
+StateDirectoryMode=0700
+# Separately authorized drop-in loads issue1968-owner-otp-smtp as an encrypted
+# credential, available only to this UID, and enables the authority.
 Environment=CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA=
 Environment=CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_BUNDLE_SHA256=
 Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_SOCKET=/run/cst1968-audit/read.sock
@@ -60,8 +66,8 @@ SystemCallArchitectures=native
 StandardOutput=journal
 StandardError=journal
 
-# Network is required only for verified TLS to the fixed CST-DEV PostgreSQL
-# endpoint. The service exposes no TCP listener and accepts requests only
+# Network is required for verified TLS to the fixed CST-DEV PostgreSQL
+# endpoint and, only with the authority enabled, smtp.hostinger.com:465. The service exposes no TCP listener and accepts requests only
 # from the pinned signer group or exact API process UID/GID over AF_UNIX.
 # The API container must be granted the socket group (GID 972) and its primary
 # UID/GID must be pinned before the unit can be enabled.

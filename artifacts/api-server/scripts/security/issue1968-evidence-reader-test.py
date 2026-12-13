@@ -229,6 +229,65 @@ class EvidenceReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(READER.EvidenceError, code):
             self.build(**overrides)
 
+    def test_independent_authority_wrong_code_burn_cannot_sign(self):
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as td:
+            os.chmod(td,0o700)
+            mail=[]
+            authority=READER.OwnerOtpAuthority(td,owner_uid=UID,
+                send_otp=lambda email,otp: mail.append((email,otp)) or True)
+            initial=dict(self.f["otp_row"],attempt_used_at=None,attempt_sha256=None)
+            issued=self.build(otp_rows=[initial],phase="issued",now_ms=NOW-2000)
+            response=authority.issue(issued,now_ms=NOW-2000)
+            self.assertEqual(response,{"kind":READER.API_ISSUE_RESPONSE_KIND,"delivered":True,
+                                      "otpAttemptSha256":self.f["request"]["otpAttemptSha256"]})
+            self.assertEqual(mail[0][0],"owner@invalid.example")
+            used=self.build()
+            with self.assertRaisesRegex(READER.EvidenceError,"OTP_WRONG_ATTEMPT_BURNED"):
+                authority.verify(used,str((int(mail[0][1])+1)%100000000).zfill(8),now_ms=NOW)
+            with self.assertRaisesRegex(READER.EvidenceError,"OTP_INDEPENDENT_SUCCESS_PROOF_REQUIRED"):
+                authority.attest(used,now_ms=NOW)
+            reopened=READER.OwnerOtpAuthority(td,owner_uid=UID,send_otp=lambda *_:False)
+            with self.assertRaisesRegex(READER.EvidenceError,"OTP_AUTHORITY_NOT_ISSUED_OR_ALREADY_BURNED"):
+                reopened.verify(used,mail[0][1],now_ms=NOW)
+
+    def test_actual_reader_authority_and_signer_cross_service_contract(self):
+        import os, tempfile
+        from unittest.mock import patch
+        spec=importlib.util.spec_from_file_location("issue1968_signer_contract",HERE/"issue1968-ed25519-signer.py")
+        signer=importlib.util.module_from_spec(spec);spec.loader.exec_module(signer)
+        with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as signing_dir:
+            os.chmod(td,0o700);os.chmod(signing_dir,0o700)
+            mail=[]
+            authority=READER.OwnerOtpAuthority(td,owner_uid=UID,send_otp=lambda email,otp: mail.append((email,otp)) or True)
+            initial=dict(self.f["otp_row"],attempt_used_at=None,attempt_sha256=None)
+            authority.issue(self.build(otp_rows=[initial],phase="issued",now_ms=NOW-2000),now_ms=NOW-2000)
+            private=Ed25519PrivateKey.generate()
+            pin=sha(private.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo))
+            decision={"kind":"ISSUE1968_OWNER_DEV_DECISION_V1","issue":1968,"environment":"CST-DEV",
+                "action":signer.ACTION,"decision":signer.DECISION,"baselineSha":signer.BASELINE,
+                "candidateSha":signer.CANDIDATE,"archiveSha256":signer.ARCHIVE,"rollbackPlanSha256":signer.ROLLBACK,
+                "issuedAtMs":NOW,"otpAttemptSha256":self.f["request"]["otpAttemptSha256"],
+                "otpTicketIdSha256":self.f["request"]["otpTicketIdSha256"],
+                "ownerSubjectSha256":self.f["request"]["ownerSubjectSha256"],
+                "reviewReceiptSha256":self.f["receipt_sha"]}
+            raw=signer.PURPOSE+signer.canonical(decision)
+            req={"kind":signer.REQ_KIND,"decisionSha256":sha(signer.canonical(decision)),
+                 "signerSpkiSha256":pin,"signingBytes":base64.urlsafe_b64encode(raw).decode().rstrip("=")}
+            def actual_reader(request):
+                return authority.attest(self.build(request=request),now_ms=NOW)
+            with patch.dict(os.environ,{"CST_DEV_ISSUE1968_EXPECTED_SIGNER_SOURCE_SHA":SOURCE_SHA}):
+                # Even an exact persisted attempt + real review proof is not sufficient.
+                with self.assertRaisesRegex(READER.EvidenceError,"OTP_INDEPENDENT_SUCCESS_PROOF_REQUIRED"):
+                    signer.process_sign_request(req,private_key=private,pin=pin,evidence_reader=actual_reader,
+                        state_dir=signing_dir,now_ms=NOW)
+                self.assertEqual(list(__import__("pathlib").Path(signing_dir).iterdir()),[])
+                authority.verify(self.build(),mail[0][1],now_ms=NOW)
+                result=signer.process_sign_request(req,private_key=private,pin=pin,evidence_reader=actual_reader,
+                    state_dir=signing_dir,now_ms=NOW)
+                private.public_key().verify(base64.urlsafe_b64decode(result["signatureBase64url"]+"=="),raw)
+                self.assertEqual(result["decisionSha256"],req["decisionSha256"])
+
     def test_postgres_receipt_claim_constraint_matches_exact_reader_contract(self):
         schema = (HERE / "issue1968-cstdev-schema-candidate-v2.sql").read_text(encoding="utf-8")
         for marker in ("receipt_claims_json ?& ARRAY[", "receipt_claims_json - ARRAY["):
@@ -523,6 +582,7 @@ class EvidenceReaderTests(unittest.TestCase):
             "kind": READER.API_ATTEMPT_REQUEST_KIND,
             "attempt": self.f["attempt"],
             "attemptSha256": self.f["otp_row"]["attempt_sha256"],
+            "otp": "18374629",
         }
         original = READER.read_evidence_from_database
         try:
@@ -530,12 +590,14 @@ class EvidenceReaderTests(unittest.TestCase):
                 "otpAttemptSha256": self.f["otp_row"]["attempt_sha256"],
                 "otpTicketIdSha256": self.f["otp_row"]["ticket_id_sha256"],
                 "ownerSubjectSha256": self.f["otp_row"]["owner_google_uid_sha256"],
+                "reviewReceiptSha256": self.f["receipt_sha"],
             }
             result = READER.read_attempt_readback(
                 request, conninfo="synthetic-only", reviewer_public_key_pem=self.f["public_pem"],
                 reviewer_pin=self.f["reviewer_pin"], expected_source_sha=SOURCE_SHA,
                 expected_source_bundle_sha=SOURCE_BUNDLE_SHA,
-                audit_context_reader=lambda req: self.f["audit_readback"]
+                audit_context_reader=lambda req: self.f["audit_readback"],
+                authority=__import__("types").SimpleNamespace(verify=lambda e,otp: NOW if otp=="18374629" else READER.deny("OTP_WRONG_ATTEMPT_BURNED"))
             )
         finally:
             READER.read_evidence_from_database = original
@@ -550,6 +612,7 @@ class EvidenceReaderTests(unittest.TestCase):
             "kind": READER.API_ATTEMPT_REQUEST_KIND,
             "attempt": self.f["attempt"],
             "attemptSha256": "0" * 64,
+            "otp": "18374629",
         }
         with self.assertRaisesRegex(READER.EvidenceError, "OTP_ATTEMPT_READBACK_DIGEST_MISMATCH"):
             READER.read_attempt_readback(

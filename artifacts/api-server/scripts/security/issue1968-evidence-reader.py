@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
 """Issue #1968 independent evidence reader — CST-DEV only, source candidate.
 
-This process has no signing key, SMTP, HTTP, deployment, or worker capability.
-It uses a dedicated read-only PostgreSQL login and verifies the OpenClaw
-reviewer's Ed25519 receipt before attesting a consumed Owner OTP attempt.
+This process has no signing key, HTTP, deployment, or worker capability.
+PostgreSQL access remains read-only. The existing independent reader owns the
+purpose-bound email OTP challenge, TLS delivery and durable one-shot verification.
 Default OFF. Not installed or activated by this source file.
 """
 from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
+import secrets
+import sqlite3
+import smtplib
+import ssl
+from contextlib import closing
+from email.message import EmailMessage
 import json
 import os
 import re
@@ -35,8 +42,10 @@ DB_ROLE = "issue1968_signer_evidence_reader"
 DB_LOGIN_ROLE = "issue1968_evidence_reader_login"
 REQUEST_KIND = "ISSUE1968_SIGNER_INDEPENDENT_EVIDENCE_REQUEST_V1"
 RESPONSE_KIND = "ISSUE1968_SIGNER_INDEPENDENT_EVIDENCE_READBACK_V1"
-API_ATTEMPT_REQUEST_KIND = "ISSUE1968_OWNER_OTP_ATTEMPT_READBACK_REQUEST_V1"
-API_ATTEMPT_RESPONSE_KIND = "ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V1"
+API_ISSUE_REQUEST_KIND = "ISSUE1968_OWNER_OTP_ISSUE_REQUEST_V2"
+API_ISSUE_RESPONSE_KIND = "ISSUE1968_OWNER_OTP_ISSUED_READBACK_V2"
+API_ATTEMPT_REQUEST_KIND = "ISSUE1968_OWNER_OTP_ATTEMPT_READBACK_REQUEST_V2"
+API_ATTEMPT_RESPONSE_KIND = "ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V2"
 API_REVIEW_REQUEST_KIND = "ISSUE1968_OWNER_REVIEW_RECEIPT_READ_REQUEST_V1"
 API_REVIEW_RESPONSE_KIND = "ISSUE1968_OWNER_REVIEW_RECEIPT_READBACK_V1"
 API_OWNER_BINDING_REQUEST_KIND = "ISSUE1968_OWNER_AUTH_SESSION_BINDING_READ_REQUEST_V1"
@@ -104,7 +113,11 @@ WHERE ticket_id_sha256 = %s
 """
 
 OWNER_SQL = """
-SELECT *
+SELECT session_id::text AS session_id, user_id::text AS user_id,
+       session_created_at, session_not_after, auth_email,
+       email_confirmed_at, deleted_at, is_anonymous,
+       internal_user_id, internal_email, internal_role, account_type,
+       internal_status, must_change_password, google_identities
 FROM ai_platform.issue1968_read_owner_auth_binding(
   %s::uuid, %s::uuid, %s::integer, %s::text
 )
@@ -668,8 +681,10 @@ def build_evidence(request: dict[str, Any], *, database_row: dict[str, Any],
                    reviewer_public_key_pem: str, reviewer_pin: str,
                    expected_source_sha: str, expected_source_bundle_sha: str,
                    audit_context_reader: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
-                   now_ms: int | None = None) -> dict[str, Any]:
+                   now_ms: int | None = None, phase: str = "consumed") -> dict[str, Any]:
     now = int(time.time() * 1000) if now_ms is None else now_ms
+    if phase not in ("issued", "consumed"):
+        deny("OTP_PHASE_INVALID")
     validate_request(request)
     if not GIT40.fullmatch(expected_source_sha or ""):
         deny("EXPECTED_SIGNER_SOURCE_SHA_REQUIRED")
@@ -715,14 +730,16 @@ def build_evidence(request: dict[str, Any], *, database_row: dict[str, Any],
             or attempt["archiveSha256"] != ARCHIVE
             or row.get("scope") != "ISSUE1968_OPENAI_DEFAULT_OFF_CST_DEV"):
         deny("OTP_ATTEMPT_SCOPE_INVALID")
-    if row.get("attempt_used_at") is None:
+    if phase == "consumed" and row.get("attempt_used_at") is None:
         deny("OTP_ATTEMPT_NOT_CONSUMED")
+    if phase == "issued" and (row.get("attempt_used_at") is not None or row.get("attempt_sha256") is not None):
+        deny("OTP_ATTEMPT_ALREADY_CONSUMED")
     ticket_sha = sha256(ticket_id)
     owner_sha = sha256(owner_uid)
     attempt_sha = sha256(canonical(attempt))
     if (row.get("ticket_id_sha256") != ticket_sha
             or row.get("owner_google_uid_sha256") != owner_sha
-            or row.get("attempt_sha256") != attempt_sha
+            or (phase == "consumed" and row.get("attempt_sha256") != attempt_sha)
             or request["otpAttemptSha256"] != attempt_sha
             or request["otpTicketIdSha256"] != ticket_sha
             or request["ownerSubjectSha256"] != owner_sha
@@ -730,9 +747,10 @@ def build_evidence(request: dict[str, Any], *, database_row: dict[str, Any],
         deny("OTP_ATTEMPT_DIGEST_OR_OWNER_BINDING_MISMATCH")
     issued_ms = timestamp_ms(row.get("issued_at"))
     expires_ms = timestamp_ms(row.get("expires_at"))
-    consumed_ms = timestamp_ms(row.get("attempt_used_at"))
+    consumed_ms = timestamp_ms(row.get("attempt_used_at")) if phase == "consumed" else None
     if (expires_ms <= issued_ms or expires_ms - issued_ms > 90_000
-            or consumed_ms < issued_ms or consumed_ms > expires_ms):
+            or issued_ms > now or (phase == "issued" and expires_ms <= now)
+            or (phase == "consumed" and (consumed_ms < issued_ms or consumed_ms > expires_ms or consumed_ms > now))):
         deny("OTP_CONSUMPTION_TIME_INVALID")
 
     if len(owner_rows) != 1:
@@ -800,7 +818,8 @@ def build_evidence(request: dict[str, Any], *, database_row: dict[str, Any],
         "decisionSha256": request["decisionSha256"],
         "otpAttemptSha256": attempt_sha,
         "otpAttemptPersisted": True,
-        "otpAttemptConsumed": True,
+        "otpAttemptConsumed": phase == "consumed",
+        **({"_ownerEmailForDelivery": normalized_email} if phase == "issued" else {}),
         "otpIssuedAtMs": issued_ms,
         "otpExpiresAtMs": expires_ms,
         "otpConsumedAtMs": consumed_ms,
@@ -829,7 +848,7 @@ def read_evidence_from_database(request: dict[str, Any], *, conninfo: str,
                                 expected_source_sha: str, expected_source_bundle_sha: str,
                                 audit_context_reader: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
                                 now_ms: int | None = None,
-                                connect_factory=None) -> dict[str, Any]:
+                                connect_factory=None, phase: str = "consumed") -> dict[str, Any]:
     validate_request(request)
     if connect_factory is None:
         try:
@@ -857,7 +876,7 @@ def read_evidence_from_database(request: dict[str, Any], *, conninfo: str,
                         reviewer_public_key_pem=reviewer_public_key_pem,
                         reviewer_pin=reviewer_pin, expected_source_sha=expected_source_sha,
                         expected_source_bundle_sha=expected_source_bundle_sha,
-                        audit_context_reader=audit_context_reader, now_ms=now_ms
+                        audit_context_reader=audit_context_reader, now_ms=now_ms, phase=phase
                     )
                 otp = otp_rows[0]
                 owner_rows = conn.execute(OWNER_SQL, (
@@ -878,7 +897,7 @@ def read_evidence_from_database(request: dict[str, Any], *, conninfo: str,
                     reviewer_pin=reviewer_pin,
                     expected_source_sha=expected_source_sha,
                     expected_source_bundle_sha=expected_source_bundle_sha,
-                    audit_context_reader=audit_context_reader, now_ms=now_ms
+                    audit_context_reader=audit_context_reader, now_ms=now_ms, phase=phase
                 )
     except EvidenceError:
         raise
@@ -1052,48 +1071,235 @@ def read_owner_binding_from_database(request: dict[str, Any], *, conninfo: str,
         deny("DATABASE_READ_FAILED")
 
 
+class OwnerOtpAuthority:
+    """Existing reader's private, durable challenge custody (no API-known code)."""
+    BINDING_KEYS = ("otpAttemptSha256", "otpTicketIdSha256", "ownerSubjectSha256",
+                    "reviewReceiptSha256", "otpIssuedAtMs", "otpExpiresAtMs")
+
+    def __init__(self, state_dir: str | Path, *, owner_uid: str, send_otp):
+        if not UUID.fullmatch(owner_uid or "") or not callable(send_otp):
+            deny("OTP_AUTHORITY_CONFIGURATION_REQUIRED")
+        self.owner_sha = sha256(owner_uid)
+        self.send_otp = send_otp
+        self.root = Path(state_dir)
+        self.path = self.root / "challenges.sqlite"
+        self._check_directory()
+        # Exclusive creation prevents following pre-existing symlinks. No raw OTP
+        # is written; each challenge has a random private HMAC key and MAC.
+        try:
+            fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_RDWR |
+                         getattr(os, "O_NOFOLLOW", 0), 0o600)
+        except FileExistsError:
+            pass
+        else:
+            os.close(fd)
+        with closing(self._connect()) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS challenges (
+                ticket TEXT PRIMARY KEY, binding TEXT NOT NULL, owner TEXT NOT NULL,
+                expires INTEGER NOT NULL, key BLOB, mac BLOB,
+                delivered INTEGER NOT NULL DEFAULT 0, burned_at INTEGER,
+                verified_at INTEGER, consumed_at INTEGER
+            )""")
+
+    def _check_directory(self):
+        s = os.lstat(self.root)
+        if (not stat.S_ISDIR(s.st_mode) or stat.S_ISLNK(s.st_mode)
+                or s.st_uid != os.geteuid() or s.st_gid != os.getegid()
+                or stat.S_IMODE(s.st_mode) != 0o700
+                or self.root.resolve() != self.root.absolute()):
+            deny("OTP_AUTHORITY_STATE_CUSTODY_INVALID")
+
+    def _connect(self):
+        self._check_directory()
+        s = os.lstat(self.path)
+        if (not stat.S_ISREG(s.st_mode) or s.st_uid != os.geteuid()
+                or s.st_gid != os.getegid() or s.st_nlink != 1
+                or stat.S_IMODE(s.st_mode) != 0o600):
+            deny("OTP_AUTHORITY_STATE_CUSTODY_INVALID")
+        db = sqlite3.connect(self.path, timeout=3, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("PRAGMA journal_mode=DELETE")
+        return db
+
+    def _binding(self, evidence, now):
+        if (evidence.get("ownerSubjectSha256") != self.owner_sha
+                or evidence.get("ownerIdentityVerified") is not True
+                or evidence.get("ownerSessionMatched") is not True
+                or evidence.get("reviewReceiptSignatureVerified") is not True
+                or any(not isinstance(evidence.get(k), str) or not HEX64.fullmatch(evidence[k])
+                       for k in self.BINDING_KEYS[:4])):
+            deny("OTP_AUTHORITY_OWNER_OR_REVIEW_MISMATCH")
+        issued, expires = (evidence.get(k) for k in self.BINDING_KEYS[4:])
+        if (type(issued) is not int or type(expires) is not int
+                or not issued <= now < expires or not 0 < expires-issued <= 90_000):
+            deny("OTP_AUTHORITY_EXPIRED")
+        return evidence["otpTicketIdSha256"], sha256(canonical({
+            k: evidence[k] for k in self.BINDING_KEYS
+        }))
+
+    @staticmethod
+    def _mac(key, binding, otp):
+        return hmac.digest(key, b"ISSUE1968_OWNER_EMAIL_OTP_V2\0" +
+                           binding.encode("ascii") + b"\0" + otp.encode("ascii"), "sha256")
+
+    def issue(self, evidence, *, now_ms=None):
+        now = int(time.time()*1000) if now_ms is None else now_ms
+        ticket, binding = self._binding(evidence, now)
+        if evidence.get("otpAttemptConsumed") is not False:
+            deny("OTP_ATTEMPT_ALREADY_CONSUMED")
+        email = evidence.get("_ownerEmailForDelivery")
+        if (not isinstance(email, str) or len(email)>254 or
+                not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email)):
+            deny("OTP_AUTHORITY_RECIPIENT_INVALID")
+        code = f"{secrets.randbelow(100_000_000):08d}"
+        key = secrets.token_bytes(32)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute("INSERT INTO challenges(ticket,binding,owner,expires,key,mac) VALUES(?,?,?,?,?,?)",
+                           (ticket,binding,self.owner_sha,evidence["otpExpiresAtMs"],key,self._mac(key,binding,code)))
+                db.commit()
+            except sqlite3.IntegrityError:
+                db.rollback()
+                deny("OTP_AUTHORITY_ALREADY_ISSUED")
+        # Delivery occurs only inside the trusted process, to the verified DB
+        # email. A failed or ambiguous send never creates usable evidence.
+        try:
+            sent = self.send_otp(email, code)
+        except Exception:
+            sent = False
+        if sent is not True:
+            deny("OTP_AUTHORITY_EMAIL_DELIVERY_FAILED")
+        with closing(self._connect()) as db:
+            n = db.execute("UPDATE challenges SET delivered=1 WHERE ticket=? AND binding=? AND delivered=0",
+                           (ticket,binding)).rowcount
+            if n!=1: deny("OTP_AUTHORITY_DELIVERY_STATE_INVALID")
+        return {"kind": API_ISSUE_RESPONSE_KIND, "delivered": True,
+                "otpAttemptSha256": evidence["otpAttemptSha256"]}
+
+    def verify(self, evidence, otp, *, now_ms=None):
+        now = int(time.time()*1000) if now_ms is None else now_ms
+        ticket, binding = self._binding(evidence, now)
+        consumed = evidence.get("otpConsumedAtMs")
+        if (evidence.get("otpAttemptConsumed") is not True or type(consumed) is not int
+                or not evidence["otpIssuedAtMs"] <= consumed <= now):
+            deny("OTP_ATTEMPT_NOT_CONSUMED")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM challenges WHERE ticket=? AND binding=?",
+                             (ticket,binding)).fetchone()
+            if not row or row["delivered"]!=1 or row["burned_at"] is not None:
+                db.rollback()
+                deny("OTP_AUTHORITY_NOT_ISSUED_OR_ALREADY_BURNED")
+            # Irreversible burn is durable BEFORE comparison, including malformed
+            # and incorrect codes. The stored verifier is cleared at the burn.
+            db.execute("UPDATE challenges SET burned_at=?,consumed_at=?,key=NULL,mac=NULL WHERE ticket=?",
+                       (now,consumed,ticket))
+            db.commit()
+            if (not isinstance(otp,str) or not re.fullmatch(r"[0-9]{8}",otp)
+                    or not isinstance(row["key"],bytes) or not isinstance(row["mac"],bytes)
+                    or not hmac.compare_digest(self._mac(row["key"],binding,otp),row["mac"])):
+                deny("OTP_WRONG_ATTEMPT_BURNED")
+            if db.execute("UPDATE challenges SET verified_at=? WHERE ticket=? AND binding=? AND burned_at=? AND verified_at IS NULL",
+                          (now,ticket,binding,now)).rowcount!=1:
+                deny("OTP_AUTHORITY_VERIFICATION_STATE_INVALID")
+        return now
+
+    def attest(self, evidence, *, now_ms=None):
+        now = int(time.time()*1000) if now_ms is None else now_ms
+        ticket,binding = self._binding(evidence,now)
+        with closing(self._connect()) as db:
+            row=db.execute("SELECT delivered,burned_at,verified_at,consumed_at FROM challenges WHERE ticket=? AND binding=?",
+                           (ticket,binding)).fetchone()
+        if (evidence.get("otpAttemptConsumed") is not True or not row or row["delivered"]!=1
+                or row["verified_at"] is None or row["verified_at"]!=row["burned_at"]
+                or row["consumed_at"]!=evidence.get("otpConsumedAtMs")
+                or not evidence["otpConsumedAtMs"]<=row["verified_at"]<=now
+                or row["verified_at"]>=evidence["otpExpiresAtMs"]):
+            deny("OTP_INDEPENDENT_SUCCESS_PROOF_REQUIRED")
+        proof={k:evidence[k] for k in ("decisionSha256",*self.BINDING_KEYS[:4])}
+        proof.update(kind="ISSUE1968_OWNER_OTP_VERIFICATION_PROOF_V1",otpVerifiedAtMs=row["verified_at"])
+        return {**evidence,"otpCodeVerifiedIndependently":True,
+                "otpVerifiedAtMs":row["verified_at"],
+                "otpVerificationSha256":sha256(canonical(proof))}
+
+
+def make_private_hostinger_delivery(config):
+    if (not exact(config,{"host","port","username","password","from"})
+            or config["host"]!="smtp.hostinger.com" or config["port"]!=465
+            or config["from"]!=config["username"]
+            or not isinstance(config["username"],str)
+            or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",config["username"])
+            or not isinstance(config["password"],str) or not config["password"]):
+        deny("OTP_AUTHORITY_PRIVATE_SMTP_REQUIRED")
+    tls=ssl.create_default_context()
+    tls.minimum_version=ssl.TLSVersion.TLSv1_2
+    def send(email,code):
+        # The SMTP account must not also be the Owner's receiving mailbox.
+        if email.casefold()==config["username"].casefold():
+            deny("OTP_AUTHORITY_RECIPIENT_MUST_DIFFER_FROM_SENDER")
+        msg=EmailMessage()
+        msg["From"]=config["from"];msg["To"]=email
+        msg["Subject"]="Persetujuan rilis OpenAI Default-OFF CST-DEV #1968"
+        msg.set_content("Kode persetujuan DEV #1968: "+code)
+        with smtplib.SMTP_SSL(config["host"],465,timeout=8,context=tls) as smtp:
+            smtp.login(config["username"],config["password"])
+            return smtp.send_message(msg)=={}
+    return send
+
+
+def _attempt_request(request, *, issuing):
+    kind=API_ISSUE_REQUEST_KIND if issuing else API_ATTEMPT_REQUEST_KIND
+    fields={"kind","attempt","attemptSha256"} if issuing else {"kind","attempt","attemptSha256","otp"}
+    if not exact(request,fields) or request.get("kind")!=kind:
+        deny("OTP_ATTEMPT_READBACK_REQUEST_SHAPE")
+    attempt=request.get("attempt")
+    if not exact(attempt,ATTEMPT_KEYS) or not HEX64.fullmatch(request.get("attemptSha256","")):
+        deny("OTP_ATTEMPT_READBACK_REQUEST_INVALID")
+    attempt_sha=sha256(canonical(attempt))
+    if attempt_sha!=request["attemptSha256"]:
+        deny("OTP_ATTEMPT_READBACK_DIGEST_MISMATCH")
+    if (attempt.get("kind")!=ATTEMPT_KIND or not isinstance(attempt.get("ticketId"),str)
+            or not HEX32.fullmatch(attempt["ticketId"]) or not isinstance(attempt.get("ownerGoogleUid"),str)
+            or not UUID.fullmatch(attempt["ownerGoogleUid"])):
+        deny("OTP_ATTEMPT_READBACK_REQUEST_INVALID")
+    return attempt,{
+        "kind":REQUEST_KIND,"decisionSha256":attempt_sha,"otpAttemptSha256":attempt_sha,
+        "otpTicketIdSha256":sha256(attempt["ticketId"]),
+        "ownerSubjectSha256":sha256(attempt["ownerGoogleUid"]),
+        "reviewReceiptSha256":attempt["reviewReceiptSha256"],
+        "baselineSha":BASELINE,"candidateSha":CANDIDATE,"archiveSha256":ARCHIVE,"rollbackPlanSha256":ROLLBACK,
+    }
+
+
+def issue_otp_from_database(request, *, authority, **database_args):
+    attempt, check=_attempt_request(request,issuing=True)
+    if authority is None: deny("OTP_AUTHORITY_DEFAULT_OFF")
+    evidence=read_evidence_from_database(check,phase="issued",**database_args)
+    return authority.issue(evidence)
+
+
 def read_attempt_readback(request: dict[str, Any], *, conninfo: str,
                           reviewer_public_key_pem: str, reviewer_pin: str,
                           expected_source_sha: str, expected_source_bundle_sha: str,
-                          audit_context_reader: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
-    if type(request) is not dict or set(request) != {"kind", "attempt", "attemptSha256"} or request.get("kind") != API_ATTEMPT_REQUEST_KIND:
-        deny("OTP_ATTEMPT_READBACK_REQUEST_SHAPE")
-    attempt = request.get("attempt")
-    if not exact(attempt, ATTEMPT_KEYS) or not HEX64.fullmatch(request.get("attemptSha256", "")):
-        deny("OTP_ATTEMPT_READBACK_REQUEST_INVALID")
-    attempt_sha = sha256(canonical(attempt))
-    if attempt_sha != request["attemptSha256"]:
-        deny("OTP_ATTEMPT_READBACK_DIGEST_MISMATCH")
-    signer_request = {
-        "kind": REQUEST_KIND,
-        "decisionSha256": attempt_sha,
-        "otpAttemptSha256": attempt_sha,
-        "otpTicketIdSha256": sha256(attempt["ticketId"]),
-        "ownerSubjectSha256": sha256(attempt["ownerGoogleUid"]),
-        "reviewReceiptSha256": attempt["reviewReceiptSha256"],
-        "baselineSha": BASELINE,
-        "candidateSha": CANDIDATE,
-        "archiveSha256": ARCHIVE,
-        "rollbackPlanSha256": ROLLBACK,
-    }
-    evidence = read_evidence_from_database(
-        signer_request, conninfo=conninfo,
-        reviewer_public_key_pem=reviewer_public_key_pem,
-        reviewer_pin=reviewer_pin, expected_source_sha=expected_source_sha,
-        expected_source_bundle_sha=expected_source_bundle_sha,
-        audit_context_reader=audit_context_reader
-    )
-    if (evidence.get("otpAttemptSha256") != attempt_sha
-            or evidence.get("otpTicketIdSha256") != signer_request["otpTicketIdSha256"]
-            or evidence.get("ownerSubjectSha256") != signer_request["ownerSubjectSha256"]):
+                          audit_context_reader: Callable[[dict[str, Any]], dict[str, Any]],
+                          authority=None) -> dict[str, Any]:
+    attempt, check=_attempt_request(request,issuing=False)
+    if authority is None: deny("OTP_AUTHORITY_DEFAULT_OFF")
+    evidence=read_evidence_from_database(check,conninfo=conninfo,
+        reviewer_public_key_pem=reviewer_public_key_pem,reviewer_pin=reviewer_pin,
+        expected_source_sha=expected_source_sha,expected_source_bundle_sha=expected_source_bundle_sha,
+        audit_context_reader=audit_context_reader)
+    if any(evidence.get(k)!=check[k] for k in ("otpAttemptSha256","otpTicketIdSha256","ownerSubjectSha256","reviewReceiptSha256")):
         deny("OTP_ATTEMPT_READBACK_RECORD_MISMATCH")
-    return {
-        "kind": API_ATTEMPT_RESPONSE_KIND,
-        "matched": True,
-        "verifiedDistinctReader": True,
-        "persistedNonceSha256": attempt["nonceSha256"],
-        "otpAttemptSha256": attempt_sha,
-    }
+    verified=authority.verify(evidence,request.get("otp"))
+    return {"kind":API_ATTEMPT_RESPONSE_KIND,"matched":True,
+        "verifiedDistinctReader":True,"otpCodeVerifiedIndependently":True,
+        "otpVerifiedAtMs":verified,"persistedNonceSha256":attempt["nonceSha256"],
+        "otpAttemptSha256":check["otpAttemptSha256"]}
+
 
 def read_exact(sock: socket.socket, count: int) -> bytes:
     out = b""
@@ -1149,7 +1355,7 @@ def resolve_signer_uid(configured_name: str, *, lookup=None) -> int:
 def handle_client(conn: socket.socket, *, allowed_signer_uid: int,
                   allowed_signer_gid: int, allowed_api_uid: int,
                   allowed_api_gid: int, reader, review_reader,
-                  attempt_reader, owner_binding_reader) -> None:
+                  attempt_reader, owner_binding_reader, issue_reader=None) -> None:
     try:
         peer = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
         _pid, uid, gid = struct.unpack("3i", peer)
@@ -1163,6 +1369,9 @@ def handle_client(conn: socket.socket, *, allowed_signer_uid: int,
                 if set(request) != {"kind", "reviewReceiptSha256"}:
                     deny("REVIEW_RECEIPT_READ_REQUEST_SHAPE")
                 response = review_reader(request["reviewReceiptSha256"])
+            elif request.get("kind") == API_ISSUE_REQUEST_KIND:
+                if issue_reader is None: deny("OTP_AUTHORITY_DEFAULT_OFF")
+                response = issue_reader(request)
             elif request.get("kind") == API_ATTEMPT_REQUEST_KIND:
                 response = attempt_reader(request)
             elif request.get("kind") == API_OWNER_BINDING_REQUEST_KIND:
@@ -1305,12 +1514,22 @@ def main() -> int:
                 or stat.S_IMODE(sock_stat.st_mode) != 0o660):
             deny("EVIDENCE_READER_SOCKET_CUSTODY_INVALID")
 
+        if (os.geteuid()!=int(reader_uid) or os.getegid()!=int(reader_gid)
+                or api_uid in (0,int(reader_uid),allowed_uid) or allowed_uid in (0,int(reader_uid))):
+            deny("OTP_AUTHORITY_PROCESS_IDENTITY_INVALID")
+        authority=None
+        if env.get("CST_DEV_ISSUE1968_OWNER_OTP_AUTHORITY_ENABLED")=="true":
+            config=json.loads(load_regular_file(str(Path(credentials_dir)/"issue1968-owner-otp-smtp"),max_bytes=4096))
+            authority=OwnerOtpAuthority("/var/lib/cst1968-evidence-otp",
+                owner_uid=env.get("CST_DEV_ISSUE1968_OWNER_GOOGLE_UIDS",""),
+                send_otp=make_private_hostinger_delivery(config))
         import socket
         server = socket.socket(fileno=3)
         server.setblocking(True)
 
         def reader(request):
-            return read_evidence_from_database(
+            if authority is None: deny("OTP_AUTHORITY_DEFAULT_OFF")
+            evidence = read_evidence_from_database(
                 request, conninfo=conninfo,
                 reviewer_public_key_pem=reviewer_public_key_pem,
                 reviewer_pin=reviewer_pin,
@@ -1318,6 +1537,14 @@ def main() -> int:
                 expected_source_bundle_sha=expected_source_bundle_sha,
                 audit_context_reader=audit_context_reader
             )
+
+            return authority.attest(evidence)
+
+        def issue_reader(request):
+            return issue_otp_from_database(request,authority=authority,conninfo=conninfo,
+                reviewer_public_key_pem=reviewer_public_key_pem,reviewer_pin=reviewer_pin,
+                expected_source_sha=expected_source_sha,expected_source_bundle_sha=expected_source_bundle_sha,
+                audit_context_reader=audit_context_reader)
 
         def review_reader(receipt_sha):
             return read_review_receipt_from_database(
@@ -1336,7 +1563,7 @@ def main() -> int:
                 reviewer_pin=reviewer_pin,
                 expected_source_sha=expected_source_sha,
                 expected_source_bundle_sha=expected_source_bundle_sha,
-                audit_context_reader=audit_context_reader
+                audit_context_reader=audit_context_reader,authority=authority
             )
 
         def owner_binding_reader(request):
@@ -1354,7 +1581,7 @@ def main() -> int:
                     allowed_api_uid=api_uid, allowed_api_gid=api_gid,
                     reader=reader, review_reader=review_reader,
                     attempt_reader=attempt_reader,
-                    owner_binding_reader=owner_binding_reader
+                    owner_binding_reader=owner_binding_reader,issue_reader=issue_reader
                 )
             finally:
                 conn.close()

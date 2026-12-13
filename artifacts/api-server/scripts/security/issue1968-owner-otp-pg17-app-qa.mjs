@@ -62,12 +62,19 @@ try{
  let code='';
  const makeIssue=async()=>issueIssue1968OwnerOtp({...common,
    reserveIssueOnce:ports.reserveIssueOnce,
-   deliverOtp:async({to,subject,text})=>{
-     assert.equal(to,'owner@invalid.example');
-     assert.match(subject,/1968/);
-     code=text.slice(-8);
-     return {ok:true};
+   issueOtp:async attempt=>{
+     const {createHash}=await import('node:crypto');
+     code='18374629';
+     const canonical=JSON.stringify(Object.fromEntries(Object.keys(attempt).sort().map(k=>[k,attempt[k]])));
+     return {kind:'ISSUE1968_OWNER_OTP_ISSUED_READBACK_V2',delivered:true,
+       otpAttemptSha256:createHash('sha256').update(canonical).digest('hex')};
    }});
+ const verify=async(attempt,otp)=>{
+   const read=await ports.readAttemptOnce(attempt);
+   if(otp!==code)throw Error('ISSUE1968_EVIDENCE_READER_SOCKET_REMOTE_OTP_WRONG_ATTEMPT_BURNED');
+   return {...read,kind:'ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V2',
+     otpCodeVerifiedIndependently:true,otpVerifiedAtMs:fresh};
+ };
  const ticket=await makeIssue();
  const encodedTicket=ticket.ticket.split('.')[1];
  const ticketBody=JSON.parse(Buffer.from(encodedTicket,'base64url').toString('utf8'));
@@ -86,7 +93,7 @@ try{
  const inspected=await inspectIssue1968OwnerOtpOnce({...common,
    ticket:ticket.ticket,otp:code,
    reserveAttemptOnce:ports.reserveAttemptOnce,
-   readAttemptOnce:ports.readAttemptOnce});
+   readAttemptOnce:verify});
  pass(inspected.otpCodeVerified===true&&
    inspected.independentAttemptReadback===true&&
    inspected.ownerApprovalRecorded===false&&
@@ -97,7 +104,7 @@ try{
  await rejected(inspectIssue1968OwnerOtpOnce({...common,
    ticket:ticket.ticket,otp:code,
    reserveAttemptOnce:ports.reserveAttemptOnce,
-   readAttemptOnce:ports.readAttemptOnce}),
+   readAttemptOnce:verify}),
    'ISSUE1968_OWNER_OTP_REPLAY_OR_ATOMIC_BURN_DENIED');
  pass(true,'replay rejected by real database');
 
@@ -106,12 +113,12 @@ try{
  await rejected(inspectIssue1968OwnerOtpOnce({...common,
    ticket:second.ticket,otp:wrong,
    reserveAttemptOnce:ports.reserveAttemptOnce,
-   readAttemptOnce:ports.readAttemptOnce}),
+   readAttemptOnce:verify}),
    'ISSUE1968_OWNER_OTP_OTP_WRONG_ATTEMPT_BURNED');
  await rejected(inspectIssue1968OwnerOtpOnce({...common,
    ticket:second.ticket,otp:code,
    reserveAttemptOnce:ports.reserveAttemptOnce,
-   readAttemptOnce:ports.readAttemptOnce}),
+   readAttemptOnce:verify}),
    'ISSUE1968_OWNER_OTP_REPLAY_OR_ATOMIC_BURN_DENIED');
  pass(true,'wrong OTP also burns real DB record');
 

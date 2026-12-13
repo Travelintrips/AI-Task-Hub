@@ -2,10 +2,10 @@
 // Reuses the OTP pattern; MUST NOT consume B001-06 or Issue #1947 tickets,
 // roles, review receipts or database records. No HTTP, SMTP, DB or release
 // authority is bound here. The independent approval/release channel stays OFF.
-import {createHash, createHmac, randomBytes, randomInt, timingSafeEqual} from 'node:crypto';
+import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
 
 export const ISSUE1968_OWNER_OTP_SCOPE = Object.freeze({
-  kind:'CST_DEV_ISSUE1968_OWNER_OTP_TICKET_V1',
+  kind:'CST_DEV_ISSUE1968_OWNER_OTP_TICKET_V2',
   issue:1968,
   environment:'CST-DEV',
   action:'APPROVE_OPENAI_DEFAULT_OFF_ISOLATED_GATEWAY_CANDIDATE',
@@ -16,17 +16,17 @@ export const ISSUE1968_OWNER_OTP_SCOPE = Object.freeze({
   origin:'https://dev-ai-task.cstlogistic.co.id',
   host:'dev-ai-task.cstlogistic.co.id',
 });
-const PREFIX='issue1968-owner-otp-v1.';
+const PREFIX='issue1968-owner-otp-v2.';
 const TTL_MS=90000, MAX_SESSION_AGE_MS=600000;
 const HEX64=/^[a-f0-9]{64}$/;
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const keys=['action','archiveSha256','baselineSha','candidateSha','environment',
-  'expiresAt','host','issue','issuedAt','kind','nonce','otpMac','origin',
+  'expiresAt','host','issue','issuedAt','kind','nonce','origin',
   'ownerAuthSessionId','ownerEmailSha256','ownerGoogleUid','ownerInternalUserId',
   'ownerSessionSha256','reviewReceiptSha256','rollbackPlanSha256','ticketId'];
 const hash=s=>createHash('sha256').update(s,'utf8').digest('hex');
 const hmac=(key,purpose,payload)=>createHmac('sha256',key)
-  .update('ISSUE1968_OWNER_OTP_V1\0'+purpose+'\0'+payload,'utf8').digest();
+  .update('ISSUE1968_OWNER_OTP_V2\0'+purpose+'\0'+payload,'utf8').digest();
 const canonical=v=>JSON.stringify(Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])));
 const deny=code=>{throw Error('ISSUE1968_OWNER_OTP_'+code)};
 function secret(raw){
@@ -87,7 +87,7 @@ function cleanOwner({owner,sessionToken,csrfVerified,env,nowMs,review}){
 }
 function parseTicket(ticket,key,nowMs){
   if(typeof ticket!=='string'||ticket.length>4096||
-     !/^issue1968-owner-otp-v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(ticket))
+     !/^issue1968-owner-otp-v2\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(ticket))
     deny('TICKET_FORMAT');
   const encoded=ticket.slice(PREFIX.length).split('.');
   if(encoded.length!==2)deny('TICKET_PART_COUNT');
@@ -111,7 +111,6 @@ function parseTicket(ticket,key,nowMs){
      !HEX64.test(obj.ownerEmailSha256||'')||!HEX64.test(obj.ownerSessionSha256)||
      !HEX64.test(obj.reviewReceiptSha256)||obj.rollbackPlanSha256!==ISSUE1968_OWNER_OTP_SCOPE.rollbackPlanSha256||
      !HEX64.test(obj.rollbackPlanSha256)||
-     !HEX64.test(obj.otpMac)||
      typeof obj.ticketId!=='string'||!/^[a-f0-9]{32}$/.test(obj.ticketId)||
      typeof obj.nonce!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(obj.nonce)||
      Buffer.from(obj.nonce,'base64url').length!==32||
@@ -121,6 +120,17 @@ function parseTicket(ticket,key,nowMs){
     deny('TICKET_PURPOSE_OR_EXPIRY');
   return obj;
 }
+function attemptFor(body){
+  return Object.freeze({
+    kind:'ISSUE1968_ONE_SHOT_ATTEMPT_V1',
+    ticketId:body.ticketId,nonceSha256:hash(body.nonce),
+    ownerGoogleUid:body.ownerGoogleUid,ownerAuthSessionId:body.ownerAuthSessionId,
+    ownerInternalUserId:body.ownerInternalUserId,ownerEmailSha256:body.ownerEmailSha256,
+    ownerSessionSha256:body.ownerSessionSha256,reviewReceiptSha256:body.reviewReceiptSha256,
+    rollbackPlanSha256:body.rollbackPlanSha256,baselineSha:body.baselineSha,
+    candidateSha:body.candidateSha,archiveSha256:body.archiveSha256
+  });
+}
 function noRelease(extra={}){
   return Object.freeze({...extra,ownerApprovalRecorded:false,
     releaseAuthorized:false,workerDispatchAuthorized:false,
@@ -128,23 +138,22 @@ function noRelease(extra={}){
 }
 export async function issueIssue1968OwnerOtp({
   owner,sessionToken,csrfVerified,env,review,nowMs,secretBase64url,
-  reserveIssueOnce,deliverOtp
+  reserveIssueOnce,issueOtp
 }={}){
-  if(typeof reserveIssueOnce!=='function'||typeof deliverOtp!=='function')
+  if(typeof reserveIssueOnce!=='function'||typeof issueOtp!=='function')
     deny('PERSISTENT_ISSUER_AND_MAIL_REQUIRED');
   const identity=cleanOwner({owner,sessionToken,csrfVerified,env,review,nowMs});
   const key=secret(secretBase64url);
   const ticketId=randomBytes(16).toString('hex');
   const nonce=randomBytes(32).toString('base64url');
   const expiresAt=nowMs+TTL_MS;
-  const otp=randomInt(100000000).toString().padStart(8,'0');
   const envelope={...ISSUE1968_OWNER_OTP_SCOPE,issuedAt:nowMs,expiresAt,
     ownerGoogleUid:identity.uid,ownerAuthSessionId:identity.authSessionId,
     ownerInternalUserId:identity.internalUserId,ownerEmailSha256:identity.emailSha256,
     ownerSessionSha256:identity.sessionSha256,
     reviewReceiptSha256:identity.reviewReceiptSha256,
     rollbackPlanSha256:identity.rollbackPlanSha256,
-    nonce,ticketId,otpMac:hmac(key,'OTP',ticketId+'\0'+nonce+'\0'+otp).toString('hex')};
+    nonce,ticketId};
   const reserved=await reserveIssueOnce(Object.freeze({
     kind:'ISSUE1968_ATOMIC_ISSUE_RESERVATION_V1',ticketId,
     nonceSha256:hash(nonce),ownerGoogleUid:identity.uid,
@@ -159,12 +168,11 @@ export async function issueIssue1968OwnerOtp({
   if(reserved?.accepted!==true||reserved?.rowCount!==1||
      reserved?.persistedInScopedDevDatabase!==true)
     deny('DURABLE_ISSUE_NOT_VERIFIED');
-  let delivered;try{
-    delivered=await deliverOtp({to:identity.email,
-      subject:'Persetujuan rilis OpenAI Default-OFF CST-DEV #1968',
-      text:'Kode persetujuan DEV #1968: '+otp});
-  }catch{}
-  if(delivered?.ok!==true)deny('EMAIL_DELIVERY_FAILED');
+  const attempt=attemptFor(envelope);
+  let delivered;try{delivered=await issueOtp(attempt);}catch{}
+  if(delivered?.kind!=='ISSUE1968_OWNER_OTP_ISSUED_READBACK_V2'||
+     delivered?.delivered!==true||delivered?.otpAttemptSha256!==hash(canonical(attempt)))
+    deny('EMAIL_DELIVERY_FAILED');
   const encoded=Buffer.from(canonical(envelope),'utf8').toString('base64url');
   return noRelease({kind:'ISSUE1968_OWNER_OTP_ISSUED_SOURCE_ONLY',
     ticket:PREFIX+encoded+'.'+hmac(key,'TICKET',encoded).toString('base64url'),
@@ -189,28 +197,24 @@ export async function inspectIssue1968OwnerOtpOnce({
     deny('OWNER_SESSION_OR_REVIEW_CHANGED');
   // Every valid ticket attempt, INCLUDING WRONG OTP, must be burned durably
   // in the scoped DEV database before the code is compared. No in-memory substitute.
-  const attempt=Object.freeze({
-    kind:'ISSUE1968_ONE_SHOT_ATTEMPT_V1',
-    ticketId:body.ticketId,nonceSha256:hash(body.nonce),
-    ownerGoogleUid:identity.uid,ownerAuthSessionId:identity.authSessionId,
-    ownerInternalUserId:identity.internalUserId,ownerEmailSha256:identity.emailSha256,
-    ownerSessionSha256:identity.sessionSha256,
-    reviewReceiptSha256:identity.reviewReceiptSha256,
-    rollbackPlanSha256:identity.rollbackPlanSha256,
-    baselineSha:ISSUE1968_OWNER_OTP_SCOPE.baselineSha,
-    candidateSha:ISSUE1968_OWNER_OTP_SCOPE.candidateSha,
-    archiveSha256:ISSUE1968_OWNER_OTP_SCOPE.archiveSha256
-  });
+  const attempt=attemptFor(body);
   const used=await reserveAttemptOnce(attempt);
   if(used?.accepted!==true||used?.rowCount!==1||
      used?.persistedInScopedDevDatabase!==true)deny('REPLAY_OR_ATOMIC_BURN_DENIED');
-  if(typeof otp!=='string'||!/^[0-9]{8}$/.test(otp)||
-     !timingSafeEqual(
-       hmac(key,'OTP',body.ticketId+'\0'+body.nonce+'\0'+otp),
-       Buffer.from(body.otpMac,'hex')))deny('OTP_WRONG_ATTEMPT_BURNED');
-  const checked=await readAttemptOnce(attempt);
-  if(checked?.kind!=='ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V1'||
+  // Even malformed codes reach the independent authority after the DB burn.
+  const supplied=typeof otp==='string'&&/^[0-9]{8}$/.test(otp)?otp:null;
+  let checked;
+  try { checked=await readAttemptOnce(attempt,supplied); }
+  catch(error){
+    if(error?.message==='ISSUE1968_EVIDENCE_READER_SOCKET_REMOTE_OTP_WRONG_ATTEMPT_BURNED')
+      deny('OTP_WRONG_ATTEMPT_BURNED');
+    throw error;
+  }
+  if(checked?.kind!=='ISSUE1968_INDEPENDENT_ATTEMPT_READBACK_V2'||
      checked?.matched!==true||checked?.verifiedDistinctReader!==true||
+     checked?.otpCodeVerifiedIndependently!==true||
+     !Number.isSafeInteger(checked?.otpVerifiedAtMs)||checked.otpVerifiedAtMs<nowMs-30000||
+     checked.otpVerifiedAtMs>=body.expiresAt||
      checked?.persistedNonceSha256!==attempt.nonceSha256||
      checked?.otpAttemptSha256!==hash(canonical(attempt)))
     deny('INDEPENDENT_ATTEMPT_READBACK_FAILED');
@@ -222,6 +226,7 @@ export async function inspectIssue1968OwnerOtpOnce({
   // Neither digest is a bearer credential or an Owner approval on its own.
   return noRelease({kind:'ISSUE1968_OTP_VALUE_VERIFIED_SOURCE_ONLY',
     otpCodeVerified:true,independentAttemptReadback:true,
+    otpVerifiedAtMs:checked.otpVerifiedAtMs,
     otpAttemptSha256:hash(canonical(attempt)),
     otpTicketIdSha256:hash(body.ticketId),
     verifiedOwnerSubjectSha256:hash(identity.uid),

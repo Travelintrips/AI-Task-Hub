@@ -70,6 +70,8 @@ def fixture():
         "otpAttemptSha256":decision["otpAttemptSha256"],
         "otpAttemptPersisted":True,
         "otpAttemptConsumed":True,
+        "otpCodeVerifiedIndependently":True,
+        "otpVerifiedAtMs":NOW-700,
         "otpIssuedAtMs":NOW-60_000,
         "otpExpiresAtMs":NOW+30_000,
         "otpConsumedAtMs":NOW-1_000,
@@ -108,6 +110,10 @@ def fixture():
             "readerGrantsExact":True,
         },
     }
+    proof={k:evidence[k] for k in ("decisionSha256","otpAttemptSha256","otpTicketIdSha256",
+                                   "ownerSubjectSha256","reviewReceiptSha256")}
+    proof.update(kind="ISSUE1968_OWNER_OTP_VERIFICATION_PROOF_V1",otpVerifiedAtMs=evidence["otpVerifiedAtMs"])
+    evidence["otpVerificationSha256"]=sha(SIGNER.canonical(proof))
     return private,public,pin,request,evidence,decision,raw,attempt
 
 class SignerTests(unittest.TestCase):
@@ -174,6 +180,18 @@ class SignerTests(unittest.TestCase):
         self.evidence["otpAttemptConsumed"]=False
         with self.assertRaisesRegex(SIGNER.SignerError,"OWNER_OTP_INDEPENDENT_READBACK_REQUIRED"):
             self.call_sign()
+
+    def test_consumed_attempt_without_independent_otp_success_is_denied(self):
+        self.evidence["otpCodeVerifiedIndependently"]=False
+        with self.assertRaisesRegex(SIGNER.SignerError,"OTP_INDEPENDENT_SUCCESS_PROOF_REQUIRED"):
+            self.call_sign()
+        self.assertEqual(list(self.state.iterdir()),[])
+
+    def test_altered_otp_verification_digest_is_denied(self):
+        self.evidence["otpVerificationSha256"]="0"*64
+        with self.assertRaisesRegex(SIGNER.SignerError,"OTP_INDEPENDENT_SUCCESS_PROOF_REQUIRED"):
+            self.call_sign()
+        self.assertEqual(list(self.state.iterdir()),[])
 
     def test_wrong_review_candidate_is_denied(self):
         self.evidence["reviewedCandidateSha"]="f"*40
@@ -476,6 +494,10 @@ class SignerTests(unittest.TestCase):
         evidence2["decisionSha256"]=request2["decisionSha256"]
         evidence2["otpTicketIdSha256"]=decision2["otpTicketIdSha256"]
         evidence2["ownerSubjectSha256"]=decision2["ownerSubjectSha256"]
+        proof={k:evidence2[k] for k in ("decisionSha256","otpAttemptSha256","otpTicketIdSha256",
+                                        "ownerSubjectSha256","reviewReceiptSha256")}
+        proof.update(kind="ISSUE1968_OWNER_OTP_VERIFICATION_PROOF_V1",otpVerifiedAtMs=evidence2["otpVerifiedAtMs"])
+        evidence2["otpVerificationSha256"]=sha(SIGNER.canonical(proof))
         with self.assertRaisesRegex(SIGNER.SignerError,"SIGNER_ONE_SHOT_LIMIT_REACHED"):
             self.call_sign(request2,lambda _payload:evidence2)
 
