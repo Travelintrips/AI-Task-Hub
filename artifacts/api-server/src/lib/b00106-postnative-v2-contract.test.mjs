@@ -1453,7 +1453,7 @@ function recoveryHttpFixture(f,input,changes={}){
    const role=reader?'ai_task_b00106_owner_approval_reader_dev':consentWriter?'ai_task_b00106_consent_writer_dev':'ai_task_b00106_v2_owner_issuer_dev';
    return {rowCount:1,rows:[{current_role:role,login_role:role,db:'postgres',
     isolation:reader?'repeatable read':'serializable',readonly:reader?'on':'off',
-    tls:true,rolcanlogin:true,rolconnlimit:1,rolsuper:false,rolbypassrls:false,rolinherit:false}]};
+    tls:true,rolcanlogin:true,rolconnlimit:consentWriter?2:1,rolsuper:false,rolbypassrls:false,rolinherit:false}]};
   }
   if(sql.startsWith('SELECT c.relrowsecurity'))return {rowCount:1,rows:[{
    rls:true,force_rls:true,can_insert:!reader,can_select:reader,can_update:false,

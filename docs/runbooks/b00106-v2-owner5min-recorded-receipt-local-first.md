@@ -122,3 +122,9 @@ No live SQL, routes, credentials, runtime flags, or historical data changed.
 Still required: authenticated live GitHub/DB snapshot ports, reviewed hosted
 migration, DEV-only runtime and UI binding, actual Owner consent verification,
 and authorized recovery execution/ACK. No additional paid AI review.
+
+### Reviewed CST-DEV migration candidate (separate from fixture-only SQL)
+
+The new CST-DEV review candidate is `scripts/dev/b00106-recovery-action-ledger-cstdev-review-candidate.sql`. It is not part of automated deployment. Before applying, obtain exact-head human review, passing CI and explicit approval for the database operation. Select the exact external DEV project independently; the SQL GUC is not a project-identity proof. The transaction requires postgres role/database, PostgreSQL 17, the three known migration-lineage markers, both pre-existing V2 ledger tables, the three existing scoped roles with their observed connection limits, and absence of partial recovery objects. No historic rows or roles are changed. Default API grants on the new objects are revoked and three FORCE RLS tables and six policies are checked before commit. The consent-writer limit is 2, as independently observed in DEV; issuer and reader limits remain 1.
+
+The network-none PG17 test applies the exact hosted candidate to a synthetic postgres database, with synthetic lineage, API roles and intentionally broad default grants. It tests refused missing gate/wrong project/lineage/reapply, unchanged historic sentinels, API privilege denial, exact binding, separate issuer/confirmation writer, independent readback and expiry. 55/55 local checks passed. CI-equivalent source suite 98/98 passed. No live migration or new credential was used. Runtime OTP remains unmounted and disabled. The existing one-shot protocol still requires a reviewed recovery strategy if an issue is consumed but mail or confirmation fails; do not delete rows or retry by weakening constraints.

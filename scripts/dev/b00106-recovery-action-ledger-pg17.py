@@ -12,6 +12,7 @@ if sys.argv[1:] != ['DISPOSABLE_PG17_RECOVERY_LEDGER_ONLY']:
     raise SystemExit('Explicit isolated fixture argument required')
 ROOT = pathlib.Path(__file__).resolve().parent
 SQL = (ROOT / 'b00106-recovery-action-ledger-fixture.sql').read_text()
+CSTDEV_SQL = (ROOT / 'b00106-recovery-action-ledger-cstdev-review-candidate.sql').read_text()
 NAME = 'b00106-recovery-qa-' + uuid.uuid4().hex[:12]
 ISSUER = 'ai_task_b00106_v2_owner_issuer_dev'
 READER = 'ai_task_b00106_owner_approval_reader_dev'
@@ -26,7 +27,7 @@ count = 0
 def run(args, data=None):
     return subprocess.run(args, input=data, text=True, capture_output=True, timeout=30)
 
-def psql(sql, role='postgres', db='b00106_recovery_qa'):
+def psql(sql, role='postgres', db='postgres'):
     return run(['docker','exec','-i',NAME,'psql','-X','-qAt','-v','ON_ERROR_STOP=1',
                 '-U',role,'-d',db], '\\set VERBOSITY verbose\n'+sql+'\n')
 
@@ -75,12 +76,43 @@ try:
         time.sleep(0.5)
     else: raise RuntimeError('Disposable PG17 not ready')
     for role in [ISSUER,READER,CONFIRM_WRITER]:
-        expect('fixture_role_'+role, psql(f'CREATE ROLE {role} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS CONNECTION LIMIT 1;',db='postgres'))
-    for db in ['b00106_recovery_qa','b00106_recovery_qa_expiry']:
-        expect('fixture_database_'+db,psql(f'CREATE DATABASE {db};',db='postgres'))
-        expect('fixture_schema_'+db,psql(f'CREATE SCHEMA ai_task_bridge; GRANT USAGE ON SCHEMA ai_task_bridge TO {ISSUER},{READER},{CONFIRM_WRITER};',db=db))
-        expect('default_off_'+db,psql(SQL,db=db),False,'DISPOSABLE_RECOVERY_FIXTURE_REQUIRED')
-        expect('ddl_'+db,psql("SET cst.b00106_recovery_fixture='DISPOSABLE_PG17_ONLY';\n"+SQL,db=db))
+        expect('fixture_role_'+role, psql(f'CREATE ROLE {role} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS CONNECTION LIMIT {2 if role==CONFIRM_WRITER else 1};',db='postgres'))
+    # The hosted migration is exercised against a synthetic postgres DB
+    # with synthetic lineage, no network, and no mounted credentials.
+    for role in ['anon','authenticated','service_role']:
+        expect('fixture_api_role_'+role,psql(f'CREATE ROLE {role} NOLOGIN;'))
+    expect('fixture_schema_postgres',psql(f'CREATE SCHEMA ai_task_bridge; GRANT USAGE ON SCHEMA ai_task_bridge TO {ISSUER},{READER},{CONFIRM_WRITER};'))
+    expect('synthetic_lineage',psql("""
+      CREATE SCHEMA supabase_migrations;
+      CREATE TABLE supabase_migrations.schema_migrations(version text primary key,name text);
+      INSERT INTO supabase_migrations.schema_migrations VALUES
+       ('20261209090638','b00106_v2_exact_action_dormant_otp_ledgers_20261209'),
+       ('20261207175104','b00106_v2_custodian_event13_nologin_stage_dev_20261208');
+      CREATE TABLE ai_task_bridge.b00106_v2_action_otp_issues(sentinel text);
+      CREATE TABLE ai_task_bridge.b00106_v2_action_otp_consumptions(sentinel text);
+      INSERT INTO ai_task_bridge.b00106_v2_action_otp_issues VALUES('preserve-issue');
+      INSERT INTO ai_task_bridge.b00106_v2_action_otp_consumptions VALUES('preserve-attempt');
+      ALTER DEFAULT PRIVILEGES IN SCHEMA ai_task_bridge GRANT ALL ON TABLES TO anon, authenticated, service_role;
+    """))
+    gate="SET cst.verified_supabase_project_ref='xssrfshdrtdfupgqwfdw'; SET cst.b00106_recovery_migration_approval='EXPLICIT_REVIEWED_CST_DEV_RECOVERY_LEDGER_ONCE';\n"
+    expect('hosted_default_off',psql(CSTDEV_SQL),False,'EXACT_CST_DEV_RECOVERY_MIGRATION_GATE_REQUIRED')
+    expect('wrong_project',psql(gate.replace('xssrfshdrtdfupgqwfdw','wrong-project')+CSTDEV_SQL),False,'EXACT_CST_DEV_RECOVERY_MIGRATION_GATE_REQUIRED')
+    expect('missing_lineage',psql(gate+CSTDEV_SQL),False,'DEV_MIGRATION_LINEAGE_MISMATCH')
+    expect('lineage_complete',psql("INSERT INTO supabase_migrations.schema_migrations VALUES('20261207192103','b00106_event13_writer_expired_nologin_guard_dev_20261208');"))
+    expect('hosted_candidate_ddl',psql(gate+CSTDEV_SQL))
+    expect('migration_repeat_denied',psql(gate+CSTDEV_SQL),False,'RECOVERY_MIGRATION_ALREADY_PRESENT_OR_PARTIAL')
+    r=psql("SELECT (SELECT sentinel FROM ai_task_bridge.b00106_v2_action_otp_issues)||':'||(SELECT sentinel FROM ai_task_bridge.b00106_v2_action_otp_consumptions);")
+    expect('historical_sentinels_preserved',r)
+    assert r.stdout.strip()=='preserve-issue:preserve-attempt'
+    for role in ['anon','authenticated','service_role']:
+        # NOLOGIN principals are simulated with SET ROLE in the local fixture.
+        expect('api_select_denied_'+role,psql(f'SET ROLE {role}; SELECT * FROM '+ISSUE),False,'42501')
+        expect('api_insert_denied_'+role,psql(f'SET ROLE {role}; '+issue()),False,'42501')
+    db='b00106_recovery_qa_expiry'
+    expect('fixture_database_'+db,psql(f'CREATE DATABASE {db};'))
+    expect('fixture_schema_'+db,psql(f'CREATE SCHEMA ai_task_bridge; GRANT USAGE ON SCHEMA ai_task_bridge TO {ISSUER},{READER},{CONFIRM_WRITER};',db=db))
+    expect('default_off_'+db,psql(SQL,db=db),False,'DISPOSABLE_RECOVERY_FIXTURE_REQUIRED')
+    expect('ddl_'+db,psql("SET cst.b00106_recovery_fixture='DISPOSABLE_PG17_ONLY';\n"+SQL,db=db))
     expect('wrong_action',psql(issue(action='DESIGN_ONLY'),ISSUER),False)
     expect('wrong_job',psql(issue(job_id='11111111-1111-4111-8111-111111111111'),ISSUER),False)
     expect('ttl_301_refused',psql(issue(301),ISSUER),False,'23514')
