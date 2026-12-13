@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {canonicalJson} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
+import {SUCCESSOR_ACTION,successorAuthorizationManifest,inspectSuccessorReservationIntent} from './b00106-successor-reservation.mjs';
 
 const ACTION='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1';
 const ROLE='ai_task_b00106_owner_approval_reader_dev';
@@ -24,12 +25,12 @@ function normalize(record,fields){
 }
 
 /** Pure consistency check; inputs alone are not proof of authenticated origin. */
-export function inspectB00106RecoveryConsent({issue,attempt,confirmation,checkpoint,reviewEvidence,dbObservedAt}={}){
+function inspectGenerationConsent({issue,attempt,confirmation,checkpoint,reviewEvidence,dbObservedAt}={},action=ACTION){
  const i=normalize(issue,issueFields),a=normalize(attempt,[...attemptFields,'attempted_at']),
  c=normalize(confirmation,[...attemptFields,'confirmed_at']);
  const observed=time(dbObservedAt),issued=time(i.issued_at),expires=time(i.expires_at),
  created=time(i.created_at),attempted=time(a.attempted_at),confirmed=time(c.confirmed_at);
- if(i.job_id!==B006_RECLAIM_BRIDGE||i.action!==ACTION||
+ if(i.job_id!==B006_RECLAIM_BRIDGE||i.action!==action||
  !/^[a-f0-9]{40}$/.test(i.candidate_sha??'')||
  [...common.slice(2).filter(k=>k!=='candidate_sha'),'owner_session_sha256'].some(k=>!hex(i[k]))||
  common.some(k=>a[k]!==i[k]||c[k]!==i[k])||
@@ -51,7 +52,7 @@ export function inspectB00106RecoveryConsent({issue,attempt,confirmation,checkpo
  time(reviewEvidence.reviewedAt)>issued||sha(reviewEvidence)!==i.review_evidence_sha256)
   fail('CURRENT_REVIEW_MISMATCH');
  return Object.freeze({kind:'B00106_RECOVERY_CONSENT_LINEAGE_READBACK',
-  bridgeJobId:B006_RECLAIM_BRIDGE,action:ACTION,sourceCommit:POSTNATIVE_SOURCE,
+  bridgeJobId:B006_RECLAIM_BRIDGE,action,sourceCommit:POSTNATIVE_SOURCE,
   candidateSha:i.candidate_sha,snapshotSha256:i.snapshot_sha256,
   historicalReceiptSha256:i.historical_receipt_sha256,reviewEvidenceSha256:i.review_evidence_sha256,
   consentSha256:a.consent_sha256,issueNonceSha256:i.issue_nonce_sha256,
@@ -64,8 +65,34 @@ export function inspectB00106RecoveryConsent({issue,attempt,confirmation,checkpo
   releaseDecision:'NO_GO_ATOMIC_PRODUCER_AND_RECEIVER_BINDING_REQUIRED'});
 }
 
+export const inspectB00106RecoveryConsent=input=>inspectGenerationConsent(input,ACTION);
+
+// Convert the exact three new-action ledger records into a source-only
+// producer intent. The manifest digest, rather than the old checkpoint
+// digest, is the new snapshot binding. Never accept an old action receipt.
+export function inspectB00106SuccessorConsent({authorizationManifest,historicalReceiptSha256,
+ dbObservedAt,reviewEvidence,issue,attempt,confirmation}={}){
+ const m=successorAuthorizationManifest(authorizationManifest);
+ const lineage=inspectGenerationConsent({issue,attempt,confirmation,reviewEvidence,dbObservedAt,
+  checkpoint:{sourceCommit:POSTNATIVE_SOURCE,snapshotSha256:m.manifestSha256,
+   historicalCustodianReceiptSha256:historicalReceiptSha256,dbObservedAt}},SUCCESSOR_ACTION);
+ if(lineage.candidateSha!==m.manifest.candidateSha||lineage.reviewEvidenceSha256!==m.manifest.reviewEvidenceSha256)
+  fail('SUCCESSOR_MANIFEST_REVIEW_MISMATCH');
+ const intent=Object.freeze({...authorizationManifest,consentSha256:lineage.consentSha256,
+  issueNonceSha256:lineage.issueNonceSha256,issuedAt:new Date(time(issue.issued_at)).toISOString(),
+  confirmedAt:lineage.confirmedAt,expiresAt:new Date(time(issue.expires_at)).toISOString()});
+ const plan=inspectSuccessorReservationIntent(intent,dbObservedAt);
+ if(plan.payload.authorizationManifestSha256!==lineage.snapshotSha256)fail('SUCCESSOR_MANIFEST_MISMATCH');
+ return Object.freeze({kind:'B00106_SUCCESSOR_CONSENT_READBACK_SOURCE_ONLY',intent,
+  manifestSha256:m.manifestSha256,confirmationRecordSha256:lineage.confirmationRecordSha256,
+  successorId:m.manifest.successorId,exactLedgerBinding:true,independentDbAuthenticated:false,
+  reviewAuthenticated:false,grantsClaim:false,grantsExecution:false,grantsAck:false});
+}
+
 /** Reuse the existing dedicated approval reader; never call a write port. */
-export async function readB00106RecoveryConsent({client,checkpoint,reviewEvidence}={}){
+async function readGenerationConsent({client,checkpoint,reviewEvidence,authorizationManifest,historicalReceiptSha256}={},action=ACTION){
+ if(action===SUCCESSOR_ACTION&&!(process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'&&
+ process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.B00106_SUCCESSOR_OTP_FIXTURE_ENABLED==='true'))fail('SUCCESSOR_RUNTIME_UNMOUNTED');
  if(!client||typeof client.query!=='function')fail('DEDICATED_READER_REQUIRED');
  let began=false;
  try{
@@ -82,14 +109,19 @@ export async function readB00106RecoveryConsent({client,checkpoint,reviewEvidenc
    ['attempt','attempts',[...attemptFields,'attempted_at']],
    ['confirmation','confirmations',[...attemptFields,'confirmed_at']]]){
    const q=await client.query('SELECT '+fields.join(',')+' FROM ai_task_bridge.b00106_recovery_otp_'+table+
-     ' WHERE job_id=$1::uuid AND action=$2::text LIMIT 2',[B006_RECLAIM_BRIDGE,ACTION]);
+     ' WHERE job_id=$1::uuid AND action=$2::text LIMIT 2',[B006_RECLAIM_BRIDGE,action]);
    if(q.rowCount!==1||q.rows.length!==1)fail('EXACT_'+key.toUpperCase()+'_REQUIRED');
    records[key]=q.rows[0];
   }
   const clock=await client.query('SELECT clock_timestamp() AS observed_at');
   if(clock.rowCount!==1)fail('DB_CLOCK_REQUIRED');
-  const result=inspectB00106RecoveryConsent({...records,checkpoint,reviewEvidence,dbObservedAt:clock.rows[0].observed_at});
+  const dbObservedAt=clock.rows[0].observed_at;
+  const result=action===SUCCESSOR_ACTION?inspectB00106SuccessorConsent({...records,authorizationManifest,
+   historicalReceiptSha256,reviewEvidence,dbObservedAt}):inspectB00106RecoveryConsent({...records,checkpoint,reviewEvidence,dbObservedAt});
   await client.query('ROLLBACK');began=false;
   return Object.freeze({...result,readerPrincipalAndLedgerGrantsChecked:true});
  }finally{if(began)await client.query('ROLLBACK').catch(()=>{})}
 }
+
+export const readB00106RecoveryConsent=input=>readGenerationConsent(input,ACTION);
+export const readB00106SuccessorConsentFixture=input=>readGenerationConsent(input,SUCCESSOR_ACTION);

@@ -2,6 +2,7 @@
 """Disposable, network-none PG17 fixture only. No hosted connection or runtime authority."""
 from concurrent.futures import ThreadPoolExecutor
 from b00106_successor_reservation_qa import run_successor_reservation_tests
+from b00106_successor_ledger_qa import run_successor_ledger_tests
 import pathlib
 import secrets
 import subprocess
@@ -208,6 +209,7 @@ try:
     expect('expired_attempt_denied',psql(attempt(),ISSUER,'b00106_recovery_qa_expiry'),False,'23514')
     print(f'PG17_RECOVERY_LEDGER_QA={count}/{count} PASS; NO_LIVE_DB; NO_APPROVAL_OR_EXECUTION',flush=True)
     run_successor_reservation_tests(psql)
+    run_successor_ledger_tests(psql)
 finally:
     if started:
         run(['docker','rm','-f',NAME])

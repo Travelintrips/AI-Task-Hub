@@ -43,7 +43,7 @@ export function createB00106RecoveryRuntimePorts(){
     if(!ROLES.includes(r.rolname)||!TABLES.includes(r.table_name)||r.scoped!==true||r.rls!==true||
      r.ins!==(r.rolname===writer)||r.sel!==(r.rolname===ROLES[1])||r.extra!==false)fail('ROLE_DRIFT');
    }
-   const q=(await c.query("SELECT (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_issues) AS issues,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_attempts) AS attempts,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_confirmations) AS confirmations")).rows[0];
+   const q=(await c.query("SELECT (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_issues WHERE job_id=$1::uuid AND action=$2) AS issues,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_attempts WHERE job_id=$1::uuid AND action=$2) AS attempts,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_confirmations WHERE job_id=$1::uuid AND action=$2) AS confirmations",['978fd789-c82f-487a-8a6c-ba5039f0bf5c','APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1'])).rows[0];
    if(!q||![q.issues,q.attempts,q.confirmations].every(x=>x===0||x===1)||q.confirmations>q.attempts||q.attempts>q.issues)
     fail('LEDGER_STATE_INVALID');
    await c.query('ROLLBACK');return Object.freeze(q);

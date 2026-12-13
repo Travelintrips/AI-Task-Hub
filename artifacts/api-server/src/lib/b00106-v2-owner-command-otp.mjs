@@ -19,6 +19,8 @@ import {inspectB00106V2RecordedCustodianForOwnerOtp,
 import {isB00106RecoveryLiveEnabled} from './b00106-recovery-runtime-gate.mjs';
 import {requireB00106RecoveryHostCheckpoint} from './b00106-recovery-snapshot-client.mjs';
 import {requireB00106RecoveryGithubReview} from './b00106-recovery-github-review.mjs';
+import {SUCCESSOR_ACTION,successorAuthorizationManifest,inspectSuccessorParentFacts} from './b00106-successor-reservation.mjs';
+import {inspectB00106SuccessorPredecessor} from './b00106-successor-predecessor.mjs';
 
 export const B00106_V2_OWNER_OTP_ACTION=
  'APPROVE_EXACT_CST_DEV_B00106_V2_CUSTODIAN_RECEIPT';
@@ -414,7 +416,47 @@ function recoveryContext(input,at,mac){
   ownerAuthVerifiedAt:owner.ownerAuthVerifiedAt,
   ownerEmailHmac:owner.ownerEmailHmac,ownerSessionHmac:owner.ownerSessionHmac}};
 }
-const recoveryOtpHash=(mac,body,otp)=>digest(mac,'RECOVERY_OTP_CODE',
+// The successor must not use the old expired-RUNNING checkpoint as fresh
+// authorization. Until its actual independent exclusion/observer ports exist,
+// this context is reachable ONLY in an explicit isolated Node test.
+function successorContext(input,at,mac){
+ if(!recordedSourceOnly()||process.env.B00106_SUCCESSOR_OTP_FIXTURE_ENABLED!=='true')
+  deny('SUCCESSOR_RUNTIME_UNMOUNTED');
+ if(input.explicitAction!==SUCCESSOR_ACTION||!iso(input.dbObservedAt)||
+    Math.abs(Date.parse(input.dbObservedAt)-at)>5000)
+  deny('SUCCESSOR_EXACT_ACTION_AND_CLOCK_REQUIRED');
+ const authorization=successorAuthorizationManifest(input.authorizationManifest);
+ const m=authorization.manifest,r=input.reviewEvidence;
+ if(!exact(r,['headSha','ciHeadSha','author','reviewer','reviewId','state','ciConclusion','reviewedAt'])||
+    r.headSha!==m.candidateSha||r.ciHeadSha!==m.candidateSha||
+    r.state!=='APPROVED'||r.ciConclusion!=='success'||
+    !/^[A-Za-z0-9_-]{1,100}$/.test(r.author??'')||
+    !/^[A-Za-z0-9_-]{1,100}$/.test(r.reviewer??'')||
+    r.author.toLowerCase()===r.reviewer.toLowerCase()||
+    !/^[1-9][0-9]{0,19}$/.test(r.reviewId??'')||!iso(r.reviewedAt)||
+    Date.parse(r.reviewedAt)>at||sha(canonicalJson(r))!==m.reviewEvidenceSha256)
+  deny('SUCCESSOR_EXACT_DISTINCT_REVIEW_REQUIRED');
+ inspectSuccessorParentFacts(input.parentFacts,{payload:m});
+ const predecessor=inspectB00106SuccessorPredecessor(input.predecessorSnapshot);
+ if(input.parentFacts.dbObservedAt!==input.dbObservedAt||
+    Math.abs(Date.parse(predecessor.dbObservedAt)-at)>5000||
+    predecessor.acceptanceSha256!==m.predecessorAcceptanceSha256||
+    !HEX.test(input.historicalReceiptSha256??''))
+  deny('SUCCESSOR_CURRENT_EVIDENCE_REQUIRED');
+ const owner=actor({user:input.user,sessionToken:input.sessionToken,env:input.env,nowMs:at,mac});
+ return {owner,bindings:{sourceCommit:m.frozenSourceCommit,candidateSha:m.candidateSha,
+  snapshotSha256:authorization.manifestSha256,historicalReceiptSha256:input.historicalReceiptSha256,
+  reviewEvidenceSha256:m.reviewEvidenceSha256,ownerId:owner.ownerId,
+  ownerAuthSupabaseId:owner.ownerAuthSupabaseId,ownerAuthVerifiedAt:owner.ownerAuthVerifiedAt,
+  ownerEmailHmac:owner.ownerEmailHmac,ownerSessionHmac:owner.ownerSessionHmac}};
+}
+const recoveryProfile=Object.freeze({action:B00106_RECOVERY_OWNER_OTP_ACTION,
+ kind:'B00106_RECOVERY_OWNER_OTP_TICKET',prefix:'b00106-recovery-v1',
+ domain:'RECOVERY',context:recoveryContext,label:'pemulihan'});
+const successorProfile=Object.freeze({action:SUCCESSOR_ACTION,
+ kind:'B00106_SUCCESSOR_OWNER_OTP_TICKET',prefix:'b00106-successor-v1',
+ domain:'SUCCESSOR',context:successorContext,label:'successor'});
+const recoveryOtpHash=(mac,body,otp,profile)=>digest(mac,profile.domain+'_OTP_CODE',
  body.ticketId+'\n'+body.nonce+'\n'+otp);
 const recoveryResult=(kind,extra)=>Object.freeze({kind,...extra,
  sourceOnly:true,reviewProvenanceAuthenticatedHere:false,
@@ -422,19 +464,19 @@ const recoveryResult=(kind,extra)=>Object.freeze({kind,...extra,
  ledgerIndependentlyVerified:false,ownerApprovalRecorded:false,
  grantsClaim:false,grantLease:false,grantsExecution:false,grantsAck:false,
  releaseDecision:'NO_GO_RECOVERY_GENERATION_RUNTIME_NOT_BOUND'});
-export async function issueB00106RecoveryOwnerOtp(input={}){
+async function issueGenerationOwnerOtp(input,profile){
  const at=now(input.nowMs),mac=secret(input.secretBase64url);
- const {owner,bindings}=recoveryContext(input,at,mac);
+ const {owner,bindings}=profile.context(input,at,mac);
  if(typeof input.reserveIssuePermit!=='function'||typeof input.deliverOtp!=='function')
   deny('RECOVERY_DURABLE_ISSUE_AND_MAIL_REQUIRED');
  const otp=randomInt(0,10**LENGTH).toString().padStart(LENGTH,'0');
- const body={kind:'B00106_RECOVERY_OWNER_OTP_TICKET',version:1,environment:'CST-DEV',
-  action:B00106_RECOVERY_OWNER_OTP_ACTION,bridgeJobId:B006_RECLAIM_BRIDGE,...bindings,
+ const body={kind:profile.kind,version:1,environment:'CST-DEV',
+  action:profile.action,bridgeJobId:B006_RECLAIM_BRIDGE,...bindings,
   nonce:randomBytes(32).toString('base64url'),ticketId:randomUUID(),
   issuedAt:new Date(at).toISOString(),expiresAt:new Date(at+RECORDED_MAX_AGE_MS).toISOString()};
- body.otpHmac=recoveryOtpHash(mac,body,otp);
+ body.otpHmac=recoveryOtpHash(mac,body,otp,profile);
  const encoded=Buffer.from(canonicalJson(body)).toString('base64url');
- const ticket='b00106-recovery-v1.'+encoded+'.'+hm(mac,'RECOVERY_TICKET',encoded).toString('base64url');
+ const ticket=profile.prefix+'.'+encoded+'.'+hm(mac,profile.domain+'_TICKET',encoded).toString('base64url');
  const reservation=Object.freeze({jobId:B006_RECLAIM_BRIDGE,action:body.action,
   historicalReceiptSha256:body.historicalReceiptSha256,snapshotSha256:body.snapshotSha256,
   candidateSha:body.candidateSha,reviewEvidenceSha256:body.reviewEvidenceSha256,
@@ -443,28 +485,28 @@ export async function issueB00106RecoveryOwnerOtp(input={}){
  let saved;try{saved=await input.reserveIssuePermit(reservation)}catch{deny('RECOVERY_ISSUE_RESERVATION_UNAVAILABLE')}
  if(saved?.accepted!==true||saved.rowCount!==1)deny('RECOVERY_ISSUE_NOT_UNIQUELY_RESERVED');
  let sent;try{sent=await input.deliverOtp({to:owner.email,
-  subject:'OTP pemulihan khusus B001-06 CST-DEV',
-  text:'Kode persetujuan pemulihan B001-06 CST-DEV: '+otp+'. Berlaku 5 menit, hanya untuk generasi pemulihan ini.'})}catch{}
+  subject:'OTP '+profile.label+' khusus B001-06 CST-DEV',
+  text:'Kode persetujuan '+profile.label+' B001-06 CST-DEV: '+otp+'. Berlaku 5 menit, hanya untuk generasi '+profile.label+' ini.'})}catch{}
  if(sent?.ok!==true)deny('RECOVERY_EMAIL_DELIVERY_UNCONFIRMED');
- return recoveryResult('B00106_RECOVERY_OWNER_OTP_ISSUED_SOURCE_ONLY',
+ return recoveryResult('B00106_'+profile.domain+'_OWNER_OTP_ISSUED_SOURCE_ONLY',
   {ticket,expiresAt:body.expiresAt,action:body.action,issuePortReportedAccepted:true});
 }
-export async function confirmB00106RecoveryOwnerOtpOnce(input={}){
+async function confirmGenerationOwnerOtpOnce(input,profile){
  const at=now(input.nowMs),mac=secret(input.secretBase64url);
- const {bindings}=recoveryContext(input,at,mac);
+ const {bindings}=profile.context(input,at,mac);
  if(typeof input.reserveAttemptOnce!=='function')deny('RECOVERY_ATOMIC_ATTEMPT_REQUIRED');
  const ticket=input.ticket;
  if(typeof ticket!=='string'||ticket.length>4096||
-    !/^b00106-recovery-v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(ticket))
+    !ticket.startsWith(profile.prefix+'.')||!/^b00106-(?:recovery|successor)-v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(ticket))
   deny('RECOVERY_TICKET_INVALID');
  const [,encoded,signature]=ticket.split('.');
  const bytes=Buffer.from(encoded,'base64url'),actual=Buffer.from(signature,'base64url');
  if(bytes.toString('base64url')!==encoded||actual.toString('base64url')!==signature||
-    !equal(hm(mac,'RECOVERY_TICKET',encoded),actual))deny('RECOVERY_TICKET_AUTHENTICATION_INVALID');
+    !equal(hm(mac,profile.domain+'_TICKET',encoded),actual))deny('RECOVERY_TICKET_AUTHENTICATION_INVALID');
  let body;try{body=JSON.parse(bytes.toString('utf8'))}catch{deny('RECOVERY_TICKET_INVALID')}
  if(!exact(body,recoveryFields)||canonicalJson(body)!==bytes.toString('utf8')||
-    body.kind!=='B00106_RECOVERY_OWNER_OTP_TICKET'||body.version!==1||body.environment!=='CST-DEV'||
-    body.action!==B00106_RECOVERY_OWNER_OTP_ACTION||body.bridgeJobId!==B006_RECLAIM_BRIDGE||
+    body.kind!==profile.kind||body.version!==1||body.environment!=='CST-DEV'||
+    body.action!==profile.action||body.bridgeJobId!==B006_RECLAIM_BRIDGE||
     Object.entries(bindings).some(([k,v])=>body[k]!==v)||
     !UUID.test(body.ticketId)||!iso(body.issuedAt)||!iso(body.expiresAt)||
     !HEX.test(body.otpHmac)||!/^[A-Za-z0-9_-]{43}$/.test(body.nonce??''))
@@ -479,12 +521,18 @@ export async function confirmB00106RecoveryOwnerOtpOnce(input={}){
   candidateSha:body.candidateSha,reviewEvidenceSha256:body.reviewEvidenceSha256,
   ticketSha256:sha(ticket),issueNonceSha256:sha(body.nonce),
   consentSha256:sha(canonicalJson(intent)),
-  otpAttemptSha256:digest(mac,'RECOVERY_ATTEMPT',body.ticketId+'\n'+body.nonce+'\n'+attempt)});
+  otpAttemptSha256:digest(mac,profile.domain+'_ATTEMPT',body.ticketId+'\n'+body.nonce+'\n'+attempt)});
  let saved;try{saved=await input.reserveAttemptOnce(record)}catch{deny('RECOVERY_ATTEMPT_RESERVATION_UNAVAILABLE')}
  if(saved?.accepted!==true||saved.rowCount!==1)deny('RECOVERY_ATTEMPT_NOT_UNIQUELY_RESERVED');
- if(attempt==='INVALID_FORMAT'||!equal(Buffer.from(otpHmac,'hex'),Buffer.from(recoveryOtpHash(mac,body,attempt),'hex')))
+ if(attempt==='INVALID_FORMAT'||!equal(Buffer.from(otpHmac,'hex'),Buffer.from(recoveryOtpHash(mac,body,attempt,profile),'hex')))
   deny('RECOVERY_OTP_INVALID_ONE_SHOT_BURNED');
- return recoveryResult('B00106_RECOVERY_OWNER_OTP_CONFIRMED_SOURCE_ONLY',
+ return recoveryResult('B00106_'+profile.domain+'_OWNER_OTP_CONFIRMED_SOURCE_ONLY',
   {ownerOtpCodeMatched:true,attemptPortReportedAccepted:true,consentSha256:record.consentSha256,
    issueNonceSha256:record.issueNonceSha256});
 }
+
+// Fixed wrappers: callers cannot choose action/domain or turn on successor IO.
+export const issueB00106RecoveryOwnerOtp=(input={})=>issueGenerationOwnerOtp(input,recoveryProfile);
+export const confirmB00106RecoveryOwnerOtpOnce=(input={})=>confirmGenerationOwnerOtpOnce(input,recoveryProfile);
+export const issueB00106SuccessorOwnerOtpFixture=(input={})=>issueGenerationOwnerOtp(input,successorProfile);
+export const confirmB00106SuccessorOwnerOtpFixtureOnce=(input={})=>confirmGenerationOwnerOtpOnce(input,successorProfile);
