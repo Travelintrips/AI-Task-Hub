@@ -10,8 +10,10 @@ import {B006_RECLAIM_BRIDGE as PARENT,B006_RECLAIM_CALLBACK} from '../../artifac
 import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,inspectB00106SuccessorPredecessor}
  from '../../artifacts/api-server/src/lib/b00106-successor-predecessor.mjs';
 import {predecessorFixture} from '../../artifacts/api-server/src/lib/b00106-successor-predecessor.fixture.mjs';
+import {readSuccessorObserverPolicyFingerprint} from '../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs';
 import {SUCCESSOR_ACTION,SUCCESSOR_KEY,SUCCESSOR_EVENT_KIND,SUCCESSOR_PARENT_FACTS_SQL,
- inspectSuccessorReservationIntent,reserveSuccessorDisposableRegistry,readSuccessorReservation}
+ inspectSuccessorReservationIntent,reserveSuccessorDisposableRegistry,readSuccessorReservation,
+ readSuccessorReservationFromScopedObserver,readSuccessorObserverSnapshot}
  from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
 const raw=process.env.B00106_SUCCESSOR_TEST_DSN;
 if(process.env.NODE_ENV!=='test'||process.env.NODE_TEST_CONTEXT!=='child-v8'||
@@ -89,4 +91,63 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  assert.equal(await one(admin,"SELECT count(*)::int FROM ai_task_bridge.job_events WHERE job_id=$1 AND kind IN ('JOB_CLAIMED','RESULT_RECORDED','CALLBACK_ACK')",[child]),0);
  assert.equal(await one(admin,"SELECT count(*)::int FROM public.autonomous_batch_jobs WHERE batch_id=$1 AND job_key='B001-06' AND bridge_job_id=$2 AND status='PENDING'",[B006_BATCH,PARENT]),1);
  console.log('REAL_REGISTRY_RESERVATION=PASS; one concurrent winner; exact independent-client readback; original link and history preserved; no dispatch');
+ // Establish the actual existing observer baseline in the same disposable
+ // registry, including the other outbox users and denied foreign identities.
+ await admin.query("CREATE ROLE aicore_dev_runtime NOLOGIN NOINHERIT NOBYPASSRLS; CREATE ROLE ai_task_hostinger LOGIN BYPASSRLS; CREATE ROLE fixture_unreviewed NOLOGIN; GRANT USAGE ON SCHEMA public,ai_task_bridge TO aicore_dev_runtime,ai_task_hostinger; GRANT SELECT,INSERT,UPDATE,DELETE ON public.autonomous_batches,public.autonomous_batch_jobs,public.autonomous_batch_dispatch_outbox TO aicore_dev_runtime,ai_task_hostinger");
+ await admin.query("SET cst.b00106_synthetic_fixture='on'");
+ await admin.query(migration('docs/ops/b00106/observer-rls-synthetic-only.sql'));
+ await admin.query('ALTER ROLE ai_task_b00106_observer_dev LOGIN');
+ const foreignBatch=randomUUID(),foreignBridge=randomUUID(),spoof=randomUUID();
+ await admin.query("INSERT INTO public.autonomous_batches(id,company_id,label) VALUES($1,'foreign','foreign fixture')",[foreignBatch]);
+ await admin.query("INSERT INTO public.autonomous_batch_jobs(batch_id,job_key,title) VALUES($1,'B001-05','foreign predecessor'),($1,'B001-06','foreign job'),($2,'B001-07','future job')",[foreignBatch,B006_BATCH]);
+ await admin.query("INSERT INTO public.autonomous_batch_dispatch_outbox(batch_id,job_key,trigger_job_key,status) VALUES($1,'B001-06','B001-05','DELIVERED'),($2,'B001-07','B001-06','PENDING')",[foreignBatch,B006_BATCH]);
+ await admin.query("INSERT INTO ai_task_bridge.jobs(id,source,external_id,idempotency_key,title) VALUES($1,'OPENCLAW',$2,'foreign-key','foreign job'),($3,'OPENCLAW',$4,'spoof-key','spoof successor')",[foreignBridge,'batch:'+foreignBatch+':job:B001-06',spoof,SUCCESSOR_KEY+':'+spoof]);
+ await admin.query("INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender) VALUES($1,'fixture-foreign-event','JOB_CREATED','fixture'),($2,'fixture-spoof-event','JOB_CREATED','fixture')",[foreignBridge,spoof]);
+ await admin.query("INSERT INTO ai_task_bridge.sessions(source,session_id,state,job_id,last_seen_at) VALUES('OPENCLAW','fixture-foreign-session','RUNNING',$1,now()),('OPENCLAW','fixture-old-inactive','IDLE',$2,now()-interval '1 hour')",[foreignBridge,PARENT]);
+ const sql=migration('scripts/dev/b00106-successor-observer-review-candidate.sql');
+ await assert.rejects(admin.query(sql),/SUCCESSOR_OBSERVER_EXPLICIT_GATE_REQUIRED/);await admin.query('ROLLBACK');
+ await admin.query("SET cst.b00106_successor_observer_fixture='DISPOSABLE_ONLY'");
+ await admin.query('GRANT SELECT ON public.autonomous_batch_dispatch_outbox TO fixture_unreviewed');
+ await assert.rejects(admin.query(sql),/SUCCESSOR_OUTBOX_UNREVIEWED_EXISTING_ROLE/);await admin.query('ROLLBACK');
+ await admin.query('REVOKE SELECT ON public.autonomous_batch_dispatch_outbox FROM fixture_unreviewed');
+ await admin.query(sql);
+ const observerDsn=new URL(raw);observerDsn.username='ai_task_b00106_observer_dev';
+ const observer=new Client({connectionString:observerDsn.href,connectionTimeoutMillis:5000,query_timeout:15000});
+ await observer.connect();t.after(()=>observer.end());
+ console.log('OBSERVER_POLICY_FINGERPRINT='+JSON.stringify(await readSuccessorObserverPolicyFingerprint(observer)));
+ assert.equal(await one(observer,'SELECT count(*)::int FROM public.autonomous_batches'),1);
+ assert.equal(await one(observer,'SELECT count(*)::int FROM public.autonomous_batch_jobs'),2);
+ assert.equal(await one(observer,'SELECT count(*)::int FROM ai_task_bridge.jobs'),3);
+ assert.equal(await one(observer,'SELECT count(*)::int FROM ai_task_bridge.job_events'),21);
+ assert.equal(await one(observer,'SELECT count(job_id)::int FROM ai_task_bridge.sessions'),1);
+ assert.equal(await one(observer,'SELECT count(job_key)::int FROM public.autonomous_batch_dispatch_outbox'),2);
+ for(const q of ['SELECT session_id FROM ai_task_bridge.sessions','SELECT lease_token FROM public.autonomous_batch_dispatch_outbox',
+  "UPDATE ai_task_bridge.jobs SET status='QUEUED'","DELETE FROM ai_task_bridge.job_events",
+  "INSERT INTO ai_task_bridge.sessions(source,session_id,state) VALUES('OPENCLAW','denied','RUNNING')"])
+  await assert.rejects(observer.query(q),e=>e.code==='42501'||e.code==='25006');
+ // Read all the original proof and successor reservation using the separate
+ // actual observer LOGIN, not a postgres readback masquerading as that role.
+ const scoped=await readSuccessorReservationFromScopedObserver({client:observer,plan,receiptId:receipt.receiptId});
+ assert.equal(scoped.parentUnchanged,true);assert.equal(scoped.independentDbAuthenticated,false);
+ assert.equal(scoped.scopePolicyVerified,true);
+ const observation=await readSuccessorObserverSnapshot({client:observer});
+ assert.equal(observation.parentFacts.id,PARENT);assert.equal(observation.predecessor.predecessorBridgeId,PREDECESSOR);
+ assert.equal(observation.successor.id,child);assert.equal(observation.oldWorkerExclusionVerified,false);
+ assert.equal(observation.grantsExecution,false);
+ // A permissive policy alone cannot broaden the observer's restrictive guard.
+ await admin.query('CREATE POLICY fixture_broad_probe ON ai_task_bridge.jobs FOR SELECT TO ai_task_b00106_observer_dev USING(true)');
+ assert.equal(await one(observer,'SELECT count(*)::int FROM ai_task_bridge.jobs'),3);
+ await assert.rejects(readSuccessorObserverSnapshot({client:observer}),/EXACT_POLICY_FINGERPRINT_REQUIRED/);
+ await admin.query('DROP POLICY fixture_broad_probe ON ai_task_bridge.jobs');
+ assert.equal((await readSuccessorObserverSnapshot({client:observer})).scopePolicyVerified,true);
+ await admin.query('SET ROLE aicore_dev_runtime');
+ assert.equal(await one(admin,'SELECT count(*)::int FROM public.autonomous_batch_dispatch_outbox'),4);
+ await admin.query("UPDATE public.autonomous_batch_dispatch_outbox SET status='PENDING' WHERE batch_id=$1 AND job_key='B001-06'",[foreignBatch]);
+ assert.equal(await one(admin,"SELECT status FROM public.autonomous_batch_dispatch_outbox WHERE batch_id=$1 AND job_key='B001-06'",[foreignBatch]),'PENDING');
+ await admin.query('RESET ROLE; SET ROLE pg_read_all_data');
+ assert.equal(await one(admin,'SELECT count(*)::int FROM public.autonomous_batch_dispatch_outbox'),4);
+ await admin.query('RESET ROLE; SET ROLE ai_task_hostinger');
+ assert.equal(await one(admin,'SELECT count(*)::int FROM public.autonomous_batch_dispatch_outbox'),4);
+ await admin.query('RESET ROLE');
+ console.log('SUCCESSOR_OBSERVER_SCOPE=PASS; exact separate login and readback; foreign rows and secret columns denied; existing outbox readers and writers preserved');
 });

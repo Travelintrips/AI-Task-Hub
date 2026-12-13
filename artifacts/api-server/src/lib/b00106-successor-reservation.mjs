@@ -7,6 +7,7 @@ import {B006_RECLAIM_BRIDGE as PARENT,B006_RECLAIM_CALLBACK} from './b00106-noef
 import {POSTNATIVE_RUN,POSTNATIVE_SOURCE,POSTNATIVE_IMMUTABLE} from './b00106-postnative-recovery.mjs';
 import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,
  inspectB00106SuccessorPredecessor} from './b00106-successor-predecessor.mjs';
+import {requireSuccessorObserverScope} from './b00106-successor-observer-scope.mjs';
 export const SUCCESSOR_ACTION='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V1';
 export const SUCCESSOR_KEY='b00106-successor:'+PARENT;
 export const SUCCESSOR_EVENT_ID='b00106-successor-reserved:'+PARENT;
@@ -205,7 +206,7 @@ export async function reserveSuccessorDisposableRegistry({client,intent}={}){
 }
 // Read-only composition can inspect exact persisted reservation after a
 // separate authorized client is provided. Present observer RLS is insufficient.
-export async function readSuccessorReservation({client,plan,receiptId}={}){
+async function readSuccessorReservationInternal({client,plan,receiptId}={},scoped=false){
  if(!client||typeof client.query!=='function')deny('READER_REQUIRED');
  let begun=false;
  try{
@@ -213,10 +214,37 @@ export async function readSuccessorReservation({client,plan,receiptId}={}){
   await client.query("SET LOCAL TIME ZONE 'UTC'");
   const mode=await client.query("SELECT current_setting('transaction_read_only') AS ro,current_setting('transaction_isolation') AS isolation");
   if(row(mode,'ro')!=='on'||mode.rows[0].isolation!=='repeatable read')deny('READ_ONLY_REQUIRED');
+  const scopeProof=scoped?await requireSuccessorObserverScope(client):null;
   const parentFacts=row(await client.query(SUCCESSOR_PARENT_FACTS_SQL,parentArgs),'facts');
   const snapshot=row(await client.query(SUCCESSOR_READBACK_SQL,[SUCCESSOR_KEY]),'snapshot');
   const result=inspectSuccessorReservationReadback({snapshot,parentFacts,plan,receiptId});
   await verifyPredecessor(client,plan);
-  await client.query('ROLLBACK');begun=false;return result;
+  await client.query('ROLLBACK');begun=false;
+  return scoped?Object.freeze({...result,scopePolicyVerified:scopeProof.scopePolicyVerified,observerRole:scopeProof.role}):result;
+ }finally{if(begun)await client.query('ROLLBACK').catch(()=>{})}
+}
+export const readSuccessorReservation=input=>readSuccessorReservationInternal(input,false);
+export const readSuccessorReservationFromScopedObserver=input=>readSuccessorReservationInternal(input,true);
+// Fixed pre-reservation observation using the same scoped principal and snapshot.
+// An expired lease, absent heartbeat or BLOCKED status is NOT host exclusion.
+export async function readSuccessorObserverSnapshot({client}={}){
+ if(!client||typeof client.query!=='function')deny('READER_REQUIRED');
+ let begun=false;
+ try{
+  await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;
+  await client.query("SET LOCAL TIME ZONE 'UTC'");
+  const scope=await requireSuccessorObserverScope(client);
+  const parentFacts=row(await client.query(SUCCESSOR_PARENT_FACTS_SQL,parentArgs),'facts');
+  const predecessor=inspectB00106SuccessorPredecessor(row(await client.query(B00106_PREDECESSOR_SQL,predecessorArgs),'snapshot'));
+  const children=await client.query(SUCCESSOR_READBACK_SQL,[SUCCESSOR_KEY]);
+  if(![0,1].includes(children.rowCount)||children.rows?.length!==children.rowCount)deny('SUCCESSOR_COUNT_INVALID');
+  const child=children.rows[0]?.snapshot;
+  if(child&&(child.idempotencyKey!==SUCCESSOR_KEY||child.source!=='OPENCLAW'||
+   child.externalId!==successorIdentity(child.id).externalId))deny('SUCCESSOR_IDENTITY_CHANGED');
+  await client.query('ROLLBACK');begun=false;
+  return Object.freeze({kind:'B00106_SUCCESSOR_OBSERVER_SNAPSHOT',parentFacts:Object.freeze(parentFacts),predecessor,
+   successor:child?Object.freeze({id:child.id,status:child.status,hasLease:child.hasLease,hasResult:child.hasResult,hasCallback:child.hasCallback}):null,
+   observerRole:scope.role,scopePolicyVerified:true,oldWorkerExclusionVerified:false,
+   independentDbAuthenticated:false,grantsClaim:false,grantsExecution:false,grantsAck:false,releaseDecision:'NO_GO'});
  }finally{if(begun)await client.query('ROLLBACK').catch(()=>{})}
 }
