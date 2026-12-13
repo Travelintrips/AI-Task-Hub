@@ -67,6 +67,15 @@ try{
  run('run','-d','--rm','--name',name,'-p','127.0.0.1::5432','-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
  pgPort=parseDockerLoopbackPublishedPort(run('port',name,'5432/tcp'));
  await waitForPostgresTcp(name);
+ if(!nextIntentEnabled){
+  // Same disposable Docker cluster; separate empty, explicitly marked database.
+  sql('CREATE DATABASE b00106_successor_registry_qa');
+  sql("ALTER DATABASE b00106_successor_registry_qa SET cst.b00106_successor_fixture='DISPOSABLE_REGISTRY_ONLY'");
+  execFileSync(process.execPath,['--test','scripts/dev/b00106-successor-registry-pg.qa.mjs'],{
+   stdio:'inherit',timeout:60000,env:{PATH:process.env.PATH,NODE_ENV:'test',
+    B00106_SUCCESSOR_DISPOSABLE_REGISTRY:'true',
+    B00106_SUCCESSOR_TEST_DSN:'postgres://postgres@127.0.0.1:'+pgPort+'/b00106_successor_registry_qa'}});
+ }
  sql('CREATE TABLE IF NOT EXISTS ai_tasks(id INTEGER PRIMARY KEY)');
  for(const file of ['20261129_dev_autonomous_batches.sql','20261130_dev_batch_bridge_identity.sql','20261130_dev_batch_dispatch_outbox.sql']){
   run('cp','artifacts/api-server/migrations/'+file,name+':/tmp/'+file);run(...postgresTcpArgs(name,'-f','/tmp/'+file));

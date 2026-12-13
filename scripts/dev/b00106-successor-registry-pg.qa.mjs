@@ -1,0 +1,92 @@
+// Real isolated PostgreSQL test of the actual registry transaction module.
+// The caller creates a fresh loopback-only fixture database and destroys it.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {createHash,randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {B006_BATCH,B006_JOB} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {B006_RECLAIM_BRIDGE as PARENT,B006_RECLAIM_CALLBACK} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
+import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,inspectB00106SuccessorPredecessor}
+ from '../../artifacts/api-server/src/lib/b00106-successor-predecessor.mjs';
+import {predecessorFixture} from '../../artifacts/api-server/src/lib/b00106-successor-predecessor.fixture.mjs';
+import {SUCCESSOR_ACTION,SUCCESSOR_KEY,SUCCESSOR_EVENT_KIND,SUCCESSOR_PARENT_FACTS_SQL,
+ inspectSuccessorReservationIntent,reserveSuccessorDisposableRegistry,readSuccessorReservation}
+ from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
+const raw=process.env.B00106_SUCCESSOR_TEST_DSN;
+if(process.env.NODE_ENV!=='test'||process.env.NODE_TEST_CONTEXT!=='child-v8'||
+ process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY!=='true'||!raw)throw Error('DISPOSABLE_REGISTRY_TEST_ONLY');
+const u=new URL(raw);
+if(!['postgres:','postgresql:'].includes(u.protocol)||u.hostname!=='127.0.0.1'||!u.port||
+ u.username!=='postgres'||u.password||u.search||u.hash||u.pathname!=='/b00106_successor_registry_qa')
+ throw Error('EXACT_LOCAL_FIXTURE_DSN_REQUIRED');
+const requireApi=createRequire(new URL('../../artifacts/api-server/package.json',import.meta.url));
+const {Client}=requireApi('pg');
+const fresh=async()=>{const c=new Client({connectionString:raw,connectionTimeoutMillis:5000,query_timeout:15000});await c.connect();return c};
+const migration=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
+const oldLease=randomUUID(),b5Lease=randomUUID(),child=randomUUID(),h=x=>x.repeat(64);
+const facts=async c=>(await c.query(SUCCESSOR_PARENT_FACTS_SQL,[B006_BATCH,B006_JOB,PARENT])).rows[0].facts;
+const one=async(c,sql,params=[])=>Object.values((await c.query(sql,params)).rows[0])[0];
+async function seed(c){
+ const admission=(await c.query("SELECT current_database() AS db,current_setting('cst.b00106_successor_fixture',true) AS fixture,(inet_server_addr()='127.0.0.1'::inet OR inet_server_addr() <<= '172.16.0.0/12'::inet) AS isolated_network,current_user='postgres' AND session_user='postgres' AS fixture_admin,to_regclass('ai_task_bridge.jobs') IS NULL AS empty")).rows[0];
+ assert.deepEqual(admission,{db:'b00106_successor_registry_qa',fixture:'DISPOSABLE_REGISTRY_ONLY',isolated_network:true,fixture_admin:true,empty:true});
+ await c.query("SET TIME ZONE 'UTC'");
+ await c.query("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF; IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF; END $$");
+ await c.query(migration('supabase/migrations/20261013154257_ai_task_unified_job_registry.sql'));
+ await c.query('CREATE TABLE public.ai_tasks(id integer PRIMARY KEY)');
+ for(const name of ['20261129_dev_autonomous_batches.sql','20261130_dev_batch_bridge_identity.sql','20261130_dev_batch_dispatch_outbox.sql'])
+  await c.query(migration('artifacts/api-server/migrations/'+name));
+ const s=predecessorFixture(),result=JSON.parse(s.resultSummary);
+ await c.query("INSERT INTO public.autonomous_batches(id,company_id,label) VALUES($1,'default','disposable successor registry')",[B006_BATCH]);
+ await c.query("INSERT INTO ai_task_bridge.jobs(id,source,external_id,idempotency_key,title,status,owner,lease_token,lease_until,callback_id,result_summary,callback_received_at,result_verified_at) VALUES($1,'OPENCLAW',$2,$2,'fixture predecessor','COMPLETED',$3,$4,clock_timestamp()-interval '1 hour',$5,$6,$7,$8)",[PREDECESSOR,s.externalId,s.owner,b5Lease,s.callbackId,s.resultSummary,s.callbackReceivedAt,s.resultVerifiedAt]);
+ await c.query("INSERT INTO ai_task_bridge.jobs(id,source,external_id,idempotency_key,title,status,owner,lease_token,lease_until) VALUES($1,'OPENCLAW',$2,$2,'fixture historical parent','BLOCKED','gpt02-dev',$3,clock_timestamp()-interval '1 hour')",[PARENT,'batch:'+B006_BATCH+':job:'+B006_JOB,oldLease]);
+ await c.query("INSERT INTO public.autonomous_batch_jobs(batch_id,job_key,title,status) VALUES($1,'B001-04','fixture trigger','PENDING')",[B006_BATCH]);
+ await c.query("INSERT INTO public.autonomous_batch_jobs(batch_id,job_key,title,status,checkpoint,evidence,bridge_job_id,bridge_callback_id) VALUES($1,'B001-05','fixture predecessor','PASS',$2,$3::jsonb,$4,$5)",[B006_BATCH,s.checkpoint,JSON.stringify(s.evidence),PREDECESSOR,s.callbackId]);
+ await c.query("INSERT INTO public.autonomous_batch_jobs(batch_id,job_key,title,status,bridge_job_id,bridge_callback_id) VALUES($1,'B001-06','fixture parent','PENDING',$2,$3)",[B006_BATCH,PARENT,B006_RECLAIM_CALLBACK]);
+ await c.query("INSERT INTO public.autonomous_batch_dispatch_outbox(batch_id,job_key,trigger_job_key,status) VALUES($1,'B001-05','B001-04','DELIVERED'),($1,'B001-06','B001-05','DELIVERED')",[B006_BATCH]);
+ for(let n=0;n<s.events.length;n++){
+  const e=s.events[n],eventId=e.kind==='JOB_CLAIMED'?(n===1?'claimed:'+randomUUID():'b00105-recovery-claimed:'+(n===4?b5Lease:randomUUID())):e.eventId;
+  if(e.kind==='RESULT_RECORDED')e.payload.resultHash=createHash('sha256').update(JSON.stringify([B006_BATCH,'B001-05',s.owner,b5Lease,s.callbackId,s.resultSummary,e.payload.admissionId])).digest('hex');
+  await c.query('INSERT INTO ai_task_bridge.job_events(id,job_id,event_id,kind,sender,payload,received_at) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7)',[e.id,PREDECESSOR,eventId,e.kind,e.sender,JSON.stringify(e.payload),e.receivedAt]);
+ }
+ await c.query("INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload) SELECT $1,'historical-fixture-'||n,CASE WHEN n IN(2,5,8) THEN 'JOB_CLAIMED' ELSE 'ARCHIVED_FIXTURE' END,'fixture',jsonb_build_object('n',n) FROM generate_series(1,13) n",[PARENT]);
+ const orig=(await c.query(B00106_PREDECESSOR_SQL,[B006_BATCH,'B001-05',PREDECESSOR])).rows[0].snapshot;
+ return inspectB00106SuccessorPredecessor(orig);
+}
+test('actual registry schema: atomic reserve, exclusive identity, immutable parent and separate readback',async t=>{
+ const admin=await fresh(),a=await fresh(),b=await fresh(),reader=await fresh();
+ t.after(async()=>{await Promise.allSettled([admin,a,b,reader].map(c=>c.end()))});
+ const predecessor=await seed(admin),initial=await facts(admin);
+ const timestamp=Date.now(),stamp=d=>new Date(timestamp+d).toISOString();
+ const intent={successorId:child,action:SUCCESSOR_ACTION,candidateSha:'a'.repeat(40),reviewEvidenceSha256:h('a'),
+ parentRowSha256:initial.parentRowSha256,historySha256:initial.historySha256,oldFenceSha256:initial.oldFenceSha256,
+ predecessorAcceptanceSha256:predecessor.acceptanceSha256,exclusionSha256:h('b'),consentSha256:h('c'),issueNonceSha256:h('d'),
+ issuedAt:stamp(-5000),confirmedAt:stamp(-1000),expiresAt:stamp(110000)};
+ const call=(client,extra={})=>reserveSuccessorDisposableRegistry({client,intent:{...intent,...extra}});
+ await assert.rejects(call(a,{action:'APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1'}),/NEW_CONSENT/);
+ await assert.rejects(call(a,{historySha256:h('e')}),/PARENT_NOT_EXCLUDED_OR_CHANGED/);
+ await assert.rejects(call(a,{predecessorAcceptanceSha256:h('e')}),/PREDECESSOR_BINDING_CHANGED/);
+ await assert.rejects(call(a,{issuedAt:stamp(-150000),confirmedAt:stamp(-130000),expiresAt:stamp(100000)}),/FRESH_CONSENT/);
+ await admin.query("INSERT INTO ai_task_bridge.sessions(source,session_id,state,job_id) VALUES('OPENCLAW','fixture-active','RUNNING',$1)",[PARENT]);
+ await assert.rejects(call(a),/PARENT_NOT_EXCLUDED_OR_CHANGED/);
+ await admin.query("DELETE FROM ai_task_bridge.sessions WHERE session_id='fixture-active'");
+ await admin.query("ALTER TABLE ai_task_bridge.job_events ADD CONSTRAINT fixture_fail_reservation CHECK(kind<>'B00106_SUCCESSOR_RESERVED')");
+ await assert.rejects(call(a),e=>e.code==='23514');
+ assert.equal(await one(admin,'SELECT count(*)::int FROM ai_task_bridge.jobs WHERE idempotency_key=$1',[SUCCESSOR_KEY]),0);
+ await admin.query('ALTER TABLE ai_task_bridge.job_events DROP CONSTRAINT fixture_fail_reservation');
+ const results=await Promise.allSettled([call(a),call(b)]);
+ assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+ const receipt=results.find(x=>x.status==='fulfilled').value;
+ assert.equal(receipt.fixtureOnly,true);assert.equal(receipt.grantsExecution,false);
+ await assert.rejects(call(a),/EXACT_ROW_REQUIRED/);
+ const after=await facts(admin);
+ for(const key of ['parentRowSha256','historySha256','oldFenceSha256','eventCount','claimCount'])assert.equal(after[key],initial[key]);
+ const plan=inspectSuccessorReservationIntent(intent,initial.dbObservedAt);
+ const readback=await readSuccessorReservation({client:reader,plan,receiptId:receipt.receiptId});
+ assert.equal(readback.parentUnchanged,true);assert.equal(readback.independentDbAuthenticated,false);
+ assert.equal(await one(admin,'SELECT count(*)::int FROM ai_task_bridge.jobs WHERE idempotency_key=$1 AND status=\'BLOCKED\' AND lease_token IS NULL AND callback_id IS NULL',[SUCCESSOR_KEY]),1);
+ assert.equal(await one(admin,'SELECT count(*)::int FROM ai_task_bridge.job_events WHERE job_id=$1 AND kind=$2',[child,SUCCESSOR_EVENT_KIND]),1);
+ assert.equal(await one(admin,"SELECT count(*)::int FROM ai_task_bridge.job_events WHERE job_id=$1 AND kind IN ('JOB_CLAIMED','RESULT_RECORDED','CALLBACK_ACK')",[child]),0);
+ assert.equal(await one(admin,"SELECT count(*)::int FROM public.autonomous_batch_jobs WHERE batch_id=$1 AND job_key='B001-06' AND bridge_job_id=$2 AND status='PENDING'",[B006_BATCH,PARENT]),1);
+ console.log('REAL_REGISTRY_RESERVATION=PASS; one concurrent winner; exact independent-client readback; original link and history preserved; no dispatch');
+});
