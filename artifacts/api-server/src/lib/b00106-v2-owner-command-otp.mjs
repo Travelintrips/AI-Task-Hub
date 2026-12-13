@@ -16,6 +16,10 @@ import {inspectB00106V2RecordedCustodianForOwnerOtp,
  inspectB00106ExpiredV2RecoveryCheckpoint}
  from './b00106-v2-recorded-custodian-otp-window.mjs';
 
+import {isB00106RecoveryLiveEnabled} from './b00106-recovery-runtime-gate.mjs';
+import {requireB00106RecoveryHostCheckpoint} from './b00106-recovery-snapshot-client.mjs';
+import {requireB00106RecoveryGithubReview} from './b00106-recovery-github-review.mjs';
+
 export const B00106_V2_OWNER_OTP_ACTION=
  'APPROVE_EXACT_CST_DEV_B00106_V2_CUSTODIAN_RECEIPT';
 const DOMAIN='CST_DEV_B00106_V2_OWNER_COMMAND_OTP_V1\n';
@@ -365,9 +369,8 @@ export async function inspectB00106V2OwnerCommandOtpOnce({
 
 // Distinct recovery action after an expired event13. Reuses the existing OTP
 // crypto and Owner identity primitives, NOT the expired nonce or authority.
-// Candidate is deliberately available only to isolated Node tests until the
-// separate action ledger, authenticated review/current-state ports and
-// downstream recovery generation are reviewed and bound.
+// Isolated tests use historical fixtures. Live DEV requires the reviewed image,
+// authenticated read-only checkpoint and exact GitHub review. Execution remains separate.
 export const B00106_RECOVERY_OWNER_OTP_ACTION=
  'APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1';
 const recoveryFields=['kind','version','environment','action','bridgeJobId',
@@ -375,12 +378,19 @@ const recoveryFields=['kind','version','environment','action','bridgeJobId',
  'reviewEvidenceSha256','ownerId','ownerAuthSupabaseId','ownerAuthVerifiedAt',
  'ownerEmailHmac','ownerSessionHmac','nonce','ticketId','issuedAt','expiresAt','otpHmac'];
 function recoveryContext(input,at,mac){
- if(!recordedSourceOnly())deny('RECOVERY_RUNTIME_NOT_ENABLED');
+ const fixture=recordedSourceOnly();
+ if(!fixture&&(!isB00106RecoveryLiveEnabled(process.env)||input.env!==process.env))
+  deny('RECOVERY_RUNTIME_NOT_ENABLED');
  if(input.explicitAction!==B00106_RECOVERY_OWNER_OTP_ACTION)
   deny('RECOVERY_EXPLICIT_ACTION_REQUIRED');
  if(!iso(input.dbObservedAt)||Math.abs(Date.parse(input.dbObservedAt)-at)>5000)
   deny('RECOVERY_CURRENT_DB_CLOCK_REQUIRED');
- const checkpoint=inspectB00106ExpiredV2RecoveryCheckpoint(input);
+ const checkpoint=fixture?inspectB00106ExpiredV2RecoveryCheckpoint(input):
+  requireB00106RecoveryHostCheckpoint(input.hostCheckpoint,at);
+ if(checkpoint.dbObservedAt!==input.dbObservedAt)deny('RECOVERY_CHECKPOINT_CLOCK_MISMATCH');
+ if(!fixture)requireB00106RecoveryGithubReview(input.reviewEvidence,{
+  prNumber:Number(process.env.B00106_RECOVERY_REVIEW_PR),candidateSha:process.env.B00106_RECOVERY_REVIEW_HEAD,
+  expectedMergeSha:process.env.B00106_RECOVERY_REVIEW_MERGE,now:at});
  // These are claims supplied by a future trusted GitHub readback port.
  // This module cannot verify their provenance or whether a human reviewed.
  const r=input.reviewEvidence;

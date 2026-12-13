@@ -267,6 +267,27 @@ if [ "$TARGET" = "development" ] &&
   echo "ISSUE1947_OWNER_HTTP_DEV_ACTIVATION_VERIFIED"
 fi
 
+# Separate recovery consent overlay. Existing DEV staging checks above remain
+# unchanged. No activation unless the reviewed source is the exact build SHA
+# and the already-reviewed root-owned host read socket is present.
+if [ "$TARGET" = "development" ] &&
+   [ "${B00106_RECOVERY_RUNTIME_ACTIVATION_ENABLED:-false}" = "true" ]; then
+  if [ "${B00106_OWNER_RUNTIME_STAGING_ENABLED:-false}" != "true" ] ||
+     [ "${B00106_DEV_CONSENT_HTTP_ACTIVATION_ENABLED:-false}" != "true" ] ||
+     [[ ! "${B00106_RECOVERY_REVIEW_PR:-}" =~ ^[1-9][0-9]{0,8}$ ]] ||
+     [[ ! "${B00106_RECOVERY_REVIEW_HEAD:-}" =~ ^[a-f0-9]{40}$ ]] ||
+     [ "${B00106_RECOVERY_REVIEW_MERGE:-}" != "$AI_TASK_DEV_EXPECTED_SHA" ] ||
+     [ ! -S /run/cst-b00106-recovery/read.sock ] ||
+     [ -L /run/cst-b00106-recovery ] || [ -L /run/cst-b00106-recovery/read.sock ] ||
+     [ "$(stat -c '%u:%a' /run/cst-b00106-recovery)" != "0:755" ] ||
+     [ "$(stat -c '%u:%g:%a' /run/cst-b00106-recovery/read.sock)" != "0:1000:660" ]; then
+    echo "B00106_RECOVERY_REVIEWED_DEV_SOCKET_OR_BUILD_REQUIRED" >&2
+    exit 1
+  fi
+  export B00106_RECOVERY_REVIEW_PR B00106_RECOVERY_REVIEW_HEAD B00106_RECOVERY_REVIEW_MERGE
+  COMPOSE_FILES+=(-f deploy/hostinger/docker-compose.development.b00106-recovery.yml)
+fi
+
 BUILD_ARGS=()
 if [ "$TARGET" = "development" ]; then
   BUILD_ARGS+=(--build-arg "AI_TASK_DEV_BUILD_SHA=$AI_TASK_DEV_EXPECTED_SHA")

@@ -1,0 +1,95 @@
+// Server-internal, read-only reconciliation for the recovery generation.
+// No worker or claim authorization; this does not replace producer CAS.
+import {createHash} from 'node:crypto';
+import {canonicalJson} from './b00106-openai-solution.mjs';
+import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
+import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
+
+const ACTION='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1';
+const ROLE='ai_task_b00106_owner_approval_reader_dev';
+const fail=x=>{throw Error('B00106_RECOVERY_CONSENT_READBACK_'+x)};
+const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const sha=x=>createHash('sha256').update(canonicalJson(x)).digest('hex');
+const common=['job_id','action','historical_receipt_sha256','snapshot_sha256',
+ 'candidate_sha','review_evidence_sha256','ticket_sha256','issue_nonce_sha256'];
+const attemptFields=[...common,'consent_sha256','otp_attempt_sha256'];
+const issueFields=[...common,'owner_session_sha256','issued_at','expires_at','created_at'];
+const exact=(v,fields)=>v&&typeof v==='object'&&!Array.isArray(v)&&
+ Object.keys(v).sort().join('|')===fields.slice().sort().join('|');
+function time(v){const n=Date.parse(v instanceof Date?v.toISOString():v);
+ if(!Number.isFinite(n))fail('INVALID_TIME');return n}
+function normalize(record,fields){
+ if(!exact(record,fields))fail('EXACT_LEDGER_ROW_REQUIRED');
+ return Object.fromEntries(fields.map(k=>[k,record[k] instanceof Date?record[k].toISOString():record[k]]));
+}
+
+/** Pure consistency check; inputs alone are not proof of authenticated origin. */
+export function inspectB00106RecoveryConsent({issue,attempt,confirmation,checkpoint,reviewEvidence,dbObservedAt}={}){
+ const i=normalize(issue,issueFields),a=normalize(attempt,[...attemptFields,'attempted_at']),
+ c=normalize(confirmation,[...attemptFields,'confirmed_at']);
+ const observed=time(dbObservedAt),issued=time(i.issued_at),expires=time(i.expires_at),
+ created=time(i.created_at),attempted=time(a.attempted_at),confirmed=time(c.confirmed_at);
+ if(i.job_id!==B006_RECLAIM_BRIDGE||i.action!==ACTION||
+ !/^[a-f0-9]{40}$/.test(i.candidate_sha??'')||
+ [...common.slice(2).filter(k=>k!=='candidate_sha'),'owner_session_sha256'].some(k=>!hex(i[k]))||
+ common.some(k=>a[k]!==i[k]||c[k]!==i[k])||
+ ['consent_sha256','otp_attempt_sha256'].some(k=>!hex(a[k])||a[k]!==c[k]))
+  fail('LEDGER_BINDING_MISMATCH');
+ if(expires<=issued||expires-issued>300000||created<issued||created>=expires||
+ attempted<created||attempted>=expires||confirmed<attempted||confirmed>=expires||confirmed>observed)
+  fail('LEDGER_CHRONOLOGY_MISMATCH');
+ if(!checkpoint||checkpoint.sourceCommit!==POSTNATIVE_SOURCE||
+ checkpoint.snapshotSha256!==i.snapshot_sha256||
+ checkpoint.historicalCustodianReceiptSha256!==i.historical_receipt_sha256||
+ Math.abs(time(checkpoint.dbObservedAt)-observed)>5000)
+  fail('CURRENT_CHECKPOINT_MISMATCH');
+ if(!reviewEvidence||reviewEvidence.headSha!==i.candidate_sha||
+ reviewEvidence.ciHeadSha!==i.candidate_sha||reviewEvidence.state!=='APPROVED'||
+ reviewEvidence.ciConclusion!=='success'||typeof reviewEvidence.author!=='string'||
+ typeof reviewEvidence.reviewer!=='string'||
+ reviewEvidence.author.toLowerCase()===reviewEvidence.reviewer.toLowerCase()||
+ time(reviewEvidence.reviewedAt)>issued||sha(reviewEvidence)!==i.review_evidence_sha256)
+  fail('CURRENT_REVIEW_MISMATCH');
+ return Object.freeze({kind:'B00106_RECOVERY_CONSENT_LINEAGE_READBACK',
+  bridgeJobId:B006_RECLAIM_BRIDGE,action:ACTION,sourceCommit:POSTNATIVE_SOURCE,
+  candidateSha:i.candidate_sha,snapshotSha256:i.snapshot_sha256,
+  historicalReceiptSha256:i.historical_receipt_sha256,reviewEvidenceSha256:i.review_evidence_sha256,
+  consentSha256:a.consent_sha256,issueNonceSha256:i.issue_nonce_sha256,
+  confirmationRecordSha256:sha(c),confirmedAt:new Date(confirmed).toISOString(),
+  dbObservedAt:new Date(observed).toISOString(),exactLedgerBinding:true,
+  // This function cannot establish the origin of its inputs or assert the
+  // new claim still has an atomic fence. No expired receipt is renewed.
+  independentDbAuthenticated:false,reviewAuthenticated:false,
+  grantsClaim:false,grantsExecution:false,grantsAck:false,
+  releaseDecision:'NO_GO_ATOMIC_PRODUCER_AND_RECEIVER_BINDING_REQUIRED'});
+}
+
+/** Reuse the existing dedicated approval reader; never call a write port. */
+export async function readB00106RecoveryConsent({client,checkpoint,reviewEvidence}={}){
+ if(!client||typeof client.query!=='function')fail('DEDICATED_READER_REQUIRED');
+ let began=false;
+ try{
+  await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');began=true;
+  const principal=await client.query("SELECT current_user AS actor,session_user AS login,current_setting('transaction_read_only') AS readonly,coalesce((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()),false) AS tls,NOT(r.rolsuper OR r.rolbypassrls OR r.rolinherit OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication) AS scoped FROM pg_roles r WHERE r.rolname=current_user");
+  const p=principal?.rows?.[0];
+  if(principal?.rowCount!==1||p?.actor!==ROLE||p.login!==ROLE||p.readonly!=='on'||p.tls!==true||p.scoped!==true)
+   fail('EXACT_READ_ONLY_PRINCIPAL_REQUIRED');
+  const matrix=await client.query("SELECT c.relrowsecurity AND c.relforcerowsecurity AS rls,has_any_column_privilege(current_user,c.oid,'SELECT') AS sel,has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER,MAINTAIN') AS extra FROM pg_class c WHERE c.oid IN ('ai_task_bridge.b00106_recovery_otp_issues'::regclass,'ai_task_bridge.b00106_recovery_otp_attempts'::regclass,'ai_task_bridge.b00106_recovery_otp_confirmations'::regclass)");
+  if(matrix.rowCount!==3||matrix.rows.some(x=>x.rls!==true||x.sel!==true||x.extra!==false))
+   fail('READ_ONLY_LEDGER_GRANTS_REQUIRED');
+  const records={};
+  for(const [key,table,fields] of [['issue','issues',issueFields],
+   ['attempt','attempts',[...attemptFields,'attempted_at']],
+   ['confirmation','confirmations',[...attemptFields,'confirmed_at']]]){
+   const q=await client.query('SELECT '+fields.join(',')+' FROM ai_task_bridge.b00106_recovery_otp_'+table+
+     ' WHERE job_id=$1::uuid AND action=$2::text LIMIT 2',[B006_RECLAIM_BRIDGE,ACTION]);
+   if(q.rowCount!==1||q.rows.length!==1)fail('EXACT_'+key.toUpperCase()+'_REQUIRED');
+   records[key]=q.rows[0];
+  }
+  const clock=await client.query('SELECT clock_timestamp() AS observed_at');
+  if(clock.rowCount!==1)fail('DB_CLOCK_REQUIRED');
+  const result=inspectB00106RecoveryConsent({...records,checkpoint,reviewEvidence,dbObservedAt:clock.rows[0].observed_at});
+  await client.query('ROLLBACK');began=false;
+  return Object.freeze({...result,readerPrincipalAndLedgerGrantsChecked:true});
+ }finally{if(began)await client.query('ROLLBACK').catch(()=>{})}
+}
