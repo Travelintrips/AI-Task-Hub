@@ -177,7 +177,9 @@ export const GetB00106OwnerOtpStatusResponse = zod.object({
   "ownerApprovalRecorded": zod.boolean(),
   "grantsClaim": zod.boolean(),
   "grantsAck": zod.boolean(),
-  "releaseDecision": zod.enum(['NO_GO'])
+  "releaseDecision": zod.enum(['NO_GO']),
+  "priorConsentStatus": zod.enum(['RECORDED_SAME_REVIEW', 'RECORDED_DIFFERENT_REVIEW', 'RECORDED_DIFFERENT_SOURCE', 'RECORDED_REVIEW_UNVERIFIED']).optional(),
+  "priorConsentConfirmedAt": zod.coerce.date().optional()
 })
 
 

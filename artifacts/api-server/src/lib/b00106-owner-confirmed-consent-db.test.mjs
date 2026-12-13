@@ -8,7 +8,7 @@ import {prepareB00106ConfirmedOwnerConsent,
 import {
  B00106_CONSENT_ROLE_SQL,B00106_CONSENT_INSERT_SQL,B00106_CONSENT_READ_SQL,
  inspectB00106ConsentRole,recordB00106ConfirmedConsentOnce,
- makeB00106ConfirmedConsentPort,makeB00106ConsentPreflightPort,
+ makeB00106ConfirmedConsentPort,makeB00106ConsentPreflightPort,makeB00106ExistingConsentReader,
  connectB00106ConsentClient
 } from './b00106-owner-confirmed-consent-db.mjs';
 process.env.NODE_ENV='test';
@@ -227,4 +227,18 @@ test('preflight refuses unavailable or same writer/reader session and always clo
   withReader:async()=>s.writer
  })(),/PREFLIGHT_DISTINCT_SESSIONS_REQUIRED/);
  assert.equal(s.state.insert,0);
+});
+
+test('historical read uses exact owner and independent role, never writes',async()=>{
+ const row=makeConsent();let closed=0;
+ const reader={__b00106ConsentSyntheticTls:true,query:async(sql,values)=>{
+  if(sql===B00106_CONSENT_ROLE_SQL)return {rowCount:1,rows:[roleProof('reader')]};
+  assert.match(sql,/^SELECT .* WHERE job_id=\$1::uuid$/);assert.deepEqual(values,[B006_RECLAIM_BRIDGE]);
+  return {command:'SELECT',rowCount:1,rows:[row]};
+ },end:async()=>{closed++}};
+ const read=makeB00106ExistingConsentReader({withReader:async()=>reader});
+ const result=await read({ownerId:user.id,googleSubjectId:user.authSupabaseId});
+ assert.deepEqual(result,{sourceSha256:row.source_sha256,reviewSha256:row.review_sha256,confirmedAt:row.confirmed_at});
+ await assert.rejects(read({ownerId:'other-owner',googleSubjectId:user.authSupabaseId}),/OWNER_MISMATCH/);
+ assert.equal(closed,2);
 });

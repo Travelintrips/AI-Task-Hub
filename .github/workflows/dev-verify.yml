@@ -234,6 +234,8 @@ jobs:
         run: node --test scripts/dev/b00106-v2-otp300-cstdev-contract.test.mjs
       - name: Verify B001-06 dormant exact-action V2 issuer port is TLS pinned, INSERT only and nonauthorizing
         run: node --test artifacts/api-server/src/lib/b00106-v2-action-ledger-port.test.mjs
+      - name: Verify separate recovery OTP ledger on disposable network-none PostgreSQL 17
+        run: python3 -B scripts/dev/b00106-recovery-action-ledger-pg17.py DISPOSABLE_PG17_RECOVERY_LEDGER_ONLY
       - name: Verify B001-06 additive Owner approval evidence is append-only, readback-only and NO-GO
         run: node --test artifacts/api-server/src/lib/b00106-owner-approval-evidence.test.mjs
       - name: Verify B001-06 root-owned review custody permits nonroot read only, no group write

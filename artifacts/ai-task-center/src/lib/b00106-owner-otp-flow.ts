@@ -40,7 +40,11 @@ export function b00106MemoryGoogleProofUntil(nowMs = Date.now()): number {
   return nowMs + GOOGLE_TOKEN_MEMORY_MAX_MS;
 }
 
-export function assertB00106OtpStatus(input: unknown): { configured: boolean } {
+export type B00106PriorConsentStatus = "RECORDED_SAME_REVIEW" | "RECORDED_DIFFERENT_REVIEW" |
+  "RECORDED_DIFFERENT_SOURCE" | "RECORDED_REVIEW_UNVERIFIED";
+export function assertB00106OtpStatus(input: unknown): {
+  configured: boolean; priorConsentStatus?: B00106PriorConsentStatus; priorConsentConfirmedAt?: string;
+} {
   const v = input as Record<string, unknown> | null;
   if (!v || Array.isArray(v) ||
       v.kind !== "B00106_DEV_OWNER_OTP_HTTP_STATUS_V1" ||
@@ -50,6 +54,16 @@ export function assertB00106OtpStatus(input: unknown): { configured: boolean } {
       v.grantsClaim !== false || v.grantsAck !== false ||
       v.releaseDecision !== "NO_GO")
     throw new Error("B00106_OWNER_OTP_STATUS_INVALID");
+  if (v.priorConsentStatus !== undefined || v.priorConsentConfirmedAt !== undefined) {
+    if (v.configured !== false || typeof v.priorConsentStatus !== "string" ||
+        !["RECORDED_SAME_REVIEW", "RECORDED_DIFFERENT_REVIEW", "RECORDED_DIFFERENT_SOURCE",
+          "RECORDED_REVIEW_UNVERIFIED"].includes(v.priorConsentStatus) ||
+        typeof v.priorConsentConfirmedAt !== "string" ||
+        !Number.isFinite(Date.parse(v.priorConsentConfirmedAt)))
+      throw new Error("B00106_OWNER_OTP_STATUS_INVALID");
+    return { configured: false, priorConsentStatus: v.priorConsentStatus as B00106PriorConsentStatus,
+      priorConsentConfirmedAt: v.priorConsentConfirmedAt };
+  }
   return { configured: v.configured };
 }
 

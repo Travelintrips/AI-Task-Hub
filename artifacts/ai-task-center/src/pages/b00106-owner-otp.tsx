@@ -32,6 +32,7 @@ export default function B00106OwnerOtpPage() {
   const { user, isAuthenticated, isLoading } = useAuth();
   const [mode, setMode] = useState<Mode>(initialMode);
   const [status, setStatus] = useState<Status>("checking");
+  const [priorConsent, setPriorConsent] = useState<{ status: string; confirmedAt: string } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [otp, setOtp] = useState("");
@@ -56,6 +57,7 @@ export default function B00106OwnerOtpPage() {
 
   useEffect(() => {
     if (isLoading) return;
+    setPriorConsent(null);
     if (!owner || !devHost) {
       clearB00106OwnerOtpMemory();
       setStatus("denied");
@@ -78,6 +80,11 @@ export default function B00106OwnerOtpPage() {
       ? assertB00106IdentityOtpStatus(v) : assertB00106OtpStatus(v)).then((result) => {
       if (!cancelled) {
         if (!result.configured && mode === "identity") clearB00106OwnerOtpMemory();
+        if ("priorConsentStatus" in result && result.priorConsentStatus && result.priorConsentConfirmedAt) {
+          clearB00106OwnerOtpMemory();
+          setPriorConsent({ status: result.priorConsentStatus, confirmedAt: result.priorConsentConfirmedAt });
+          setError(null);
+        }
         setStatus(result.configured ? "configured" : "disabled");
       }
     }).catch(() => {
@@ -90,7 +97,7 @@ export default function B00106OwnerOtpPage() {
   }, [isLoading, owner, devHost, user?.id, mode, refreshKey]);
 
   const beginGoogleStepup = () => {
-    if (!devHost || !owner || busy ||
+    if (!devHost || !owner || busy || priorConsent ||
         (mode === "identity" && status !== "configured")) return;
     setError(null);
     setOtp("");
@@ -114,9 +121,16 @@ export default function B00106OwnerOtpPage() {
       headers: { Authorization: "Bearer " + session, Accept: "application/json" },
       signal: AbortSignal.timeout(8000),
     });
-    const ready = mode === "identity"
-      ? assertB00106IdentityOtpStatus(reply).configured
-      : assertB00106OtpStatus(reply).configured;
+    const result = mode === "identity"
+      ? assertB00106IdentityOtpStatus(reply)
+      : assertB00106OtpStatus(reply);
+    const ready = result.configured;
+    if ("priorConsentStatus" in result && result.priorConsentStatus && result.priorConsentConfirmedAt) {
+      clearB00106OwnerOtpMemory();
+      setPriorConsent({ status: result.priorConsentStatus, confirmedAt: result.priorConsentConfirmedAt });
+      setStatus("disabled");
+      throw new Error("Persetujuan historis sudah tercatat. Jangan meminta OTP ulang.");
+    }
     if (!ready) {
       if (mode === "identity") clearB00106OwnerOtpMemory();
       setStatus("disabled");
@@ -225,11 +239,12 @@ export default function B00106OwnerOtpPage() {
           <Button type="button" variant="outline" disabled={busy} onClick={() => setRefreshKey(v => v + 1)}>
             Periksa kesiapan persetujuan lagi
           </Button>}
-        {status === "disabled" && <Alert><ShieldAlert className="h-4 w-4" /><AlertTitle>OTP belum siap</AlertTitle><AlertDescription>{mode === "identity"
+        {mode === "consent" && priorConsent && <Alert><ShieldAlert className="h-4 w-4" /><AlertTitle>Persetujuan Owner historis tercatat</AlertTitle><AlertDescription>Konfirmasi: {new Date(priorConsent.confirmedAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB. {priorConsent.status === "RECORDED_SAME_REVIEW" ? "Bukti cocok dengan review aktif." : "Bukti tidak terverifikasi untuk review aktif; perlu penyelarasan."} Tidak perlu meminta OTP ulang. Claim, worker, ACK dan PROD tetap tidak diizinkan.</AlertDescription></Alert>}
+        {status === "disabled" && !priorConsent && <Alert><ShieldAlert className="h-4 w-4" /><AlertTitle>OTP belum siap</AlertTitle><AlertDescription>{mode === "identity"
           ? "OTP identitas DEV belum siap. Tidak ada OTP dikirim."
           : "Persetujuan terkunci sampai bukti review OpenClaw untuk commit aktif dan kesiapan server PASS. Review tidak perlu diulang hanya karena menunggu OTP."}</AlertDescription></Alert>}
         {status === "denied" && <Alert variant="destructive"><ShieldAlert className="h-4 w-4" /><AlertTitle>Kesiapan belum dapat diverifikasi</AlertTitle><AlertDescription>Periksa sesi Super Admin dan backend DEV. Tidak ada OTP dikirim.</AlertDescription></Alert>}
-        {(status === "configured" || (mode === "consent" && status === "disabled")) && !verified && <>
+        {(status === "configured" || (mode === "consent" && status === "disabled")) && !verified && !priorConsent && <>
           <Button type="button" onClick={beginGoogleStepup} disabled={busy || flow.phase !== "idle"} variant="outline">
             <KeyRound className="h-4 w-4" />Verifikasi Google untuk OTP
           </Button>

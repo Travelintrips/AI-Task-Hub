@@ -335,3 +335,13 @@ test('bounded server-clock lead is capped and excessive drift is rejected',()=>{
    /ISSUE_RESPONSE_INVALID/);
  }
 });
+
+test('prior consent status is informational and cannot enable another OTP',()=>{
+ const base={kind:'B00106_DEV_OWNER_OTP_HTTP_STATUS_V1',configured:false,requiresFreshGoogleLogin:true,
+ ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false,releaseDecision:'NO_GO',
+ priorConsentStatus:'RECORDED_DIFFERENT_REVIEW',priorConsentConfirmedAt:'2026-12-09T07:13:55.221Z'};
+ assert.equal(assertB00106OtpStatus(base).priorConsentStatus,'RECORDED_DIFFERENT_REVIEW');
+ assert.throws(()=>assertB00106OtpStatus({...base,configured:true}),/STATUS_INVALID/);
+ assert.throws(()=>assertB00106OtpStatus({...base,priorConsentStatus:'APPROVED'}),/STATUS_INVALID/);
+ assert.throws(()=>assertB00106OtpStatus({...base,priorConsentStatus:['RECORDED_DIFFERENT_REVIEW']}),/STATUS_INVALID/);
+});
