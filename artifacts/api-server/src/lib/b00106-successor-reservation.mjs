@@ -10,7 +10,7 @@ import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,
 import {requireSuccessorObserverScope} from './b00106-successor-observer-scope.mjs';
 import {requireParentDatabaseFence} from './b00106-parent-database-fence.mjs';
 import {requireSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
-export const SUCCESSOR_ACTION='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V1';
+export const SUCCESSOR_ACTION='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V2';
 export const SUCCESSOR_KEY='b00106-successor:'+PARENT;
 export const SUCCESSOR_EVENT_ID='b00106-successor-reserved:'+PARENT;
 export const SUCCESSOR_EVENT_KIND='B00106_SUCCESSOR_RESERVED';

@@ -115,8 +115,8 @@ test('successor OTP cannot be consumed by the recovery action',async t=>{
  const {issueB00106SuccessorOtpFromFreshGoogle,confirmB00106SuccessorOtpFromFreshGoogle}=await import('./b00106-owner-otp-client.ts');
  clearB00106OwnerOtpMemory();t.after(clearB00106OwnerOtpMemory);
  assert.equal(bindB00106FreshGoogleMemory({providerToken:google,signedAppToken:jwt,ownerEmail:'owner@example.invalid',ownerRole:'super_admin'}),true);
- const successorAction='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V1';
- const successorTicket=ticket.replace('b00106-recovery-v1','b00106-successor-v1');
+ const successorAction='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V2';
+ const successorTicket=ticket.replace('b00106-recovery-v1','b00106-successor-v2');
  const calls=[];
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
   const phase=url.split('/').at(-1);calls.push(phase);

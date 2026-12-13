@@ -269,10 +269,10 @@ export async function confirmB00106IdentityOnlyOtpFromFreshGoogle({
 // historical consent endpoint. Only a server-confirmed readback is success.
 const RECOVERY_ACTION = "APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1";
 const RECOVERY_API = "/api/auth/gpt02/b00106-recovery-otp";
-const SUCCESSOR_ACTION = "APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V1";
+const SUCCESSOR_ACTION = "APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V2";
 const SUCCESSOR_API = "/api/auth/gpt02/b00106-successor-otp";
 type GenerationPurpose="recovery"|"successor";
-const generation=(purpose:GenerationPurpose)=>purpose==="successor"?{api:SUCCESSOR_API,action:SUCCESSOR_ACTION,kind:"B00106_SUCCESSOR",csrf:"x-b00106-successor-csrf",prefix:"b00106-successor-v1"}:{api:RECOVERY_API,action:RECOVERY_ACTION,kind:"B00106_RECOVERY",csrf:"x-b00106-recovery-csrf",prefix:"b00106-recovery-v1"};
+const generation=(purpose:GenerationPurpose)=>purpose==="successor"?{api:SUCCESSOR_API,action:SUCCESSOR_ACTION,kind:"B00106_SUCCESSOR",csrf:"x-b00106-successor-csrf",prefix:"b00106-successor-v2"}:{api:RECOVERY_API,action:RECOVERY_ACTION,kind:"B00106_RECOVERY",csrf:"x-b00106-recovery-csrf",prefix:"b00106-recovery-v1"};
 type RecoveryStatus = {configured:boolean;csrf?:string;issueAlreadyReserved?:boolean;
   confirmationRecorded?:boolean;attemptConsumed?:boolean};
 function recoverySafety(v:Record<string,unknown>):boolean {
@@ -329,7 +329,7 @@ async function issueGenerationOtp(appToken:string,purpose:GenerationPurpose):Pro
     const expires=typeof v.expiresAt==="string"?Date.parse(v.expiresAt):NaN;
     if(v.kind!==g.kind+"_OWNER_OTP_ISSUED_SOURCE_ONLY"||v.action!==g.action||
       v.ownerApprovalRecorded!==false||typeof v.ticket!=="string"||
-      !v.ticket.startsWith(g.prefix+".")||!/^b00106-(?:recovery|successor)-v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(v.ticket)||
+      !v.ticket.startsWith(g.prefix+".")||!/^b00106-(?:recovery-v1|successor-v2)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(v.ticket)||
       v.ticket.length>4096||!Number.isFinite(expires)||expires<=Date.now()||expires>Date.now()+305000)
       throw new Error("Tiket pemulihan tidak valid. Jangan mengulang.");
     proof.ticket=v.ticket;

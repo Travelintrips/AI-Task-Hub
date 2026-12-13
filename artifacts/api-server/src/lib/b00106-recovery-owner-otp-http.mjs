@@ -151,13 +151,13 @@ function createGenerationOtpHandlers({env=process.env,getPorts,verifyOwner,now=D
     reviewEvidence,candidateSha:p.candidateSha,user:owner.user,sessionToken:jwt,env,
     secretBase64url:p.secretBase64url,explicitAction:ACTION,...(fixtureOnly()?{nowMs:now()}:{})};
    if(phase==='issue'){
+    // Resolve the actual purpose-scoped mail port BEFORE reserving the one-shot
+    // issue. A bad sender configuration must not burn the sole reservation.
+    const send=await p.deliverOwnerOtp({owner});
+    if(typeof send!=='function')throw Error('B00106_RECOVERY_MAIL_UNAVAILABLE');
     const issued=await issueOtp({...base,
      reserveIssuePermit:r=>persistAndRead(p,r,'issue',successor),
-     deliverOtp:async msg=>{
-      const send=await p.deliverOwnerOtp({owner});
-      if(typeof send!=='function')throw Error('B00106_RECOVERY_MAIL_UNAVAILABLE');
-      return send(msg);
-     }});
+     deliverOtp:send});
     return res.status(202).json({...issued,...flags,sourceOnly:fixtureOnly()});
    }
    let attempted;

@@ -79,3 +79,21 @@ test('injection is disabled outside test mode',async()=>{
    createTransport:()=>({sendMail:()=>{}})}),/TEST_TRANSPORT_INJECTION_FORBIDDEN/);
  }finally{process.env.NODE_ENV=prev;}
 });
+
+// Regression: the generated recovery/successor mail is purpose-specific.
+test('real SMTP adapter accepts the exact successor/recovery templates and denies crossed purpose',async()=>{
+ const messages=['pemulihan','successor'].map(p=>({to:owner,subject:'OTP '+p+' khusus B001-06 CST-DEV',text:'Kode persetujuan '+p+' B001-06 CST-DEV: 01234567. Berlaku 5 menit, hanya untuk generasi '+p+' ini.'}));
+ for(const [purpose,index] of [['recovery',0],['successor',1]]){
+  let sends=0,actual;
+  const deliver=await make({env:env(),verifiedOwnerEmail:owner,purpose,createTransport:()=>({sendMail:async m=>{actual=m;sends++;return {accepted:[owner],rejected:[]}}})});
+  assert.equal((await deliver(message())).ok,false);
+  assert.equal((await deliver(messages[1-index])).ok,false);
+  assert.equal((await deliver({...messages[index],text:messages[index].text+' extra'})).ok,false);
+  assert.equal(sends,0);
+  assert.equal((await deliver(messages[index])).ok,true);
+  assert.equal(sends,1);assert.deepEqual(actual,{...messages[index],from:'sender@example.invalid'});
+ }
+ const legacy=await run();for(const m of messages)assert.equal((await legacy.deliver(m)).ok,false);
+ assert.equal(legacy.read().sends,0);
+ await assert.rejects(make({env:env(),verifiedOwnerEmail:owner,purpose:'unrelated',createTransport:()=>{throw Error('unexpected')}}),/EXACT_MAIL_PURPOSE_REQUIRED/);
+});

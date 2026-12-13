@@ -81,7 +81,7 @@ function createRuntimePorts(successor=false){
  return Object.freeze({
   candidateSha:successor?e.B00106_SUCCESSOR_REVIEW_HEAD:e.B00106_RECOVERY_REVIEW_HEAD,secretBase64url:base.secretBase64url,
   withIssuer:base.withIssuer,withConsentWriter,withReader:base.withApprovalReader,
-  deliverOwnerOtp:base.deliverOwnerOtp,reserveHttpAttemptOnce:base.reserveHttpAttemptOnce,
+  deliverOwnerOtp:({owner}={})=>base.deliverOwnerOtp({owner,purpose:successor?'successor':'recovery'}),reserveHttpAttemptOnce:base.reserveHttpAttemptOnce,
   preflightLedger,preflightWriters,readLedgerState,readCurrentSnapshot,
   readCurrentReview,readConfirmedRecoveryConsent
  });
