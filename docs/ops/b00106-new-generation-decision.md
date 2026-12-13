@@ -1,0 +1,41 @@
+# B001-06 CST-DEV: normal lifecycle successor — design decision
+
+**DESIGN ONLY / NO_GO.** Owner selected the conditional OpenClaw advisory direction, not a live dispatch or release. Preserve PR #433 and all historical evidence. The present document does not authorize a job, OTP, role, lease, dispatch, migration, merge or deployment.
+
+## Verified baseline
+
+- Original canonical batch: cca69bba-0582-474b-aec8-1c478afbf09e, job B001-06, bridge 978fd789-c82f-487a-8a6c-ba5039f0bf5c.
+- Latest DEV readback: B001-05 PASS, bridge COMPLETED, independent callback verified; B001-06 PENDING, bridge RUNNING with expired lease, delivered outbox, 13 events and 3 claims, no callback or verified result. One B001-06 job and bridge. An expired lease is not cancellation or proof that the old process is absent.
+- PR #432 additive recovery OTP tables are live in CST-DEV and are bound to the old bridge. They are not a reusable authorization for a successor.
+- PR #433 base design checkpoint: 4c2950ec725e92949bac38188715274a58bb75d9. Its required CI was green, but it is not a complete recovery runtime.
+- OpenClaw advisory run f2a65427-7a83-4cd3-8e2b-b53162cedb85 recommended evaluating a fresh DEV generation using the ordinary lifecycle, conditionally. It did not inspect source or authorize activation.
+
+## Decision and limits
+
+Evaluate a successor operation with an immutable parent relationship, not another claim against the historical bridge. Reuse the existing scenario, normal worker, solver, and independent receiver. Preserve the original 13 events, old files and receipts, and original batch/job identity. No fabricated predecessor PASS, copied evidence as new proof, or reuse of old approval. A new ordinary batch or a different job key is not automatically B001-06 and must not be used to evade its special admission and acceptance requirements.
+
+## Minimal design requirements (not implemented)
+
+| Boundary | Reuse | Required behavior before release |
+|---|---|---|
+| Identity | Batch registry and bridge registration | Explicit reviewed generation-to-parent binding, distinct operation and callback identity; no unrelated batch can be classified as the successor. |
+| Predecessor | Verified B001-05 evidence | Verify the actual original predecessor from its authoritative source. Do not clone its status or invent an ACK in a new batch. |
+| Exclusivity | Existing registration idempotency and dispatch fencing | Independently reconcile the old worker and old lease; an authorized terminal/superseded treatment must prevent any further old-job effects. Reserve at most one approved successor per parent. Per-batch uniqueness alone does not guarantee this. |
+| Owner consent | Existing Google identity and email OTP service | Bind fresh approval to the actual successor identity, reviewed source and current state. The old recovery ledger is not compatible as-is. |
+| Execution | Normal initial, solve and execute phases | Use new operation/session/artifact identity with original QA bytes and reviewed implementation. Observe real child exits; preserve old directories. |
+| Acceptance | Existing result proof and independent ACK | Verify all three actual native runs, exact evidence, one result and independent ACK; only then reconcile logical B001-06 acceptance and normal successor progression. Do not mark either record PASS prematurely. |
+
+## Implementation boundaries
+
+The canonical scope and worker release contract currently pin the original batch in b00106-openai-solution.mjs. The dedicated lifecycle in b00106-openai-solution.ts, general registration/claim/result/ACK guards in job-bridge.ts, and linking/acceptance in autonomous-batches.ts must agree on the same reviewed generation. The coordinator, worker instructions and UI must carry the same identity. General batch creation and generic acceptance alone are insufficient. Existing outbox predecessor foreign keys are same-batch, so a cross-batch successor requires an explicit reviewed predecessor design. No broadening of privileges, weakening of admission, or temporary generic acceptance is approved.
+
+## Completion gate
+
+1. Reviewed single successor identity and old-job exclusivity contract.
+2. Local negative and positive integration tests including duplicate requests, concurrent attempts, stale OTP, wrong identity and missing predecessor.
+3. Exact candidate GitHub review and CI, with DEV runtime staged without dispatch.
+4. Real Owner email OTP for that exact candidate and operation.
+5. Genuine native initial failure, solver and repaired-copy execution; independent result/ACK readback, then authorized logical job acceptance.
+6. Confirm historical bytes and event history remain unchanged, no duplicate effects and no PROD operation.
+
+Until gates 1–3 are satisfied, do not request OTP or register/dispatch a successor. No new credentials or Windows signer are proposed. If a required integration operation remains unavailable, keep the candidate inert and record the exact blocker rather than using a different execution mechanism to circumvent it.
