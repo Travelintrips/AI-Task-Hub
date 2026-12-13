@@ -10,6 +10,9 @@ try{
  for(const file of ['20261129_dev_autonomous_batches.sql','20261130_dev_batch_dispatch_outbox.sql']){run('cp',`artifacts/api-server/migrations/${file}`,`${name}:/tmp/${file}`);let applied=false;for(let i=0;i<80;i++){try{run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-f',`/tmp/${file}`);applied=true;break}catch(e){if(!/connection to server|could not connect|starting up|server closed the connection/i.test(String(e.stderr)))throw e;await sleep(200)}}assert.ok(applied,'migration connection timeout');}
  sql(`CREATE SCHEMA ai_task_bridge; CREATE TABLE ai_task_bridge.jobs(id UUID PRIMARY KEY,source TEXT NOT NULL,status TEXT NOT NULL,external_id TEXT NOT NULL)`);
  sql(`ALTER TABLE autonomous_batch_jobs ADD COLUMN bridge_job_id UUID; ALTER TABLE autonomous_batch_jobs ADD COLUMN bridge_callback_id TEXT`);
+ // Apply the stricter candidate only in this network-isolated synthetic database.
+ run('cp','scripts/dev/b00107-sequential-outbox-review-candidate.sql',`${name}:/tmp/sequential-candidate.sql`);
+ run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-f','/tmp/sequential-candidate.sql');
  const b='11111111-1111-4111-8111-111111111111';
  sql(`INSERT INTO autonomous_batches(id,company_id,label) VALUES('${b}','default','synthetic')`);
  sql(`INSERT INTO autonomous_batch_jobs(batch_id,job_key,title,status,evidence) VALUES('${b}','J01','one','PASS','["proof"]'),('${b}','J02','two','PENDING','[]')`);
@@ -36,5 +39,24 @@ try{
  sql(`UPDATE autonomous_batch_jobs SET status='PASS' WHERE batch_id='${b}' AND job_key='J01'`);
  sql(`UPDATE autonomous_batch_jobs SET status='RUNNING' WHERE batch_id='${b}' AND job_key='J02'`);
  assert.equal(sql(`SELECT autonomous_batch_enqueue_verified_successor('${b}','J01','J02')`),'f');
+ const seq='33333333-3333-4333-8333-333333333333';
+ sql(`INSERT INTO autonomous_batches(id,company_id,label) VALUES('${seq}','default','synthetic sequence')`);
+ sql(`INSERT INTO autonomous_batch_jobs(batch_id,job_key,title,status,evidence) VALUES
+ ('${seq}','J01','earlier','PENDING','[]'),
+ ('${seq}','J02','trigger','PASS','["proof"]'),
+ ('${seq}','J03','next','PENDING','[]'),
+ ('${seq}','J04','later','PENDING','[]')`);
+ const enqueue=(trigger,next)=>sql(`SELECT autonomous_batch_enqueue_verified_successor('${seq}','${trigger}','${next}')`);
+ assert.equal(enqueue('J02','J03'),'f');
+ sql(`UPDATE autonomous_batch_jobs SET status='PASS',evidence='["proof"]' WHERE batch_id='${seq}' AND job_key='J01'`);
+ assert.equal(enqueue('J02','J04'),'f');
+ sql(`UPDATE autonomous_batch_jobs SET status='PASS',evidence='["proof"]' WHERE batch_id='${seq}' AND job_key='J04'`);
+ assert.equal(enqueue('J02','J03'),'f');
+ sql(`UPDATE autonomous_batch_jobs SET status='PENDING',evidence='[]' WHERE batch_id='${seq}' AND job_key='J04'`);
+ assert.equal(sql(`SELECT count(*) FROM autonomous_batch_dispatch_outbox WHERE batch_id='${seq}'`),'0');
+ assert.equal(enqueue('J02','J03'),'t');
+ assert.equal(enqueue('J02','J03'),'t');
+ assert.equal(sql(`SELECT count(*) FROM autonomous_batch_dispatch_outbox WHERE batch_id='${seq}'`),'1');
+ console.log('B00107_SEQUENTIAL_OUTBOX_PASS: EARLIER_PENDING_DENIED SKIP_DENIED STALE_PASS_DENIED EXACT_NEXT_ACCEPTED REPLAY_SINGLE_ROW');
  console.log('BATCH_DISPATCH_OUTBOX_PG16_PASS: DURABLE UNIQUE IDEMPOTENT FK SELF_TRIGGER_GUARD PASS_EVIDENCE_REQUIRED ACTIVE_JOB_BLOCKED LEASE_FENCING_PASS BRIDGE_REGISTRATION_REQUIRED');
 }finally{try{run('rm','-f',name)}catch{}}
