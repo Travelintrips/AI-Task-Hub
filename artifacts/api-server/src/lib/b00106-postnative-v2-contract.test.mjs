@@ -1552,3 +1552,47 @@ test('recovery HTTP fixture rejects rate denial, unverified owner and wrong OTP 
   assert.equal(h.trace.includes('confirm-write'),false);
  });
 });
+
+import {canonicalJson} from './b00106-openai-solution.mjs';
+import {inspectB00106RecoveryFourthClaim,RECOVERY_CONSENT_KIND,RECOVERY_CONSENT_EVENT_ID,
+ RECOVERY_SCOPE,RECOVERY_ACTION} from './b00106-recovery-claim-lineage.mjs';
+function recoveryClaimFixture(){
+ const f=v2(13),now=v2Now+700000;
+ for(let i=0;i<8;i++)f.events[i].received_at=stamped(at-900000+i*1000);
+ const historical=f.events[12],old=f.events[7];
+ const bindings={candidateSha:'a'.repeat(40),snapshotSha256:sha(canonicalJson({row:f.row,events:f.events})),
+ historicalReceiptSha256:b00106V2CustodianReceiptSha256(historical),reviewEvidenceSha256:'b'.repeat(64),
+ consentSha256:'c'.repeat(64),issueNonceSha256:'d'.repeat(64),confirmationRecordSha256:'e'.repeat(64)};
+ f.events.push({id:id(14),event_id:RECOVERY_CONSENT_EVENT_ID,kind:RECOVERY_CONSENT_KIND,sender:'OWNER',
+ received_at:stamped(now+1000),payload:{scope:RECOVERY_SCOPE,action:RECOVERY_ACTION,
+ thirdClaimReceiptId:old.id,historicalCustodianReceiptId:historical.id,previousLeaseUntil:f.row.lease_until,
+ confirmedAt:stamped(now),...bindings}});
+ f.events.push({id:id(15),event_id:'claimed:'+next,kind:'JOB_CLAIMED',sender:'gpt02-dev',
+ received_at:stamped(now+2000),payload:{scope:RECOVERY_SCOPE,b006RecoveryGeneration:true,
+ b006PostNativeBlockedRecovery:true,thirdClaimReceiptId:old.id,custodianReceiptId:historical.id,
+ ownerReceiptId:id(14),originalNativeRunId:POSTNATIVE_RUN,evidenceSha256:historical.payload.evidenceSha256,
+ protectedReadbackSha256:POSTNATIVE_IMMUTABLE.protectedReadbackSha256,...bindings}});
+ return f;
+}
+test('recovery fourth claim has its own event, exact archived snapshot and no implied authorization',()=>{
+ const f=recoveryClaimFixture(),r=inspectB00106RecoveryFourthClaim({events:f.events,leaseToken:next});
+ assert.equal(r.claimReceiptId,id(15));assert.equal(r.ownerReceiptId,id(14));
+ assert.equal(r.historicalSignatureAuthenticated,false);assert.equal(r.ownerLedgerAuthenticated,false);
+ assert.equal(r.grantsClaim,false);assert.equal(r.grantsAck,false);
+});
+for(const [name,mutate] of [
+ ['old event reused as Owner',f=>f.events[13].kind=V2_OWNER_KIND],
+ ['wrong consent',f=>f.events[14].payload.consentSha256='f'.repeat(64)],
+ ['wrong confirmation record',f=>f.events[14].payload.confirmationRecordSha256='f'.repeat(64)],
+ ['altered old snapshot',f=>f.events[13].payload.snapshotSha256='f'.repeat(64)],
+ ['changed old receipt',f=>f.events[12].payload.evidenceSha256='f'.repeat(64)],
+ ['late claim',f=>f.events[14].received_at=stamped(v2Now+900000)],
+ ['unexpected extra event',f=>f.events.push({...f.events[14]})],
+ ['missing confirmation',f=>f.events.splice(13,1)],
+ ['replayed fence',f=>f.events[14].event_id='claimed:'+third],
+ ['duplicate receipt',f=>f.events[14].id=f.events[13].id],
+ ['missing prior timestamp',f=>f.events[0].received_at=null]
+]){
+ test('recovery lineage rejects '+name,()=>{const f=recoveryClaimFixture();mutate(f);
+ assert.throws(()=>inspectB00106RecoveryFourthClaim({events:f.events,leaseToken:next}),/B00106_/);});
+}

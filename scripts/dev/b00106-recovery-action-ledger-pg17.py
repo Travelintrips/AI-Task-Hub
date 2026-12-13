@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Disposable, network-none PG17 fixture only. No hosted connection or runtime authority."""
-import os
+from concurrent.futures import ThreadPoolExecutor
 import pathlib
 import secrets
 import subprocess
@@ -144,6 +144,64 @@ try:
     r=psql(f'SELECT (SELECT count(*) FROM {ISSUE})||\':\'||(SELECT count(*) FROM {ATTEMPT});',READER)
     expect('independent_reader',r)
     assert r.stdout.strip()=='1:1'
+    # Claim CAS uses the real three-table fixture, never hosted data.
+    # All job/event/reservation tables live in a separate synthetic schema.
+    expect('cas_fixture_ddl',psql((ROOT/'b00106-recovery-claim-cas-fixture.sql').read_text()))
+    old='00000000-0000-4000-8000-000000000103'
+    new1='00000000-0000-4000-8000-000000000104'
+    new2='00000000-0000-4000-8000-000000000105'
+    expect('cas_history_fixture',psql(f'''
+      INSERT INTO recovery_claim_qa.jobs VALUES('{JOB}','RUNNING','{old}',clock_timestamp()-interval '1 hour','{'b'*64}',NULL,NULL);
+      INSERT INTO recovery_claim_qa.events(job_id,event_id,kind)
+      SELECT '{JOB}','historic-'||n,CASE WHEN n IN (2,5,8) THEN 'JOB_CLAIMED' ELSE 'ARCHIVED' END
+      FROM generate_series(1,13) n;
+    '''))
+    def cas(new=new1,snapshot='b'*64,candidate='9'*40,consent='1'*64):
+        return psql(f"SELECT recovery_claim_qa.claim_once('{JOB}','{old}','{new}','{snapshot}','{candidate}','{consent}');")
+    def cas_expect(label,r,value):
+        expect(label,r)
+        assert r.stdout.strip()==str(value),(label,r.stdout)
+    cas_expect('cas_wrong_snapshot',cas(snapshot='7'*64),0)
+    cas_expect('cas_wrong_candidate',cas(candidate='8'*40),0)
+    cas_expect('cas_wrong_consent',cas(consent='3'*64),0)
+    expect('cas_active_fixture',psql("UPDATE recovery_claim_qa.jobs SET lease_until=clock_timestamp()+interval '1 hour';"))
+    cas_expect('cas_active_lease_denied',cas(),0)
+    expect('cas_callback_fixture',psql("UPDATE recovery_claim_qa.jobs SET lease_until=clock_timestamp()-interval '1 hour',callback_id='fixture-callback';"))
+    cas_expect('cas_callback_denied',cas(),0)
+    expect('cas_result_fixture',psql("UPDATE recovery_claim_qa.jobs SET callback_id=NULL,result_verified_at=clock_timestamp();"))
+    cas_expect('cas_result_denied',cas(),0)
+    expect('cas_extra_event_fixture',psql(f"UPDATE recovery_claim_qa.jobs SET result_verified_at=NULL; INSERT INTO recovery_claim_qa.events(job_id,event_id,kind) VALUES('{JOB}','extra-fixture','ARCHIVED');"))
+    cas_expect('cas_extra_event_denied',cas(),0)
+    expect('cas_restore_fixture',psql("DELETE FROM recovery_claim_qa.events WHERE event_id='extra-fixture';"))
+    # Temporarily alter ONLY synthetic records within a rollback transaction.
+    # This proves absence of confirmation and stale consent deny the claim.
+    call=f"SELECT recovery_claim_qa.claim_once('{JOB}','{old}','{new1}','{'b'*64}','{'9'*40}','{'1'*64}');"
+    cas_expect('cas_missing_confirmation_denied',psql(
+        'BEGIN; DELETE FROM '+CONFIRM+'; '+call+' ROLLBACK;'),0)
+    cas_expect('cas_stale_confirmation_denied',psql(
+        "BEGIN; UPDATE "+ISSUE+" SET issued_at=issued_at-interval '180 seconds',expires_at=expires_at-interval '180 seconds',created_at=created_at-interval '180 seconds'; "
+        "UPDATE "+ATTEMPT+" SET attempted_at=attempted_at-interval '180 seconds'; "
+        "UPDATE "+CONFIRM+" SET confirmed_at=confirmed_at-interval '180 seconds'; "
+        +call+' ROLLBACK;'),0)
+    # Inject a fixture-only insert failure; the reservation, lease and new
+    # events must all roll back together.
+    expect('cas_rollback_fixture',psql("ALTER TABLE recovery_claim_qa.events ADD CONSTRAINT fixture_no_new_claim CHECK (kind<>'RECOVERY_CONSENT_CONFIRMED');"))
+    expect('cas_insert_failure',cas(),False,'23514')
+    cas_expect('cas_reservation_rolled_back',psql('SELECT count(*) FROM recovery_claim_qa.reservations;'),0)
+    cas_expect('cas_history_rolled_back',psql('SELECT count(*) FROM recovery_claim_qa.events;'),13)
+    cas_expect('cas_lease_rolled_back',psql(f"SELECT count(*) FROM recovery_claim_qa.jobs WHERE lease_token='{old}';"),1)
+    expect('cas_remove_fixture_constraint',psql('ALTER TABLE recovery_claim_qa.events DROP CONSTRAINT fixture_no_new_claim;'))
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results=list(workers.map(cas,[new1,new2]))
+    for r in results: assert r.returncode==0,r.stderr
+    assert sorted(int(r.stdout.strip()) for r in results)==[0,1]
+    count+=1
+    print('cas_concurrent_exactly_one_winner=PASS',flush=True)
+    cas_expect('cas_replay_denied',cas(),0)
+    cas_expect('cas_one_reservation',psql('SELECT count(*) FROM recovery_claim_qa.reservations;'),1)
+    cas_expect('cas_four_claims',psql("SELECT count(*) FROM recovery_claim_qa.events WHERE kind='JOB_CLAIMED';"),4)
+    cas_expect('cas_one_consent_event',psql("SELECT count(*) FROM recovery_claim_qa.events WHERE kind='RECOVERY_CONSENT_CONFIRMED';"),1)
+    cas_expect('cas_historic_events_unchanged',psql("SELECT count(*) FROM recovery_claim_qa.events WHERE event_id LIKE 'historic-%';"),13)
     expect('short_lived_issue',psql(issue(2),ISSUER,'b00106_recovery_qa_expiry'))
     time.sleep(2.2)
     expect('expired_attempt_denied',psql(attempt(),ISSUER,'b00106_recovery_qa_expiry'),False,'23514')

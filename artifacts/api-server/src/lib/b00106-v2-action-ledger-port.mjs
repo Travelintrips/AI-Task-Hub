@@ -1,3 +1,4 @@
+import {isB00106RecoveryLiveEnabled} from './b00106-recovery-runtime-gate.mjs';
 // B001-06 exact-action V2 issue / consumption ledger adapter, SOURCE ONLY.
 // No route or credential creation. No Google auth, email, signature or worker.
 const BRIDGE='978fd789-c82f-487a-8a6c-ba5039f0bf5c';
@@ -77,8 +78,8 @@ function valid(record,kind,recovery){
  return fields.map(k=>record[k]);
 }
 async function writeOnce({client,record,kind,recovery=false}={}){
- // The separate recovery ledger is intentionally test-only pending review.
- if(recovery&&!(process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'))
+ // Recovery uses explicit reviewed-image DEV activation or isolated tests.
+ if(recovery&&!isB00106RecoveryLiveEnabled()&&!(process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'))
   fail('RECOVERY_RUNTIME_NOT_ENABLED');
  const fields=valid(record,kind,recovery);
  if(!client||typeof client.query!=='function')fail('DEDICATED_CLIENT_REQUIRED');
@@ -130,7 +131,7 @@ export const consumeB00106RecoveryAttemptOnce=input=>writeOnce({...input,kind:'c
 const RECOVERY_READER='ai_task_b00106_owner_approval_reader_dev';
 const snake=k=>k.replace(/[A-Z]/g,c=>'_'+c.toLowerCase());
 async function readRecoveryRecord({client,record,kind}={}){
- if(!(process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'))
+ if(!isB00106RecoveryLiveEnabled()&&!(process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'))
   fail('RECOVERY_RUNTIME_NOT_ENABLED');
  const values=valid(record,kind,true);
  const fields=kind==='issue'?B00106_RECOVERY_ISSUE_FIELDS:B00106_RECOVERY_ATTEMPT_FIELDS;

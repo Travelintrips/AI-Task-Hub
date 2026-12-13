@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { attachB005OwnerRoutes } from './b00105-failed-recovery';
 import { attachB006OwnerRoutes } from './b00106-openai-solution';
-import { isB006, B006_BATCH } from '../lib/b00106-openai-solution.mjs';
+import { isB006, B006_BATCH, B006_JOB } from '../lib/b00106-openai-solution.mjs';
 import { isB005 } from '../lib/b00105-failed-recovery.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { requireAuth, getCompanyIdForWrite } from '../middleware/auth';
@@ -11,6 +11,9 @@ import { matchServiceSecret } from '../lib/job-bridge-validation';
 import { evaluateVerifiedAutonomousBatchAcceptance } from '../lib/verified-autonomous-batch-accept.mjs';
 import { isB00104, B00104_NORMAL_WORKER, B00104_RECOVERY_WORKER, parseControlledCheckpoint, checkpointInputHash, makeCheckpointProof, readCheckpointProof, validateFunctionalSummary } from '../lib/b00104-worker-evidence.mjs';
 
+// Reserved job family: ordinary batch routes must never admit a new B001-06 scope.
+const reservedB006JobKey = (value: unknown): boolean =>
+  typeof value === 'string' && value.trim().toUpperCase() === B006_JOB;
 const router = Router();
 attachB005OwnerRoutes(router);
 attachB006OwnerRoutes(router);
@@ -48,6 +51,7 @@ router.post('/autonomous-batches', requireAuth, async (req: Request, res: Respon
   const label = req.body?.label;
   const jobs = req.body?.jobs;
   if (typeof label !== 'string' || !Array.isArray(jobs) || jobs.length < 1 || jobs.length > 50 || jobs.some((j: unknown) => typeof j !== 'object' || j === null || typeof (j as {jobKey?:unknown}).jobKey !== 'string' || typeof (j as {title?:unknown}).title !== 'string')) {res.status(400).json({error:'INVALID_BATCH_PAYLOAD'});return;}
+  if (jobs.some((j: {jobKey:string}) => reservedB006JobKey(j.jobKey))) {res.status(409).json({error:'B00106_DEDICATED_REGISTRATION_REQUIRED'});return;}
   const batch: BatchRecord = {batchId:randomUUID(),label,companyId,jobs:jobs.map((j:{jobKey:string;title:string})=>({jobKey:j.jobKey,title:j.title,status:'PENDING',assignedWorker:null,aiTaskId:null,coreTaskId:null,checkpoint:null,evidence:[]}))};
   try {assertBatchRecord(batch);} catch(e) {res.status(400).json({error:String(e)});return;}
   if (!supabasePool) {res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
@@ -78,6 +82,7 @@ router.post('/autonomous-batches/:id/jobs/:jobKey/bridge-link', requireAuth, asy
  const batchId=req.params.id,jobKey=req.params.jobKey,bridgeJobId=req.body?.bridgeJobId,callbackId=req.body?.callbackId;
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
  if(typeof batchId!=='string'||!uuid.test(batchId)||typeof bridgeJobId!=='string'||!uuid.test(bridgeJobId)||typeof jobKey!=='string'||!jobKey.trim()||typeof callbackId!=='string'||callbackId.length<1||callbackId.length>180){res.status(400).json({error:'INVALID_BRIDGE_LINK'});return;}
+ if(reservedB006JobKey(jobKey)&&!isB006(batchId,jobKey)){res.status(409).json({error:'B00106_DEDICATED_REGISTRATION_REQUIRED'});return;}
  if(isB006(batchId,jobKey)&&(batchId!==B006_BATCH||callbackId!=='b00106-owner-'+bridgeJobId)){res.status(400).json({error:'B00106_CANONICAL_SCOPE_REQUIRED'});return;}
  if(!supabasePool){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
  const c=await supabasePool.connect().catch(()=>null);if(!c){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
@@ -175,7 +180,7 @@ router.post('/autonomous-batches/:id/jobs/:jobKey/accept-verified-bridge', requi
  if(typeof batchId!=='string'||!uuid.test(batchId)||typeof jobKey!=='string'||!/^B[0-9]{3}-[0-9]{2}$/.test(jobKey)){
   res.status(400).json({error:'INVALID_BATCH_JOB_ID'});return;
  }
- if(isB006(batchId,jobKey)){res.status(409).json({error:'B00106_DEDICATED_ACCEPTANCE_REQUIRED'});return;}
+ if(reservedB006JobKey(jobKey)){res.status(409).json({error:'B00106_DEDICATED_ACCEPTANCE_REQUIRED'});return;}
  if(!supabasePool){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
  const c=await supabasePool.connect().catch(()=>null);
  if(!c){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
@@ -307,7 +312,7 @@ router.patch('/autonomous-batches/:id/jobs/:jobKey', requireAuth, async (req: Re
   // B004 progress and PASS require the dedicated source-proof paths; generic PATCH cannot erase proof history.
   if(isB00104(batchId,jobKey)){res.status(409).json({error:'B00104_GUARDED_PROGRESS_REQUIRED'});return;}
   if(isB005(batchId,jobKey)){res.status(409).json({error:'B00105_GUARDED_PROGRESS_REQUIRED'});return;}
-  if(isB006(batchId,jobKey)){res.status(409).json({error:'B00106_GUARDED_PROGRESS_REQUIRED'});return;}
+  if(reservedB006JobKey(jobKey)){res.status(409).json({error:'B00106_GUARDED_PROGRESS_REQUIRED'});return;}
   const {status,checkpoint,evidence,assignedWorker}=req.body??{};
   if(!['PENDING','RUNNING','PARTIAL','FAILED','BLOCKED','PASS'].includes(status)||!Array.isArray(evidence)||evidence.some((e:unknown)=>typeof e!=='string')||(status==='PASS'&&evidence.length===0)|| (checkpoint!==undefined&&checkpoint!==null&&typeof checkpoint!=='string')||(assignedWorker!==undefined&&assignedWorker!==null&&typeof assignedWorker!=='string')) {res.status(400).json({error:'INVALID_JOB_PROGRESS'});return;}
   if(!supabasePool){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
