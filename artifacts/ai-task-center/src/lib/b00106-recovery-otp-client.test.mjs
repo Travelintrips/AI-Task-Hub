@@ -1,0 +1,111 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+ bindB00106FreshGoogleMemory,clearB00106OwnerOtpMemory,getB00106OwnerOtpMemoryState,
+ getB00106RecoveryOtpStatus,issueB00106RecoveryOtpFromFreshGoogle,confirmB00106RecoveryOtpFromFreshGoogle,
+ confirmB00106OwnerOtpFromFreshGoogle,confirmB00106IdentityOnlyOtpFromFreshGoogle,
+} from './b00106-owner-otp-client.ts';
+const action='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1';
+const jwt='fixture-app-token-'.repeat(5),google='fixture-google-token-'.repeat(3);
+const csrf='A'.repeat(43),ticket='b00106-recovery-v1.'+'B'.repeat(87)+'.'+'C'.repeat(43);
+const flags={sourceOnly:false,grantsClaim:false,grantsWorker:false,grantsAck:false,
+ releaseDecision:'NO_GO_RECOVERY_EXECUTION_SEPARATELY_AUTHORIZED'};
+const status=(extra={})=>({...flags,kind:'B00106_RECOVERY_OTP_STATUS',action,configured:true,
+ csrf,ownerApprovalRecorded:false,...extra});
+const issued=()=>({...flags,kind:'B00106_RECOVERY_OWNER_OTP_ISSUED_SOURCE_ONLY',action,
+ ticket,expiresAt:new Date(Date.now()+60000).toISOString(),ownerApprovalRecorded:false});
+const confirmed=(extra={})=>({...flags,kind:'B00106_RECOVERY_OWNER_OTP_CONFIRMED_SOURCE_ONLY',
+ ownerOtpCodeMatched:true,ownerApprovalRecorded:true,successfulConsentPersisted:true,
+ ledgerIndependentlyVerified:true,consentSha256:'a'.repeat(64),issueNonceSha256:'b'.repeat(64),...extra});
+function setup(t,responses){
+ clearB00106OwnerOtpMemory();
+ t.after(clearB00106OwnerOtpMemory);
+ assert.equal(bindB00106FreshGoogleMemory({providerToken:google,signedAppToken:jwt,
+ ownerEmail:'owner@example.invalid',ownerRole:'super_admin'}),true);
+ const calls=[];
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+  const phase=url.split('/').at(-1);calls.push(phase);
+  assert.equal(url,'/api/auth/gpt02/b00106-recovery-otp/'+phase);
+  assert.equal(opts.cache,'no-store');assert.equal(opts.credentials,'same-origin');
+  assert.equal(opts.headers.Authorization,'Bearer '+jwt);
+  assert.ok(opts.signal);
+  if(phase==='status'){assert.equal(opts.method,'GET');assert.equal(opts.body,undefined);}
+  else{
+   assert.equal(opts.method,'POST');assert.equal(opts.headers['x-b00106-recovery-csrf'],csrf);
+   assert.deepEqual(JSON.parse(opts.body),{csrf,googleAccessToken:google,explicitAction:action,
+    ...(phase==='confirm'?{ticket,otp:'12345678'}:{})});
+  }
+  assert.ok(responses.length,'unexpected extra request');
+  const next=responses.shift();
+  if(next instanceof Error)throw next;
+  return next instanceof Response?next:Response.json(next);
+ });
+ return calls;
+}
+test('recovery issue and confirmation use only the recovery route and consume memory once',async t=>{
+ const calls=setup(t,[status(),issued(),confirmed()]);
+ await issueB00106RecoveryOtpFromFreshGoogle(jwt);
+ assert.equal(getB00106OwnerOtpMemoryState().phase,'issued');
+ await confirmB00106RecoveryOtpFromFreshGoogle(jwt,'12345678');
+ assert.equal(getB00106OwnerOtpMemoryState().phase,'idle');
+ await assert.rejects(confirmB00106RecoveryOtpFromFreshGoogle(jwt,'12345678'));
+ assert.deepEqual(calls,['status','issue','confirm']);
+});
+test('recovery ticket cannot be submitted to legacy consent or identity confirmation',async t=>{
+ const calls=setup(t,[status(),issued(),confirmed()]);
+ await issueB00106RecoveryOtpFromFreshGoogle(jwt);
+ let legacyCalls=0;
+ const transport=new Proxy({}, {get:()=>async()=>{legacyCalls++;throw Error('unexpected legacy call')}});
+ await assert.rejects(confirmB00106OwnerOtpFromFreshGoogle({appToken:jwt,otp:'12345678',transport}));
+ await assert.rejects(confirmB00106IdentityOnlyOtpFromFreshGoogle({appToken:jwt,otp:'12345678',transport}));
+ assert.equal(legacyCalls,0);
+ assert.equal(getB00106OwnerOtpMemoryState().phase,'issued');
+ await confirmB00106RecoveryOtpFromFreshGoogle(jwt,'12345678');
+ assert.deepEqual(calls,['status','issue','confirm']);
+});
+test('already reserved recovery issue is never submitted again',async t=>{
+ const calls=setup(t,[status({issueAlreadyReserved:true})]);
+ await assert.rejects(issueB00106RecoveryOtpFromFreshGoogle(jwt));
+ assert.equal(getB00106OwnerOtpMemoryState().phase,'idle');
+ assert.deepEqual(calls,['status']);
+});
+test('contradictory, source-only or malformed readiness cannot issue an OTP',async t=>{
+ for(const bad of [status({confirmationRecorded:true}),status({attemptConsumed:true}),
+  status({issueAlreadyReserved:'false'}),status({sourceOnly:true}),status({grantsWorker:true})]){
+  const calls=setup(t,[bad]);
+  await assert.rejects(getB00106RecoveryOtpStatus(jwt));
+  assert.deepEqual(calls,['status']);
+  t.mock.restoreAll();
+ }
+});
+test('completed server ledger is read-only and cannot start a new issue',async t=>{
+ const calls=setup(t,[status({configured:false,csrf:undefined,confirmationRecorded:true,attemptConsumed:true})]);
+ await assert.rejects(issueB00106RecoveryOtpFromFreshGoogle(jwt));
+ assert.deepEqual(calls,['status']);
+});
+test('confirmation with no independent readback or malformed digest is not success',async t=>{
+ for(const bad of [confirmed({ledgerIndependentlyVerified:false}),confirmed({consentSha256:'bad'}),
+  confirmed({issueNonceSha256:undefined}),confirmed({grantsAck:true})]){
+  const calls=setup(t,[status(),issued(),bad]);
+  await issueB00106RecoveryOtpFromFreshGoogle(jwt);
+  await assert.rejects(confirmB00106RecoveryOtpFromFreshGoogle(jwt,'12345678'));
+  assert.equal(getB00106OwnerOtpMemoryState().phase,'idle');
+  await assert.rejects(confirmB00106RecoveryOtpFromFreshGoogle(jwt,'12345678'));
+  assert.deepEqual(calls,['status','issue','confirm']);
+  t.mock.restoreAll();
+ }
+});
+test('uncertain confirmation clears memory and suppresses raw transport error',async t=>{
+ const secret='SYNTHETIC_SECRET_NEVER_SHOW';
+ const calls=setup(t,[status(),issued(),new Error(secret)]);
+ await issueB00106RecoveryOtpFromFreshGoogle(jwt);
+ await assert.rejects(confirmB00106RecoveryOtpFromFreshGoogle(jwt,'12345678'),e=>!e.message.includes(secret));
+ assert.equal(getB00106OwnerOtpMemoryState().phase,'idle');
+ await assert.rejects(confirmB00106RecoveryOtpFromFreshGoogle(jwt,'12345678'));
+ assert.deepEqual(calls,['status','issue','confirm']);
+});
+test('malformed server body does not expose raw text in the UI',async t=>{
+ const calls=setup(t,[new Response('SYNTHETIC_SECRET_NEVER_SHOW')]);
+ await assert.rejects(getB00106RecoveryOtpStatus(jwt),e=>!e.message.includes('SYNTHETIC_SECRET'));
+ assert.deepEqual(calls,['status']);
+});

@@ -20,6 +20,7 @@ type LiveProof = {
   ownerEmail: string;
   proofUntilMs: number;
   ticket?: string;
+  ticketPurpose?: "identity" | "consent" | "recovery";
   ticketExpiresAtMs?: number;
   csrf?: string;
 };
@@ -145,6 +146,7 @@ export async function issueB00106OwnerOtpFromFreshGoogle({
     }, requestOptions(proof));
     const checked = assertB00106OtpIssued(issued);
     proof.ticket = checked.ticket;
+    proof.ticketPurpose = "consent";
     proof.ticketExpiresAtMs = checked.expiresAt;
     return checked.expiresAt;
   } catch (cause) {
@@ -163,7 +165,7 @@ export async function confirmB00106OwnerOtpFromFreshGoogle({
 }): Promise<boolean> {
   if (inFlight) throw new Error("Konfirmasi sebelumnya belum selesai.");
   const proof = activeProof(appToken, nowMs);
-  if (!proof.ticket || !proof.csrf || !proof.ticketExpiresAtMs ||
+  if (proof.ticketPurpose !== "consent" || !proof.ticket || !proof.csrf || !proof.ticketExpiresAtMs ||
       nowMs >= proof.ticketExpiresAtMs ||
       typeof otp !== "string" || !/^[0-9]{8}$/.test(otp))
     throw new Error("Masukkan delapan digit OTP yang masih berlaku.");
@@ -223,6 +225,7 @@ export async function issueB00106IdentityOnlyOtpFromFreshGoogle({
     // AFTER issue returns; only the server authoritatively expires the ticket.
     const ticket = assertB00106IdentityOtpIssued(issued, readNow());
     proof.ticket = ticket.ticket;
+    proof.ticketPurpose = "identity";
     proof.ticketExpiresAtMs = ticket.expiresAt;
     return ticket.expiresAt;
   } catch (cause) {
@@ -238,7 +241,7 @@ export async function confirmB00106IdentityOnlyOtpFromFreshGoogle({
 }): Promise<void> {
   if (inFlight) throw new Error("Konfirmasi OTP sedang diproses.");
   const proof = activeProof(appToken, nowMs);
-  if (!proof.ticket || !proof.csrf || !proof.ticketExpiresAtMs ||
+  if (proof.ticketPurpose !== "identity" || !proof.ticket || !proof.csrf || !proof.ticketExpiresAtMs ||
       nowMs >= proof.ticketExpiresAtMs || !/^[0-9]{8}$/.test(otp))
     throw new Error("Masukkan kode OTP delapan digit yang masih berlaku.");
   inFlight = true;
@@ -274,25 +277,31 @@ function recoverySafety(v:Record<string,unknown>):boolean {
 }
 async function recoveryRequest(appToken:string,phase:"status"|"issue"|"confirm",
   body?:Record<string,unknown>,csrf?:string,signal?:AbortSignal):Promise<Record<string,unknown>> {
-  const res=await fetch(RECOVERY_API+"/"+phase,{
+  let res: Response;
+  try { res=await fetch(RECOVERY_API+"/"+phase,{
     method:phase==="status"?"GET":"POST",cache:"no-store",credentials:"same-origin",
     headers:{Authorization:"Bearer "+appToken,Accept:"application/json",
       ...(body?{"Content-Type":"application/json"}:{}),...(csrf?{"x-b00106-recovery-csrf":csrf}:{})},
     ...(body?{body:JSON.stringify(body)}:{}),
     signal:signal?AbortSignal.any([signal,AbortSignal.timeout(45000)]):AbortSignal.timeout(45000),
-  });
+  }); } catch { throw new Error("Koneksi OTP pemulihan tidak terverifikasi. Periksa status sebelum melanjutkan."); }
   if(!res.ok)throw new Error(res.status===409
     ?"Tiket pemulihan sudah digunakan atau status berubah. Jangan meminta OTP ulang."
     :"OTP pemulihan DEV belum siap. Periksa status sebelum melanjutkan.");
-  const v=await res.json() as Record<string,unknown>;
-  if(!v||!recoverySafety(v))throw new Error("Bukti server pemulihan tidak valid.");
+  let v: Record<string,unknown>;
+  try { v=await res.json() as Record<string,unknown>; }
+  catch { throw new Error("Bukti server pemulihan tidak valid."); }
+  if(!v||typeof v!=="object"||Array.isArray(v)||!recoverySafety(v))throw new Error("Bukti server pemulihan tidak valid.");
   return v;
 }
 export async function getB00106RecoveryOtpStatus(appToken:string,signal?:AbortSignal):Promise<RecoveryStatus>{
   const v=await recoveryRequest(appToken,"status",undefined,undefined,signal);
   if(v.kind!=="B00106_RECOVERY_OTP_STATUS"||v.action!==RECOVERY_ACTION||
     typeof v.configured!=="boolean"||v.ownerApprovalRecorded!==false||
-    (v.configured&&(typeof v.csrf!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(v.csrf))))
+    ["issueAlreadyReserved","confirmationRecorded","attemptConsumed"].some(k=>v[k]!==undefined&&typeof v[k]!=="boolean")||
+    (v.configured&&(v.confirmationRecorded===true||v.attemptConsumed===true||
+      typeof v.csrf!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(v.csrf)))||
+    (v.confirmationRecorded===true&&v.attemptConsumed!==true))
     throw new Error("Status pemulihan DEV tidak valid.");
   return {configured:v.configured,csrf:typeof v.csrf==="string"?v.csrf:undefined,
     issueAlreadyReserved:v.issueAlreadyReserved===true,confirmationRecorded:v.confirmationRecorded===true,
@@ -305,7 +314,7 @@ export async function issueB00106RecoveryOtpFromFreshGoogle(appToken:string):Pro
   inFlight=true;
   try{
     const status=await getB00106RecoveryOtpStatus(appToken);
-    if(!status.configured||!status.csrf||status.issueAlreadyReserved||status.attemptConsumed)
+    if(!status.configured||!status.csrf||status.issueAlreadyReserved||status.attemptConsumed||status.confirmationRecorded)
       throw new Error("OTP pemulihan sudah diminta atau belum siap. Jangan mengulang.");
     proof.csrf=status.csrf;
     const v=await recoveryRequest(appToken,"issue",{csrf:proof.csrf,googleAccessToken:proof.googleToken,
@@ -317,6 +326,7 @@ export async function issueB00106RecoveryOtpFromFreshGoogle(appToken:string):Pro
       v.ticket.length>4096||!Number.isFinite(expires)||expires<=Date.now()||expires>Date.now()+305000)
       throw new Error("Tiket pemulihan tidak valid. Jangan mengulang.");
     proof.ticket=v.ticket;
+    proof.ticketPurpose="recovery";
     proof.ticketExpiresAtMs=Math.min(expires,proof.proofUntilMs);
     return proof.ticketExpiresAtMs;
   }catch(e){clearB00106OwnerOtpMemory();throw e}finally{inFlight=false}
@@ -324,14 +334,17 @@ export async function issueB00106RecoveryOtpFromFreshGoogle(appToken:string):Pro
 export async function confirmB00106RecoveryOtpFromFreshGoogle(appToken:string,otp:string):Promise<void>{
   if(inFlight)throw new Error("Konfirmasi sedang diproses.");
   const proof=activeProof(appToken,Date.now());
-  if(!proof.ticket||!proof.csrf||!proof.ticketExpiresAtMs||Date.now()>=proof.ticketExpiresAtMs||
+  if(proof.ticketPurpose!=="recovery"||!proof.ticket||!proof.csrf||!proof.ticketExpiresAtMs||Date.now()>=proof.ticketExpiresAtMs||
     !/^[0-9]{8}$/.test(otp))throw new Error("Masukkan OTP pemulihan yang masih berlaku.");
   inFlight=true;
   try{
     const v=await recoveryRequest(appToken,"confirm",{csrf:proof.csrf,googleAccessToken:proof.googleToken,
       explicitAction:RECOVERY_ACTION,ticket:proof.ticket,otp},proof.csrf);
     if(v.kind!=="B00106_RECOVERY_OWNER_OTP_CONFIRMED_SOURCE_ONLY"||
-      v.ownerOtpCodeMatched!==true||v.ownerApprovalRecorded!==true||v.successfulConsentPersisted!==true)
+      v.ownerOtpCodeMatched!==true||v.ownerApprovalRecorded!==true||v.successfulConsentPersisted!==true||
+      v.ledgerIndependentlyVerified!==true||
+      typeof v.consentSha256!=="string"||!/^[a-f0-9]{64}$/.test(v.consentSha256)||
+      typeof v.issueNonceSha256!=="string"||!/^[a-f0-9]{64}$/.test(v.issueNonceSha256))
       throw new Error("Konfirmasi belum terverifikasi. Jangan mengulang tiket.");
   }finally{clearB00106OwnerOtpMemory()}
 }
