@@ -50,3 +50,27 @@ paths recognize the authorized generation. Sensitive source changes require
 exact-SHA CI and distinct human GitHub review under Core SOP v1.1.0
 (`da56059a0da39d2a2fb62cef4ee5012a4049cbea`). This checkpoint does not change
 any existing endpoint, RLS policy, deployment, signer or claim authority.
+
+### Separate recovery-action ticket candidate
+
+The existing V2 OTP crypto now has a distinct test-only
+`APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1` issue/confirm path.
+It uses the expired-event checkpoint for historical reconciliation, not as
+fresh custody or consent. A fresh random nonce and separate HMAC domains
+bind the exact historical receipt, observed snapshot digest, candidate SHA,
+review-evidence digest, existing Owner session and five-minute ticket.
+The issue port must reserve once before mail. The confirm port must consume
+the attempt before comparing OTP; wrong OTP burns that attempt. A changed
+snapshot, review, session, ticket or expired window denies confirmation.
+
+The review claims and database/Owner ports in these isolated tests are
+synthetic. No real GitHub review authentication, persisted reservation,
+SMTP delivery or live Owner confirmation is asserted. The old V2 paths,
+signed event13, old ledger constraints and runtime flags are unchanged.
+Do not mount this candidate until the distinct action persistence,
+authenticated current-state and exact-SHA review readback, existing Google
+Owner middleware, independent consent readback, and authorized downstream
+recovery generation are bound and reviewed. The new action is not currently
+accepted by the existing production-shaped V2 action ledger. Do not weaken
+the legacy action check to make this pass. All outputs remain NO_GO for
+claim, execution and ACK. No paid AI reviewer is required by this candidate.

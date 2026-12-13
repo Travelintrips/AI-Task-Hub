@@ -1348,3 +1348,93 @@ test('expired V2 checkpoint rejects changed live lease or any result/callback st
   }
  });
 });
+
+import {issueB00106RecoveryOwnerOtp,confirmB00106RecoveryOwnerOtpOnce,
+ B00106_RECOVERY_OWNER_OTP_ACTION} from './b00106-v2-owner-command-otp.mjs';
+
+function recoveryArgs(f,input){
+ const at=v2Now+700000,candidateSha='9'.repeat(40);
+ const args=ticketArgs(f,input,{nowMs:at,dbObservedAt:stamped(at),
+  explicitAction:B00106_RECOVERY_OWNER_OTP_ACTION,candidateSha,
+  reviewEvidence:{headSha:candidateSha,ciHeadSha:candidateSha,author:'author-test',
+   reviewer:'reviewer-test',reviewId:'123456',state:'APPROVED',ciConclusion:'success',
+   reviewedAt:stamped(at-1000)}});
+ args.user={...args.user,authVerifiedAt:at-1000};
+ return args;
+}
+test('new recovery action issues a distinct five-minute OTP and consumes a single bound attempt',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const args=recoveryArgs(f,input),box=testMailBox();let issue,consumed;
+  const issued=await issueB00106RecoveryOwnerOtp({...args,deliverOtp:box.deliverOtp,
+   reserveIssuePermit:async r=>{issue=r;return {accepted:true,rowCount:1}}});
+  assert.equal(box.delivered,1);assert.match(issued.ticket,/^b00106-recovery-v1\./);
+  assert.equal(issued.ownerApprovalRecorded,false);assert.equal(issued.grantsClaim,false);
+  assert.equal(Date.parse(issued.expiresAt)-args.nowMs,300000);
+  assert.equal(issue.action,B00106_RECOVERY_OWNER_OTP_ACTION);
+  assert.notEqual(issue.issueNonceSha256,sha(input.events[12].payload.authProof.nonce));
+  assert.equal(issue.ticketSha256,sha(issued.ticket));
+  const confirm={...args,nowMs:args.nowMs+1000,dbObservedAt:stamped(args.nowMs+1000),
+   ticket:issued.ticket,otp:box.code,reserveAttemptOnce:async r=>{
+    if(consumed)return {accepted:false,rowCount:0};
+    consumed=r;return {accepted:true,rowCount:1};
+   }};
+  const result=await confirmB00106RecoveryOwnerOtpOnce(confirm);
+  assert.equal(result.ownerOtpCodeMatched,true);
+  assert.equal(result.ownerApprovalRecorded,false);assert.equal(result.grantsExecution,false);
+  assert.equal(result.ledgerIndependentlyVerified,false);
+  for(const k of ['action','ticketSha256','issueNonceSha256','candidateSha',
+   'historicalReceiptSha256','snapshotSha256','reviewEvidenceSha256'])
+   assert.equal(consumed[k],issue[k]);
+  await assert.rejects(confirmB00106RecoveryOwnerOtpOnce(confirm),/RECOVERY_ATTEMPT_NOT_UNIQUELY_RESERVED/);
+ });
+});
+test('recovery issuance refuses missing or same-author review, changed SHA, and old action before sending email',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const args=recoveryArgs(f,input),box=testMailBox();let reservations=0;
+  const base={...args,deliverOtp:box.deliverOtp,
+   reserveIssuePermit:async()=>{reservations++;return {accepted:true,rowCount:1}}};
+  for(const override of [{reviewEvidence:null},{reviewEvidence:{...args.reviewEvidence,reviewer:args.reviewEvidence.author}},
+   {reviewEvidence:{...args.reviewEvidence,ciHeadSha:'8'.repeat(40)}},
+   {explicitAction:B00106_V2_OWNER_OTP_ACTION},{dbObservedAt:stamped(args.nowMs-10000)}]){
+   await assert.rejects(issueB00106RecoveryOwnerOtp({...base,...override}),/B00106_/);
+  }
+  assert.equal(reservations,0);assert.equal(box.delivered,0);
+ });
+});
+test('recovery confirmation rejects tampered ticket, changed review or session and expiry before charging attempt',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const args=recoveryArgs(f,input),box=testMailBox();
+  const issued=await issueB00106RecoveryOwnerOtp({...args,deliverOtp:box.deliverOtp,
+   reserveIssuePermit:async()=>({accepted:true,rowCount:1})});
+  let attempts=0;
+  const base={...args,ticket:issued.ticket,otp:box.code,
+   reserveAttemptOnce:async()=>{attempts++;return {accepted:true,rowCount:1}}};
+  const changed=structuredClone(args.events);changed[12].payload.authProof.signature='A'.repeat(86);
+  for(const override of [{ticket:issued.ticket.replace(/.$/,'!')},{sessionToken:testSessionToken+'changed'},
+   {reviewEvidence:{...args.reviewEvidence,reviewId:'999'}},{events:changed},
+   {nowMs:args.nowMs+300000,dbObservedAt:stamped(args.nowMs+300000)}]){
+   await assert.rejects(confirmB00106RecoveryOwnerOtpOnce({...base,...override}),/B00106_/);
+  }
+  assert.equal(attempts,0);
+ });
+});
+test('wrong recovery OTP burns one attempt, no second issue or approval from a fake result',async()=>{
+ const f=signedConsentFixture();
+ await testTrustAsync(f,async input=>{
+  const args=recoveryArgs(f,input),box=testMailBox();let issuedOnce=false,consumed=false;
+  const issueArgs={...args,deliverOtp:box.deliverOtp,reserveIssuePermit:async()=>{
+   if(issuedOnce)return {accepted:false,rowCount:0};issuedOnce=true;return {accepted:true,rowCount:1};
+  }};
+  const issued=await issueB00106RecoveryOwnerOtp(issueArgs);
+  await assert.rejects(issueB00106RecoveryOwnerOtp(issueArgs),/RECOVERY_ISSUE_NOT_UNIQUELY_RESERVED/);
+  assert.equal(box.delivered,1);
+  const base={...args,ticket:issued.ticket,reserveAttemptOnce:async()=>{
+   if(consumed)return {accepted:false,rowCount:0};consumed=true;return {accepted:true,rowCount:1};
+  }};
+  await assert.rejects(confirmB00106RecoveryOwnerOtpOnce({...base,otp:box.code==='00000000'?'00000001':'00000000'}),/RECOVERY_OTP_INVALID_ONE_SHOT_BURNED/);
+  await assert.rejects(confirmB00106RecoveryOwnerOtpOnce({...base,otp:box.code}),/RECOVERY_ATTEMPT_NOT_UNIQUELY_RESERVED/);
+ });
+});
