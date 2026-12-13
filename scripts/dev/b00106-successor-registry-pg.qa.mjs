@@ -33,7 +33,7 @@ async function seed(c){
  const admission=(await c.query("SELECT current_database() AS db,current_setting('cst.b00106_successor_fixture',true) AS fixture,(inet_server_addr()='127.0.0.1'::inet OR inet_server_addr() <<= '172.16.0.0/12'::inet) AS isolated_network,current_user='postgres' AND session_user='postgres' AS fixture_admin,to_regclass('ai_task_bridge.jobs') IS NULL AS empty")).rows[0];
  assert.deepEqual(admission,{db:'b00106_successor_registry_qa',fixture:'DISPOSABLE_REGISTRY_ONLY',isolated_network:true,fixture_admin:true,empty:true});
  await c.query("SET TIME ZONE 'UTC'");
- await c.query("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF; IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF; END $$");
+ await c.query("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF; IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF; IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN; END IF; END $$");
  await c.query(migration('supabase/migrations/20261013154257_ai_task_unified_job_registry.sql'));
  await c.query('CREATE TABLE public.ai_tasks(id integer PRIMARY KEY)');
  for(const name of ['20261129_dev_autonomous_batches.sql','20261130_dev_batch_bridge_identity.sql','20261130_dev_batch_dispatch_outbox.sql'])
@@ -41,7 +41,7 @@ async function seed(c){
  const s=predecessorFixture(),result=JSON.parse(s.resultSummary);
  await c.query("INSERT INTO public.autonomous_batches(id,company_id,label) VALUES($1,'default','disposable successor registry')",[B006_BATCH]);
  await c.query("INSERT INTO ai_task_bridge.jobs(id,source,external_id,idempotency_key,title,status,owner,lease_token,lease_until,callback_id,result_summary,callback_received_at,result_verified_at) VALUES($1,'OPENCLAW',$2,$2,'fixture predecessor','COMPLETED',$3,$4,clock_timestamp()-interval '1 hour',$5,$6,$7,$8)",[PREDECESSOR,s.externalId,s.owner,b5Lease,s.callbackId,s.resultSummary,s.callbackReceivedAt,s.resultVerifiedAt]);
- await c.query("INSERT INTO ai_task_bridge.jobs(id,source,external_id,idempotency_key,title,status,owner,lease_token,lease_until) VALUES($1,'OPENCLAW',$2,$2,'fixture historical parent','BLOCKED','gpt02-dev',$3,clock_timestamp()-interval '1 hour')",[PARENT,'batch:'+B006_BATCH+':job:'+B006_JOB,oldLease]);
+ await c.query("INSERT INTO ai_task_bridge.jobs(id,source,external_id,idempotency_key,title,status,owner,lease_token,lease_until) VALUES($1,'OPENCLAW',$2,$2,'fixture historical parent','RUNNING','gpt02-dev',$3,clock_timestamp()-interval '1 hour')",[PARENT,'batch:'+B006_BATCH+':job:'+B006_JOB,oldLease]);
  await c.query("INSERT INTO public.autonomous_batch_jobs(batch_id,job_key,title,status) VALUES($1,'B001-04','fixture trigger','PENDING')",[B006_BATCH]);
  await c.query("INSERT INTO public.autonomous_batch_jobs(batch_id,job_key,title,status,checkpoint,evidence,bridge_job_id,bridge_callback_id) VALUES($1,'B001-05','fixture predecessor','PASS',$2,$3::jsonb,$4,$5)",[B006_BATCH,s.checkpoint,JSON.stringify(s.evidence),PREDECESSOR,s.callbackId]);
  await c.query("INSERT INTO public.autonomous_batch_jobs(batch_id,job_key,title,status,bridge_job_id,bridge_callback_id) VALUES($1,'B001-06','fixture parent','PENDING',$2,$3)",[B006_BATCH,PARENT,B006_RECLAIM_CALLBACK]);
@@ -58,7 +58,48 @@ async function seed(c){
 test('actual registry schema: atomic reserve, exclusive identity, immutable parent and separate readback',async t=>{
  const admin=await fresh(),a=await fresh(),b=await fresh(),reader=await fresh();
  t.after(async()=>{await Promise.allSettled([admin,a,b,reader].map(c=>c.end()))});
- const predecessor=await seed(admin),initial=await facts(admin);
+ const predecessor=await seed(admin),before=await facts(admin);
+ assert.equal(before.bridgeStatus,'RUNNING');
+ const quarantine=migration('scripts/dev/b00106-parent-quarantine-review-candidate.sql');
+ const oldShape=await one(admin,"SELECT to_jsonb(b)-'status'-'updated_at' FROM ai_task_bridge.jobs b WHERE id=$1",[PARENT]);
+ const originalBatch=await one(admin,"SELECT to_jsonb(j) FROM public.autonomous_batch_jobs j WHERE batch_id=$1 AND job_key='B001-06'",[B006_BATCH]);
+ await assert.rejects(admin.query(quarantine),/QUARANTINE_EXPLICIT_GATE_REQUIRED/);await admin.query('ROLLBACK');
+ await admin.query("SET cst.b00106_parent_quarantine_fixture='DISPOSABLE_ONLY'");
+ for(const [name,value] of [['parent',before.parentRowSha256],['history',before.historySha256],['fence',before.oldFenceSha256]])
+  await admin.query('SELECT set_config($1,$2,false)',['cst.b00106_fixture_'+name+'_sha',value]);
+ await admin.query("SET cst.b00106_fixture_history_sha='wrong'");
+ await assert.rejects(admin.query(quarantine),/FIXTURE_DIGEST_MISMATCH/);await admin.query('ROLLBACK');
+ assert.equal((await facts(admin)).bridgeStatus,'RUNNING');
+ await admin.query("SELECT set_config('cst.b00106_fixture_history_sha',$1,false)",[before.historySha256]);
+ await admin.query("INSERT INTO ai_task_bridge.sessions(source,session_id,state,job_id) VALUES('OPENCLAW','fixture-active','RUNNING',$1)",[PARENT]);
+ await assert.rejects(admin.query(quarantine),/LINK_OR_SESSION_CHANGED/);await admin.query('ROLLBACK');
+ await admin.query("UPDATE ai_task_bridge.sessions SET session_id='fixture-old-inactive',state='IDLE',last_seen_at=now()-interval '1 hour' WHERE session_id='fixture-active'");
+ await admin.query(quarantine);
+ const initial=await facts(admin);
+ assert.equal(initial.bridgeStatus,'BLOCKED');
+ assert.deepEqual(await one(admin,"SELECT to_jsonb(b)-'status'-'updated_at' FROM ai_task_bridge.jobs b WHERE id=$1",[PARENT]),oldShape);
+ assert.deepEqual(await one(admin,"SELECT to_jsonb(j) FROM public.autonomous_batch_jobs j WHERE batch_id=$1 AND job_key='B001-06'",[B006_BATCH]),originalBatch);
+ for(const key of ['historySha256','oldFenceSha256','eventCount','claimCount'])assert.equal(initial[key],before[key]);
+ assert.equal(await one(admin,"SELECT count(*)::int FROM pg_trigger WHERE tgname LIKE 'b00106_frozen_parent_%' AND tgenabled='A'"),10);
+ const denied=async(sql,params=[])=>assert.rejects(admin.query(sql,params),e=>e.code==='23514'&&/B00106_FROZEN_PARENT/.test(e.message));
+ await denied("UPDATE ai_task_bridge.jobs SET status='RUNNING',lease_token=gen_random_uuid(),lease_until=now()+interval '15 minutes' WHERE id=$1",[PARENT]);
+ await denied("UPDATE ai_task_bridge.jobs SET status='WAITING_FOR_ACK',callback_id='forged',result_summary='forged' WHERE id=$1",[PARENT]);
+ await denied("UPDATE ai_task_bridge.jobs SET status='COMPLETED',result_verified_at=now() WHERE id=$1",[PARENT]);
+ await denied("DELETE FROM ai_task_bridge.jobs WHERE id=$1",[PARENT]);
+ await denied("INSERT INTO ai_task_bridge.jobs(source,external_id,idempotency_key,title) VALUES('OPENCLAW',$1,'alias-old-parent','duplicate')",['batch:'+B006_BATCH+':job:B001-06']);
+ await denied("INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender) VALUES($1,'late-old-claim','JOB_CLAIMED','fixture')",[PARENT]);
+ await denied("UPDATE ai_task_bridge.job_events SET payload='{}'::jsonb WHERE job_id=$1",[PARENT]);
+ await denied("DELETE FROM ai_task_bridge.job_events WHERE job_id=$1",[PARENT]);
+ await denied("INSERT INTO ai_task_bridge.sessions(source,session_id,state,job_id) VALUES('OPENCLAW','late-heartbeat','RUNNING',$1)",[PARENT]);
+ await denied("UPDATE ai_task_bridge.sessions SET last_seen_at=now() WHERE job_id=$1",[PARENT]);
+ await denied("UPDATE public.autonomous_batch_jobs SET bridge_job_id=$3 WHERE batch_id=$1 AND job_key=$2",[B006_BATCH,B006_JOB,randomUUID()]);
+ await denied("DELETE FROM public.autonomous_batch_jobs WHERE batch_id=$1 AND job_key=$2",[B006_BATCH,B006_JOB]);
+ await denied("UPDATE public.autonomous_batch_dispatch_outbox SET status='PENDING' WHERE batch_id=$1 AND job_key=$2",[B006_BATCH,B006_JOB]);
+ await denied('TRUNCATE ai_task_bridge.job_events');
+ await assert.rejects(admin.query(quarantine),/QUARANTINE_ALREADY_PRESENT/);await admin.query('ROLLBACK');
+ const unchanged=await facts(admin);
+ for(const key of ['parentRowSha256','historySha256','oldFenceSha256','eventCount','claimCount'])assert.equal(unchanged[key],initial[key]);
+ console.log('PARENT_DATABASE_QUARANTINE=PASS; exact old state; ten ALWAYS triggers; no re-claim/result/ACK/event/heartbeat/re-link/redispatch; original evidence preserved');
  const timestamp=Date.now(),stamp=d=>new Date(timestamp+d).toISOString();
  const intent={successorId:child,action:SUCCESSOR_ACTION,candidateSha:'a'.repeat(40),reviewEvidenceSha256:h('a'),
  parentRowSha256:initial.parentRowSha256,historySha256:initial.historySha256,oldFenceSha256:initial.oldFenceSha256,
@@ -69,9 +110,8 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  await assert.rejects(call(a,{historySha256:h('e')}),/PARENT_NOT_EXCLUDED_OR_CHANGED/);
  await assert.rejects(call(a,{predecessorAcceptanceSha256:h('e')}),/PREDECESSOR_BINDING_CHANGED/);
  await assert.rejects(call(a,{issuedAt:stamp(-150000),confirmedAt:stamp(-130000),expiresAt:stamp(100000)}),/FRESH_CONSENT/);
- await admin.query("INSERT INTO ai_task_bridge.sessions(source,session_id,state,job_id) VALUES('OPENCLAW','fixture-active','RUNNING',$1)",[PARENT]);
- await assert.rejects(call(a),/PARENT_NOT_EXCLUDED_OR_CHANGED/);
- await admin.query("DELETE FROM ai_task_bridge.sessions WHERE session_id='fixture-active'");
+ // The durable parent trigger now refuses heartbeat changes; active-session
+ // rejection was exercised before installing the quarantine above.
  await admin.query("ALTER TABLE ai_task_bridge.job_events ADD CONSTRAINT fixture_fail_reservation CHECK(kind<>'B00106_SUCCESSOR_RESERVED')");
  await assert.rejects(call(a),e=>e.code==='23514');
  assert.equal(await one(admin,'SELECT count(*)::int FROM ai_task_bridge.jobs WHERE idempotency_key=$1',[SUCCESSOR_KEY]),0);
@@ -103,7 +143,7 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  await admin.query("INSERT INTO public.autonomous_batch_dispatch_outbox(batch_id,job_key,trigger_job_key,status) VALUES($1,'B001-06','B001-05','DELIVERED'),($2,'B001-07','B001-06','PENDING')",[foreignBatch,B006_BATCH]);
  await admin.query("INSERT INTO ai_task_bridge.jobs(id,source,external_id,idempotency_key,title) VALUES($1,'OPENCLAW',$2,'foreign-key','foreign job'),($3,'OPENCLAW',$4,'spoof-key','spoof successor')",[foreignBridge,'batch:'+foreignBatch+':job:B001-06',spoof,SUCCESSOR_KEY+':'+spoof]);
  await admin.query("INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender) VALUES($1,'fixture-foreign-event','JOB_CREATED','fixture'),($2,'fixture-spoof-event','JOB_CREATED','fixture')",[foreignBridge,spoof]);
- await admin.query("INSERT INTO ai_task_bridge.sessions(source,session_id,state,job_id,last_seen_at) VALUES('OPENCLAW','fixture-foreign-session','RUNNING',$1,now()),('OPENCLAW','fixture-old-inactive','IDLE',$2,now()-interval '1 hour')",[foreignBridge,PARENT]);
+ await admin.query("INSERT INTO ai_task_bridge.sessions(source,session_id,state,job_id,last_seen_at) VALUES('OPENCLAW','fixture-foreign-session','RUNNING',$1,now())",[foreignBridge]);
  const sql=migration('scripts/dev/b00106-successor-observer-review-candidate.sql');
  await assert.rejects(admin.query(sql),/SUCCESSOR_OBSERVER_EXPLICIT_GATE_REQUIRED/);await admin.query('ROLLBACK');
  await admin.query("SET cst.b00106_successor_observer_fixture='DISPOSABLE_ONLY'");
@@ -129,8 +169,12 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  // actual observer LOGIN, not a postgres readback masquerading as that role.
  const scoped=await readSuccessorReservationFromScopedObserver({client:observer,plan,receiptId:receipt.receiptId});
  assert.equal(scoped.parentUnchanged,true);assert.equal(scoped.independentDbAuthenticated,false);
- assert.equal(scoped.scopePolicyVerified,true);
+ assert.equal(scoped.scopePolicyVerified,true);assert.equal(scoped.databaseFenceVerified,true);
  const observation=await readSuccessorObserverSnapshot({client:observer});
+ assert.equal(observation.databaseFenceVerified,true);
+ await admin.query('ALTER TABLE ai_task_bridge.jobs DISABLE TRIGGER b00106_frozen_parent_jobs_row');
+ await assert.rejects(readSuccessorObserverSnapshot({client:observer}),/PARENT_DATABASE_FENCE_NOT_VERIFIED/);
+ await admin.query('ALTER TABLE ai_task_bridge.jobs ENABLE ALWAYS TRIGGER b00106_frozen_parent_jobs_row');
  assert.equal(observation.parentFacts.id,PARENT);assert.equal(observation.predecessor.predecessorBridgeId,PREDECESSOR);
  assert.equal(observation.successor.id,child);assert.equal(observation.oldWorkerExclusionVerified,false);
  assert.equal(observation.grantsExecution,false);

@@ -8,6 +8,7 @@ import {POSTNATIVE_RUN,POSTNATIVE_SOURCE,POSTNATIVE_IMMUTABLE} from './b00106-po
 import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,
  inspectB00106SuccessorPredecessor} from './b00106-successor-predecessor.mjs';
 import {requireSuccessorObserverScope} from './b00106-successor-observer-scope.mjs';
+import {requireParentDatabaseFence} from './b00106-parent-database-fence.mjs';
 export const SUCCESSOR_ACTION='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V1';
 export const SUCCESSOR_KEY='b00106-successor:'+PARENT;
 export const SUCCESSOR_EVENT_ID='b00106-successor-reserved:'+PARENT;
@@ -188,6 +189,7 @@ export async function reserveSuccessorDisposableRegistry({client,intent}={}){
   const facts=row(await client.query(SUCCESSOR_PARENT_FACTS_SQL,parentArgs),'facts');
   const plan=inspectSuccessorReservationIntent(intent,facts.dbObservedAt);
   inspectSuccessorParentFacts(facts,plan);
+  await requireParentDatabaseFence(client);
   await verifyPredecessor(client,plan);
   // Future runtime still requires an authenticated exclusion and generation-
   // specific Owner ledger. Test context provides synthetic consent only.
@@ -218,9 +220,11 @@ async function readSuccessorReservationInternal({client,plan,receiptId}={},scope
   const parentFacts=row(await client.query(SUCCESSOR_PARENT_FACTS_SQL,parentArgs),'facts');
   const snapshot=row(await client.query(SUCCESSOR_READBACK_SQL,[SUCCESSOR_KEY]),'snapshot');
   const result=inspectSuccessorReservationReadback({snapshot,parentFacts,plan,receiptId});
+  const fence=scoped?await requireParentDatabaseFence(client):null;
   await verifyPredecessor(client,plan);
   await client.query('ROLLBACK');begun=false;
-  return scoped?Object.freeze({...result,scopePolicyVerified:scopeProof.scopePolicyVerified,observerRole:scopeProof.role}):result;
+  return scoped?Object.freeze({...result,scopePolicyVerified:scopeProof.scopePolicyVerified,observerRole:scopeProof.role,
+   databaseFenceVerified:fence.databaseFenceVerified,guardSourceSha256:fence.guardSourceSha256}):result;
  }finally{if(begun)await client.query('ROLLBACK').catch(()=>{})}
 }
 export const readSuccessorReservation=input=>readSuccessorReservationInternal(input,false);
@@ -235,6 +239,7 @@ export async function readSuccessorObserverSnapshot({client}={}){
   await client.query("SET LOCAL TIME ZONE 'UTC'");
   const scope=await requireSuccessorObserverScope(client);
   const parentFacts=row(await client.query(SUCCESSOR_PARENT_FACTS_SQL,parentArgs),'facts');
+  const fence=parentFacts.bridgeStatus==='BLOCKED'?await requireParentDatabaseFence(client):null;
   const predecessor=inspectB00106SuccessorPredecessor(row(await client.query(B00106_PREDECESSOR_SQL,predecessorArgs),'snapshot'));
   const children=await client.query(SUCCESSOR_READBACK_SQL,[SUCCESSOR_KEY]);
   if(![0,1].includes(children.rowCount)||children.rows?.length!==children.rowCount)deny('SUCCESSOR_COUNT_INVALID');
@@ -244,7 +249,8 @@ export async function readSuccessorObserverSnapshot({client}={}){
   await client.query('ROLLBACK');begun=false;
   return Object.freeze({kind:'B00106_SUCCESSOR_OBSERVER_SNAPSHOT',parentFacts:Object.freeze(parentFacts),predecessor,
    successor:child?Object.freeze({id:child.id,status:child.status,hasLease:child.hasLease,hasResult:child.hasResult,hasCallback:child.hasCallback}):null,
-   observerRole:scope.role,scopePolicyVerified:true,oldWorkerExclusionVerified:false,
+   observerRole:scope.role,scopePolicyVerified:true,databaseFenceVerified:fence?.databaseFenceVerified===true,
+   guardSourceSha256:fence?.guardSourceSha256??null,oldWorkerExclusionVerified:false,
    independentDbAuthenticated:false,grantsClaim:false,grantsExecution:false,grantsAck:false,releaseDecision:'NO_GO'});
  }finally{if(begun)await client.query('ROLLBACK').catch(()=>{})}
 }

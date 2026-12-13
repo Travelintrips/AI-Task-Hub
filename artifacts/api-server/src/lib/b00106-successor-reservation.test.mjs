@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {PARENT_GUARD_SQL,PARENT_GUARD_SOURCE_SHA} from './b00106-parent-database-fence.mjs';
 import {B006_BATCH,B006_JOB} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE as parent,B006_RECLAIM_CALLBACK} from './b00106-noeffect-reclaim.mjs';
 import {B00106_PREDECESSOR_BRIDGE as predecessor,B00106_PREDECESSOR_SQL,
@@ -88,7 +89,7 @@ function flag(t){
  t.after(()=>{if(prior===undefined)delete process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY;else process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY=prior;
  if(env===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=env});
 }
-function mock(f,{wrongDb=false,wrongMarker=false,wrongAdmin=false,duplicate=false,insertFailure=false,missingPredecessor=false,wrongMode=false,missingChild=false}={}){
+function mock(f,{wrongDb=false,wrongMarker=false,wrongAdmin=false,missingFence=false,duplicate=false,insertFailure=false,missingPredecessor=false,wrongMode=false,missingChild=false}={}){
  const trace=[];
  const reply=(key,value)=>({rowCount:1,rows:[{[key]:value}]});
  return {trace,async query(sql,params=[]){trace.push({sql,params});
@@ -98,6 +99,7 @@ function mock(f,{wrongDb=false,wrongMarker=false,wrongAdmin=false,duplicate=fals
  if(sql.includes('FOR SHARE OF j,b'))return reply('id',predecessor);
  if(sql===SUCCESSOR_PARENT_LOCK_SQL)return reply('id',parent);
  if(sql===SUCCESSOR_PARENT_FACTS_SQL)return reply('facts',f.facts);
+ if(sql===PARENT_GUARD_SQL)return {rowCount:1,rows:[{source_sha:PARENT_GUARD_SOURCE_SHA,exact_function:true,exact_triggers:missingFence?9:10,all_triggers:10}]};
  if(sql===B00106_PREDECESSOR_SQL)return missingPredecessor?{rowCount:0,rows:[]}:reply('snapshot',f.original);
  if(sql===SUCCESSOR_INSERT_SQL){
   assert.deepEqual(params.slice(0,4),[f.intent.successorId,f.plan.identity.externalId,SUCCESSOR_KEY,SUCCESSOR_EVENT_ID]);
@@ -121,7 +123,7 @@ test('executor locks predecessor and parent before rereading evidence and insert
  assert.ok(q.indexOf(B00106_PREDECESSOR_SQL)<q.indexOf(SUCCESSOR_INSERT_SQL));
  assert.equal(q.at(-1),'COMMIT');
 });
-for(const opt of [{wrongDb:true},{wrongMarker:true},{wrongAdmin:true},{duplicate:true},{insertFailure:true},{missingPredecessor:true}]){
+for(const opt of [{wrongDb:true},{wrongMarker:true},{wrongAdmin:true},{missingFence:true},{duplicate:true},{insertFailure:true},{missingPredecessor:true}]){
  test('transaction denies '+Object.keys(opt)[0],async t=>{
   flag(t);const f=fixture(),c=mock(f,opt);await assert.rejects(reserve({client:c,intent:f.intent}));
   assert.equal(c.trace.some(q=>q.sql==='COMMIT'),false);
