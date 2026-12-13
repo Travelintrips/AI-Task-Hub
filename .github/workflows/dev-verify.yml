@@ -287,6 +287,7 @@ jobs:
           node scripts/dev/test-b00104-functional-http-postgres16.mjs
           node scripts/dev/test-b00105-failed-recovery-http-postgres16.mjs
           node scripts/dev/test-b00106-openai-solution-http-postgres16.mjs
+          node scripts/dev/test-b00106-openai-solution-http-postgres16.mjs --b00107-next-intent-fixture
           node scripts/dev/test-b00106-noeffect-reclaim-postgres16.mjs
       - name: Verify autonomous batch 12-job PostgreSQL 16 disposable registry
         run: bash scripts/dev/test-autonomous-batch-postgres16.sh

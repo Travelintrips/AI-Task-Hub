@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {pool} from '@workspace/db';
 import {requireAuth,getCompanyIdForWrite} from '../middleware/auth';
 import {safeUuid,validLeaseSeconds} from '../lib/job-bridge-validation';
+import {planNextVerifiedBatchJob} from '../lib/autonomous-batch-bridge-identity';
 import {B006_BATCH,B006_JOB,B006_WORKER,b006Admission,scopeFor,evidenceHash,canonicalJson,parseInitialFailure,parseSolver,parseExecution,
   sealProof,findProof,functionalSummary,phaseChronology,type B006Configuration} from '../lib/b00106-openai-solution.mjs';
 import {enabledB00106PostnativeSolverBridge,
@@ -219,8 +220,25 @@ export function attachB006OwnerRoutes(router:Router) {
         return {accepted:true,alreadyAccepted:true,jobKey:B006_JOB,status:'PASS',acceptanceKind:'FUNCTIONAL'};
       }
       const proof=sealProof('B00106_FUNCTIONAL_ACCEPTANCE',{...scope(j),...config,recordedAt:(await stamp(c)).toISOString(),failureProofHash:failure.proofHash,solutionProofHash:solution.proofHash,executionProofHash:execution.proofHash,resultReceiptId:result.id,ackReceiptId:ack.id,receiver:ack.sender});
-      await c.query("UPDATE autonomous_batch_jobs SET status='PASS',checkpoint=$3,evidence=$4::jsonb,assigned_worker=$5,updated_at=clock_timestamp() WHERE batch_id=$1 AND job_key=$2 AND status='FAILED'",[B006_BATCH,B006_JOB,'FUNCTIONAL_COMPLETE_B00106 '+execution.native.runId+'; original failure '+failure.native.runId+'; solution '+solution.native.runId+'; independent receiver '+ack.sender,JSON.stringify([...j.evidence,JSON.stringify(proof)]),B006_WORKER]);
-      return {accepted:true,alreadyAccepted:false,jobKey:B006_JOB,status:'PASS',acceptanceKind:'FUNCTIONAL',evidenceCount:j.evidence.length+1};
+      const accepted=await c.query("UPDATE autonomous_batch_jobs SET status='PASS',checkpoint=$3,evidence=$4::jsonb,assigned_worker=$5,updated_at=clock_timestamp() WHERE batch_id=$1 AND job_key=$2 AND status='FAILED'",[B006_BATCH,B006_JOB,'FUNCTIONAL_COMPLETE_B00106 '+execution.native.runId+'; original failure '+failure.native.runId+'; solution '+solution.native.runId+'; independent receiver '+ack.sender,JSON.stringify([...j.evidence,JSON.stringify(proof)]),B006_WORKER]);
+      if(accepted.rowCount!==1)deny('B00106_ACCEPTANCE_STATE_CHANGED');
+      // B001-07 candidate: only after this existing, fully verified Owner
+      // acceptance. No dispatch, claim, new authority or change to B006 guards.
+      // Same transaction: any SQL failure rolls back the acceptance and intent.
+      let nextJobQueued=false;
+      if(process.env.APP_ENV==='development'&&process.env.NODE_ENV==='development'&&
+          process.env.AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED==='true'){
+        const scope={batchId:B006_BATCH,companyId:'default'};
+        const registry=await c.query("SELECT j.job_key,j.status,j.evidence,j.bridge_job_id,j.bridge_callback_id FROM autonomous_batch_jobs j JOIN autonomous_batches a ON a.id=j.batch_id WHERE a.id=$1 AND a.company_id=$2 ORDER BY j.job_key",[scope.batchId,scope.companyId]);
+        const plan=planNextVerifiedBatchJob({scope,snapshot:{...scope,jobs:registry.rows},
+          identity:{...scope,jobKey:B006_JOB,bridgeJobId:j.id,callbackId:j.expected_callback_id},
+          ack:{bridgeJobId:j.id,callbackId:j.callback_id,status:j.bridge_status,verifiedAt:new Date(j.result_verified_at).toISOString()}});
+        if(plan?.predecessor===B006_JOB&&plan.nextJobKey==='B001-07'){
+          const intent=await c.query('SELECT autonomous_batch_enqueue_verified_successor($1,$2,$3) AS enqueued',[plan.batchId,plan.predecessor,plan.nextJobKey]);
+          nextJobQueued=intent.rows[0]?.enqueued===true;
+        }
+      }
+      return {accepted:true,alreadyAccepted:false,jobKey:B006_JOB,status:'PASS',acceptanceKind:'FUNCTIONAL',evidenceCount:j.evidence.length+1,...(nextJobQueued?{nextJobIntentQueued:true}:{})};
     });
   });
 }
