@@ -263,6 +263,16 @@ export const B00106OwnerOtpStatusReleaseDecision = {
   NO_GO: 'NO_GO',
 } as const;
 
+export type B00106OwnerOtpStatusPriorConsentStatus = typeof B00106OwnerOtpStatusPriorConsentStatus[keyof typeof B00106OwnerOtpStatusPriorConsentStatus];
+
+
+export const B00106OwnerOtpStatusPriorConsentStatus = {
+  RECORDED_SAME_REVIEW: 'RECORDED_SAME_REVIEW',
+  RECORDED_DIFFERENT_REVIEW: 'RECORDED_DIFFERENT_REVIEW',
+  RECORDED_DIFFERENT_SOURCE: 'RECORDED_DIFFERENT_SOURCE',
+  RECORDED_REVIEW_UNVERIFIED: 'RECORDED_REVIEW_UNVERIFIED',
+} as const;
+
 export interface B00106OwnerOtpStatus {
   kind: B00106OwnerOtpStatusKind;
   configured: boolean;
@@ -271,6 +281,8 @@ export interface B00106OwnerOtpStatus {
   grantsClaim: boolean;
   grantsAck: boolean;
   releaseDecision: B00106OwnerOtpStatusReleaseDecision;
+  priorConsentStatus?: B00106OwnerOtpStatusPriorConsentStatus;
+  priorConsentConfirmedAt?: string;
 }
 
 export interface B00106OwnerIdentityPreflightRequest {

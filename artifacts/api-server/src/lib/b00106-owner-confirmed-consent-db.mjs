@@ -170,6 +170,33 @@ export async function recordB00106ConfirmedConsentOnce({
   releaseDecision:'NO_GO_RELEASE_SEPARATELY_AUTHORIZED'
  });
 }
+// Read-only historical consent inventory. Never renew, rebind, or grant authority.
+export function makeB00106ExistingConsentReader({withReader}={}){
+ if(typeof withReader!=='function')deny('EXISTING_CONSENT_READER_REQUIRED');
+ return async({ownerId,googleSubjectId}={})=>{
+  if(typeof ownerId!=='string'||!ownerId.trim()||ownerId.length>128||
+     typeof googleSubjectId!=='string'||!UUID.test(googleSubjectId.toLowerCase()))
+   deny('EXISTING_CONSENT_OWNER_REQUIRED');
+  let client;
+  try{
+   client=await withReader();
+   await inspectB00106ConsentRole({client,kind:'reader'});
+   const result=await client.query('SELECT '+FIELDS.join(',')+
+    ' FROM '+TABLE+' WHERE job_id=$1::uuid',[B006_RECLAIM_BRIDGE]);
+   if(result?.command!=='SELECT'||![0,1].includes(result.rowCount)||
+      result.rows?.length!==result.rowCount)deny('EXISTING_CONSENT_READBACK_INVALID');
+   if(result.rowCount===0)return null;
+   const row=rowNormalized(result.rows[0]);consentValues(row);
+   if(row.owner_id_sha256!==sha(ownerId)||
+      row.google_subject_sha256!==sha(googleSubjectId.toLowerCase()))
+    deny('EXISTING_CONSENT_OWNER_MISMATCH');
+   return Object.freeze({sourceSha256:row.source_sha256,
+    reviewSha256:row.review_sha256,confirmedAt:row.confirmed_at});
+  }finally{
+   if(client&&typeof client.end==='function')await client.end().catch(()=>{});
+  }
+ };
+}
 export function makeB00106ConfirmedConsentPort({withWriter,withReader}={}){
  if(typeof withWriter!=='function'||typeof withReader!=='function')
   deny('TWO_DEDICATED_PORTS_REQUIRED');

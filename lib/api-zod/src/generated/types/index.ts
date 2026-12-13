@@ -109,6 +109,7 @@ export * from './b00106OwnerOtpIssueRequest';
 export * from './b00106OwnerOtpIssueRequestConsent';
 export * from './b00106OwnerOtpStatus';
 export * from './b00106OwnerOtpStatusKind';
+export * from './b00106OwnerOtpStatusPriorConsentStatus';
 export * from './b00106OwnerOtpStatusReleaseDecision';
 export * from './b00106PlanObservation';
 export * from './b00106PlanRequest';

@@ -105,6 +105,8 @@ function sanitizedOtpError(cause: unknown, identityOnly = false): Error {
     ? "OTP B001-06 belum aktif atau bukti review DEV belum tersedia."
     : status === 401 || status === 403
       ? "Sesi Google/Owner, review, atau kode OTP ditolak. Ulangi verifikasi Google untuk percobaan baru."
+      : status === 409
+        ? "Persetujuan Owner historis sudah tercatat. Periksa status; jangan meminta OTP ulang."
       : status === 429
         ? "Batas percobaan OTP tercapai. Jangan mengulang permintaan."
         : "Layanan OTP B001-06 belum berhasil" +

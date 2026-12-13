@@ -85,6 +85,7 @@ test('consent stage requires two separate exact DEV roles before exposing callab
  const ports=compose({env:base});
  assert.equal(typeof ports.recordConfirmedConsentOnce,'function');
  assert.equal(typeof ports.preflightConfirmedConsent,'function');
+ assert.equal(typeof ports.readExistingConfirmedConsent,'function');
  assert.equal(Object.isFrozen(ports),true);
  for(const diff of [
   {B00106_CONSENT_WRITER_DB_PASSWORD:''},

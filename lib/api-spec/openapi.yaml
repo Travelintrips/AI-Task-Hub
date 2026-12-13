@@ -1582,6 +1582,9 @@ components:
         grantsAck: {type: boolean}
         releaseDecision: {type: string, enum: [NO_GO]}
 
+        priorConsentStatus: {type: string, enum: [RECORDED_SAME_REVIEW, RECORDED_DIFFERENT_REVIEW, RECORDED_DIFFERENT_SOURCE, RECORDED_REVIEW_UNVERIFIED]}
+        priorConsentConfirmedAt: {type: string, format: date-time}
+
     B00106OwnerIdentityPreflightRequest:
       type: object
       additionalProperties: false

@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { B00106OwnerOtpStatusKind } from './b00106OwnerOtpStatusKind';
+import type { B00106OwnerOtpStatusPriorConsentStatus } from './b00106OwnerOtpStatusPriorConsentStatus';
 import type { B00106OwnerOtpStatusReleaseDecision } from './b00106OwnerOtpStatusReleaseDecision';
 
 export interface B00106OwnerOtpStatus {
@@ -16,4 +17,6 @@ export interface B00106OwnerOtpStatus {
   grantsClaim: boolean;
   grantsAck: boolean;
   releaseDecision: B00106OwnerOtpStatusReleaseDecision;
+  priorConsentStatus?: B00106OwnerOtpStatusPriorConsentStatus;
+  priorConsentConfirmedAt?: Date;
 }
