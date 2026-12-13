@@ -1,6 +1,5 @@
-# CANDIDATE ONLY — NOT INSTALLED OR ENABLED.
 [Unit]
-Description=CST-DEV Issue #1968 OpenClaw audit identity AF_UNIX socket (dormant candidate)
+Description=CST-DEV Issue #1968 OpenClaw audit reader AF_UNIX socket (candidate, default OFF)
 ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/enable-openclaw-audit-reader
 
 [Socket]

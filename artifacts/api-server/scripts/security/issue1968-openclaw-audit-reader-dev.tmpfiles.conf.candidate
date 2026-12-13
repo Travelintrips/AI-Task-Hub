@@ -1,2 +1,4 @@
-# CANDIDATE ONLY — install only with the separately approved audit reader.
+# Root-owned, group-readable snapshot directory; published SQLite snapshots are 0440.
+d /var/lib/cst1968-audit-snapshot 0750 root cst1968-audits -
+# Root-owned socket parent; the service binds the socket as UID 972 and GID 971.
 d /run/cst1968-audit 0750 root cst1968-audits -
