@@ -20,3 +20,23 @@ export function nextAfterVerifiedBridgeAck(identity:BatchBridgeIdentity|null,ack
   if(remaining.some(j=>j.status!=='PENDING')) return null;
   return remaining[0]?.job_key??null;
 }
+
+// Advisory plan from persisted, tenant-scoped readback; not dispatch authority.
+// The eventual server caller must independently authenticate the receipt and
+// recheck the current database state before any mutation.
+export function planNextVerifiedBatchJob(input: {
+ scope: {batchId:string;companyId:string};
+ snapshot: {batchId:string;companyId:string;jobs:readonly {job_key:string;status:string;evidence:readonly string[]}[]};
+ identity: BatchBridgeIdentity|null;
+ ack: BridgeAck;
+}): {batchId:string;companyId:string;predecessor:string;nextJobKey:string}|null {
+ const {scope,snapshot,identity,ack}=input;
+ if(!identity||!scope.batchId||!scope.companyId||
+   snapshot.batchId!==scope.batchId||snapshot.companyId!==scope.companyId||
+   identity.batchId!==scope.batchId||identity.companyId!==scope.companyId||
+   !identity.bridgeJobId||!identity.callbackId) return null;
+ if(snapshot.jobs.some(j=>j.status==='PASS'&&
+   (!Array.isArray(j.evidence)||!j.evidence.some(e=>typeof e==='string'&&e.trim().length>0)))) return null;
+ const nextJobKey=nextAfterVerifiedBridgeAck(identity,ack,snapshot.jobs);
+ return nextJobKey?{...scope,predecessor:identity.jobKey,nextJobKey}:null;
+}
