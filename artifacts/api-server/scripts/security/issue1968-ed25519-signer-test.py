@@ -133,7 +133,7 @@ class SignerTests(unittest.TestCase):
             self.request if request is None else request,
             private_key=self.private,pin=self.pin,
             evidence_reader=self.reader if reader is None else reader,
-            state_dir=self.state,now_ms=NOW,
+            state_dir=self.state,activation_expires_at_ms=NOW+60_000,now_ms=NOW,
         )
 
     def test_valid_request_requires_and_verifies_independent_evidence(self):
@@ -268,6 +268,8 @@ class SignerTests(unittest.TestCase):
         self.assertIn("u cst1968-signer",sysusers)
         self.assertIn("g cst-issue1968-signer-clients 994",sysusers)
         self.assertIn("LoadCredentialEncrypted=cst-issue1968-dev-private-key.pkcs8:",unit)
+        for name in ("enable-signing","owner-otp-verification.json","independent-review-readback.json","reviewer-receipt.json"):
+            self.assertIn("LoadCredential="+name+":/etc/cst-issue1968-dev/authorized/"+name,unit)
         self.assertIn("ConditionPathExists=/opt/cst-issue1968-signer-dev/issue1968-ed25519-signer.py",unit)
         self.assertIn("ExecStart=/usr/bin/python3 /opt/cst-issue1968-signer-dev/issue1968-ed25519-signer.py",unit)
         self.assertNotIn("/opt/cst-issue1968-signer-dev/signer.py",unit)
@@ -477,6 +479,40 @@ class SignerTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(SIGNER.SignerError,"SIGNER_TRUST_BOUNDARY_CONFIGURATION_MISSING"):
             SIGNER.startup_config(env,NOW)
+
+    def test_private_activation_credentials_valid_and_writable_rejected(self):
+        root=self.state/"authorization-credentials"
+        self._write_activation_files(root)
+        for p in root.iterdir(): os.chmod(p,0o400)
+        os.chmod(root,0o500)
+        try:
+            self.assertEqual(SIGNER.verify_activation_credentials(str(root),self.pin,NOW)["expiresAtMs"],NOW+60_000)
+            os.chmod(root/"enable-signing",0o600)
+            with self.assertRaisesRegex(SIGNER.SignerError,"SYSTEMD_CREDENTIAL_CUSTODY_INVALID"):
+                SIGNER.verify_activation_credentials(str(root),self.pin,NOW)
+        finally:
+            os.chmod(root,0o700)
+
+    def test_expired_activation_denies_before_evidence_read(self):
+        with self.assertRaisesRegex(SIGNER.SignerError,"OWNER_SIGNER_ACTIVATION_PERMIT_EXPIRED"):
+            SIGNER.process_sign_request(self.request,private_key=self.private,pin=self.pin,
+                evidence_reader=lambda _:self.fail("expired permit reached reader"),
+                state_dir=self.state,activation_expires_at_ms=NOW,now_ms=NOW)
+        self.assertEqual(list(self.state.iterdir()),[])
+
+    def test_activation_expiring_during_evidence_read_cannot_sign(self):
+        with patch.object(SIGNER.time,"time",side_effect=[NOW/1000,(NOW+1000)/1000]):
+            with self.assertRaisesRegex(SIGNER.SignerError,"OWNER_SIGNER_ACTIVATION_PERMIT_EXPIRED"):
+                SIGNER.process_sign_request(self.request,private_key=self.private,pin=self.pin,
+                    evidence_reader=self.reader,state_dir=self.state,activation_expires_at_ms=NOW+1000)
+        self.assertEqual(list(self.state.iterdir()),[])
+
+    def test_activation_expiring_during_durable_burn_cannot_sign(self):
+        with patch.object(SIGNER.time,"time",side_effect=[NOW/1000,NOW/1000,(NOW+1000)/1000]):
+            with self.assertRaisesRegex(SIGNER.SignerError,"OWNER_SIGNER_ACTIVATION_PERMIT_EXPIRED"):
+                SIGNER.process_sign_request(self.request,private_key=self.private,pin=self.pin,
+                    evidence_reader=self.reader,state_dir=self.state,activation_expires_at_ms=NOW+1000)
+        self.assertTrue((self.state/"one-signature.used").exists())
 
     def test_owner_activation_permit_allows_only_one_signature_total(self):
         self.call_sign()

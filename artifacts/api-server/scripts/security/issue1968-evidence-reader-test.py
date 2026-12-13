@@ -280,11 +280,11 @@ class EvidenceReaderTests(unittest.TestCase):
                 # Even an exact persisted attempt + real review proof is not sufficient.
                 with self.assertRaisesRegex(READER.EvidenceError,"OTP_INDEPENDENT_SUCCESS_PROOF_REQUIRED"):
                     signer.process_sign_request(req,private_key=private,pin=pin,evidence_reader=actual_reader,
-                        state_dir=signing_dir,now_ms=NOW)
+                        state_dir=signing_dir,activation_expires_at_ms=NOW+60_000,now_ms=NOW)
                 self.assertEqual(list(__import__("pathlib").Path(signing_dir).iterdir()),[])
                 authority.verify(self.build(),mail[0][1],now_ms=NOW)
                 result=signer.process_sign_request(req,private_key=private,pin=pin,evidence_reader=actual_reader,
-                    state_dir=signing_dir,now_ms=NOW)
+                    state_dir=signing_dir,activation_expires_at_ms=NOW+60_000,now_ms=NOW)
                 private.public_key().verify(base64.urlsafe_b64decode(result["signatureBase64url"]+"=="),raw)
                 self.assertEqual(result["decisionSha256"],req["decisionSha256"])
 

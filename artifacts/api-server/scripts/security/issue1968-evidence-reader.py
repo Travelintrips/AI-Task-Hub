@@ -639,6 +639,30 @@ def validate_openclaw_audit_readback(response: dict[str, Any], claims: dict[str,
     return response
 
 
+def audit_socket_custody(socket_path:str,expected_uid:int,expected_gid:int):
+    p=Path(socket_path)
+    try:
+        parent=os.lstat(p.parent)
+        item=os.lstat(p)
+    except OSError:
+        deny("OPENCLAW_AUDIT_READER_UNAVAILABLE")
+    if (not p.is_absolute() or p.resolve()!=p or
+            not stat.S_ISDIR(parent.st_mode) or stat.S_ISLNK(parent.st_mode)
+            or parent.st_gid!=expected_gid
+            or not stat.S_ISSOCK(item.st_mode) or stat.S_ISLNK(item.st_mode)
+            or item.st_uid!=expected_uid or item.st_gid!=expected_gid
+            or stat.S_IMODE(item.st_mode)!=0o660):
+        deny("OPENCLAW_AUDIT_READER_SOCKET_CUSTODY_INVALID")
+    custody=(parent.st_uid,stat.S_IMODE(parent.st_mode))
+    if custody==(0,0o750):
+        inherited=True
+    elif custody==(expected_uid,0o710):
+        inherited=False
+    else:
+        deny("OPENCLAW_AUDIT_READER_SOCKET_CUSTODY_INVALID")
+    return parent,item,inherited
+
+
 def read_openclaw_audit_context_socket(request: dict[str, Any], *,
                                        socket_path: str, expected_uid: int,
                                        expected_gid: int) -> dict[str, Any]:
@@ -652,14 +676,21 @@ def read_openclaw_audit_context_socket(request: dict[str, Any], *,
             or not isinstance(request.get("contextId"), str)
             or not IDENTITY_REF.fullmatch(request["contextId"])):
         deny("OPENCLAW_AUDIT_READ_REQUEST_INVALID")
+    parent,item,inherited=audit_socket_custody(socket_path,expected_uid,expected_gid)
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(3.0)
             sock.connect(socket_path)
             peer = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-            _pid, uid, gid = struct.unpack("3i", peer)
-            if uid != expected_uid or gid != expected_gid:
+            pid, uid, gid = struct.unpack("3i", peer)
+            if pid<=0 or ((uid,gid)!=(expected_uid,expected_gid)
+                    and not (inherited and (pid,uid,gid)==(1,0,0))):
                 deny("OPENCLAW_AUDIT_READER_PEER_MISMATCH")
+            after_parent,after_item,after_inherited=audit_socket_custody(socket_path,expected_uid,expected_gid)
+            def identity(s): return (s.st_dev,s.st_ino,s.st_uid,s.st_gid,s.st_mode)
+            if (identity(parent)!=identity(after_parent) or identity(item)!=identity(after_item)
+                    or inherited!=after_inherited):
+                deny("OPENCLAW_AUDIT_READER_SOCKET_CUSTODY_INVALID")
             send_frame(sock, request, MAX_REQUEST)
             response = read_frame(sock, MAX_RESPONSE)
     except EvidenceError:
@@ -1468,7 +1499,7 @@ def main() -> int:
 
         audit_socket_path = env.get(
             "CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_SOCKET",
-            "/run/cst-issue1968-openclaw-audit-reader/read.sock"
+            "/run/cst1968-audit/read.sock"
         )
         audit_uid_raw = env.get("CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_UID", "")
         audit_gid_raw = env.get("CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_GID", "")
@@ -1476,15 +1507,10 @@ def main() -> int:
         if not audit_uid_raw.isdigit() or not audit_gid_raw.isdigit() or not audit_socket_gid_raw.isdigit():
             deny("OPENCLAW_AUDIT_READER_PEER_CONFIGURATION_REQUIRED")
         audit_uid, audit_gid, audit_socket_gid = int(audit_uid_raw), int(audit_gid_raw), int(audit_socket_gid_raw)
-        audit_parent = os.lstat(str(Path(audit_socket_path).parent))
-        audit_sock_stat = os.lstat(audit_socket_path)
-        if (stat.S_ISLNK(audit_parent.st_mode) or not stat.S_ISDIR(audit_parent.st_mode)
-                or audit_parent.st_uid != 0 or audit_parent.st_gid != audit_socket_gid
-                or stat.S_IMODE(audit_parent.st_mode) != 0o750
-                or stat.S_ISLNK(audit_sock_stat.st_mode) or not stat.S_ISSOCK(audit_sock_stat.st_mode)
-                or audit_sock_stat.st_uid != audit_uid or audit_sock_stat.st_gid != audit_socket_gid
-                or stat.S_IMODE(audit_sock_stat.st_mode) != 0o660):
+        if (audit_socket_path!="/run/cst1968-audit/read.sock" or audit_uid<=0 or audit_gid<=0
+                or audit_socket_gid!=audit_gid):
             deny("OPENCLAW_AUDIT_READER_SOCKET_CUSTODY_INVALID")
+        audit_socket_custody(audit_socket_path,audit_uid,audit_gid)
 
         def audit_context_reader(request):
             return read_openclaw_audit_context_socket(

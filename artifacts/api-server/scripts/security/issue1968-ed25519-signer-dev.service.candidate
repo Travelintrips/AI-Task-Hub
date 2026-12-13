@@ -17,6 +17,12 @@ Group=cst-issue1968-signer-clients
 SupplementaryGroups=cst1968-evidences
 LoadCredentialEncrypted=cst-issue1968-dev-private-key.pkcs8:/etc/credstore.encrypted/cst-issue1968-dev-private-key.pkcs8
 LoadCredential=signer-public.pem:/etc/cst-issue1968-dev/public/signer-public.pem
+# Root-owned originals remain private; the unprivileged service receives
+# immutable systemd credentials for the permit and its three evidence markers.
+LoadCredential=enable-signing:/etc/cst-issue1968-dev/authorized/enable-signing
+LoadCredential=owner-otp-verification.json:/etc/cst-issue1968-dev/authorized/owner-otp-verification.json
+LoadCredential=independent-review-readback.json:/etc/cst-issue1968-dev/authorized/independent-review-readback.json
+LoadCredential=reviewer-receipt.json:/etc/cst-issue1968-dev/authorized/reviewer-receipt.json
 Environment=CST_DEV_ISSUE1968_SIGNING_ENABLED=false
 Environment=CST_DEV_ISSUE1968_OWNER_SIGNER_SPKI_SHA256=63212496aac3b4cf204577d320944c23760e640dbaee70f7d878afaf8bc6b24b
 Environment=CST_DEV_ISSUE1968_EXPECTED_SPKI_SHA256=63212496aac3b4cf204577d320944c23760e640dbaee70f7d878afaf8bc6b24b
@@ -28,7 +34,6 @@ Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_UID=
 Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_GID=
 Environment=CST_DEV_ISSUE1968_EVIDENCE_READER_SOCKET=/run/cst1968-evidence/verify.sock
 Environment=CST_DEV_ISSUE1968_SIGNER_SOCKET=/run/cst-issue1968-signer-dev/sign.sock
-Environment=CST_DEV_ISSUE1968_ACTIVATION_PERMIT=/etc/cst-issue1968-dev/authorized/enable-signing
 ExecStart=/usr/bin/python3 /opt/cst-issue1968-signer-dev/issue1968-ed25519-signer.py
 RuntimeDirectory=cst-issue1968-signer-dev
 RuntimeDirectoryMode=0750

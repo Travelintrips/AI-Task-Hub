@@ -396,8 +396,9 @@ class OpenClawAuditReaderTests(unittest.TestCase):
     def test_unix_socket_round_trip_uses_peer_credentials_and_canonical_frames(self):
         socket_path = Path(self.temp.name) / "audit.sock"
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        os.chmod(socket_path.parent,0o710)
         server.bind(str(socket_path))
-        os.chmod(socket_path, 0o600)
+        os.chmod(socket_path, 0o660)
         server.listen(1)
         errors = []
 
@@ -431,19 +432,17 @@ class OpenClawAuditReaderTests(unittest.TestCase):
     def test_unix_socket_rejects_wrong_server_peer_uid(self):
         socket_path = Path(self.temp.name) / "audit-peer.sock"
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        os.chmod(socket_path.parent,0o710)
         server.bind(str(socket_path))
-        os.chmod(socket_path, 0o600)
+        os.chmod(socket_path, 0o660)
         server.listen(1)
-        thread = threading.Thread(target=lambda: server.accept()[0].close(), daemon=True)
-        thread.start()
         try:
-            with self.assertRaisesRegex(EVIDENCE.EvidenceError, "OPENCLAW_AUDIT_READER_PEER_MISMATCH"):
+            with self.assertRaisesRegex(EVIDENCE.EvidenceError, "OPENCLAW_AUDIT_READER_SOCKET_CUSTODY_INVALID"):
                 EVIDENCE.read_openclaw_audit_context_socket(
                     request(), socket_path=str(socket_path),
                     expected_uid=os.geteuid() + 1, expected_gid=os.getegid()
                 )
         finally:
-            thread.join(timeout=3.0)
             server.close()
 
     def _handle_request_with_peercred(self, credentials):

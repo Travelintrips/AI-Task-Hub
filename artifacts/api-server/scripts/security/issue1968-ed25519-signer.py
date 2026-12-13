@@ -185,13 +185,26 @@ def reserve_once(state_dir:str|Path,attempt_sha:str,dsha:str,now:int)->None:
     finally:
         os.close(dir_fd)
 
+def check_activation_deadline(expires_at_ms:int,now:int)->None:
+    if not safe_int(expires_at_ms) or now>=expires_at_ms:
+        deny("OWNER_SIGNER_ACTIVATION_PERMIT_EXPIRED")
+
+
 def process_sign_request(req:dict,*,private_key:Ed25519PrivateKey,pin:str,
-                         evidence_reader:Callable[[dict],dict],state_dir:str|Path,now_ms:int|None=None)->dict:
-    now=int(time.time()*1000) if now_ms is None else now_ms
+                         evidence_reader:Callable[[dict],dict],state_dir:str|Path,
+                         activation_expires_at_ms:int,now_ms:int|None=None)->dict:
+    clock=lambda: int(time.time()*1000) if now_ms is None else now_ms
+    now=clock()
+    check_activation_deadline(activation_expires_at_ms,now)
     d,raw,dsha=validate_request(req,pin,now)
     ev=evidence_reader(evidence_request(d,dsha))
+    now=clock()
+    check_activation_deadline(activation_expires_at_ms,now)
+    validate_request(req,pin,now)
     validate_evidence(ev,d,dsha,now)
     reserve_once(state_dir,d["otpAttemptSha256"],dsha,now)
+    # A slow durable write must not extend the authorization window.
+    check_activation_deadline(activation_expires_at_ms,clock())
     sig=private_key.sign(raw)
     return {"kind":RES_KIND,"signatureBase64url":base64.urlsafe_b64encode(sig).decode().rstrip("="),
         "signerSpkiSha256":pin,"decisionSha256":dsha,"otpAttemptSha256":d["otpAttemptSha256"]}
@@ -231,7 +244,8 @@ def read_evidence_socket(path:str,payload:dict,expected_gid:int,expected_uid:int
     p=Path(path)
     try: parent=os.lstat(p.parent); st=os.lstat(p)
     except OSError: deny("INDEPENDENT_EVIDENCE_READER_UNAVAILABLE")
-    if (stat.S_ISLNK(parent.st_mode) or not stat.S_ISDIR(parent.st_mode) or parent.st_uid!=0 or
+    if (not p.is_absolute() or p.resolve()!=p or
+        stat.S_ISLNK(parent.st_mode) or not stat.S_ISDIR(parent.st_mode) or parent.st_uid!=0 or
         parent.st_gid!=expected_gid or stat.S_IMODE(parent.st_mode)!=0o750 or
         stat.S_ISLNK(st.st_mode) or not stat.S_ISSOCK(st.st_mode) or st.st_uid!=expected_uid or
         st.st_gid!=expected_gid or stat.S_IMODE(st.st_mode)!=0o660):
@@ -239,17 +253,23 @@ def read_evidence_socket(path:str,payload:dict,expected_gid:int,expected_uid:int
     s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.settimeout(timeout)
     try:
         s.connect(str(p))
-        uid,gid=peer_identity(s)
-        if uid!=expected_uid or gid!=expected_gid: deny("INDEPENDENT_READER_PEER_MISMATCH")
+        pid,uid,gid=peercred(s)
+        # SocketUser/SocketGroup set filesystem ownership; PID 1 creates
+        # the socket-activated listener before the service inherits it.
+        if pid<=0 or ((uid,gid)!=(expected_uid,expected_gid) and (pid,uid,gid)!=(1,0,0)):
+            deny("INDEPENDENT_READER_PEER_MISMATCH")
+        for before,after in ((st,os.lstat(p)),(parent,os.lstat(p.parent))):
+            if (before.st_dev,before.st_ino,before.st_uid,before.st_gid,before.st_mode)!=(after.st_dev,after.st_ino,after.st_uid,after.st_gid,after.st_mode):
+                deny("INDEPENDENT_READER_SOCKET_CUSTODY_INVALID")
         send_frame(s,payload)
         return read_frame(s,MAX_EVIDENCE)
     except (OSError,TimeoutError): deny("INDEPENDENT_EVIDENCE_READER_UNAVAILABLE")
     finally: s.close()
 
-def _credential_custody_valid(st:os.stat_result,*,directory:bool)->bool:
+def _credential_custody_valid(st:os.stat_result,*,directory:bool,max_bytes:int=4096)->bool:
     if directory:
         if not stat.S_ISDIR(st.st_mode): return False
-    elif not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_size>4096:
+    elif not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_size>max_bytes:
         return False
     uid=os.geteuid() if hasattr(os,"geteuid") else st.st_uid
     gid=os.getegid() if hasattr(os,"getegid") else st.st_gid
@@ -266,21 +286,21 @@ def _credential_custody_valid(st:os.stat_result,*,directory:bool)->bool:
     return bool(mode & 0o400) and not bool(mode & 0o111)
 
 
-def _read_credential_at(dir_fd:int,name:str)->bytes:
+def _read_credential_at(dir_fd:int,name:str,limit:int=4096)->bytes:
     flags=os.O_RDONLY|getattr(os,"O_NOFOLLOW",0)
     try: fd=os.open(name,flags,dir_fd=dir_fd)
     except FileNotFoundError: deny("SYSTEMD_CREDENTIAL_MISSING")
     except OSError: deny("SYSTEMD_CREDENTIAL_CUSTODY_INVALID")
     try:
         st=os.fstat(fd)
-        if not _credential_custody_valid(st,directory=False):
+        if not _credential_custody_valid(st,directory=False,max_bytes=limit):
             deny("SYSTEMD_CREDENTIAL_CUSTODY_INVALID")
         data=bytearray()
         while True:
-            chunk=os.read(fd,4097-len(data))
+            chunk=os.read(fd,limit+1-len(data))
             if not chunk: break
             data.extend(chunk)
-            if len(data)>4096: deny("SYSTEMD_CREDENTIAL_INVALID")
+            if len(data)>limit: deny("SYSTEMD_CREDENTIAL_INVALID")
         return bytes(data)
     finally:
         os.close(fd)
@@ -387,6 +407,20 @@ def _open_root_control_file(dir_fd:int,name:str,allowed_modes:set[int],limit:int
     return fd
 
 
+def _validate_activation_permit(raw:bytes,pin:str,now:int)->dict:
+    try: v=json.loads(raw.decode("utf-8"))
+    except Exception: deny("OWNER_SIGNER_ACTIVATION_PERMIT_INVALID")
+    keys={"kind","issue","environment","signerSpkiSha256","ownerApprovalReceiptSha256","issuedAtMs","expiresAtMs","maxSignatures"}
+    if (not exact(v,keys) or v.get("kind")!="ISSUE1968_SIGNER_ACTIVATION_PERMIT_V1" or
+        v.get("issue")!=ISSUE or v.get("environment")!=ENV or v.get("signerSpkiSha256")!=pin or
+        not isinstance(v.get("ownerApprovalReceiptSha256"),str) or not HEX64.fullmatch(v["ownerApprovalReceiptSha256"]) or
+        not safe_int(v.get("issuedAtMs")) or not safe_int(v.get("expiresAtMs")) or
+        v["issuedAtMs"]>now or v["expiresAtMs"]<=now or v["expiresAtMs"]-v["issuedAtMs"]>300_000 or
+        v.get("maxSignatures")!=1):
+        deny("OWNER_SIGNER_ACTIVATION_PERMIT_SCOPE_INVALID")
+    return v
+
+
 def verify_activation_permit(path:str,pin:str,now:int,*,expected_uid:int=0,expected_gid:int=0)->dict:
     p=Path(path)
     dir_fd=_open_authorization_directory(p,expected_uid,expected_gid)
@@ -397,16 +431,7 @@ def verify_activation_permit(path:str,pin:str,now:int,*,expected_uid:int=0,expec
             raw=_read_fd_limited(fd,4096,"OWNER_SIGNER_ACTIVATION_PERMIT_INVALID")
         finally:
             os.close(fd)
-        try: v=json.loads(raw.decode("utf-8"))
-        except Exception: deny("OWNER_SIGNER_ACTIVATION_PERMIT_INVALID")
-        keys={"kind","issue","environment","signerSpkiSha256","ownerApprovalReceiptSha256","issuedAtMs","expiresAtMs","maxSignatures"}
-        if (not exact(v,keys) or v.get("kind")!="ISSUE1968_SIGNER_ACTIVATION_PERMIT_V1" or
-            v.get("issue")!=ISSUE or v.get("environment")!=ENV or v.get("signerSpkiSha256")!=pin or
-            not isinstance(v.get("ownerApprovalReceiptSha256"),str) or not HEX64.fullmatch(v["ownerApprovalReceiptSha256"]) or
-            not safe_int(v.get("issuedAtMs")) or not safe_int(v.get("expiresAtMs")) or
-            v["issuedAtMs"]>now or v["expiresAtMs"]<=now or v["expiresAtMs"]-v["issuedAtMs"]>300_000 or
-            v.get("maxSignatures")!=1):
-            deny("OWNER_SIGNER_ACTIVATION_PERMIT_SCOPE_INVALID")
+        v=_validate_activation_permit(raw,pin,now)
         for name in ("owner-otp-verification.json","independent-review-readback.json","reviewer-receipt.json"):
             marker_fd=_open_root_control_file(dir_fd,name,{0o600,0o640},16_384,
                 "ACTIVATION_EVIDENCE_MARKER_MISSING","ACTIVATION_EVIDENCE_MARKER_CUSTODY_INVALID",expected_uid,expected_gid)
@@ -414,6 +439,28 @@ def verify_activation_permit(path:str,pin:str,now:int,*,expected_uid:int=0,expec
         return v
     finally:
         os.close(dir_fd)
+
+def verify_activation_credentials(credentials_dir:str,pin:str,now:int)->dict:
+    # PID 1 loads the root-controlled originals as private, immutable
+    # credentials. The signer never needs DAC privileges on /etc.
+    if not credentials_dir:
+        deny("SYSTEMD_CREDENTIALS_REQUIRED")
+    root=Path(credentials_dir)
+    if not root.is_absolute() or root.resolve()!=root:
+        deny("SYSTEMD_CREDENTIAL_DIRECTORY_CUSTODY_INVALID")
+    flags=os.O_RDONLY|getattr(os,"O_DIRECTORY",0)|getattr(os,"O_NOFOLLOW",0)
+    try: fd=os.open(root,flags)
+    except OSError: deny("SYSTEMD_CREDENTIAL_DIRECTORY_CUSTODY_INVALID")
+    try:
+        if not _credential_custody_valid(os.fstat(fd),directory=True):
+            deny("SYSTEMD_CREDENTIAL_DIRECTORY_CUSTODY_INVALID")
+        permit=_validate_activation_permit(_read_credential_at(fd,"enable-signing"),pin,now)
+        for name in ("owner-otp-verification.json","independent-review-readback.json","reviewer-receipt.json"):
+            _read_credential_at(fd,name,16_384)
+        return permit
+    finally:
+        os.close(fd)
+
 
 def startup_config(env:dict[str,str],now:int)->dict:
     if env.get("CST_DEV_ISSUE1968_SIGNING_ENABLED")!="true": deny("SIGNING_DEFAULT_OFF")
@@ -428,11 +475,11 @@ def startup_config(env:dict[str,str],now:int)->dict:
         v=env.get(name,"")
         if not v.isdigit(): deny("SIGNER_TRUST_BOUNDARY_CONFIGURATION_MISSING")
         nums[name]=int(v)
-    permit=verify_activation_permit(env.get("CST_DEV_ISSUE1968_ACTIVATION_PERMIT","/etc/cst-issue1968-dev/authorized/enable-signing"),pin,now)
+    permit=verify_activation_credentials(env.get("CREDENTIALS_DIRECTORY",""),pin,now)
     return {"pin":pin,"permit":permit,"uids":nums,"sourceFileSha256":source_file_sha}
 
 def run_server(path:str,client_uid:int,client_gid:int,private:Ed25519PrivateKey,pin:str,
-               reader:Callable[[dict],dict],state_dir:str)->None:
+               reader:Callable[[dict],dict],state_dir:str,activation_expires_at_ms:int)->None:
     p=Path(path)
     if len(str(p))>100 or p.exists() or p.is_symlink() or not p.parent.is_dir() or p.parent.is_symlink():
         deny("SIGNER_SOCKET_PATH_INVALID")
@@ -444,14 +491,19 @@ def run_server(path:str,client_uid:int,client_gid:int,private:Ed25519PrivateKey,
     try:
         server.bind(str(p)); os.chmod(p,0o660); os.chown(p,-1,client_gid); server.listen(8)
         while True:
-            conn,_=server.accept()
+            remaining=activation_expires_at_ms-int(time.time()*1000)
+            if remaining<=0: break
+            server.settimeout(min(1.0,remaining/1000))
+            try: conn,_=server.accept()
+            except socket.timeout: continue
             try:
                 conn.settimeout(5.0)
                 uid,gid=peer_identity(conn)
                 if uid!=client_uid or gid!=client_gid: deny("SIGNER_CLIENT_PEER_DENIED")
                 req=read_frame(conn,MAX_FRAME)
                 response=process_sign_request(req,private_key=private,pin=pin,
-                    evidence_reader=reader,state_dir=state_dir)
+                    evidence_reader=reader,state_dir=state_dir,
+                    activation_expires_at_ms=activation_expires_at_ms)
             except SignerError as e: response={"kind":ERR_KIND,"code":e.code}
             except Exception: response={"kind":ERR_KIND,"code":"SIGNER_INTERNAL_ERROR"}
             try: send_frame(conn,response)
@@ -520,10 +572,12 @@ def main()->int:
         reader_path=env.get("CST_DEV_ISSUE1968_EVIDENCE_READER_SOCKET","/run/cst1968-evidence/verify.sock")
         reader_gid=cfg["uids"]["CST_DEV_ISSUE1968_EVIDENCE_READER_GID"]
         reader_uid=cfg["uids"]["CST_DEV_ISSUE1968_EVIDENCE_READER_UID"]
+        if reader_path!="/run/cst1968-evidence/verify.sock" or reader_uid<=0 or reader_gid<=0:
+            deny("INDEPENDENT_READER_SOCKET_CUSTODY_INVALID")
         def reader(payload): return read_evidence_socket(reader_path,payload,reader_gid,reader_uid)
         run_server(env.get("CST_DEV_ISSUE1968_SIGNER_SOCKET","/run/cst-issue1968-signer-dev/sign.sock"),
             cfg["uids"]["CST_DEV_ISSUE1968_ALLOWED_CLIENT_UID"],cfg["uids"]["CST_DEV_ISSUE1968_ALLOWED_CLIENT_GID"],
-            private,cfg["pin"],reader,state)
+            private,cfg["pin"],reader,state,cfg["permit"]["expiresAtMs"])
     except SignerError as e:
         print("ISSUE1968_SIGNER_REFUSED="+e.code,file=sys.stderr); return 78
     except Exception:
