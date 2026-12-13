@@ -155,6 +155,10 @@ test('recovery refuses writable/readable issuer, duplicate attempt and uncertain
  await assert.rejects(recoveryAttempt({client:mock({commitFails:true}),record:recoveryAttemptRecord}),/COMMIT_OUTCOME_UNCERTAIN_NO_RETRY/);
 }));
 test('recovery ledger is default off outside isolated test mode',async()=>{
- const c=mock();await assert.rejects(recoveryIssue({client:c,record:recoveryIssueRecord}),/RECOVERY_RUNTIME_NOT_ENABLED/);
- assert.equal(c.queries.length,0);
+ const prior=process.env.NODE_ENV;
+ process.env.NODE_ENV='development';
+ try{
+  const c=mock();await assert.rejects(recoveryIssue({client:c,record:recoveryIssueRecord}),/RECOVERY_RUNTIME_NOT_ENABLED/);
+  assert.equal(c.queries.length,0);
+ }finally{if(prior===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=prior;}
 });

@@ -15,10 +15,12 @@ SQL = (ROOT / 'b00106-recovery-action-ledger-fixture.sql').read_text()
 NAME = 'b00106-recovery-qa-' + uuid.uuid4().hex[:12]
 ISSUER = 'ai_task_b00106_v2_owner_issuer_dev'
 READER = 'ai_task_b00106_owner_approval_reader_dev'
+CONFIRM_WRITER = 'ai_task_b00106_consent_writer_dev'
 JOB = '978fd789-c82f-487a-8a6c-ba5039f0bf5c'
 ACTION = 'APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1'
 ISSUE = 'ai_task_bridge.b00106_recovery_otp_issues'
 ATTEMPT = 'ai_task_bridge.b00106_recovery_otp_attempts'
+CONFIRM = 'ai_task_bridge.b00106_recovery_otp_confirmations'
 count = 0
 
 def run(args, data=None):
@@ -72,11 +74,11 @@ try:
                 break
         time.sleep(0.5)
     else: raise RuntimeError('Disposable PG17 not ready')
-    for role in [ISSUER,READER]:
+    for role in [ISSUER,READER,CONFIRM_WRITER]:
         expect('fixture_role_'+role, psql(f'CREATE ROLE {role} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS CONNECTION LIMIT 1;',db='postgres'))
     for db in ['b00106_recovery_qa','b00106_recovery_qa_expiry']:
         expect('fixture_database_'+db,psql(f'CREATE DATABASE {db};',db='postgres'))
-        expect('fixture_schema_'+db,psql(f'CREATE SCHEMA ai_task_bridge; GRANT USAGE ON SCHEMA ai_task_bridge TO {ISSUER},{READER};',db=db))
+        expect('fixture_schema_'+db,psql(f'CREATE SCHEMA ai_task_bridge; GRANT USAGE ON SCHEMA ai_task_bridge TO {ISSUER},{READER},{CONFIRM_WRITER};',db=db))
         expect('default_off_'+db,psql(SQL,db=db),False,'DISPOSABLE_RECOVERY_FIXTURE_REQUIRED')
         expect('ddl_'+db,psql("SET cst.b00106_recovery_fixture='DISPOSABLE_PG17_ONLY';\n"+SQL,db=db))
     expect('wrong_action',psql(issue(action='DESIGN_ONLY'),ISSUER),False)
@@ -93,7 +95,19 @@ try:
                         ('review_evidence_sha256','6'*64),('ticket_sha256','5'*64),
                         ('issue_nonce_sha256','4'*64),('historical_receipt_sha256','3'*64)]:
         expect('attempt_wrong_'+field,psql(attempt(**{field:value}),ISSUER),False,'23514')
+    confirm_sql=attempt().replace(ATTEMPT,CONFIRM,1)
+    expect('confirmation_without_attempt_denied',psql(confirm_sql,CONFIRM_WRITER),False,'23503')
     expect('bound_attempt_once',psql(attempt(),ISSUER))
+    expect('issuer_confirmation_denied',psql(confirm_sql,ISSUER),False,'42501')
+    expect('reader_confirmation_denied',psql(confirm_sql,READER),False,'42501')
+    expect('confirmation_writer_attempt_denied',psql(attempt(),CONFIRM_WRITER),False,'42501')
+    expect('confirmation_writer_select_denied',psql('SELECT * FROM '+CONFIRM,CONFIRM_WRITER),False,'42501')
+    expect('confirmation_wrong_attempt_denied',psql(confirm_sql.replace('2'*64,'3'*64),CONFIRM_WRITER),False,'23503')
+    expect('fixture_confirmation_once',psql(confirm_sql,CONFIRM_WRITER))
+    expect('confirmation_replay_denied',psql(confirm_sql,CONFIRM_WRITER),False,'23505')
+    r=psql('SELECT count(*) FROM '+CONFIRM,READER)
+    expect('confirmation_independent_readback',r)
+    assert r.stdout.strip()=='1'
     expect('attempt_replay_denied',psql(attempt(),ISSUER),False,'23505')
     r=psql(f'SELECT (SELECT count(*) FROM {ISSUE})||\':\'||(SELECT count(*) FROM {ATTEMPT});',READER)
     expect('independent_reader',r)

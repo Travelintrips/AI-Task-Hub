@@ -98,3 +98,27 @@ SMTP delivery, successful consent persistence or execution generation.
 The fixture SQL deliberately rejects the hosted database name. Do not apply
 it to CST-DEV/PROD. A separately reviewed live migration and runtime binding
 remain necessary.
+
+### Recovery HTTP composition and confirmation persistence fixture
+
+The unmounted, test-only HTTP handler now composes fresh Owner verification,
+session-bound CSRF, explicit recovery action, rate limiting, server-supplied
+review and DB snapshot, issue/attempt inserts, independent exact readback, and
+mail. The issue insert is read back before mail. The attempt is consumed and
+read back before OTP comparison. Only a correct-code branch reaches a distinct
+consent writer; a third append-only fixture table binds confirmation to the
+exact prior attempt and its expiry. The issuer cannot write the confirmation,
+and the consent writer cannot issue or consume OTP. Confirmation readback
+remains source-only and grants no actual Owner approval, lease or execution.
+
+The HTTP regression uses synthetic Owner, review, SMTP and DB clients; it
+exercises the real composition and port code but does not claim actual browser,
+TLS, hosted DB or email evidence. The actual network-none PostgreSQL 17 fixture
+now verifies the three tables, role separation, exact foreign keys, duplicate
+rejection and readback (41/41). Source regression under NODE_ENV=test and
+APP_ENV=development is 98/98. The prior CI failure was a test-environment
+assumption in the default-off regression, now explicitly testing non-test mode.
+No live SQL, routes, credentials, runtime flags, or historical data changed.
+Still required: authenticated live GitHub/DB snapshot ports, reviewed hosted
+migration, DEV-only runtime and UI binding, actual Owner consent verification,
+and authorized recovery execution/ACK. No additional paid AI review.

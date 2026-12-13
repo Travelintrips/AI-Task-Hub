@@ -7,9 +7,9 @@ DO $guard$ BEGIN
  THEN RAISE EXCEPTION 'DISPOSABLE_RECOVERY_FIXTURE_REQUIRED'; END IF;
  IF current_setting('server_version_num')::int NOT BETWEEN 170000 AND 179999
  THEN RAISE EXCEPTION 'POSTGRESQL_17_REQUIRED'; END IF;
- IF (SELECT count(*) FROM pg_roles WHERE rolname IN ('ai_task_b00106_v2_owner_issuer_dev','ai_task_b00106_owner_approval_reader_dev')
+ IF (SELECT count(*) FROM pg_roles WHERE rolname IN ('ai_task_b00106_v2_owner_issuer_dev','ai_task_b00106_owner_approval_reader_dev','ai_task_b00106_consent_writer_dev')
   AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolinherit
-  AND rolconnlimit=1)<>2 THEN RAISE EXCEPTION 'EXISTING_SCOPED_FIXTURE_ROLES_REQUIRED'; END IF;
+  AND rolconnlimit=1)<>3 THEN RAISE EXCEPTION 'EXISTING_SCOPED_FIXTURE_ROLES_REQUIRED'; END IF;
 END $guard$;
 CREATE TABLE ai_task_bridge.b00106_recovery_otp_issues (
  job_id uuid NOT NULL CHECK (job_id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'::uuid), action text NOT NULL CHECK (action='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1'), historical_receipt_sha256 text NOT NULL CHECK (historical_receipt_sha256 ~ '^[a-f0-9]{64}$'), snapshot_sha256 text NOT NULL CHECK (snapshot_sha256 ~ '^[a-f0-9]{64}$'), candidate_sha text NOT NULL CHECK (candidate_sha ~ '^[a-f0-9]{40}$'), review_evidence_sha256 text NOT NULL CHECK (review_evidence_sha256 ~ '^[a-f0-9]{64}$'), ticket_sha256 text NOT NULL CHECK (ticket_sha256 ~ '^[a-f0-9]{64}$'), issue_nonce_sha256 text NOT NULL CHECK (issue_nonce_sha256 ~ '^[a-f0-9]{64}$'),
@@ -30,6 +30,7 @@ CREATE TABLE ai_task_bridge.b00106_recovery_otp_attempts (
  attempted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(job_id,action),
  UNIQUE(otp_attempt_sha256),
+ UNIQUE(job_id, action, historical_receipt_sha256, snapshot_sha256, candidate_sha, review_evidence_sha256, ticket_sha256, issue_nonce_sha256, consent_sha256, otp_attempt_sha256),
  FOREIGN KEY(job_id, action, historical_receipt_sha256, snapshot_sha256, candidate_sha, review_evidence_sha256, ticket_sha256, issue_nonce_sha256) REFERENCES ai_task_bridge.b00106_recovery_otp_issues(job_id, action, historical_receipt_sha256, snapshot_sha256, candidate_sha, review_evidence_sha256, ticket_sha256, issue_nonce_sha256)
 );
 -- A consumed attempt is NOT proof of a correct OTP. No approval or claim table
@@ -76,5 +77,30 @@ GRANT SELECT ON ai_task_bridge.b00106_recovery_otp_attempts TO ai_task_b00106_ow
 CREATE POLICY b00106_recovery_attempt_insert ON ai_task_bridge.b00106_recovery_otp_attempts
  FOR INSERT TO ai_task_b00106_v2_owner_issuer_dev WITH CHECK (job_id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'::uuid AND action='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1');
 CREATE POLICY b00106_recovery_attempt_read ON ai_task_bridge.b00106_recovery_otp_attempts
+ FOR SELECT TO ai_task_b00106_owner_approval_reader_dev USING (job_id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'::uuid AND action='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1');
+
+-- Correct-code confirmation is separate from the attempt ledger. Only the
+-- dedicated consent writer may append it; the issue/attempt writer may not.
+-- This fixture models persistence, not authentication of a real OTP.
+CREATE TABLE ai_task_bridge.b00106_recovery_otp_confirmations (
+ job_id uuid NOT NULL CHECK (job_id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'::uuid), action text NOT NULL CHECK (action='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1'), historical_receipt_sha256 text NOT NULL CHECK (historical_receipt_sha256 ~ '^[a-f0-9]{64}$'), snapshot_sha256 text NOT NULL CHECK (snapshot_sha256 ~ '^[a-f0-9]{64}$'), candidate_sha text NOT NULL CHECK (candidate_sha ~ '^[a-f0-9]{40}$'), review_evidence_sha256 text NOT NULL CHECK (review_evidence_sha256 ~ '^[a-f0-9]{64}$'), ticket_sha256 text NOT NULL CHECK (ticket_sha256 ~ '^[a-f0-9]{64}$'), issue_nonce_sha256 text NOT NULL CHECK (issue_nonce_sha256 ~ '^[a-f0-9]{64}$'),
+ consent_sha256 text NOT NULL CHECK (consent_sha256 ~ '^[a-f0-9]{64}$'),
+ otp_attempt_sha256 text NOT NULL CHECK (otp_attempt_sha256 ~ '^[a-f0-9]{64}$'),
+ confirmed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(job_id,action),
+ UNIQUE(otp_attempt_sha256),
+ FOREIGN KEY(job_id, action, historical_receipt_sha256, snapshot_sha256, candidate_sha, review_evidence_sha256, ticket_sha256, issue_nonce_sha256, consent_sha256, otp_attempt_sha256) REFERENCES ai_task_bridge.b00106_recovery_otp_attempts(job_id, action, historical_receipt_sha256, snapshot_sha256, candidate_sha, review_evidence_sha256, ticket_sha256, issue_nonce_sha256, consent_sha256, otp_attempt_sha256)
+);
+CREATE TRIGGER b00106_recovery_confirmation_freshness_before_insert
+ BEFORE INSERT ON ai_task_bridge.b00106_recovery_otp_confirmations
+ FOR EACH ROW EXECUTE FUNCTION ai_task_bridge.b00106_recovery_attempt_freshness_guard();
+ALTER TABLE ai_task_bridge.b00106_recovery_otp_confirmations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_task_bridge.b00106_recovery_otp_confirmations FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON ai_task_bridge.b00106_recovery_otp_confirmations FROM PUBLIC;
+GRANT INSERT(job_id, action, historical_receipt_sha256, snapshot_sha256, candidate_sha, review_evidence_sha256, ticket_sha256, issue_nonce_sha256, consent_sha256, otp_attempt_sha256) ON ai_task_bridge.b00106_recovery_otp_confirmations TO ai_task_b00106_consent_writer_dev;
+GRANT SELECT ON ai_task_bridge.b00106_recovery_otp_confirmations TO ai_task_b00106_owner_approval_reader_dev;
+CREATE POLICY b00106_recovery_confirmation_insert ON ai_task_bridge.b00106_recovery_otp_confirmations
+ FOR INSERT TO ai_task_b00106_consent_writer_dev WITH CHECK (job_id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'::uuid AND action='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1');
+CREATE POLICY b00106_recovery_confirmation_read ON ai_task_bridge.b00106_recovery_otp_confirmations
  FOR SELECT TO ai_task_b00106_owner_approval_reader_dev USING (job_id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'::uuid AND action='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1');
 COMMIT;
