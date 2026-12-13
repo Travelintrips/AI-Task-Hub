@@ -2,6 +2,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { createHash } from "node:crypto";
 import { attachB005WorkerRoutes } from "./b00105-failed-recovery";
 import { attachB006WorkerRoutes } from "./b00106-openai-solution";
+import { createB00106SuccessorBridgeHandler } from "../lib/b00106-successor-runtime.mjs";
 import { attachB006NoEffectReclaimRoutes } from "./b00106-noeffect-reclaim";
 import { attachB006PostnativeRoutes } from "./b00106-postnative-recovery";
 import { attachB006Retry1Routes } from "./b00106-reclaim-retry1";
@@ -900,6 +901,13 @@ attachBridgeDashboardVisibilityRoutes(router);
 
 attachB005WorkerRoutes(router,requireDevBatchRecovery);
 attachB006WorkerRoutes(router,requireBridge);
+// Fixed new-generation routes, using the existing producer service principal.
+const successorBase="/bridge/dev/batches/"+B006_BATCH+"/jobs/"+B006_JOB+"/successor";
+router.get(successorBase+"/preflight",requireBridge,createB00106SuccessorBridgeHandler("preflight"));
+for(const phase of ["reserve","claim-initial","failure","claim-remedial","plan","result"] as const){
+ router.post(successorBase+"/"+phase,requireBridge,createB00106SuccessorBridgeHandler(phase));
+}
+// Independent live receiver and acceptance remain unmounted. No generic ACK fallback.
 attachB006NoEffectReclaimRoutes(router,{requireProducer:requireBridge,requireCustodian:requireDevBatchRecovery});
 attachB006PostnativeRoutes(router,{requireProducer:requireBridge,requireCustodian:requireDevBatchRecovery});
 attachB006Retry1Routes(router,{requireProducer:requireBridge,requireCustodian:requireDevBatchRecovery});

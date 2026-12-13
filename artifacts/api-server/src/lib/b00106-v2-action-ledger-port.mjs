@@ -1,5 +1,7 @@
 import {isB00106RecoveryLiveEnabled} from './b00106-recovery-runtime-gate.mjs';
 import {SUCCESSOR_ACTION} from './b00106-successor-reservation.mjs';
+import {isB00106SuccessorLiveEnabled} from './b00106-successor-runtime-gate.mjs';
+import {requireSuccessorDirectTls} from './b00106-successor-db-client.mjs';
 const successorFixture=()=>process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.NODE_ENV==='test'&&
  process.env.APP_ENV==='development'&&process.env.B00106_SUCCESSOR_OTP_FIXTURE_ENABLED==='true';
 // B001-06 exact-action V2 issue / consumption ledger adapter, SOURCE ONLY.
@@ -88,9 +90,9 @@ function valid(record,kind,recovery,successor=false){
  return fields.map(k=>record[k]);
 }
 async function writeOnce({client,record,kind,recovery=false}={},successor=false){
- if(successor&&!successorFixture())fail('SUCCESSOR_RUNTIME_UNMOUNTED');
- // Recovery uses explicit reviewed-image DEV activation or isolated tests.
- if(recovery&&!isB00106RecoveryLiveEnabled()&&!(process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'))
+ if(successor&&!successorFixture()&&!isB00106SuccessorLiveEnabled())fail('SUCCESSOR_RUNTIME_UNMOUNTED');
+ // Recovery and successor have separate reviewed-image gates.
+ if(recovery&&!(successor?isB00106SuccessorLiveEnabled():isB00106RecoveryLiveEnabled())&&!(process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'))
   fail('RECOVERY_RUNTIME_NOT_ENABLED');
  const fields=valid(record,kind,recovery,successor);
  if(!client||typeof client.query!=='function')fail('DEDICATED_CLIENT_REQUIRED');
@@ -100,6 +102,7 @@ async function writeOnce({client,record,kind,recovery=false}={},successor=false)
   started=true;
   const auth=await client.query(identitySql),a=auth?.rows?.[0];
   const expectedRole=recovery&&kind==='confirm'?RECOVERY_CONFIRM_WRITER:ISSUER;
+  if(successor&&!successorFixture())requireSuccessorDirectTls(client,expectedRole);
   if(auth?.rowCount!==1||a?.current_role!==expectedRole||a.login_role!==expectedRole||
      !allowedDb(a,successor)||a.isolation!=='serializable'||a.readonly!=='off'||
      a.tls!==true||a.rolcanlogin!==true||a.rolconnlimit!==(recovery&&kind==='confirm'?2:1)||
@@ -142,8 +145,8 @@ export const consumeB00106RecoveryAttemptOnce=input=>writeOnce({...input,kind:'c
 const RECOVERY_READER='ai_task_b00106_owner_approval_reader_dev';
 const snake=k=>k.replace(/[A-Z]/g,c=>'_'+c.toLowerCase());
 async function readRecoveryRecord({client,record,kind}={},successor=false){
- if(successor&&!successorFixture())fail('SUCCESSOR_RUNTIME_UNMOUNTED');
- if(!isB00106RecoveryLiveEnabled()&&!(process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'))
+ if(successor&&!successorFixture()&&!isB00106SuccessorLiveEnabled())fail('SUCCESSOR_RUNTIME_UNMOUNTED');
+ if(!(successor?isB00106SuccessorLiveEnabled():isB00106RecoveryLiveEnabled())&&!(process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'))
   fail('RECOVERY_RUNTIME_NOT_ENABLED');
  const values=valid(record,kind,true,successor);
  const fields=kind==='issue'?B00106_RECOVERY_ISSUE_FIELDS:B00106_RECOVERY_ATTEMPT_FIELDS;
@@ -153,6 +156,7 @@ async function readRecoveryRecord({client,record,kind}={},successor=false){
  try{
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');started=true;
   const auth=await client.query(identitySql),a=auth?.rows?.[0];
+  if(successor&&!successorFixture())requireSuccessorDirectTls(client,RECOVERY_READER);
   if(auth?.rowCount!==1||a?.current_role!==RECOVERY_READER||a.login_role!==RECOVERY_READER||
     !allowedDb(a,successor)||a.isolation!=='repeatable read'||a.readonly!=='on'||
     a.tls!==true||a.rolcanlogin!==true||a.rolconnlimit!==1||
@@ -191,9 +195,16 @@ export const readB00106RecoveryConfirmation=input=>readRecoveryRecord({...input,
 
 // Same exact three ledger tables and same principals, separately pinned
 // action. No successor writer or reader is reachable from a live endpoint.
-export const reserveB00106SuccessorIssueFixture=input=>writeOnce({...input,kind:'issue',recovery:true},true);
-export const consumeB00106SuccessorAttemptFixture=input=>writeOnce({...input,kind:'consume',recovery:true},true);
-export const recordB00106SuccessorConfirmationFixture=input=>writeOnce({...input,kind:'confirm',recovery:true},true);
-export const readB00106SuccessorIssueFixture=input=>readRecoveryRecord({...input,kind:'issue'},true);
-export const readB00106SuccessorAttemptFixture=input=>readRecoveryRecord({...input,kind:'consume'},true);
-export const readB00106SuccessorConfirmationFixture=input=>readRecoveryRecord({...input,kind:'confirm'},true);
+export const reserveB00106SuccessorIssueOnce=input=>writeOnce({...input,kind:'issue',recovery:true},true);
+export const consumeB00106SuccessorAttemptOnce=input=>writeOnce({...input,kind:'consume',recovery:true},true);
+export const recordB00106SuccessorConfirmation=input=>writeOnce({...input,kind:'confirm',recovery:true},true);
+export const readB00106SuccessorIssue=input=>readRecoveryRecord({...input,kind:'issue'},true);
+export const readB00106SuccessorAttempt=input=>readRecoveryRecord({...input,kind:'consume'},true);
+export const readB00106SuccessorConfirmation=input=>readRecoveryRecord({...input,kind:'confirm'},true);
+const fixtureAdapter=fn=>async input=>{if(!successorFixture())fail('SUCCESSOR_RUNTIME_UNMOUNTED');return fn(input)};
+export const reserveB00106SuccessorIssueFixture=fixtureAdapter(reserveB00106SuccessorIssueOnce);
+export const consumeB00106SuccessorAttemptFixture=fixtureAdapter(consumeB00106SuccessorAttemptOnce);
+export const recordB00106SuccessorConfirmationFixture=fixtureAdapter(recordB00106SuccessorConfirmation);
+export const readB00106SuccessorIssueFixture=fixtureAdapter(readB00106SuccessorIssue);
+export const readB00106SuccessorAttemptFixture=fixtureAdapter(readB00106SuccessorAttempt);
+export const readB00106SuccessorConfirmationFixture=fixtureAdapter(readB00106SuccessorConfirmation);

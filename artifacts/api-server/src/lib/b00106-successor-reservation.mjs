@@ -9,6 +9,7 @@ import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,
  inspectB00106SuccessorPredecessor} from './b00106-successor-predecessor.mjs';
 import {requireSuccessorObserverScope} from './b00106-successor-observer-scope.mjs';
 import {requireParentDatabaseFence} from './b00106-parent-database-fence.mjs';
+import {requireSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
 export const SUCCESSOR_ACTION='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V1';
 export const SUCCESSOR_KEY='b00106-successor:'+PARENT;
 export const SUCCESSOR_EVENT_ID='b00106-successor-reserved:'+PARENT;
@@ -176,7 +177,7 @@ function fixtureContext(){
 // Recheck the durable, exact-action consent ledger inside the same locked
 // registry transaction, not just a hash received from a caller. The
 // independent consent reader supplies the confirmation-record digest.
-async function verifyConfirmedLedger(c,plan,expected){
+async function verifyConfirmedLedger(c,plan,expected,historical=false){
  const p=plan.payload;
  if(!expected||expected.kind!=='B00106_SUCCESSOR_CONSENT_READBACK_SOURCE_ONLY'||
   expected.manifestSha256!==p.authorizationManifestSha256||
@@ -194,8 +195,8 @@ async function verifyConfirmedLedger(c,plan,expected){
    AND k.historical_receipt_sha256=i.historical_receipt_sha256
    AND a.consent_sha256=k.consent_sha256 AND a.otp_attempt_sha256=k.otp_attempt_sha256
    AND a.attempted_at<=k.confirmed_at AND k.confirmed_at<i.expires_at
-   AND i.expires_at>clock_timestamp() AND k.confirmed_at>clock_timestamp()-interval '120 seconds'`,
-  [PARENT,SUCCESSOR_ACTION,p.authorizationManifestSha256,p.candidateSha,p.reviewEvidenceSha256,p.issueNonceSha256,p.consentSha256]);
+   AND ($8::boolean OR (i.expires_at>clock_timestamp() AND k.confirmed_at>clock_timestamp()-interval '120 seconds'))`,
+  [PARENT,SUCCESSOR_ACTION,p.authorizationManifestSha256,p.candidateSha,p.reviewEvidenceSha256,p.issueNonceSha256,p.consentSha256,historical]);
  const result=row(q,'confirmation'),record={...result,confirmed_at:iso(result.confirmed_at)};
  if(evidenceHash(record)!==expected.confirmationRecordSha256||
   record.confirmed_at!==p.confirmedAt||iso(q.rows[0].issued_at)!==p.issuedAt||
@@ -205,11 +206,14 @@ export async function requireConfirmedSuccessorLedgerFixture(client,plan,readbac
  fixtureContext();
  await verifyConfirmedLedger(client,plan,readback);
 }
-async function reserveDisposable({client,intent}={},confirmedLedger=null){
- fixtureContext();
+async function reserveWithAdmission({client,intent}={},confirmedLedger=null,live=false){
+ if(live){requireSuccessorRuntimeWriter(client);(await import('./b00106-recovery-consent-readback.mjs')).requireAuthenticatedSuccessorConsent(confirmedLedger)}
+ else fixtureContext();
  if(!client||typeof client.query!=='function')deny('CLIENT_REQUIRED');
- const pre=await client.query("SELECT current_database() AS name,current_setting('cst.b00106_successor_fixture',true) AS fixture,(inet_server_addr() IS NULL OR inet_server_addr() IN ('127.0.0.1'::inet,'::1'::inet) OR inet_server_addr() <<= '172.16.0.0/12'::inet) AS local_socket,current_user='postgres' AND session_user='postgres' AS fixture_admin");
- if(row(pre,'name')!==DB||pre.rows[0].fixture!=='DISPOSABLE_REGISTRY_ONLY'||pre.rows[0].local_socket!==true||pre.rows[0].fixture_admin!==true)deny('DISPOSABLE_LOCAL_DATABASE_REQUIRED');
+ if(!live){
+  const pre=await client.query("SELECT current_database() AS name,current_setting('cst.b00106_successor_fixture',true) AS fixture,(inet_server_addr() IS NULL OR inet_server_addr() IN ('127.0.0.1'::inet,'::1'::inet) OR inet_server_addr() <<= '172.16.0.0/12'::inet) AS local_socket,current_user='postgres' AND session_user='postgres' AS fixture_admin");
+  if(row(pre,'name')!==DB||pre.rows[0].fixture!=='DISPOSABLE_REGISTRY_ONLY'||pre.rows[0].local_socket!==true||pre.rows[0].fixture_admin!==true)deny('DISPOSABLE_LOCAL_DATABASE_REQUIRED');
+ }
  let begun=false;
  try{
   await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');begun=true;
@@ -234,18 +238,36 @@ async function reserveDisposable({client,intent}={},confirmedLedger=null){
    clock(inserted.rows[0].receivedAt)>=clock(plan.payload.expiresAt)||
    clock(inserted.rows[0].receivedAt)-clock(plan.payload.confirmedAt)>120000)deny('INSERT_RECEIPT_INVALID');
   await client.query('COMMIT');begun=false;
-  return Object.freeze({kind:'B00106_SUCCESSOR_DISPOSABLE_RESERVATION',receiptId:receipt,
+  return Object.freeze({kind:live?'B00106_SUCCESSOR_RESERVED':'B00106_SUCCESSOR_DISPOSABLE_RESERVATION',receiptId:receipt,
    successorId:plan.identity.bridgeJobId,reservationSha256:plan.reservationSha256,
-   grantsClaim:false,grantsExecution:false,grantsAck:false,fixtureOnly:true});
+   grantsClaim:false,grantsExecution:false,grantsAck:false,fixtureOnly:!live});
  }finally{if(begun)await client.query('ROLLBACK').catch(()=>{})}
 }
 // Old source-only negative tests retain the synthetic intent port. The
 // combined local lifecycle uses ONLY the exact committed consent path.
-export const reserveSuccessorDisposableRegistry=input=>reserveDisposable(input,null);
+export const reserveSuccessorDisposableRegistry=input=>reserveWithAdmission(input,null,false);
 export const reserveSuccessorFromConfirmedConsentFixture=({client,readback}={})=>{
  if(!readback||typeof readback!=='object')deny('EXACT_LEDGER_READBACK_REQUIRED');
- return reserveDisposable({client,intent:readback.intent},readback);
+ return reserveWithAdmission({client,intent:readback.intent},readback,false);
 };
+export const reserveSuccessorFromAuthenticatedConsent=({client,readback}={})=>reserveWithAdmission({client,intent:readback?.intent},readback,true);
+export async function requireConfirmedSuccessorLedgerLive(client,plan,readback){
+ requireSuccessorRuntimeWriter(client);
+ (await import('./b00106-recovery-consent-readback.mjs')).requireAuthenticatedSuccessorConsent(readback);
+ await verifyConfirmedLedger(client,plan,readback);
+}
+// Never renew consent: subsequent phases prove the exact historical initial
+// claim was admitted while the one-shot confirmation was still fresh.
+export async function requireDurableSuccessorConsentLive(client,plan,initialClaim){
+ requireSuccessorRuntimeWriter(client);
+ const at=clock(initialClaim?.received_at),p=plan.payload;
+ if(initialClaim?.kind!=='JOB_CLAIMED'||initialClaim.sender!=='gpt02-dev'||initialClaim.payload?.initial!==true||
+ initialClaim.payload?.reservationSha256!==plan.reservationSha256||!sha(initialClaim.payload?.confirmationRecordSha256)||
+ at<clock(p.confirmedAt)||at>=clock(p.expiresAt)||at-clock(p.confirmedAt)>120000)deny('ORIGINAL_CONSENT_CLAIM_MISMATCH');
+ await verifyConfirmedLedger(client,plan,{kind:'B00106_SUCCESSOR_CONSENT_READBACK_SOURCE_ONLY',
+ manifestSha256:p.authorizationManifestSha256,successorId:plan.identity.bridgeJobId,exactLedgerBinding:true,
+ confirmationRecordSha256:initialClaim.payload.confirmationRecordSha256},true);
+}
 // Read-only composition can inspect exact persisted reservation after a
 // separate authorized client is provided. Present observer RLS is insufficient.
 async function readSuccessorReservationInternal({client,plan,receiptId}={},scoped=false){
@@ -286,9 +308,18 @@ export async function readSuccessorObserverSnapshot({client}={}){
   const child=children.rows[0]?.snapshot;
   if(child&&(child.idempotencyKey!==SUCCESSOR_KEY||child.source!=='OPENCLAW'||
    child.externalId!==successorIdentity(child.id).externalId))deny('SUCCESSOR_IDENTITY_CHANGED');
+  let reservation=null;
+  if(child?.status==='BLOCKED'){
+   const e=child.events?.[0];
+   if(!e)deny('RESERVATION_EVENT_REQUIRED');
+   const plan=inspectSuccessorReservationIntent(Object.fromEntries(fields.map(k=>[k,e.payload[k]])),e.receivedAt);
+   const readback=inspectSuccessorReservationReadback({snapshot:child,parentFacts,plan,receiptId:e.id});
+   if(predecessor.acceptanceSha256!==plan.payload.predecessorAcceptanceSha256)deny('PREDECESSOR_BINDING_CHANGED');
+   reservation=Object.freeze({receiptId:readback.receiptId,reservationSha256:readback.reservationSha256});
+  }
   await client.query('ROLLBACK');begun=false;
   return Object.freeze({kind:'B00106_SUCCESSOR_OBSERVER_SNAPSHOT',parentFacts:Object.freeze(parentFacts),predecessor,
-   successor:child?Object.freeze({id:child.id,status:child.status,hasLease:child.hasLease,hasResult:child.hasResult,hasCallback:child.hasCallback}):null,
+   successor:child?Object.freeze({id:child.id,status:child.status,hasLease:child.hasLease,hasResult:child.hasResult,hasCallback:child.hasCallback}):null,reservation,
    observerRole:scope.role,scopePolicyVerified:true,databaseFenceVerified:fence?.databaseFenceVerified===true,
    guardSourceSha256:fence?.guardSourceSha256??null,oldWorkerExclusionVerified:false,
    independentDbAuthenticated:false,grantsClaim:false,grantsExecution:false,grantsAck:false,releaseDecision:'NO_GO'});

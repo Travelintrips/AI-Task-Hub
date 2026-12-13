@@ -4,6 +4,9 @@ import {createHash} from 'node:crypto';
 import {canonicalJson} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
+import {isB00106SuccessorLiveEnabled} from './b00106-successor-runtime-gate.mjs';
+import {requireSuccessorDirectTls} from './b00106-successor-db-client.mjs';
+import {requireCurrentSuccessorAuthorization} from './b00106-successor-checkpoint-client.mjs';
 import {SUCCESSOR_ACTION,successorAuthorizationManifest,inspectSuccessorReservationIntent} from './b00106-successor-reservation.mjs';
 
 const ACTION='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1';
@@ -91,7 +94,7 @@ export function inspectB00106SuccessorConsent({authorizationManifest,historicalR
 
 /** Reuse the existing dedicated approval reader; never call a write port. */
 async function readGenerationConsent({client,checkpoint,reviewEvidence,authorizationManifest,historicalReceiptSha256}={},action=ACTION){
- if(action===SUCCESSOR_ACTION&&!(process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'&&
+ if(action===SUCCESSOR_ACTION&&!isB00106SuccessorLiveEnabled()&&!(process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'&&
  process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.B00106_SUCCESSOR_OTP_FIXTURE_ENABLED==='true'))fail('SUCCESSOR_RUNTIME_UNMOUNTED');
  if(!client||typeof client.query!=='function')fail('DEDICATED_READER_REQUIRED');
  let began=false;
@@ -124,4 +127,24 @@ async function readGenerationConsent({client,checkpoint,reviewEvidence,authoriza
 }
 
 export const readB00106RecoveryConsent=input=>readGenerationConsent(input,ACTION);
-export const readB00106SuccessorConsentFixture=input=>readGenerationConsent(input,SUCCESSOR_ACTION);
+const authenticatedSuccessorConsent=new WeakMap();
+export async function readB00106AuthenticatedSuccessorConsent({client,checkpoint,reviewEvidence,authorizationManifest}={}){
+ if(!isB00106SuccessorLiveEnabled())fail('SUCCESSOR_RUNTIME_UNMOUNTED');
+ requireSuccessorDirectTls(client,ROLE);
+ const current=requireCurrentSuccessorAuthorization({checkpoint,reviewEvidence,authorizationManifest});
+ const raw=await readGenerationConsent({client,authorizationManifest,
+  historicalReceiptSha256:current.checkpoint.historicalReceiptSha256,reviewEvidence},SUCCESSOR_ACTION);
+ const proof=Object.freeze({...raw,independentDbAuthenticated:true,reviewAuthenticated:true});
+ authenticatedSuccessorConsent.set(proof,{checkpoint,reviewEvidence,authorizationManifest});return proof;
+}
+export function requireAuthenticatedSuccessorConsent(proof){
+ const authority=authenticatedSuccessorConsent.get(proof);
+ if(!isB00106SuccessorLiveEnabled()||!authority)fail('AUTHENTICATED_SUCCESSOR_CONSENT_REQUIRED');
+ requireCurrentSuccessorAuthorization(authority);
+ return proof;
+}
+export const readB00106SuccessorConsentFixture=async input=>{
+ if(!(process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'&&process.env.NODE_TEST_CONTEXT==='child-v8'&&
+   process.env.B00106_SUCCESSOR_OTP_FIXTURE_ENABLED==='true'))fail('SUCCESSOR_RUNTIME_UNMOUNTED');
+ return readGenerationConsent(input,SUCCESSOR_ACTION);
+};

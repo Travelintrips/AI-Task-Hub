@@ -12,6 +12,7 @@ import {
   issueB00106IdentityOnlyOtpFromFreshGoogle, confirmB00106IdentityOnlyOtpFromFreshGoogle,
   issueB00106OwnerOtpFromFreshGoogle, confirmB00106OwnerOtpFromFreshGoogle,
   getB00106RecoveryOtpStatus,issueB00106RecoveryOtpFromFreshGoogle,confirmB00106RecoveryOtpFromFreshGoogle,
+  getB00106SuccessorOtpStatus,issueB00106SuccessorOtpFromFreshGoogle,confirmB00106SuccessorOtpFromFreshGoogle,
 } from "@/lib/b00106-owner-otp-client";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -20,14 +21,14 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 type Status = "checking" | "disabled" | "configured" | "denied";
 const MODE_KEY = "cst_dev_b00106_owner_explicit_action_v1";
-type Mode = "identity" | "consent" | "recovery";
+type Mode = "identity" | "consent" | "recovery" | "successor";
 function initialMode(): Mode {
   if (typeof window === "undefined") return "identity";
   // Only a non-secret UI choice survives OAuth. No OTP or Google token is stored.
   const action=new URLSearchParams(window.location.search).get("action");
-  if(action==="consent"||action==="recovery")window.sessionStorage.setItem(MODE_KEY,action);
+  if(action==="consent"||action==="recovery"||action==="successor")window.sessionStorage.setItem(MODE_KEY,action);
   const saved=window.sessionStorage.getItem(MODE_KEY);
-  return saved==="consent"||saved==="recovery"?saved:"identity";
+  return saved==="consent"||saved==="recovery"||saved==="successor"?saved:"identity";
 }
 export default function B00106OwnerOtpPage() {
   const { user, isAuthenticated, isLoading } = useAuth();
@@ -74,8 +75,8 @@ export default function B00106OwnerOtpPage() {
       return;
     }
     setStatus("checking");
-    if(mode==="recovery"){
-      void getB00106RecoveryOtpStatus(session,controller.signal).then(r=>{
+    if(mode==="recovery"||mode==="successor"){
+      void (mode==="successor"?getB00106SuccessorOtpStatus:getB00106RecoveryOtpStatus)(session,controller.signal).then(r=>{
         if(cancelled)return;
         setVerified(r.confirmationRecorded===true);
         setRecoveryReserved(r.issueAlreadyReserved===true||r.attemptConsumed===true);
@@ -109,8 +110,8 @@ export default function B00106OwnerOtpPage() {
 
   const beginGoogleStepup = () => {
     if (!devHost || !owner || busy || priorConsent ||
-        ((mode === "identity" || mode === "recovery") && status !== "configured") ||
-        (mode==="recovery"&&recoveryReserved)) return;
+        ((mode === "identity" || mode === "recovery" || mode === "successor") && status !== "configured") ||
+        ((mode==="recovery"||mode==="successor")&&recoveryReserved)) return;
     setError(null);
     setOtp("");
     setVerified(false);
@@ -158,7 +159,8 @@ export default function B00106OwnerOtpPage() {
     if (!token) { setError("Sesi Owner berakhir. Silakan login Google ulang."); return; }
     setBusy(true); setError(null); setVerified(false);
     try {
-      if(mode==="recovery")await issueB00106RecoveryOtpFromFreshGoogle(token);
+      if(mode==="successor")await issueB00106SuccessorOtpFromFreshGoogle(token);
+      else if(mode==="recovery")await issueB00106RecoveryOtpFromFreshGoogle(token);
       else {await assertIdentityReadyNow(token);
       if (mode === "identity")
         await issueB00106IdentityOnlyOtpFromFreshGoogle({ appToken: token });
@@ -179,7 +181,8 @@ export default function B00106OwnerOtpPage() {
     }
     setBusy(true); setError(null);
     try {
-      if(mode==="recovery")await confirmB00106RecoveryOtpFromFreshGoogle(token,otp);
+      if(mode==="successor")await confirmB00106SuccessorOtpFromFreshGoogle(token,otp);
+      else if(mode==="recovery")await confirmB00106RecoveryOtpFromFreshGoogle(token,otp);
       else {await assertIdentityReadyNow(token);
       if (mode === "identity") {
         await confirmB00106IdentityOnlyOtpFromFreshGoogle({ appToken: token, otp });
@@ -213,7 +216,7 @@ export default function B00106OwnerOtpPage() {
   return <div className="p-5 md:p-8 max-w-3xl mx-auto space-y-5">
     <header className="space-y-2">
       <p className="text-xs uppercase tracking-widest text-muted-foreground">CST-DEV · Batch 001 · B001-06</p>
-      <h1 className="text-2xl font-semibold flex items-center gap-2"><KeyRound className="h-6 w-6" />{mode === "identity" ? "OTP identitas Owner" : mode==="recovery"?"Persetujuan pemulihan B001-06":"Persetujuan Owner B001-06"}</h1>
+      <h1 className="text-2xl font-semibold flex items-center gap-2"><KeyRound className="h-6 w-6" />{mode === "identity" ? "OTP identitas Owner" : mode==="successor"?"Persetujuan successor B001-06":mode==="recovery"?"Persetujuan pemulihan B001-06":"Persetujuan Owner B001-06"}</h1>
       <p className="text-sm text-muted-foreground">
         Satu akun Super Admin. {mode === "identity"
           ? "Verifikasi Google dan OTP email hanya membuktikan identitas."
@@ -226,7 +229,7 @@ export default function B00106OwnerOtpPage() {
       <AlertDescription>
         {mode === "identity"
           ? "Tahap ini hanya membuktikan identitas Owner. Tidak ada persetujuan eksekusi."
-          : mode==="recovery"?"Review GitHub commit aktif, snapshot DEV dan OTP email. Belum memberi izin worker, ACK, atau PROD.":"Server wajib memverifikasi review OpenClaw, OTP sekali pakai, dan bukti database. Claim, worker, ACK, event13 dan PROD tetap NO_GO."}
+          : (mode==="recovery"||mode==="successor")?"Review GitHub commit aktif, snapshot DEV dan OTP email. Belum memberi izin worker, ACK, atau PROD.":"Server wajib memverifikasi review OpenClaw, OTP sekali pakai, dan bukti database. Claim, worker, ACK, event13 dan PROD tetap NO_GO."}
       </AlertDescription>
     </Alert>
     <div className="flex flex-wrap gap-2">
@@ -247,6 +250,11 @@ export default function B00106OwnerOtpPage() {
           clearB00106OwnerOtpMemory();setMode("recovery");window.sessionStorage.setItem(MODE_KEY,"recovery");
           setVerified(false);setError(null);setStatus("checking");
         }}>Pemulihan B001-06</Button>
+      <Button type="button" variant={mode==="successor"?"default":"outline"}
+        disabled={busy||flow.phase!=="idle"||mode==="successor"} onClick={()=>{
+          clearB00106OwnerOtpMemory();setMode("successor");window.sessionStorage.setItem(MODE_KEY,"successor");
+          setVerified(false);setError(null);setStatus("checking");
+        }}>Successor B001-06</Button>
     </div>
     <Card>
       <CardHeader>
@@ -260,12 +268,12 @@ export default function B00106OwnerOtpPage() {
             Periksa kesiapan persetujuan lagi
           </Button>}
         {mode === "consent" && priorConsent && <Alert><ShieldAlert className="h-4 w-4" /><AlertTitle>Persetujuan Owner historis tercatat</AlertTitle><AlertDescription>Konfirmasi: {new Date(priorConsent.confirmedAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB. {priorConsent.status === "RECORDED_SAME_REVIEW" ? "Bukti cocok dengan review aktif." : "Bukti tidak terverifikasi untuk review aktif; perlu penyelarasan."} Tidak perlu meminta OTP ulang. Claim, worker, ACK dan PROD tetap tidak diizinkan.</AlertDescription></Alert>}
-        {mode==="recovery"&&recoveryReserved&&!verified&&flow.phase!=="issued"&&<Alert><AlertTitle>OTP sudah direservasi</AlertTitle><AlertDescription>Jangan meminta OTP ulang. Jika tiket tidak tersedia, periksa bukti server.</AlertDescription></Alert>}
+        {(mode==="recovery"||mode==="successor")&&recoveryReserved&&!verified&&flow.phase!=="issued"&&<Alert><AlertTitle>OTP sudah direservasi</AlertTitle><AlertDescription>Jangan meminta OTP ulang. Jika tiket tidak tersedia, periksa bukti server.</AlertDescription></Alert>}
         {status === "disabled" && !priorConsent && !verified && <Alert><ShieldAlert className="h-4 w-4" /><AlertTitle>OTP belum siap</AlertTitle><AlertDescription>{mode === "identity"
           ? "OTP identitas DEV belum siap. Tidak ada OTP dikirim."
-          : mode==="recovery"?"Runtime pemulihan belum siap atau tiket sudah dikonsumsi.":"Persetujuan terkunci sampai bukti review OpenClaw untuk commit aktif dan kesiapan server PASS. Review tidak perlu diulang hanya karena menunggu OTP."}</AlertDescription></Alert>}
+          : (mode==="recovery"||mode==="successor")?"Runtime generasi belum siap atau tiket sudah dikonsumsi.":"Persetujuan terkunci sampai bukti review OpenClaw untuk commit aktif dan kesiapan server PASS. Review tidak perlu diulang hanya karena menunggu OTP."}</AlertDescription></Alert>}
         {status === "denied" && <Alert variant="destructive"><ShieldAlert className="h-4 w-4" /><AlertTitle>Kesiapan belum dapat diverifikasi</AlertTitle><AlertDescription>Periksa sesi Super Admin dan backend DEV. Tidak ada OTP dikirim.</AlertDescription></Alert>}
-        {(status === "configured" || (mode === "consent" && status === "disabled")) && !verified && !priorConsent && !(mode==="recovery"&&recoveryReserved&&flow.phase!=="issued") && <>
+        {(status === "configured" || (mode === "consent" && status === "disabled")) && !verified && !priorConsent && !((mode==="recovery"||mode==="successor")&&recoveryReserved&&flow.phase!=="issued") && <>
           <Button type="button" onClick={beginGoogleStepup} disabled={busy || flow.phase !== "idle"} variant="outline">
             <KeyRound className="h-4 w-4" />Verifikasi Google untuk OTP
           </Button>
@@ -275,7 +283,7 @@ export default function B00106OwnerOtpPage() {
                 ? "OTP persetujuan masih terkunci; pemeriksaan review harus PASS dahulu."
                 : "Klik sekali untuk mengirim OTP yang sesuai tindakan terpilih."}</p>
               <Button type="button" onClick={issueEmail} disabled={busy || status !== "configured" || secondsRemaining < 100}>
-                <Mail className="h-4 w-4" />{busy ? "Memeriksa Owner dan mengirim…" : mode === "identity" ? "Kirim OTP identitas" : mode==="recovery"?"Kirim OTP pemulihan":"Kirim OTP persetujuan B001-06"}
+                <Mail className="h-4 w-4" />{busy ? "Memeriksa Owner dan mengirim…" : mode === "identity" ? "Kirim OTP identitas" : mode==="successor"?"Kirim OTP successor":mode==="recovery"?"Kirim OTP pemulihan":"Kirim OTP persetujuan B001-06"}
               </Button>
             </div>
           )}

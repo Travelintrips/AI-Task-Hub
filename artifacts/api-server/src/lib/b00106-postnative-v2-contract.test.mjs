@@ -1600,3 +1600,6 @@ for(const [name,mutate] of [
  test('recovery lineage rejects '+name,()=>{const f=recoveryClaimFixture();mutate(f);
  assert.throws(()=>inspectB00106RecoveryFourthClaim({events:f.events,leaseToken:next}),/B00106_/);});
 }
+
+// Ensure successor runtime fail-closed boundaries remain in the required composition suite.
+import './b00106-successor-runtime.test.mjs';

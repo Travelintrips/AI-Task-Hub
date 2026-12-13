@@ -109,3 +109,30 @@ test('malformed server body does not expose raw text in the UI',async t=>{
  await assert.rejects(getB00106RecoveryOtpStatus(jwt),e=>!e.message.includes('SYNTHETIC_SECRET'));
  assert.deepEqual(calls,['status']);
 });
+
+// Distinct action, CSRF and ticket memory for the successor. Synthetic HTTP only.
+test('successor OTP cannot be consumed by the recovery action',async t=>{
+ const {issueB00106SuccessorOtpFromFreshGoogle,confirmB00106SuccessorOtpFromFreshGoogle}=await import('./b00106-owner-otp-client.ts');
+ clearB00106OwnerOtpMemory();t.after(clearB00106OwnerOtpMemory);
+ assert.equal(bindB00106FreshGoogleMemory({providerToken:google,signedAppToken:jwt,ownerEmail:'owner@example.invalid',ownerRole:'super_admin'}),true);
+ const successorAction='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V1';
+ const successorTicket=ticket.replace('b00106-recovery-v1','b00106-successor-v1');
+ const calls=[];
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+  const phase=url.split('/').at(-1);calls.push(phase);
+  assert.equal(url,'/api/auth/gpt02/b00106-successor-otp/'+phase);
+  if(phase==='status')return Response.json({...status(),kind:'B00106_SUCCESSOR_OTP_STATUS',action:successorAction});
+  assert.equal(opts.headers['x-b00106-successor-csrf'],csrf);
+  assert.equal(opts.headers['x-b00106-recovery-csrf'],undefined);
+  const body=JSON.parse(opts.body);assert.equal(body.explicitAction,successorAction);
+  if(phase==='issue')return Response.json({...issued(),kind:'B00106_SUCCESSOR_OWNER_OTP_ISSUED_SOURCE_ONLY',action:successorAction,ticket:successorTicket});
+  assert.equal(body.ticket,successorTicket);
+  return Response.json({...confirmed(),kind:'B00106_SUCCESSOR_OWNER_OTP_CONFIRMED_SOURCE_ONLY',action:successorAction});
+ });
+ await issueB00106SuccessorOtpFromFreshGoogle(jwt);
+ await assert.rejects(confirmB00106RecoveryOtpFromFreshGoogle(jwt,'12345678'));
+ assert.equal(getB00106OwnerOtpMemoryState().phase,'issued');
+ await confirmB00106SuccessorOtpFromFreshGoogle(jwt,'12345678');
+ assert.equal(getB00106OwnerOtpMemoryState().phase,'idle');
+ assert.deepEqual(calls,['status','issue','confirm']);
+});

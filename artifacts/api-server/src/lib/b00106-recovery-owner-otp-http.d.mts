@@ -5,3 +5,5 @@ export function createB00106RecoveryOtpHandlers(options:{
  verifyOwner:(args:{req:Request;googleAccessToken:string})=>Promise<unknown>;
  now?:()=>number;
 }):Readonly<{status:RequestHandler;issue:RequestHandler;confirm:RequestHandler}>;
+
+export const createB00106SuccessorOtpHandlers:typeof createB00106RecoveryOtpHandlers;

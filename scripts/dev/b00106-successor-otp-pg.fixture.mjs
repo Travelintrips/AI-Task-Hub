@@ -4,6 +4,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {randomBytes,randomUUID} from 'node:crypto';
+import {createServer,request} from 'node:http';
+import {createB00106SuccessorOtpHandlers} from '../../artifacts/api-server/src/lib/b00106-recovery-owner-otp-http.mjs';
 import {B006_BATCH,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {B00106_PREDECESSOR_BRIDGE,B00106_PREDECESSOR_SQL,inspectB00106SuccessorPredecessor}
  from '../../artifacts/api-server/src/lib/b00106-successor-predecessor.mjs';
@@ -49,16 +51,17 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
  candidate=exactReplace(candidate,"current_database()='b00106_recovery_qa'","current_database()='"+DB+"'");
  await admin.query("SET cst.b00106_successor_ledger_fixture='DISPOSABLE_ONLY'");
  await admin.query(candidate);
- async function withRole(role,fn){
+ async function connectRole(role){
   const x=new URL(dsn);x.username=role;
   const c=new Client({connectionString:x.href,ssl:{ca,rejectUnauthorized:true,servername:'localhost'},connectionTimeoutMillis:5000,query_timeout:15000});
   await c.connect();
   try{
    const state=one(await c.query("SELECT current_user AS actor,session_user AS login,(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()) AS tls"));
    assert.deepEqual(state,{actor:role,login:role,tls:true});
-   return await fn(c);
-  }finally{await c.end()}
+   return c;
+  }catch(e){await c.end();throw e}
  }
+ async function withRole(role,fn){const c=await connectRole(role);try{return await fn(c)}finally{await c.end()}}
  const context=async()=>{
   const parentFacts=one(await admin.query(SUCCESSOR_PARENT_FACTS_SQL,[B006_BATCH,'B001-06',PARENT])).facts;
   const predecessorSnapshot=one(await admin.query(B00106_PREDECESSOR_SQL,[B006_BATCH,'B001-05',B00106_PREDECESSOR_BRIDGE])).snapshot;
@@ -76,31 +79,72 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
   exclusionSha256:evidenceHash('DISPOSABLE_TEST_ONLY_EXCLUSION'),action:SUCCESSOR_ACTION};
  const base={authorizationManifest,reviewEvidence,historicalReceiptSha256:evidenceHash('DISPOSABLE_TEST_HISTORICAL_RECEIPT'),
   user:{id:1,role:'super_admin',companyId:'default',email:'fixture-owner@example.invalid',authSource:'supabase_google_identity',
-   authSupabaseId:randomUUID(),authVerifiedAt:initial.nowMs-1000},sessionToken:'fixture-session-token.'.repeat(5),
+   authSupabaseId:randomUUID(),authVerifiedAt:initial.nowMs-1000},sessionToken:['fixtureHeader'.repeat(4),'fixturePayload'.repeat(4),'fixtureSignature'.repeat(4)].join('.'),
   env:{NODE_ENV:'development',APP_ENV:'development',SESSION_SECRET:'fixture-only-session-secret-never-hosted'},
   secretBase64url:randomBytes(32).toString('base64url'),explicitAction:SUCCESSOR_ACTION};
- let code,attempt,deliveries=0;
- const persist=async(record,kind)=>{
-  const write={issue:writeIssue,attempt:writeAttempt,confirm:writeConfirm}[kind];
-  const read={issue:readIssue,attempt:readAttempt,confirm:readConfirm}[kind];
-  const saved=await withRole(kind==='confirm'?WRITER:ISSUER,c=>write({client:c,record}));
-  if(saved.accepted){const checked=await withRole(READER,c=>read({client:c,record}));assert.equal(checked.exactMatch,true)}
-  return saved;
- };
- const issueArgs={...base,...initial,reserveIssuePermit:r=>persist(r,'issue'),deliverOtp:async message=>{
-  code=message.text.match(/\b\d{8}\b/)?.[0];assert.equal(code?.length,8);deliveries++;return {ok:true}
+ let code,deliveries=0,portCalls=0;
+ const env={...base.env,B00106_SUCCESSOR_OTP_HTTP_ENABLED:'true',AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED:'false',
+  B00106_OWNER_CSRF_SECRET_BASE64URL:randomBytes(32).toString('base64url')};
+ const googleAccessToken='fixture-provider-token-never-hosted',token=base.sessionToken;
+ const ports={candidateSha,secretBase64url:base.secretBase64url,preflightLedger:async()=>true,
+  withIssuer:()=>connectRole(ISSUER),withConsentWriter:()=>connectRole(WRITER),withReader:()=>connectRole(READER),
+  reserveHttpAttemptOnce:async()=>true,readCurrentReview:async()=>reviewEvidence,
+  readCurrentSnapshot:async()=>({...await context(),authorizationManifest,historicalReceiptSha256:base.historicalReceiptSha256}),
+  deliverOwnerOtp:async()=>async message=>{
+   code=message.text.match(/\b\d{8}\b/)?.[0];assert.equal(code?.length,8);deliveries++;return {ok:true}
+  }};
+ const opts={env,getPorts:async()=>{portCalls++;return ports},verifyOwner:async({req,googleAccessToken:provided})=>{
+  assert.equal(provided,googleAccessToken);
+  return {verifiedGoogleOwner:true,googleIdentityProof:{verifiedGoogleOwner:true},user:req.user,
+   verifiedOwnerEmail:req.user.email,sessionToken:token};
  }};
- const issued=await issueOtp(issueArgs);
- assert.equal(deliveries,1);
- await assert.rejects(issueOtp(issueArgs),/ISSUE_NOT_UNIQUELY_RESERVED/);
- const confirmation={...base,...await context(),ticket:issued.ticket,otp:code,reserveAttemptOnce:async r=>{
-  const saved=await persist(r,'attempt');if(saved.accepted)attempt=r;return saved;
- }};
- await assert.rejects(confirmOtp({...confirmation,sessionToken:base.sessionToken+'changed'}),/TICKET_BINDING_CHANGED/);
- const matched=await confirmOtp(confirmation);
- assert.equal(matched.ownerOtpCodeMatched,true);assert.equal(attempt.consentSha256,matched.consentSha256);
- await assert.rejects(confirmOtp({...confirmation,...await context()}),/ATTEMPT_NOT_UNIQUELY_RESERVED/);
- const saved=await persist(attempt,'confirm');assert.equal(saved.accepted,true);
+ const handlers=createB00106SuccessorOtpHandlers(opts);
+ const off=createB00106SuccessorOtpHandlers({...opts,env:{...env,B00106_SUCCESSOR_OTP_HTTP_ENABLED:'false'}});
+ // Real loopback HTTP, actual handler and actual TLS ledger ports. Only the
+ // signed-session/provider identity and SMTP delivery are synthetic.
+ const server=createServer(async(req,res)=>{
+  try{
+   const [_,mode,phase]=req.url.split('/');
+   if(!['on','off'].includes(mode)||!['status','issue','confirm'].includes(phase)){res.writeHead(404);res.end();return}
+   if(req.headers.authorization==='Bearer '+token)req.user=base.user;
+   const chunks=[];let size=0;
+   for await(const chunk of req){size+=chunk.length;if(size>16384)throw Error('fixture body limit');chunks.push(chunk)}
+   req.body=chunks.length?JSON.parse(Buffer.concat(chunks).toString('utf8')):undefined;
+   const response={set:(k,v)=>res.setHeader(k,v),status:n=>{res.statusCode=n;return response},
+    json:v=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify(v));return response}};
+   await (mode==='off'?off:handlers)[phase](req,response);
+  }catch{if(!res.headersSent)res.writeHead(500);res.end()}
+ });
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
+ const call=(phase,body,{mode='on',origin='https://dev-ai-task.cstlogistic.co.id',auth=token,csrf}={})=>new Promise((resolve,reject)=>{
+  const data=body===undefined?undefined:JSON.stringify(body);
+  const req=request({hostname:'127.0.0.1',port:server.address().port,path:'/'+mode+'/'+phase,
+   method:phase==='status'?'GET':'POST',headers:{Host:'dev-ai-task.cstlogistic.co.id',Origin:origin,Authorization:'Bearer '+auth,
+   ...(csrf?{'x-b00106-successor-csrf':csrf}:{}),...(data?{'Content-Type':'application/json','Content-Length':Buffer.byteLength(data)}:{})}},
+   res=>{const chunks=[];res.on('data',b=>chunks.push(b));res.on('error',reject);res.on('end',()=>{try{resolve({status:res.statusCode,data:JSON.parse(Buffer.concat(chunks).toString())})}catch(e){reject(e)}})});
+  req.on('error',reject);req.end(data);
+ });
+ let matched;
+ try{
+  assert.equal((await call('status',undefined,{mode:'off'})).status,404);assert.equal(portCalls,0);
+  assert.equal((await call('status',undefined,{auth:'invalid'})).status,403);
+  const ready=await call('status');assert.equal(ready.status,200);assert.equal(ready.data.action,SUCCESSOR_ACTION);
+  assert.equal(ready.data.configured,true);const csrf=ready.data.csrf;
+  const body={csrf,googleAccessToken,explicitAction:SUCCESSOR_ACTION};
+  assert.equal((await call('issue',body,{origin:'https://wrong.invalid',csrf})).status,403);
+  assert.equal((await call('issue',{...body,explicitAction:'APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1'},{csrf})).status,403);
+  assert.equal((await call('issue',{...body,candidateSha},{csrf})).status,403);
+  const issued=await call('issue',body,{csrf});assert.equal(issued.status,202,issued.data.error);
+  assert.match(issued.data.ticket,/^b00106-successor-v1\./);assert.equal(deliveries,1);
+  assert.equal((await call('issue',body,{csrf})).status,409);
+  const confirmation={...body,ticket:issued.data.ticket,otp:code};
+  assert.equal((await call('confirm',confirmation,{csrf:'wrong'})).status,403);
+  const confirmed=await call('confirm',confirmation,{csrf});assert.equal(confirmed.status,200,confirmed.data.error);
+  matched=confirmed.data;assert.equal(matched.ownerOtpCodeMatched,true);
+  assert.equal(matched.ownerApprovalRecorded,false,'fixture is not live approval');
+  assert.equal(matched.fixtureConfirmationReadback,true);
+  assert.equal((await call('confirm',confirmation,{csrf})).status,409);
+ }finally{await new Promise(resolve=>server.close(resolve))}
  const readback=await withRole(READER,c=>readConsent({client:c,authorizationManifest,
   historicalReceiptSha256:base.historicalReceiptSha256,reviewEvidence}));
  assert.equal(readback.readerPrincipalAndLedgerGrantsChecked,true);
@@ -108,6 +152,6 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
  assert.equal(readback.intent.consentSha256,matched.consentSha256);
  const counts=one(await admin.query("SELECT (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_issues) AS issues,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_attempts) AS attempts,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_confirmations) AS confirmations"));
  assert.deepEqual(counts,{issues:1,attempts:1,confirmations:1});
- console.log('SUCCESSOR_REAL_TLS_OTP_LEDGER=PASS; three separate principals; 1 issue/attempt/confirmation; mock mail and identity; no hosted data');
+ console.log('SUCCESSOR_REAL_HTTP_TLS_OTP_LEDGER=PASS; loopback HTTP, three separate principals; 1 issue/attempt/confirmation; mock mail and identity; no hosted data');
  return readback;
 }

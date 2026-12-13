@@ -3,6 +3,7 @@
 import {createServer} from 'node:http';
 import {connectAuthenticatedB00106ObserverClient} from './b00106-postnative-direct-reader.mjs';
 import {readB00106RecoveryCurrentCheckpoint} from './b00106-recovery-current-checkpoint.mjs';
+import {readSuccessorHostCheckpoint} from './b00106-successor-host-checkpoint.mjs';
 const SOCKET='/run/cst-b00106-recovery/read.sock';
 if(process.platform!=='linux'||process.geteuid?.()!==0||
  process.env.NODE_ENV!=='development'||process.env.APP_ENV!=='development'||
@@ -13,14 +14,16 @@ let busy=false;
 const server=createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  res.setHeader('Content-Type','application/json');
- if(req.method!=='GET'||req.url!=='/v1/checkpoint'||req.headers['content-length']||req.headers['transfer-encoding']){
+ const successor=req.url==='/v1/successor-checkpoint'&&process.env.B00106_SUCCESSOR_CHECKPOINT_SERVICE_ENABLED==='true';
+ if(req.method!=='GET'||(!successor&&req.url!=='/v1/checkpoint')||req.headers['content-length']||req.headers['transfer-encoding']){
   res.writeHead(404);res.end('{"error":"NOT_FOUND"}');return
  }
  if(busy){res.writeHead(503);res.end('{"error":"BUSY"}');return}
  busy=true;let c;
  try{
-  c=await connectAuthenticatedB00106ObserverClient();
-  const proof=await readB00106RecoveryCurrentCheckpoint({client:c});
+  let proof;
+  if(successor)proof=await readSuccessorHostCheckpoint();
+  else{c=await connectAuthenticatedB00106ObserverClient();proof=await readB00106RecoveryCurrentCheckpoint({client:c})}
   res.writeHead(200);res.end(JSON.stringify(proof));
  }catch{res.writeHead(503);res.end('{"error":"CHECKPOINT_UNAVAILABLE"}')}
  finally{if(c)await c.end().catch(()=>{});busy=false}

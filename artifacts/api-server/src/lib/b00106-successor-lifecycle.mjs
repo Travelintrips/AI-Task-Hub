@@ -10,10 +10,14 @@ import {B006_RECLAIM_BRIDGE as PARENT} from './b00106-noeffect-reclaim.mjs';
 import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,inspectB00106SuccessorPredecessor}
  from './b00106-successor-predecessor.mjs';
 import {SUCCESSOR_KEY,SUCCESSOR_EVENT_ID,SUCCESSOR_EVENT_KIND,SUCCESSOR_PARENT_LOCK_SQL,SUCCESSOR_PARENT_FACTS_SQL,
- successorIdentity,inspectSuccessorParentFacts,inspectSuccessorReservationIntent,requireConfirmedSuccessorLedgerFixture}
+ successorIdentity,inspectSuccessorParentFacts,inspectSuccessorReservationIntent,requireConfirmedSuccessorLedgerFixture,
+ requireConfirmedSuccessorLedgerLive,requireDurableSuccessorConsentLive,successorAuthorizationManifest}
  from './b00106-successor-reservation.mjs';
 import {requireParentDatabaseFence} from './b00106-parent-database-fence.mjs';
 import {requireSuccessorObserverScope} from './b00106-successor-observer-scope.mjs';
+import {requireSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
+import {requireCurrentSuccessorAuthorization} from './b00106-successor-checkpoint-client.mjs';
+import {isB00106SuccessorLifecycleEnabled} from './b00106-successor-runtime-gate.mjs';
 const DENY=code=>{throw Error('B00106_SUCCESSOR_LIFECYCLE_'+code)};
 const exact=(o,fields)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join('|')===fields.slice().sort().join('|');
 const same=(a,b)=>canonicalJson(a)===canonicalJson(b);
@@ -125,8 +129,8 @@ async function fixtureClient(c,reader){
  if(q.db!==FIXTURE_DB||q.marker!=='DISPOSABLE_REGISTRY_ONLY'||q.local!==true||
  q.actor!==(reader?'ai_task_b00106_observer_dev':'postgres')||q.actor!==q.login)DENY('EXACT_FIXTURE_CLIENT_REQUIRED');
 }
-async function tx(c,fn,reader=false){
- await fixtureClient(c,reader);
+async function tx(c,fn,reader=false,live=false){
+ if(live){if(reader)DENY('ROOT_OBSERVER_SEPARATE_REQUIRED');requireSuccessorRuntimeWriter(c)}else await fixtureClient(c,reader);
  let begun=false;
  try{
   await c.query(reader?'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY':'BEGIN ISOLATION LEVEL READ COMMITTED');begun=true;
@@ -158,25 +162,48 @@ export async function observeSuccessorResultFixture({client,config,observed}={})
   admittedReceiver.set(proof,{client,config});return proof;
  },true);
 }
-export function createSuccessorLifecycleFixture({client,config,consentReadback}={}){
- fixtureGate();
+function createLifecycle({client,config,consentReadback,authority}={},live=false){
+ if(live){requireSuccessorRuntimeWriter(client);requireCurrentSuccessorAuthorization(authority)}else fixtureGate();
  config=Object.freeze({...config});
- const write=fn=>tx(client,async c=>fn(c,await load(c,config,{lock:true,terminal:true}),await clock(c)));
+ const write=fn=>tx(client,async c=>{
+  const s=await load(c,config,{lock:true,terminal:true});
+  if(live){
+   const a=requireCurrentSuccessorAuthorization(authority);
+   if(a.checkpoint.successor?.id!==s.j.id||a.checkpoint.successor.status!==s.j.status||
+      successorAuthorizationManifest(a.manifest).manifestSha256!==s.plan.payload.authorizationManifestSha256)
+    DENY('LIVE_HOST_RESERVATION_CHANGED');
+   if(s.events.length===1&&(a.checkpoint.reservation?.receiptId!==s.events[0].id||
+      a.checkpoint.reservation.reservationSha256!==s.plan.reservationSha256))
+    DENY('INDEPENDENT_RESERVATION_READBACK_REQUIRED');
+   if(s.events.length>1)await requireDurableSuccessorConsentLive(c,s.plan,s.events[1]);
+  }
+  return fn(c,s,await clock(c));
+ },false,live);
  const claim=async(c,s,at,remedial)=>{
   phase(s,remedial?3:1);
   if(remedial&&stamp(s.j.lease_until)>stamp(at))DENY('WAIT_FOR_ORIGINAL_LEASE_EXPIRY');
   if(!remedial){
    if(stamp(at)>=stamp(s.plan.payload.expiresAt)||stamp(at)-stamp(s.plan.payload.confirmedAt)>120000)DENY('FRESH_INITIAL_CONSENT_REQUIRED');
-   await requireConfirmedSuccessorLedgerFixture(c,s.plan,consentReadback);
+   if(live)await requireConfirmedSuccessorLedgerLive(c,s.plan,consentReadback);
+   else await requireConfirmedSuccessorLedgerFixture(c,s.plan,consentReadback);
   }
   const leaseToken=randomUUID(),leaseUntil=new Date(stamp(at)+(remedial?900000:600000));
   const task=one(await c.query("UPDATE ai_task_bridge.jobs SET status='RUNNING',owner=$2,lease_token=$3,lease_until=$4,updated_at=$5 WHERE id=$1 RETURNING id,status,owner,lease_token,lease_until",[s.j.id,B006_WORKER,leaseToken,leaseUntil,at]));
-  await insert(c,s,{eventId:(remedial?'b00106-solution-claimed:':'claimed:')+leaseToken,kind:'JOB_CLAIMED',sender:B006_WORKER,at,
+  const claimId=await insert(c,s,{eventId:(remedial?'b00106-solution-claimed:':'claimed:')+leaseToken,kind:'JOB_CLAIMED',sender:B006_WORKER,at,
    payload:{candidateSha:config.sourceCommit,reservationSha256:s.plan.reservationSha256,leaseFenceHash:evidenceHash(leaseToken),
    ...(remedial?{failureProofHash:s.proofs.failure.proofHash}:{initial:true,confirmationRecordSha256:consentReadback.confirmationRecordSha256})}});
-  return {accepted:true,task:{...task,lease_until:new Date(task.lease_until).toISOString()},fixtureOnly:true};
+  if(!remedial){
+   const admittedAt=one(await c.query('SELECT received_at FROM ai_task_bridge.job_events WHERE id=$1',[claimId])).received_at;
+   if(stamp(admittedAt)<stamp(s.plan.payload.confirmedAt)||stamp(admittedAt)>=stamp(s.plan.payload.expiresAt)||
+      stamp(admittedAt)-stamp(s.plan.payload.confirmedAt)>120000)DENY('CONSENT_EXPIRED_BEFORE_CLAIM_RECEIPT');
+  }
+  return {accepted:true,task:{...task,lease_until:new Date(task.lease_until).toISOString()},fixtureOnly:!live,
+   reservationSha256:s.plan.reservationSha256,...(remedial?{failureProof:s.proofs.failure,config}:{})};
  };
  return Object.freeze({
+  preflight:()=>write(async(c,s,at)=>({successorId:s.j.id,parentBridgeId:PARENT,bridgeStatus:s.j.status,
+   reservationSha256:s.plan.reservationSha256,proofs:s.proofs,config,leaseExpiresAt:s.j.lease_until,
+   recoveryEligible:s.events.length===3&&stamp(s.j.lease_until)<=stamp(at),eventCount:s.events.length,fixtureOnly:!live})),
   claimInitial:()=>write((c,s,at)=>claim(c,s,at,false)),
   recordFailure:input=>write(async(c,s,at)=>{
    phase(s,2);const parsed=parseInitialFailure(input,s.s,config);
@@ -185,7 +212,7 @@ export function createSuccessorLifecycleFixture({client,config,consentReadback}=
     normalClaimReceiptId:s.events[1].id,failureReceiptId:id,leaseFenceHash:evidenceHash(input.leaseToken),inputHash:inputHash(input,parsed),previousCheckpoint:null});
    await insert(c,s,{id,eventId:'b00106-failure:'+parsed.native.runId,kind:'WORKER_FAILED',sender:B006_WORKER,at,payload:{proof}});
    await c.query("UPDATE ai_task_bridge.jobs SET status='FAILED',result_summary=$2,updated_at=$3 WHERE id=$1",[s.j.id,JSON.stringify({kind:'B00106_WORKER_FAILURE',failureProofHash:proof.proofHash,exitCode:65}),at]);
-   return {proof,status:'FAILED'};
+   return {recorded:true,proof,status:'FAILED',failureReceiptId:id};
   }),
   claimRemedial:()=>write((c,s,at)=>claim(c,s,at,true)),
   recordSolution:input=>write(async(c,s,at)=>{
@@ -195,7 +222,7 @@ export function createSuccessorLifecycleFixture({client,config,consentReadback}=
     solution:parsed.solution,solutionBytes:parsed.solutionBytes,solutionHash:parsed.solutionHash,failureProofHash:failure.proofHash,
     claimReceiptId:s.events[3].id,leaseFenceHash:evidenceHash(input.leaseToken),inputHash:inputHash(input,parsed)});
    await insert(c,s,{eventId:'b00106-solution:'+parsed.native.runId,kind:'B00106_SUCCESSOR_SOLUTION',sender:B006_WORKER,at,payload:{proof}});
-   return {proof,status:'SOLUTION_READY'};
+   return {recorded:true,proof,status:'SOLUTION_READY'};
   }),
   recordResult:input=>write(async(c,s,at)=>{
    phase(s,5);const {failure,solution}=s.proofs,parsed=parseExecution(input,s.s,config,failure,solution);
@@ -206,10 +233,11 @@ export function createSuccessorLifecycleFixture({client,config,consentReadback}=
     solutionProofHash:solution.proofHash,claimReceiptId:s.events[3].id,resultReceiptId:id,inputHash:inputHash(input,parsed),summary});
    await insert(c,s,{id,eventId:'b00106-result:'+parsed.native.runId,kind:'RESULT_RECORDED',sender:B006_WORKER,at,payload:{proof}});
    await c.query("UPDATE ai_task_bridge.jobs SET status='WAITING_FOR_ACK',callback_id=$2,result_summary=$3,updated_at=$4 WHERE id=$1",[s.j.id,s.s.callbackId,summary,at]);
-   return {proof,receiptId:id,status:'WAITING_FOR_ACK'};
+   return {recorded:true,proof,receiptId:id,status:'WAITING_FOR_ACK'};
   }),
   ack:observation=>write(async(c,s,at)=>{
    phase(s,6);
+   if(live)DENY('LIVE_INDEPENDENT_RECEIVER_REQUIRED');
    const trusted=admittedReceiver.get(observation),p=s.proofs;
    if(!trusted||trusted.client===client||!same(trusted.config,config)||observation.successorId!==s.j.id||
     observation.reservationSha256!==s.plan.reservationSha256||observation.callbackId!==s.s.callbackId||
@@ -232,7 +260,13 @@ export function createSuccessorLifecycleFixture({client,config,consentReadback}=
    const changed=await c.query("UPDATE public.autonomous_batch_jobs SET status='PASS',checkpoint=$3,evidence=evidence||jsonb_build_array($4::text),assigned_worker=$5,updated_at=$6 WHERE batch_id=$1 AND job_key=$2 AND status='PENDING' AND bridge_job_id=$7 AND bridge_callback_id=$8",[B006_BATCH,B006_JOB,'FUNCTIONAL_COMPLETE_B00106 successor '+s.j.id,JSON.stringify(proof),B006_WORKER,at,PARENT,'b00106-owner-'+PARENT]);
    if(changed.rowCount!==1)DENY('LOGICAL_ACCEPTANCE_CHANGED');
    await insert(c,s,{eventId:'b00106-successor-accepted:'+s.j.id,kind:'B00106_SUCCESSOR_ACCEPTED',sender:OWNER,at,payload:{proof}});
-   return {status:'PASS',successorId:s.j.id,proof,nextJobIntentQueued:false,fixtureOnly:true};
+   return {status:'PASS',successorId:s.j.id,proof,nextJobIntentQueued:false,fixtureOnly:!live};
   })
  });
+}
+
+export const createSuccessorLifecycleFixture=input=>createLifecycle(input,false);
+export function createSuccessorLifecycleRuntime(input){
+ if(!isB00106SuccessorLifecycleEnabled())DENY("DEFAULT_OFF");
+ return createLifecycle(input,true);
 }

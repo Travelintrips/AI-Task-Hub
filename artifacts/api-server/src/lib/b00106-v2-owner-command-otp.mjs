@@ -21,6 +21,8 @@ import {requireB00106RecoveryHostCheckpoint} from './b00106-recovery-snapshot-cl
 import {requireB00106RecoveryGithubReview} from './b00106-recovery-github-review.mjs';
 import {SUCCESSOR_ACTION,successorAuthorizationManifest,inspectSuccessorParentFacts} from './b00106-successor-reservation.mjs';
 import {inspectB00106SuccessorPredecessor} from './b00106-successor-predecessor.mjs';
+import {isB00106SuccessorLiveEnabled} from './b00106-successor-runtime-gate.mjs';
+import {requireCurrentSuccessorAuthorization} from './b00106-successor-checkpoint-client.mjs';
 
 export const B00106_V2_OWNER_OTP_ACTION=
  'APPROVE_EXACT_CST_DEV_B00106_V2_CUSTODIAN_RECEIPT';
@@ -420,8 +422,11 @@ function recoveryContext(input,at,mac){
 // authorization. Until its actual independent exclusion/observer ports exist,
 // this context is reachable ONLY in an explicit isolated Node test.
 function successorContext(input,at,mac){
- if(!recordedSourceOnly()||process.env.B00106_SUCCESSOR_OTP_FIXTURE_ENABLED!=='true')
-  deny('SUCCESSOR_RUNTIME_UNMOUNTED');
+ const fixture=recordedSourceOnly()&&process.env.B00106_SUCCESSOR_OTP_FIXTURE_ENABLED==='true';
+ const live=!fixture&&input.env===process.env&&isB00106SuccessorLiveEnabled();
+ if(!fixture&&!live)deny('SUCCESSOR_RUNTIME_UNMOUNTED');
+ const current=live?requireCurrentSuccessorAuthorization({checkpoint:input.hostCheckpoint,
+  reviewEvidence:input.reviewEvidence,authorizationManifest:input.authorizationManifest,now:at,requireUnreserved:true}):null;
  if(input.explicitAction!==SUCCESSOR_ACTION||!iso(input.dbObservedAt)||
     Math.abs(Date.parse(input.dbObservedAt)-at)>5000)
   deny('SUCCESSOR_EXACT_ACTION_AND_CLOCK_REQUIRED');
@@ -436,12 +441,14 @@ function successorContext(input,at,mac){
     !/^[1-9][0-9]{0,19}$/.test(r.reviewId??'')||!iso(r.reviewedAt)||
     Date.parse(r.reviewedAt)>at||sha(canonicalJson(r))!==m.reviewEvidenceSha256)
   deny('SUCCESSOR_EXACT_DISTINCT_REVIEW_REQUIRED');
- inspectSuccessorParentFacts(input.parentFacts,{payload:m});
- const predecessor=inspectB00106SuccessorPredecessor(input.predecessorSnapshot);
- if(input.parentFacts.dbObservedAt!==input.dbObservedAt||
+ const parentFacts=current?.checkpoint.parentFacts??input.parentFacts;
+ inspectSuccessorParentFacts(parentFacts,{payload:m});
+ const predecessor=current?.checkpoint.predecessor??inspectB00106SuccessorPredecessor(input.predecessorSnapshot);
+ if(parentFacts.dbObservedAt!==input.dbObservedAt||
     Math.abs(Date.parse(predecessor.dbObservedAt)-at)>5000||
     predecessor.acceptanceSha256!==m.predecessorAcceptanceSha256||
-    !HEX.test(input.historicalReceiptSha256??''))
+    !HEX.test(input.historicalReceiptSha256??'')||
+    (current&&input.historicalReceiptSha256!==current.checkpoint.historicalReceiptSha256))
   deny('SUCCESSOR_CURRENT_EVIDENCE_REQUIRED');
  const owner=actor({user:input.user,sessionToken:input.sessionToken,env:input.env,nowMs:at,mac});
  return {owner,bindings:{sourceCommit:m.frozenSourceCommit,candidateSha:m.candidateSha,
@@ -534,5 +541,13 @@ async function confirmGenerationOwnerOtpOnce(input,profile){
 // Fixed wrappers: callers cannot choose action/domain or turn on successor IO.
 export const issueB00106RecoveryOwnerOtp=(input={})=>issueGenerationOwnerOtp(input,recoveryProfile);
 export const confirmB00106RecoveryOwnerOtpOnce=(input={})=>confirmGenerationOwnerOtpOnce(input,recoveryProfile);
-export const issueB00106SuccessorOwnerOtpFixture=(input={})=>issueGenerationOwnerOtp(input,successorProfile);
-export const confirmB00106SuccessorOwnerOtpFixtureOnce=(input={})=>confirmGenerationOwnerOtpOnce(input,successorProfile);
+export const issueB00106SuccessorOwnerOtp=(input={})=>issueGenerationOwnerOtp(input,successorProfile);
+export const confirmB00106SuccessorOwnerOtpOnce=(input={})=>confirmGenerationOwnerOtpOnce(input,successorProfile);
+export const issueB00106SuccessorOwnerOtpFixture=async(input={})=>{
+ if(!recordedSourceOnly())deny('SUCCESSOR_RUNTIME_UNMOUNTED');
+ return issueB00106SuccessorOwnerOtp(input);
+};
+export const confirmB00106SuccessorOwnerOtpFixtureOnce=async(input={})=>{
+ if(!recordedSourceOnly())deny('SUCCESSOR_RUNTIME_UNMOUNTED');
+ return confirmB00106SuccessorOwnerOtpOnce(input);
+};
