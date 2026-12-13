@@ -9,7 +9,7 @@ DO $guard$ BEGIN
  THEN RAISE EXCEPTION 'POSTGRESQL_17_REQUIRED'; END IF;
  IF (SELECT count(*) FROM pg_roles WHERE rolname IN ('ai_task_b00106_v2_owner_issuer_dev','ai_task_b00106_owner_approval_reader_dev','ai_task_b00106_consent_writer_dev')
   AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls AND NOT rolinherit
-  AND rolconnlimit=1)<>3 THEN RAISE EXCEPTION 'EXISTING_SCOPED_FIXTURE_ROLES_REQUIRED'; END IF;
+  AND rolconnlimit=CASE WHEN rolname='ai_task_b00106_consent_writer_dev' THEN 2 ELSE 1 END)<>3 THEN RAISE EXCEPTION 'EXISTING_SCOPED_FIXTURE_ROLES_REQUIRED'; END IF;
 END $guard$;
 CREATE TABLE ai_task_bridge.b00106_recovery_otp_issues (
  job_id uuid NOT NULL CHECK (job_id='978fd789-c82f-487a-8a6c-ba5039f0bf5c'::uuid), action text NOT NULL CHECK (action='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1'), historical_receipt_sha256 text NOT NULL CHECK (historical_receipt_sha256 ~ '^[a-f0-9]{64}$'), snapshot_sha256 text NOT NULL CHECK (snapshot_sha256 ~ '^[a-f0-9]{64}$'), candidate_sha text NOT NULL CHECK (candidate_sha ~ '^[a-f0-9]{40}$'), review_evidence_sha256 text NOT NULL CHECK (review_evidence_sha256 ~ '^[a-f0-9]{64}$'), ticket_sha256 text NOT NULL CHECK (ticket_sha256 ~ '^[a-f0-9]{64}$'), issue_nonce_sha256 text NOT NULL CHECK (issue_nonce_sha256 ~ '^[a-f0-9]{64}$'),

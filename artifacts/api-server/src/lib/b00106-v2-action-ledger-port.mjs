@@ -90,7 +90,7 @@ async function writeOnce({client,record,kind,recovery=false}={}){
   const expectedRole=recovery&&kind==='confirm'?RECOVERY_CONFIRM_WRITER:ISSUER;
   if(auth?.rowCount!==1||a?.current_role!==expectedRole||a.login_role!==expectedRole||
      a.db!=='postgres'||a.isolation!=='serializable'||a.readonly!=='off'||
-     a.tls!==true||a.rolcanlogin!==true||a.rolconnlimit!==1||
+     a.tls!==true||a.rolcanlogin!==true||a.rolconnlimit!==(recovery&&kind==='confirm'?2:1)||
      a.rolsuper!==false||a.rolbypassrls!==false||a.rolinherit!==false)
    fail('EXACT_DIRECT_TLS_ISSUER_REQUIRED');
   const table=recovery?recoveryTable(kind):(kind==='issue'?ISSUE:CONSUME);
