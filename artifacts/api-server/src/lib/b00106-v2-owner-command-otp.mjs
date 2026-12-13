@@ -461,7 +461,7 @@ const recoveryProfile=Object.freeze({action:B00106_RECOVERY_OWNER_OTP_ACTION,
  kind:'B00106_RECOVERY_OWNER_OTP_TICKET',prefix:'b00106-recovery-v1',
  domain:'RECOVERY',context:recoveryContext,label:'pemulihan'});
 const successorProfile=Object.freeze({action:SUCCESSOR_ACTION,
- kind:'B00106_SUCCESSOR_OWNER_OTP_TICKET',prefix:'b00106-successor-v1',
+ kind:'B00106_SUCCESSOR_OWNER_OTP_TICKET',prefix:'b00106-successor-v2',
  domain:'SUCCESSOR',context:successorContext,label:'successor'});
 const recoveryOtpHash=(mac,body,otp,profile)=>digest(mac,profile.domain+'_OTP_CODE',
  body.ticketId+'\n'+body.nonce+'\n'+otp);
@@ -504,7 +504,7 @@ async function confirmGenerationOwnerOtpOnce(input,profile){
  if(typeof input.reserveAttemptOnce!=='function')deny('RECOVERY_ATOMIC_ATTEMPT_REQUIRED');
  const ticket=input.ticket;
  if(typeof ticket!=='string'||ticket.length>4096||
-    !ticket.startsWith(profile.prefix+'.')||!/^b00106-(?:recovery|successor)-v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(ticket))
+    !ticket.startsWith(profile.prefix+'.')||!/^b00106-(?:recovery-v1|successor-v2)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(ticket))
   deny('RECOVERY_TICKET_INVALID');
  const [,encoded,signature]=ticket.split('.');
  const bytes=Buffer.from(encoded,'base64url'),actual=Buffer.from(signature,'base64url');

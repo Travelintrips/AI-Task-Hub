@@ -103,7 +103,7 @@ test('successor OTP is unmounted by default',async()=>{
 });
 test('actual HMAC OTP composition uses the same ledger ports with distinct action and manifest, no grants',async t=>{
  enabled(t);const f=fixture(),l=ledger(),i=await issued(f,l);
- assert.match(i.ticket,/^b00106-successor-v1\./);
+ assert.match(i.ticket,/^b00106-successor-v2\./);
  assert.equal(i.record.snapshotSha256,successorAuthorizationManifest(f.authorizationManifest).manifestSha256);
  assert.equal(i.r.grantsExecution,false);
  let attempt;
@@ -131,7 +131,7 @@ test('changed scope or historical purpose cannot spend the successor attempt',as
  enabled(t);const f=fixture(),l=ledger(),i=await issued(f,l);
  let calls=0;const base={...updated(f,1000),ticket:i.ticket,otp:i.otp,reserveAttemptOnce:async()=>{calls++;return {accepted:true,rowCount:1}}};
  for(const change of [
-  {explicitAction:OLD},{ticket:i.ticket.replace('successor-v1','recovery-v1')},
+  {explicitAction:OLD},{ticket:i.ticket.replace('successor-v2','recovery-v1')},{ticket:i.ticket.replace('successor-v2','successor-v1')},
   {sessionToken:f.sessionToken+'changed'},{authorizationManifest:{...f.authorizationManifest,successorId:randomUUID()}},
   {parentFacts:{...base.parentFacts,bridgeStatus:'RUNNING'}},
   {reviewEvidence:{...f.reviewEvidence,reviewer:f.reviewEvidence.author}},

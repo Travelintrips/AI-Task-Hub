@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {createServer,request} from 'node:http';
 import {createB00106SuccessorOtpHandlers} from '../../artifacts/api-server/src/lib/b00106-recovery-owner-otp-http.mjs';
+import {createB00106OwnerMailPort} from '../../artifacts/api-server/src/lib/b00106-owner-smtp-mail.mjs';
 import {B006_BATCH,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {B00106_PREDECESSOR_BRIDGE,B00106_PREDECESSOR_SQL,inspectB00106SuccessorPredecessor}
  from '../../artifacts/api-server/src/lib/b00106-successor-predecessor.mjs';
@@ -51,6 +52,21 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
  candidate=exactReplace(candidate,"current_database()='b00106_recovery_qa'","current_database()='"+DB+"'");
  await admin.query("SET cst.b00106_successor_ledger_fixture='DISPOSABLE_ONLY'");
  await admin.query(candidate);
+ const v1='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V1';
+ const h=x=>x.repeat(64);
+ const issueV1="INSERT INTO ai_task_bridge.b00106_recovery_otp_issues(job_id,action,historical_receipt_sha256,snapshot_sha256,candidate_sha,review_evidence_sha256,ticket_sha256,issue_nonce_sha256,owner_session_sha256,issued_at,expires_at,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,statement_timestamp()-interval '6 minutes',statement_timestamp()-interval '1 minute',statement_timestamp()-interval '5 minutes')";
+ await admin.query(issueV1,[PARENT,v1,h('1'),h('2'),'c'.repeat(40),h('3'),h('4'),h('5'),h('6')]);
+ const oldHash=async()=>one(await admin.query("SELECT encode(sha256(convert_to(to_jsonb(i)::text,'UTF8')),'hex') AS h FROM ai_task_bridge.b00106_recovery_otp_issues i WHERE job_id=$1 AND action=$2",[PARENT,v1])).h;
+ const retry=file('b00106-successor-otp-reissue-review-candidate.sql');
+ await assert.rejects(admin.query(retry),/SUCCESSOR_OTP_REISSUE_EXPLICIT_GATE_REQUIRED/);await admin.query('ROLLBACK');
+ await admin.query("SET cst.b00106_successor_otp_reissue_fixture='DISPOSABLE_ONLY'");
+ // First prove a still-live V1 cannot authorize a second issue. Test-only clock fixture.
+ await admin.query("UPDATE ai_task_bridge.b00106_recovery_otp_issues SET issued_at=statement_timestamp()-interval '1 second',expires_at=statement_timestamp()+interval '299 seconds',created_at=statement_timestamp() WHERE action=$1",[v1]);
+ await assert.rejects(admin.query(retry),/SUCCESSOR_OTP_REISSUE_UNUSED_EXPIRED_V1_REQUIRED/);await admin.query('ROLLBACK');
+ await admin.query("UPDATE ai_task_bridge.b00106_recovery_otp_issues SET issued_at=statement_timestamp()-interval '6 minutes',expires_at=statement_timestamp()-interval '1 minute',created_at=statement_timestamp()-interval '5 minutes' WHERE action=$1",[v1]);
+ const preservedV1=await oldHash();
+ await admin.query(retry);assert.equal(await oldHash(),preservedV1);
+ await assert.rejects(admin.query(retry),/SUCCESSOR_OTP_REISSUE_LEDGER_LAYOUT_CHANGED/);await admin.query('ROLLBACK');
  async function connectRole(role){
   const x=new URL(dsn);x.username=role;
   const c=new Client({connectionString:x.href,ssl:{ca,rejectUnauthorized:true,servername:'localhost'},connectionTimeoutMillis:5000,query_timeout:15000});
@@ -82,7 +98,7 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
    authSupabaseId:randomUUID(),authVerifiedAt:initial.nowMs-1000},sessionToken:['fixtureHeader'.repeat(4),'fixturePayload'.repeat(4),'fixtureSignature'.repeat(4)].join('.'),
   env:{NODE_ENV:'development',APP_ENV:'development',SESSION_SECRET:'fixture-only-session-secret-never-hosted'},
   secretBase64url:randomBytes(32).toString('base64url'),explicitAction:SUCCESSOR_ACTION};
- let code,deliveries=0,portCalls=0;
+ let code,deliveries=0,portCalls=0,mailFactoryUnavailable=true;
  const env={...base.env,B00106_SUCCESSOR_OTP_HTTP_ENABLED:'true',AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED:'false',
   B00106_OWNER_CSRF_SECRET_BASE64URL:randomBytes(32).toString('base64url')};
  const googleAccessToken='fixture-provider-token-never-hosted',token=base.sessionToken;
@@ -90,9 +106,15 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
   withIssuer:()=>connectRole(ISSUER),withConsentWriter:()=>connectRole(WRITER),withReader:()=>connectRole(READER),
   reserveHttpAttemptOnce:async()=>true,readCurrentReview:async()=>reviewEvidence,
   readCurrentSnapshot:async()=>({...await context(),authorizationManifest,historicalReceiptSha256:base.historicalReceiptSha256}),
-  deliverOwnerOtp:async()=>async message=>{
-   code=message.text.match(/\b\d{8}\b/)?.[0];assert.equal(code?.length,8);deliveries++;return {ok:true}
-  }};
+  deliverOwnerOtp:async({owner})=>mailFactoryUnavailable?null:createB00106OwnerMailPort({purpose:'successor',verifiedOwnerEmail:owner.verifiedOwnerEmail,
+   env:{...env,SMTP_HOST:'smtp.hostinger.com',SMTP_PORT:'465',SMTP_USER:'sender@example.invalid',SMTP_FROM:'sender@example.invalid',SMTP_PASS:'synthetic-only'},
+   // Exercise the actual SMTP adapter and its exact subject/body/recipient checks.
+   // Only the transport network is simulated.
+   createTransport:()=>({sendMail:async message=>{
+    assert.equal(message.to,base.user.email);assert.equal(message.subject,'OTP successor khusus B001-06 CST-DEV');
+    code=message.text.match(/\b\d{8}\b/)?.[0];assert.equal(code?.length,8);deliveries++;
+    return {accepted:[base.user.email],rejected:[]}
+   }})})};
  const opts={env,getPorts:async()=>{portCalls++;return ports},verifyOwner:async({req,googleAccessToken:provided})=>{
   assert.equal(provided,googleAccessToken);
   return {verifiedGoogleOwner:true,googleIdentityProof:{verifiedGoogleOwner:true},user:req.user,
@@ -134,8 +156,11 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
   assert.equal((await call('issue',body,{origin:'https://wrong.invalid',csrf})).status,403);
   assert.equal((await call('issue',{...body,explicitAction:'APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1'},{csrf})).status,403);
   assert.equal((await call('issue',{...body,candidateSha},{csrf})).status,403);
+  const rejectedFactory=await call('issue',body,{csrf});assert.equal(rejectedFactory.status,409);
+  assert.equal((await admin.query("SELECT count(*)::int AS n FROM ai_task_bridge.b00106_recovery_otp_issues WHERE action=$1",[SUCCESSOR_ACTION])).rows[0].n,0);
+  assert.equal(deliveries,0);mailFactoryUnavailable=false;
   const issued=await call('issue',body,{csrf});assert.equal(issued.status,202,issued.data.error);
-  assert.match(issued.data.ticket,/^b00106-successor-v1\./);assert.equal(deliveries,1);
+  assert.match(issued.data.ticket,/^b00106-successor-v2\./);assert.equal(deliveries,1);
   assert.equal((await call('issue',body,{csrf})).status,409);
   const confirmation={...body,ticket:issued.data.ticket,otp:code};
   assert.equal((await call('confirm',confirmation,{csrf:'wrong'})).status,403);
@@ -151,7 +176,12 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
  assert.equal(readback.intent.successorId,successorId);
  assert.equal(readback.intent.consentSha256,matched.consentSha256);
  const counts=one(await admin.query("SELECT (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_issues) AS issues,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_attempts) AS attempts,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_confirmations) AS confirmations"));
- assert.deepEqual(counts,{issues:1,attempts:1,confirmations:1});
- console.log('SUCCESSOR_REAL_HTTP_TLS_OTP_LEDGER=PASS; loopback HTTP, three separate principals; 1 issue/attempt/confirmation; mock mail and identity; no hosted data');
+ assert.deepEqual(counts,{issues:2,attempts:1,confirmations:1});
+ assert.equal(await oldHash(),preservedV1);
+ assert.equal((await admin.query("SELECT count(*)::int AS n FROM ai_task_bridge.b00106_recovery_otp_confirmations WHERE action=$1",[v1])).rows[0].n,0);
+ const oldAttempt="INSERT INTO ai_task_bridge.b00106_recovery_otp_attempts(job_id,action,historical_receipt_sha256,snapshot_sha256,candidate_sha,review_evidence_sha256,ticket_sha256,issue_nonce_sha256,consent_sha256,otp_attempt_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)";
+ await assert.rejects(withRole(ISSUER,c=>c.query(oldAttempt,[PARENT,v1,h('1'),h('2'),'c'.repeat(40),h('3'),h('4'),h('5'),h('7'),h('8')])),e=>['42501','23514'].includes(e.code));
+ console.log('EXPIRED_V1_PRESERVED_V2_ONE_SHOT=PASS; actual SMTP adapter; no historical overwrite');
+ console.log('SUCCESSOR_REAL_HTTP_TLS_OTP_LEDGER=PASS; loopback HTTP, three separate principals; V1 preserved; V2 1 issue/attempt/confirmation; real SMTP adapter with mock transport and identity; no hosted data');
  return readback;
 }

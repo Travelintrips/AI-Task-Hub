@@ -110,9 +110,9 @@ export function createB00106OwnerRuntimePorts({env=process.env}={}){
    serverReviewSecretBase64url:env.B00106_REVIEW_SECRET_BASE64URL
   }),
   ...(renewal?{preflightReviewRenewal:renewal.preflightReviewRenewal}:{}),
-  deliverOwnerOtp:async({owner}={})=>
+  deliverOwnerOtp:async({owner,purpose='legacy'}={})=>
    createB00106OwnerMailPort({
-    env,verifiedOwnerEmail:owner?.verifiedOwnerEmail
+    env,verifiedOwnerEmail:owner?.verifiedOwnerEmail,purpose
    }),
   ...(confirmedConsentEnabled?{
    readExistingConfirmedConsent:makeB00106ExistingConsentReader({
