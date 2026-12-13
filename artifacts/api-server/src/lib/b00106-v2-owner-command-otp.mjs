@@ -5,14 +5,15 @@
 // snapshot. This module cannot authenticate those inputs itself.
 // Ticket validation yields only hashes for a future one-shot guarded ledger.
 // It cannot grant approval, an Ed25519 signature, DB INSERT, claim or ACK.
-import {createHmac,createHash,randomInt,randomUUID,timingSafeEqual} from 'node:crypto';
+import {createHmac,createHash,randomInt,randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
 import {canonicalJson} from './b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {hasRecentVerifiedGpt02DevGoogleOperator} from './gpt02-google-auth-gate.mjs';
 import {inspectB00106V2SignedCustodianForOwnerOtp}
  from './b00106-postnative-v2-signed-consent.mjs';
 import {inspectB00106V2RecordedCustodianForOwnerOtp,
- inspectB00106V2RecordedOwnerOtpConfirmationWindow}
+ inspectB00106V2RecordedOwnerOtpConfirmationWindow,
+ inspectB00106ExpiredV2RecoveryCheckpoint}
  from './b00106-v2-recorded-custodian-otp-window.mjs';
 
 export const B00106_V2_OWNER_OTP_ACTION=
@@ -360,4 +361,120 @@ export async function inspectB00106V2OwnerCommandOtpOnce({
   writesPerformedByThisModule:0,
   releaseDecision:'NO_GO_UNAUTHENTICATED_ATTEMPT_PORT_AND_OWNER_ISSUER_SIGNATURE'
  });
+}
+
+// Distinct recovery action after an expired event13. Reuses the existing OTP
+// crypto and Owner identity primitives, NOT the expired nonce or authority.
+// Candidate is deliberately available only to isolated Node tests until the
+// separate action ledger, authenticated review/current-state ports and
+// downstream recovery generation are reviewed and bound.
+export const B00106_RECOVERY_OWNER_OTP_ACTION=
+ 'APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1';
+const recoveryFields=['kind','version','environment','action','bridgeJobId',
+ 'sourceCommit','candidateSha','snapshotSha256','historicalReceiptSha256',
+ 'reviewEvidenceSha256','ownerId','ownerAuthSupabaseId','ownerAuthVerifiedAt',
+ 'ownerEmailHmac','ownerSessionHmac','nonce','ticketId','issuedAt','expiresAt','otpHmac'];
+function recoveryContext(input,at,mac){
+ if(!recordedSourceOnly())deny('RECOVERY_RUNTIME_NOT_ENABLED');
+ if(input.explicitAction!==B00106_RECOVERY_OWNER_OTP_ACTION)
+  deny('RECOVERY_EXPLICIT_ACTION_REQUIRED');
+ if(!iso(input.dbObservedAt)||Math.abs(Date.parse(input.dbObservedAt)-at)>5000)
+  deny('RECOVERY_CURRENT_DB_CLOCK_REQUIRED');
+ const checkpoint=inspectB00106ExpiredV2RecoveryCheckpoint(input);
+ // These are claims supplied by a future trusted GitHub readback port.
+ // This module cannot verify their provenance or whether a human reviewed.
+ const r=input.reviewEvidence;
+ if(!/^[a-f0-9]{40}$/.test(input.candidateSha??'')||
+    !exact(r,['headSha','ciHeadSha','author','reviewer','reviewId','state','ciConclusion','reviewedAt'])||
+    r.headSha!==input.candidateSha||r.ciHeadSha!==input.candidateSha||
+    r.state!=='APPROVED'||r.ciConclusion!=='success'||
+    !/^[A-Za-z0-9_-]{1,100}$/.test(r.author??'')||
+    !/^[A-Za-z0-9_-]{1,100}$/.test(r.reviewer??'')||
+    r.author.toLowerCase()===r.reviewer.toLowerCase()||
+    !/^[1-9][0-9]{0,19}$/.test(r.reviewId??'')||
+    !iso(r.reviewedAt)||Date.parse(r.reviewedAt)>at)
+  deny('RECOVERY_EXACT_DISTINCT_REVIEW_AND_CI_REQUIRED');
+ const owner=actor({user:input.user,sessionToken:input.sessionToken,env:input.env,nowMs:at,mac});
+ return {owner,bindings:{
+  sourceCommit:checkpoint.sourceCommit,candidateSha:input.candidateSha,
+  snapshotSha256:checkpoint.snapshotSha256,
+  historicalReceiptSha256:checkpoint.historicalCustodianReceiptSha256,
+  reviewEvidenceSha256:sha(canonicalJson(r)),
+  ownerId:owner.ownerId,ownerAuthSupabaseId:owner.ownerAuthSupabaseId,
+  ownerAuthVerifiedAt:owner.ownerAuthVerifiedAt,
+  ownerEmailHmac:owner.ownerEmailHmac,ownerSessionHmac:owner.ownerSessionHmac}};
+}
+const recoveryOtpHash=(mac,body,otp)=>digest(mac,'RECOVERY_OTP_CODE',
+ body.ticketId+'\n'+body.nonce+'\n'+otp);
+const recoveryResult=(kind,extra)=>Object.freeze({kind,...extra,
+ sourceOnly:true,reviewProvenanceAuthenticatedHere:false,
+ ownerSessionAuthenticatedHere:false,independentDbAuthenticated:false,
+ ledgerIndependentlyVerified:false,ownerApprovalRecorded:false,
+ grantsClaim:false,grantLease:false,grantsExecution:false,grantsAck:false,
+ releaseDecision:'NO_GO_RECOVERY_GENERATION_RUNTIME_NOT_BOUND'});
+export async function issueB00106RecoveryOwnerOtp(input={}){
+ const at=now(input.nowMs),mac=secret(input.secretBase64url);
+ const {owner,bindings}=recoveryContext(input,at,mac);
+ if(typeof input.reserveIssuePermit!=='function'||typeof input.deliverOtp!=='function')
+  deny('RECOVERY_DURABLE_ISSUE_AND_MAIL_REQUIRED');
+ const otp=randomInt(0,10**LENGTH).toString().padStart(LENGTH,'0');
+ const body={kind:'B00106_RECOVERY_OWNER_OTP_TICKET',version:1,environment:'CST-DEV',
+  action:B00106_RECOVERY_OWNER_OTP_ACTION,bridgeJobId:B006_RECLAIM_BRIDGE,...bindings,
+  nonce:randomBytes(32).toString('base64url'),ticketId:randomUUID(),
+  issuedAt:new Date(at).toISOString(),expiresAt:new Date(at+RECORDED_MAX_AGE_MS).toISOString()};
+ body.otpHmac=recoveryOtpHash(mac,body,otp);
+ const encoded=Buffer.from(canonicalJson(body)).toString('base64url');
+ const ticket='b00106-recovery-v1.'+encoded+'.'+hm(mac,'RECOVERY_TICKET',encoded).toString('base64url');
+ const reservation=Object.freeze({jobId:B006_RECLAIM_BRIDGE,action:body.action,
+  historicalReceiptSha256:body.historicalReceiptSha256,snapshotSha256:body.snapshotSha256,
+  candidateSha:body.candidateSha,reviewEvidenceSha256:body.reviewEvidenceSha256,
+  ownerSessionSha256:sha(body.ownerSessionHmac),ticketSha256:sha(ticket),
+  issueNonceSha256:sha(body.nonce),issuedAt:body.issuedAt,expiresAt:body.expiresAt});
+ let saved;try{saved=await input.reserveIssuePermit(reservation)}catch{deny('RECOVERY_ISSUE_RESERVATION_UNAVAILABLE')}
+ if(saved?.accepted!==true||saved.rowCount!==1)deny('RECOVERY_ISSUE_NOT_UNIQUELY_RESERVED');
+ let sent;try{sent=await input.deliverOtp({to:owner.email,
+  subject:'OTP pemulihan khusus B001-06 CST-DEV',
+  text:'Kode persetujuan pemulihan B001-06 CST-DEV: '+otp+'. Berlaku 5 menit, hanya untuk generasi pemulihan ini.'})}catch{}
+ if(sent?.ok!==true)deny('RECOVERY_EMAIL_DELIVERY_UNCONFIRMED');
+ return recoveryResult('B00106_RECOVERY_OWNER_OTP_ISSUED_SOURCE_ONLY',
+  {ticket,expiresAt:body.expiresAt,action:body.action,issuePortReportedAccepted:true});
+}
+export async function confirmB00106RecoveryOwnerOtpOnce(input={}){
+ const at=now(input.nowMs),mac=secret(input.secretBase64url);
+ const {bindings}=recoveryContext(input,at,mac);
+ if(typeof input.reserveAttemptOnce!=='function')deny('RECOVERY_ATOMIC_ATTEMPT_REQUIRED');
+ const ticket=input.ticket;
+ if(typeof ticket!=='string'||ticket.length>4096||
+    !/^b00106-recovery-v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(ticket))
+  deny('RECOVERY_TICKET_INVALID');
+ const [,encoded,signature]=ticket.split('.');
+ const bytes=Buffer.from(encoded,'base64url'),actual=Buffer.from(signature,'base64url');
+ if(bytes.toString('base64url')!==encoded||actual.toString('base64url')!==signature||
+    !equal(hm(mac,'RECOVERY_TICKET',encoded),actual))deny('RECOVERY_TICKET_AUTHENTICATION_INVALID');
+ let body;try{body=JSON.parse(bytes.toString('utf8'))}catch{deny('RECOVERY_TICKET_INVALID')}
+ if(!exact(body,recoveryFields)||canonicalJson(body)!==bytes.toString('utf8')||
+    body.kind!=='B00106_RECOVERY_OWNER_OTP_TICKET'||body.version!==1||body.environment!=='CST-DEV'||
+    body.action!==B00106_RECOVERY_OWNER_OTP_ACTION||body.bridgeJobId!==B006_RECLAIM_BRIDGE||
+    Object.entries(bindings).some(([k,v])=>body[k]!==v)||
+    !UUID.test(body.ticketId)||!iso(body.issuedAt)||!iso(body.expiresAt)||
+    !HEX.test(body.otpHmac)||!/^[A-Za-z0-9_-]{43}$/.test(body.nonce??''))
+  deny('RECOVERY_TICKET_BINDING_CHANGED');
+ const issued=Date.parse(body.issuedAt),expires=Date.parse(body.expiresAt);
+ if(issued>at+5000||at>=expires||expires-issued!==RECORDED_MAX_AGE_MS)
+  deny('RECOVERY_TICKET_EXPIRED_OR_FUTURE');
+ const attempt=typeof input.otp==='string'&&/^[0-9]{8}$/.test(input.otp)?input.otp:'INVALID_FORMAT';
+ const {otpHmac,...intent}=body;
+ const record=Object.freeze({jobId:B006_RECLAIM_BRIDGE,action:body.action,
+  historicalReceiptSha256:body.historicalReceiptSha256,snapshotSha256:body.snapshotSha256,
+  candidateSha:body.candidateSha,reviewEvidenceSha256:body.reviewEvidenceSha256,
+  ticketSha256:sha(ticket),issueNonceSha256:sha(body.nonce),
+  consentSha256:sha(canonicalJson(intent)),
+  otpAttemptSha256:digest(mac,'RECOVERY_ATTEMPT',body.ticketId+'\n'+body.nonce+'\n'+attempt)});
+ let saved;try{saved=await input.reserveAttemptOnce(record)}catch{deny('RECOVERY_ATTEMPT_RESERVATION_UNAVAILABLE')}
+ if(saved?.accepted!==true||saved.rowCount!==1)deny('RECOVERY_ATTEMPT_NOT_UNIQUELY_RESERVED');
+ if(attempt==='INVALID_FORMAT'||!equal(Buffer.from(otpHmac,'hex'),Buffer.from(recoveryOtpHash(mac,body,attempt),'hex')))
+  deny('RECOVERY_OTP_INVALID_ONE_SHOT_BURNED');
+ return recoveryResult('B00106_RECOVERY_OWNER_OTP_CONFIRMED_SOURCE_ONLY',
+  {ownerOtpCodeMatched:true,attemptPortReportedAccepted:true,consentSha256:record.consentSha256,
+   issueNonceSha256:record.issueNonceSha256});
 }

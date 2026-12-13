@@ -50,3 +50,75 @@ paths recognize the authorized generation. Sensitive source changes require
 exact-SHA CI and distinct human GitHub review under Core SOP v1.1.0
 (`da56059a0da39d2a2fb62cef4ee5012a4049cbea`). This checkpoint does not change
 any existing endpoint, RLS policy, deployment, signer or claim authority.
+
+### Separate recovery-action ticket candidate
+
+The existing V2 OTP crypto now has a distinct test-only
+`APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1` issue/confirm path.
+It uses the expired-event checkpoint for historical reconciliation, not as
+fresh custody or consent. A fresh random nonce and separate HMAC domains
+bind the exact historical receipt, observed snapshot digest, candidate SHA,
+review-evidence digest, existing Owner session and five-minute ticket.
+The issue port must reserve once before mail. The confirm port must consume
+the attempt before comparing OTP; wrong OTP burns that attempt. A changed
+snapshot, review, session, ticket or expired window denies confirmation.
+
+The review claims and database/Owner ports in these isolated tests are
+synthetic. No real GitHub review authentication, persisted reservation,
+SMTP delivery or live Owner confirmation is asserted. The old V2 paths,
+signed event13, old ledger constraints and runtime flags are unchanged.
+Do not mount this candidate until the distinct action persistence,
+authenticated current-state and exact-SHA review readback, existing Google
+Owner middleware, independent consent readback, and authorized downstream
+recovery generation are bound and reviewed. The new action is not currently
+accepted by the existing production-shaped V2 action ledger. Do not weaken
+the legacy action check to make this pass. All outputs remain NO_GO for
+claim, execution and ACK. No paid AI reviewer is required by this candidate.
+
+### Recovery-action ledger fixture and port
+
+The existing exact-action database adapter now has fixed, distinct recovery
+issue/attempt exports. They are test-only and reject legacy action aliases.
+The disposable-only SQL defines two new append-only tables without modifying
+the historic V2 ledger. The composite foreign key and freshness trigger bind
+every attempt to the reserved snapshot, candidate, historical receipt, review
+digest, ticket and fresh nonce. Both tables use FORCE RLS with the existing
+issuer/reader role names (synthetic fixture principals). No new live role or
+credential is introduced. An attempt row, including an invalid-code attempt,
+is NOT proof of successful OTP or Owner authorization.
+
+Local verification:
+`python3 -B scripts/dev/b00106-recovery-action-ledger-pg17.py DISPOSABLE_PG17_RECOVERY_LEDGER_ONLY`
+runs actual PostgreSQL 17 in a temporary Docker container with no network or
+published port. It tests default-off DDL, exact scope, one issue and one
+attempt, expiry, six distinct binding mismatches, read-only/insert-only access,
+and independent readback. The JavaScript adapter is tested with mock ports;
+this does not prove a live TLS connector, authenticated reviewer, HTTP route,
+SMTP delivery, successful consent persistence or execution generation.
+The fixture SQL deliberately rejects the hosted database name. Do not apply
+it to CST-DEV/PROD. A separately reviewed live migration and runtime binding
+remain necessary.
+
+### Recovery HTTP composition and confirmation persistence fixture
+
+The unmounted, test-only HTTP handler now composes fresh Owner verification,
+session-bound CSRF, explicit recovery action, rate limiting, server-supplied
+review and DB snapshot, issue/attempt inserts, independent exact readback, and
+mail. The issue insert is read back before mail. The attempt is consumed and
+read back before OTP comparison. Only a correct-code branch reaches a distinct
+consent writer; a third append-only fixture table binds confirmation to the
+exact prior attempt and its expiry. The issuer cannot write the confirmation,
+and the consent writer cannot issue or consume OTP. Confirmation readback
+remains source-only and grants no actual Owner approval, lease or execution.
+
+The HTTP regression uses synthetic Owner, review, SMTP and DB clients; it
+exercises the real composition and port code but does not claim actual browser,
+TLS, hosted DB or email evidence. The actual network-none PostgreSQL 17 fixture
+now verifies the three tables, role separation, exact foreign keys, duplicate
+rejection and readback (41/41). Source regression under NODE_ENV=test and
+APP_ENV=development is 98/98. The prior CI failure was a test-environment
+assumption in the default-off regression, now explicitly testing non-test mode.
+No live SQL, routes, credentials, runtime flags, or historical data changed.
+Still required: authenticated live GitHub/DB snapshot ports, reviewed hosted
+migration, DEV-only runtime and UI binding, actual Owner consent verification,
+and authorized recovery execution/ACK. No additional paid AI review.
