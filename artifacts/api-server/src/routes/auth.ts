@@ -18,7 +18,7 @@ import { createIssue1947Phase0PreconsentRuntimePorts } from "../lib/issue1947_ph
 import { createB00106OwnerRuntimePorts } from "../lib/b00106-owner-runtime-ports.mjs";
 import { createB00106RecoveryRuntimePorts, createB00106SuccessorRuntimePorts } from "../lib/b00106-recovery-runtime-ports.mjs";
 import { createB00106RecoveryOtpHandlers, createB00106SuccessorOtpHandlers } from "../lib/b00106-recovery-owner-otp-http.mjs";
-import { isB00106SuccessorLiveEnabled } from "../lib/b00106-successor-runtime-gate.mjs";
+import { isB00106SuccessorLiveEnabled, successorReleaseRequested } from "../lib/b00106-successor-runtime-gate.mjs";
 import { isB00106RecoveryLiveEnabled } from "../lib/b00106-recovery-runtime-gate.mjs";
 import {
   selectUniqueActiveGoogleDevProfile,
@@ -634,6 +634,12 @@ router.post("/auth/issue1947/phase0-preconsent/issue",requireAuth,
   issue1947Preconsent.issue);
 router.post("/auth/issue1947/phase0-preconsent/confirm",requireAuth,
   issue1947Preconsent.confirm);
+
+// Disable only the historical OTP routes during explicitly requested successor mode.
+// Their underlying scoped TLS/SMTP ports are reused by the new action.
+for (const path of ["/auth/gpt02/b00106-owner-identity-otp","/auth/gpt02/b00106-owner-otp","/auth/gpt02/b00106-recovery-otp"]) {
+ router.use(path,(req,res,next)=>{if(successorReleaseRequested()){res.status(404).json({error:"B00106_LEGACY_OTP_RETIRED",ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false});return;}next();});
+}
 
 // DEV-only Owner identity OTP. Separate from legacy command approval OTP.
 // No HMAC review, consent, event13, approval evidence or worker adapters.

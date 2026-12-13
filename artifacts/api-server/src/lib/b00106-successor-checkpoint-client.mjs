@@ -20,11 +20,11 @@ const admitted=new WeakSet();
 const deepFreeze=o=>{if(o&&typeof o==='object'){for(const x of Object.values(o))deepFreeze(x);Object.freeze(o)}return o};
 export function inspectSuccessorHostCheckpoint(p,now=Date.now()){
  if(!exact(p,['kind','version','environment','candidateSha','mergeSha','configSha256','successorId','parentFacts','predecessor',
-  'historicalReceiptSha256','exclusionSha256','oldWorkerExclusionVerified','databaseFenceVerified','guardSourceSha256',
+  'historicalReceiptSha256','exclusionSha256','oldWorkerExclusionVerified','oldWorkerExclusionScope','databaseFenceVerified','guardSourceSha256',
   'scopePolicyVerified','independentDbAuthenticated','successor','reservation','dbObservedAt','grantsClaim','grantsExecution','grantsAck'])||
   p.kind!=='B00106_SUCCESSOR_HOST_CHECKPOINT_V1'||p.version!==1||p.environment!=='CST-DEV'||
   !commit(p.candidateSha)||!commit(p.mergeSha)||!hex(p.configSha256)||!hex(p.historicalReceiptSha256)||!hex(p.exclusionSha256)||
-  p.oldWorkerExclusionVerified!==true||p.databaseFenceVerified!==true||p.guardSourceSha256!==PARENT_GUARD_SOURCE_SHA||
+  p.oldWorkerExclusionVerified!==true||p.oldWorkerExclusionScope!=='MANAGED_EXECUTION_ONLY'||p.databaseFenceVerified!==true||p.guardSourceSha256!==PARENT_GUARD_SOURCE_SHA||
   p.scopePolicyVerified!==true||p.independentDbAuthenticated!==true||
   p.grantsClaim!==false||p.grantsExecution!==false||p.grantsAck!==false||
   !Number.isFinite(Date.parse(p.dbObservedAt))||new Date(p.dbObservedAt).toISOString()!==p.dbObservedAt||

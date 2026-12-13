@@ -16,6 +16,7 @@ import {requireParentDatabaseFence} from '../../artifacts/api-server/src/lib/b00
 import {inspectB00106ExpiredV2RecoveryCheckpoint} from '../../artifacts/api-server/src/lib/b00106-v2-recorded-custodian-otp-window.mjs';
 import {inspectSuccessorHostCheckpoint} from '../../artifacts/api-server/src/lib/b00106-successor-checkpoint-client.mjs';
 import {connectAuthenticatedB00106ObserverClient} from './b00106-postnative-direct-reader.mjs';
+import {HISTORICAL_ARCHIVE_FILES,inspectDellManagedRetirement} from './b00106-dell-managed-retirement.mjs';
 export const SUCCESSOR_ACTIVATION_ROOT='/etc/ai-task/b00106-successor-activation';
 const ROOT=SUCCESSOR_ACTIVATION_ROOT;
 const deny=x=>{throw Error('B00106_SUCCESSOR_HOST_'+x)};
@@ -32,7 +33,8 @@ export const HISTORICAL_FILES=Object.freeze({
  'original.json':POSTNATIVE_IMMUTABLE.originalSha256,
  'attempt1.json':POSTNATIVE_IMMUTABLE.qaArtifactSha256
 });
-export function inspectAdministrativeExclusion({plan,receipt,archiveHashes,now=Date.now()}={}){
+export function inspectAdministrativeExclusion({plan,receipt,archiveHashes,archiveBytes,retirementBytes,now=Date.now()}={}){
+ const dell=inspectDellManagedRetirement({archiveBytes,archiveHashes,retirementBytes});
  if(!exact(plan,['kind','version','environment','successorId','candidateSha','mergeSha','exclusionReceiptSha256','config'])||
   plan.kind!=='B00106_SUCCESSOR_ACTIVATION_PLAN'||plan.version!==1||plan.environment!=='CST-DEV'||
   !commit(plan.candidateSha)||!commit(plan.mergeSha)||!hex(plan.exclusionReceiptSha256))
@@ -44,20 +46,23 @@ export function inspectAdministrativeExclusion({plan,receipt,archiveHashes,now=D
  !/^[a-z]:\\[^\r\n"'<>|]*\\node\.exe$/i.test(cfg.node??''))deny('REVIEWED_RUNTIME_CONFIG_REQUIRED');
  if(!exact(receipt,['kind','version','environment','host','parentBridgeId','originalNativeRunId','frozenSourceCommit',
   'successorId','candidateSha','mergeSha','configSha256','policy','historicalFiles','archiveManifestSha256','adminObservationId',
+  'dellArchiveManifestSha256','dellRetirementManifestSha256','exclusionScope','arbitraryOsExecutionExcluded',
   'verifiedAt','oldProcessCount','oldServiceCount','protectedArchiveAclVerified','oldExecutionAdmissionRevoked',
   'adminReadbackVerified','grantsClaim','grantsExecution','grantsAck'])||
   receipt.kind!=='B00106_ADMINISTRATIVE_EXCLUSION_RECEIPT'||receipt.version!==1||receipt.environment!=='CST-DEV'||
   receipt.host!=='DELL'||receipt.parentBridgeId!==PARENT||receipt.originalNativeRunId!==POSTNATIVE_RUN||
   receipt.frozenSourceCommit!==POSTNATIVE_SOURCE||receipt.successorId!==plan.successorId||
   receipt.candidateSha!==plan.candidateSha||receipt.mergeSha!==plan.mergeSha||receipt.configSha256!==evidenceHash(cfg)||
-  receipt.policy!=='PERMANENT_OLD_OPERATION_NO_GO_V1'||
+  receipt.policy!=='MANAGED_LEGACY_OPERATION_PERMANENT_NO_GO_V1'||
+  receipt.dellArchiveManifestSha256!==dell.archiveManifestSha256||receipt.dellRetirementManifestSha256!==dell.retirementManifestSha256||
+  receipt.exclusionScope!=='MANAGED_EXECUTION_ONLY'||receipt.arbitraryOsExecutionExcluded!==false||
   !/^[a-z0-9_.:-]{12,180}$/i.test(receipt.adminObservationId??'')||
   !Number.isFinite(Date.parse(receipt.verifiedAt))||iso(receipt.verifiedAt)!==receipt.verifiedAt||
   Date.parse(receipt.verifiedAt)>now+5000||receipt.oldProcessCount!==0||receipt.oldServiceCount!==0||
   receipt.protectedArchiveAclVerified!==true||receipt.oldExecutionAdmissionRevoked!==true||receipt.adminReadbackVerified!==true||
   receipt.grantsClaim!==false||receipt.grantsExecution!==false||receipt.grantsAck!==false||
   canonicalJson(receipt.historicalFiles)!==canonicalJson(HISTORICAL_FILES)||
-  canonicalJson(archiveHashes)!==canonicalJson(HISTORICAL_FILES)||
+  Object.entries(HISTORICAL_FILES).some(([n,h])=>archiveHashes[n]!==h)||
   receipt.archiveManifestSha256!==evidenceHash(HISTORICAL_FILES)||
   plan.exclusionReceiptSha256!==evidenceHash(canonicalJson(receipt)+'\n'))
   deny('ADMINISTRATIVE_EXCLUSION_RECEIPT_REQUIRED');
@@ -97,9 +102,20 @@ export async function loadSuccessorRootPlan(){
  const plan=parseCanonical(await readSuccessorRootProtectedFile(join(ROOT,'plan.json'),32768));
  const receipt=parseCanonical(await readSuccessorRootProtectedFile(join(ROOT,'exclusion.json'),32768));
  const archiveHashes={};
- for(const name of Object.keys(HISTORICAL_FILES))
+ for(const name of Object.keys(HISTORICAL_ARCHIVE_FILES))
   archiveHashes[name]=evidenceHash(await readSuccessorRootProtectedFile(join(ROOT,'archive',name),1048576));
- return inspectAdministrativeExclusion({plan,receipt,archiveHashes});
+ const archiveBytes=await readSuccessorRootProtectedFile(join(ROOT,'dell-archive-manifest.json'),32768);
+ const retirementBytes=await readSuccessorRootProtectedFile(join(ROOT,'dell-retirement-manifest.json'),32768);
+ const result=inspectAdministrativeExclusion({plan,receipt,archiveHashes,archiveBytes,retirementBytes});
+ // Before OTP readiness, require both durable journals and the exact new
+ // receiver directory to have been provisioned by the existing root operator.
+ for(const p of [ROOT,join(ROOT,'archive'),join(ROOT,'coordinator'),join(ROOT,'receiver-journal'),
+  join(ROOT,'receiver'),join(ROOT,'receiver',result.successorId)]){
+  const stat=await lstat(p);
+  if(!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==0||(stat.mode&0o777)!==0o700||await realpath(p)!==p)
+   deny('PROTECTED_RUNTIME_DIRECTORY_REQUIRED');
+ }
+ return result;
 }
 async function historicalProof(c,expected){
  let begun=false;
@@ -136,7 +152,7 @@ export async function readSuccessorHostCheckpoint(){
  return inspectSuccessorHostCheckpoint({kind:'B00106_SUCCESSOR_HOST_CHECKPOINT_V1',version:1,environment:'CST-DEV',
   candidateSha:plan.candidateSha,mergeSha:plan.mergeSha,configSha256:plan.configSha256,successorId:plan.successorId,
   parentFacts:{...s.parentFacts,dbObservedAt:iso(s.parentFacts.dbObservedAt)},predecessor:s.predecessor,
-  historicalReceiptSha256,exclusionSha256:plan.exclusionSha256,oldWorkerExclusionVerified:true,
+  historicalReceiptSha256,exclusionSha256:plan.exclusionSha256,oldWorkerExclusionVerified:true,oldWorkerExclusionScope:'MANAGED_EXECUTION_ONLY',
   databaseFenceVerified:true,guardSourceSha256:s.guardSourceSha256,scopePolicyVerified:true,
   independentDbAuthenticated:true,successor:s.successor,reservation:s.reservation,dbObservedAt:iso(s.parentFacts.dbObservedAt),
   grantsClaim:false,grantsExecution:false,grantsAck:false});

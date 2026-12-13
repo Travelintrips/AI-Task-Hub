@@ -9,7 +9,7 @@ import {readB00106RecoveryConsent,readB00106AuthenticatedSuccessorConsent} from 
 import {isB00106SuccessorLiveEnabled,successorReviewSettings} from './b00106-successor-runtime-gate.mjs';
 import {readB00106SuccessorHostCheckpoint,deriveSuccessorManifest} from './b00106-successor-checkpoint-client.mjs';
 import {SUCCESSOR_ACTION} from './b00106-successor-reservation.mjs';
-import {requireSuccessorDirectTls} from './b00106-successor-db-client.mjs';
+import {requireSuccessorDirectTls,connectSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
 const ROLES=['ai_task_b00106_v2_owner_issuer_dev','ai_task_b00106_owner_approval_reader_dev','ai_task_b00106_consent_writer_dev'];
 const TABLES=['issues','attempts','confirmations'].map(x=>'ai_task_bridge.b00106_recovery_otp_'+x);
 const fail=x=>{throw Error('B00106_RECOVERY_RUNTIME_'+x)};
@@ -60,6 +60,8 @@ function createRuntimePorts(successor=false){
   for(const [connect,role] of [[base.withIssuer,ROLES[0]],[withConsentWriter,ROLES[2]]]){
    let c;try{c=await connect();if(successor)requireSuccessorDirectTls(c,role)}finally{if(c)await c.end().catch(()=>{})}
   }
+  // Verify the existing scoped DEV runtime writer before an irreversible OTP issue.
+  if(successor){let c;try{c=await connectSuccessorRuntimeWriter()}finally{if(c)await c.end().catch(()=>{})}}
   return true;
  };
  const readCurrentReview=()=>readB00106RecoveryGithubReview(successor?successorReviewSettings():{prNumber:Number(e.B00106_RECOVERY_REVIEW_PR),

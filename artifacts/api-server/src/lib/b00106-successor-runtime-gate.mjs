@@ -1,29 +1,34 @@
-// Exact reviewed CST-DEV image gate. Separate successor and historical action.
-// Nothing is enabled by import or by a local fixture.
+// Exact reviewed CST-DEV image gate. No activation by import, fixture,
+// GitHub review alone, or a single environment flag. The root checkpoint
+// independently requires the actual protected archive and retirement receipt.
 import {lstatSync,readFileSync} from 'node:fs';
 const BUILD='/app/artifacts/api-server/dist/build-sha';
-// RELEASE HOLD: keep even OTP issuance closed until the actual administrative
-// exclusion/receiver readiness, full verification and final review are complete.
-const completeLiveChain=()=>false;
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{40}$/.test(x);
+const token=x=>typeof x==='string'&&x.length>=32&&x.length<=4096;
+export const successorReleaseRequested=(env=process.env)=>env.NODE_ENV==='development'&&env.APP_ENV==='development'&&
+ env.B00106_SUCCESSOR_RELEASE_ENABLED==='true';
+export function successorReleaseConfigured(env){
+ return successorReleaseRequested(env)&&env.PUBLIC_APP_BASE_URL==='https://dev-ai-task.cstlogistic.co.id'&&
+  env.B00106_SUCCESSOR_RUNTIME_ENABLED==='true'&&env.B00106_SUCCESSOR_OTP_HTTP_ENABLED==='true'&&
+  env.B00106_SUCCESSOR_LIFECYCLE_ENABLED==='true'&&env.AI_TASK_DEV_B00106_ENABLED==='true'&&
+  token(env.AI_TASK_BRIDGE_TOKEN)&&token(env.AI_TASK_BRIDGE_ACK_TOKEN)&&env.AI_TASK_BRIDGE_TOKEN!==env.AI_TASK_BRIDGE_ACK_TOKEN&&
+  ['B00106_RECOVERY_OTP_HTTP_ENABLED','AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED',
+   'AI_TASK_DEV_B00106_POSTNATIVE_ENABLED','AI_TASK_DEV_B00106_NOEFFECT_RECLAIM_ENABLED',
+   'AI_TASK_DEV_B00106_RETRY1_ENABLED','B00106_OWNER_IDENTITY_OTP_ENABLED','B00106_REVIEW_RENEWAL_ENABLED',
+   'AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED'].every(k=>env[k]==='false')&&
+  /^[1-9][0-9]{0,8}$/.test(env.B00106_SUCCESSOR_REVIEW_PR??'')&&
+  sha(env.B00106_SUCCESSOR_REVIEW_HEAD)&&sha(env.B00106_SUCCESSOR_REVIEW_MERGE);
+}
 function exactImageBuild(merge){
  try{const s=lstatSync(BUILD);return s.isFile()&&!s.isSymbolicLink()&&s.uid===0&&
   (s.mode&0o222)===0&&s.size===41&&readFileSync(BUILD,'utf8')===merge+'\n'}
  catch{return false}
 }
 export function isB00106SuccessorLiveEnabled(env=process.env){
- return completeLiveChain()&&env===process.env&&env.NODE_ENV==='development'&&env.APP_ENV==='development'&&
-  env.NODE_TEST_CONTEXT===undefined&&env.PUBLIC_APP_BASE_URL==='https://dev-ai-task.cstlogistic.co.id'&&
-  env.B00106_SUCCESSOR_RUNTIME_ENABLED==='true'&&env.B00106_SUCCESSOR_OTP_HTTP_ENABLED==='true'&&
-  env.B00106_RECOVERY_OTP_HTTP_ENABLED!=='true'&&env.AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED==='false'&&
-  env.AI_TASK_DEV_B00106_NOEFFECT_RECLAIM_ENABLED!=='true'&&env.AI_TASK_DEV_B00106_RETRY1_ENABLED!=='true'&&
-  env.AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED!=='true'&&
-  /^[1-9][0-9]{0,8}$/.test(env.B00106_SUCCESSOR_REVIEW_PR??'')&&
-  sha(env.B00106_SUCCESSOR_REVIEW_HEAD)&&sha(env.B00106_SUCCESSOR_REVIEW_MERGE)&&
+ return env===process.env&&env.NODE_TEST_CONTEXT===undefined&&successorReleaseConfigured(env)&&
   exactImageBuild(env.B00106_SUCCESSOR_REVIEW_MERGE);
 }
-export const isB00106SuccessorLifecycleEnabled=()=>isB00106SuccessorLiveEnabled()&&
- process.env.B00106_SUCCESSOR_LIFECYCLE_ENABLED==='true';
+export const isB00106SuccessorLifecycleEnabled=()=>isB00106SuccessorLiveEnabled();
 export function successorReviewSettings(){
  if(!isB00106SuccessorLiveEnabled())throw Error('B00106_SUCCESSOR_DEFAULT_OFF');
  return Object.freeze({prNumber:Number(process.env.B00106_SUCCESSOR_REVIEW_PR),
