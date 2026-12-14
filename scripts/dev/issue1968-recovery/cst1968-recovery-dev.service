@@ -1,0 +1,15 @@
+[Unit]
+Description=Close Issue 1968 DEV local endpoints without authorizing restart
+After=local-fs.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /opt/cst1968-recovery-dev/recovery.py --close-dev
+TimeoutStartSec=150
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=-/etc/cst-issue1968-dev
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+[Install]
+WantedBy=multi-user.target
