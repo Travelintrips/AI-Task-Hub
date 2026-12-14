@@ -103,7 +103,7 @@ test('successor OTP is unmounted by default',async()=>{
 });
 test('actual HMAC OTP composition uses the same ledger ports with distinct action and manifest, no grants',async t=>{
  enabled(t);const f=fixture(),l=ledger(),i=await issued(f,l);
- assert.match(i.ticket,/^b00106-successor-v2\./);
+ assert.match(i.ticket,/^b00106-successor-v3\./);
  assert.equal(i.record.snapshotSha256,successorAuthorizationManifest(f.authorizationManifest).manifestSha256);
  assert.equal(i.r.grantsExecution,false);
  let attempt;
@@ -131,7 +131,7 @@ test('changed scope or historical purpose cannot spend the successor attempt',as
  enabled(t);const f=fixture(),l=ledger(),i=await issued(f,l);
  let calls=0;const base={...updated(f,1000),ticket:i.ticket,otp:i.otp,reserveAttemptOnce:async()=>{calls++;return {accepted:true,rowCount:1}}};
  for(const change of [
-  {explicitAction:OLD},{ticket:i.ticket.replace('successor-v2','recovery-v1')},{ticket:i.ticket.replace('successor-v2','successor-v1')},
+  {explicitAction:OLD},{ticket:i.ticket.replace('successor-v3','recovery-v1')},{ticket:i.ticket.replace('successor-v3','successor-v1')},{ticket:i.ticket.replace('successor-v3','successor-v2')},
   {sessionToken:f.sessionToken+'changed'},{authorizationManifest:{...f.authorizationManifest,successorId:randomUUID()}},
   {parentFacts:{...base.parentFacts,bridgeStatus:'RUNNING'}},
   {reviewEvidence:{...f.reviewEvidence,reviewer:f.reviewEvidence.author}},
@@ -149,19 +149,20 @@ test('existing legacy ledger adapters reject new action; successor adapters reje
  await assert.rejects(readIssue({client:l.client('reader','issue'),record:{...i.record,action:OLD}}),/EXACT_ACTION/);
  assert.equal(l.trace.length,n);
 });
-test('successor consent readback refuses old rows, changed manifest and stale confirmation',async t=>{
+test('successor consent readback refuses old rows, changed manifest and invalid chronology',async t=>{
  enabled(t);const f=fixture(),l=ledger(),i=await issued(f,l);let a;
  await confirm({...updated(f,1000),ticket:i.ticket,otp:i.otp,reserveAttemptOnce:async r=>{a=r;return l.persist(r,'consume')}});
  await l.persist(a,'confirm');
  const base={authorizationManifest:f.authorizationManifest,historicalReceiptSha256:f.historicalReceiptSha256,
  reviewEvidence:f.reviewEvidence,dbObservedAt:stamp(2000),issue:l.rows.get('issues'),attempt:l.rows.get('attempts'),confirmation:l.rows.get('confirmations')};
  assert.equal(inspectConsent(base).exactLedgerBinding,true);
+ assert.equal(inspectConsent({...base,dbObservedAt:stamp(86400000)}).exactLedgerBinding,true);
  assert.throws(()=>inspectB00106RecoveryConsent(base),/LEDGER_BINDING/);
  for(const change of [
   {issue:{...base.issue,action:OLD}},
   {authorizationManifest:{...f.authorizationManifest,successorId:randomUUID()}},
   {authorizationManifest:{...f.authorizationManifest,exclusionSha256:h('8')}},
   {confirmation:{...base.confirmation,consent_sha256:h('8')}},
-  {dbObservedAt:stamp(122000)}
+  {dbObservedAt:stamp(500)}
  ])assert.throws(()=>inspectConsent({...base,...change}),/B00106_/);
 });

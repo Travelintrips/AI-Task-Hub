@@ -82,15 +82,27 @@ function createGenerationOtpHandlers({env=process.env,getPorts,verifyOwner,now=D
   if(!jwt||!globalOwner(req.user))return deny(res,403,'B00106_RECOVERY_OWNER_REQUIRED');
   try{
    const p=await getPorts();
-   if(!validPorts(p)||(fixtureOnly()&&await p.preflightLedger()!==true))
+   if(!validPorts(p)||(successor&&(typeof p.reserveConfirmedSuccessor!=='function'||(!fixtureOnly()&&typeof p.readConfirmedSuccessorReservation!=='function')))||(fixtureOnly()&&await p.preflightLedger()!==true))
     return deny(res,503,'B00106_RECOVERY_PORTS_NOT_READY');
    if(!fixtureOnly()){
     if(typeof p.readLedgerState!=='function')return deny(res,503,'B00106_RECOVERY_LEDGER_UNAVAILABLE');
     const state=await p.readLedgerState();
-    if(state.confirmations===1||state.attempts===1)
+    if(state.confirmations===1||state.attempts===1){
+     // Never mutate on GET. A confirmed V3 is not a reserved successor
+     // until the exact live independent observer says it is.
+     let successorReserved=false;
+     if(successor&&state.confirmations===1){
+      try{
+       const readback=await p.readConfirmedSuccessorReservation();
+       successorReserved=readback?.independentReservationVerified===true&&
+        readback.grantsClaim===false&&readback.grantsExecution===false&&readback.grantsAck===false;
+      }catch{}
+     }
      return res.status(200).json({kind:STATUS_KIND,configured:false,
       action:ACTION,candidateSha:p.candidateSha,...flags,sourceOnly:false,
-      confirmationRecorded:state.confirmations===1,attemptConsumed:true});
+      confirmationRecorded:state.confirmations===1,attemptConsumed:true,
+      ...(successor?{successorReserved,reservationPending:state.confirmations===1&&!successorReserved}:{})});
+    }
     const review=await p.readCurrentReview({candidateSha:p.candidateSha});
     const checkpoint=await p.readCurrentSnapshot();
     if(successor)requireCurrentSuccessorAuthorization({checkpoint,reviewEvidence:review,authorizationManifest:deriveSuccessorManifest(checkpoint,review),requireUnreserved:true});
@@ -120,7 +132,7 @@ function createGenerationOtpHandlers({env=process.env,getPorts,verifyOwner,now=D
    return deny(res,400,'B00106_RECOVERY_CONFIRM_SHAPE_DENIED');
   try{
    const p=await getPorts();
-   if(!validPorts(p)||(fixtureOnly()&&await p.preflightLedger()!==true))
+   if(!validPorts(p)||(successor&&(typeof p.reserveConfirmedSuccessor!=='function'||(!fixtureOnly()&&typeof p.readConfirmedSuccessorReservation!=='function')))||(fixtureOnly()&&await p.preflightLedger()!==true))
     return deny(res,503,'B00106_RECOVERY_PORTS_NOT_READY');
    if(!fixtureOnly()){
     if(typeof p.readLedgerState!=='function')return deny(res,503,'B00106_RECOVERY_LEDGER_UNAVAILABLE');
@@ -175,7 +187,21 @@ function createGenerationOtpHandlers({env=process.env,getPorts,verifyOwner,now=D
     return deny(res,409,'B00106_RECOVERY_CONFIRMATION_BINDING_DENIED');
    const confirmation=await persistAndRead(p,attempted,'confirm',successor);
    if(confirmation.accepted!==true)return deny(res,409,'B00106_RECOVERY_CONFIRMATION_NOT_RECORDED');
+   let successorReserved=false;
+   if(successor){
+    try{
+     const reserved=await p.reserveConfirmedSuccessor({reviewEvidence});
+     successorReserved=reserved?.successorId===generation.authorizationManifest.successorId&&
+      typeof reserved.receiptId==='string'&&/^[a-f0-9-]{36}$/.test(reserved.receiptId)&&
+      /^[a-f0-9]{64}$/.test(reserved.reservationSha256??'')&&
+      reserved.independentReservationVerified===true&&reserved.grantsClaim===false&&
+      reserved.grantsExecution===false&&reserved.grantsAck===false;
+    }catch{}
+   }
+   // Confirmation was durably recorded even if reservation is temporarily
+   // unavailable. Return that distinction. Never encourage another OTP.
    return res.status(200).json({...confirmed,...flags,
+    ...(successor?{successorReserved,reservationPending:!successorReserved}:{}),
     sourceOnly:fixtureOnly(),fixtureConfirmationReadback:fixtureOnly(),
     successfulConsentPersisted:!fixtureOnly(),ownerApprovalRecorded:!fixtureOnly(),
     ledgerIndependentlyVerified:!fixtureOnly()});

@@ -113,7 +113,8 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  const unchanged=await facts(admin);
  for(const key of ['parentRowSha256','historySha256','oldFenceSha256','eventCount','claimCount'])assert.equal(unchanged[key],initial[key]);
  console.log('PARENT_DATABASE_QUARANTINE=PASS; exact old state; ten ALWAYS triggers; no re-claim/result/ACK/event/heartbeat/re-link/redispatch; original evidence preserved');
- const consent=await prepareSuccessorOtpRegistryFixture({admin,Client,dsn:raw,successorId:child});
+ let receipt;
+ const consent=await prepareSuccessorOtpRegistryFixture({admin,Client,dsn:raw,successorId:child,reserveAfterConfirm:async consent=>{
  const timestamp=Date.now(),stamp=d=>new Date(timestamp+d).toISOString();
  const intent=consent.intent;
  const call=(client,extra={})=>reserveSuccessorFromConfirmedConsentFixture({client,readback:{...consent,intent:{...intent,...extra}}});
@@ -121,7 +122,7 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  await assert.rejects(call(a,{action:'APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1'}),/NEW_CONSENT/);
  await assert.rejects(call(a,{historySha256:h('e')}),/PARENT_NOT_EXCLUDED_OR_CHANGED/);
  await assert.rejects(call(a,{predecessorAcceptanceSha256:h('e')}),/PREDECESSOR_BINDING_CHANGED/);
- await assert.rejects(call(a,{issuedAt:stamp(-150000),confirmedAt:stamp(-130000),expiresAt:stamp(100000)}),/FRESH_CONSENT/);
+ await assert.rejects(call(a,{issuedAt:stamp(-150000),confirmedAt:stamp(-130000),expiresAt:stamp(-140000)}),/FRESH_CONSENT/);
  // The durable parent trigger now refuses heartbeat changes; active-session
  // rejection was exercised before installing the quarantine above.
  await admin.query("ALTER TABLE ai_task_bridge.job_events ADD CONSTRAINT fixture_fail_reservation CHECK(kind<>'B00106_SUCCESSOR_RESERVED')");
@@ -130,9 +131,15 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  await admin.query('ALTER TABLE ai_task_bridge.job_events DROP CONSTRAINT fixture_fail_reservation');
  const results=await Promise.allSettled([call(a),call(b)]);
  assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
- const receipt=results.find(x=>x.status==='fulfilled').value;
+ receipt=results.find(x=>x.status==='fulfilled').value;
  assert.equal(receipt.fixtureOnly,true);assert.equal(receipt.grantsExecution,false);
  await assert.rejects(call(a),/EXACT_ROW_REQUIRED/);
+ const committed=await readSuccessorReservation({client:reader,plan:inspectSuccessorReservationIntent(intent,(await facts(admin)).dbObservedAt),receiptId:receipt.receiptId});
+ assert.equal(committed.grantsClaim,false);assert.equal(committed.grantsExecution,false);
+ return {...receipt,independentReservationVerified:true};
+ }});
+ assert.ok(receipt,'HTTP confirmation must automatically reserve');
+ const intent=consent.intent;
  const after=await facts(admin);
  for(const key of ['parentRowSha256','historySha256','oldFenceSha256','eventCount','claimCount'])assert.equal(after[key],initial[key]);
  const plan=inspectSuccessorReservationIntent(intent,after.dbObservedAt);

@@ -10,7 +10,7 @@ import {predecessorFixture} from './b00106-successor-predecessor.fixture.mjs';
 import {SUCCESSOR_ACTION,SUCCESSOR_KEY,SUCCESSOR_EVENT_ID,SUCCESSOR_EVENT_KIND,
  SUCCESSOR_PARENT_LOCK_SQL,SUCCESSOR_PARENT_FACTS_SQL,SUCCESSOR_INSERT_SQL,SUCCESSOR_READBACK_SQL,
  successorIdentity,successorAuthorizationManifest,inspectSuccessorReservationIntent as inspect,inspectSuccessorParentFacts,
- inspectSuccessorReservationReadback as reconcile,reserveSuccessorDisposableRegistry as reserve,
+ inspectSuccessorReservationReadback as reconcile,inspectSuccessorInitialClaimBinding,reserveSuccessorDisposableRegistry as reserve,
  readSuccessorReservation as read} from './b00106-successor-reservation.mjs';
 const h=x=>x.repeat(64);
 const now=Date.UTC(2026,11,13,18),at=(delta=0)=>new Date(now+delta).toISOString();
@@ -56,7 +56,7 @@ for(const id of [parent,predecessor,B006_BATCH,'bad','10000000-0000-4000-8000-00
 for(const [name,change] of [
  ['historical action',i=>i.action='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1'],
  ['wrong review SHA',i=>i.candidateSha='bad'],['absent exclusion',i=>delete i.exclusionSha256],
- ['expired OTP',i=>i.expiresAt=at(-500)],['stale confirmation',i=>{i.issuedAt=at(-200000);i.confirmedAt=at(-150000);i.expiresAt=at(100000)}],
+ ['confirmation after OTP expiry',i=>i.expiresAt=at(-1001)],['confirmation before issue',i=>i.issuedAt=at(-500)],
  ['future confirmation',i=>i.confirmedAt=at(1)],['extra field',i=>i.otp='not-used'],
  ['old bridge ID',i=>i.successorId=parent]
 ])test('reservation intent rejects '+name,()=>{const f=fixture();change(f.intent);assert.throws(()=>inspect(f.intent,at()),/B00106_SUCCESSOR_RESERVATION_/);});
@@ -80,7 +80,7 @@ for(const [name,change] of [
  ['wrong parent binding',f=>f.snapshot.events[0].payload.parentBridgeId=randomUUID()],
  ['mutated consent',f=>f.snapshot.events[0].payload.consentSha256=h('8')],
  ['wrong sender',f=>f.snapshot.events[0].sender='OWNER'],
- ['late receipt',f=>f.snapshot.events[0].receivedAt=at(100000)],
+ ['receipt before confirmation',f=>f.snapshot.events[0].receivedAt=at(-1001)],
  ['forged plan digest',f=>f.plan={...f.plan,reservationSha256:h('8')}]
 ])test('reservation readback rejects '+name,()=>{const f=fixture();change(f);assert.throws(()=>reconcile({snapshot:f.snapshot,parentFacts:f.facts,plan:f.plan,receiptId:receipt}),/B00106_SUCCESSOR_RESERVATION_/);});
 function flag(t){
@@ -139,3 +139,18 @@ test('independent client composition uses only a read-only transaction, exact re
 for(const opt of [{wrongMode:true},{missingChild:true},{missingPredecessor:true}])
  test('reader denies '+Object.keys(opt)[0],async()=>{const f=fixture(),c=mock(f,opt);
   await assert.rejects(read({client:c,plan:f.plan,receiptId:receipt}));assert.equal(c.trace.at(-1).sql,'ROLLBACK');});
+
+test('V3 durable consent permits exact reservation and separately enabled claim after code expiry',()=>{
+ const f=fixture(),late=at(86400000),later=at(86401000);
+ const plan=inspect(f.intent,late);
+ assert.equal(plan.reservationSha256,f.plan.reservationSha256);
+ const event={...f.snapshot.events[0],receivedAt:late};
+ const snapshot={...f.snapshot,events:[event],dbObservedAt:later};
+ assert.equal(reconcile({snapshot,parentFacts:f.facts,plan,receiptId:receipt}).grantsExecution,false);
+ const res={id:receipt,event_id:SUCCESSOR_EVENT_ID,kind:SUCCESSOR_EVENT_KIND,sender:'cst-dev-successor-producer',payload:plan.payload,received_at:late};
+ const claim={kind:'JOB_CLAIMED',sender:'gpt02-dev',received_at:later,payload:{initial:true,reservationReceiptId:receipt,reservationSha256:plan.reservationSha256,confirmationRecordSha256:h('2')}};
+ assert.equal(inspectSuccessorInitialClaimBinding(plan,res,claim),true);
+ for(const bad of [{...claim,received_at:at(1000)},{...claim,payload:{...claim.payload,reservationReceiptId:randomUUID()}}])assert.throws(()=>inspectSuccessorInitialClaimBinding(plan,res,bad));
+ for(const action of ['APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V1','APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V2'])assert.throws(()=>inspect({...f.intent,action},late));
+ assert.throws(()=>inspect({...f.intent,confirmedAt:at(100001)},late));
+});

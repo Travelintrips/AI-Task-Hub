@@ -11,13 +11,13 @@ import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,inspectB
  from './b00106-successor-predecessor.mjs';
 import {SUCCESSOR_KEY,SUCCESSOR_EVENT_ID,SUCCESSOR_EVENT_KIND,SUCCESSOR_PARENT_LOCK_SQL,SUCCESSOR_PARENT_FACTS_SQL,
  successorIdentity,inspectSuccessorParentFacts,inspectSuccessorReservationIntent,requireConfirmedSuccessorLedgerFixture,
- requireConfirmedSuccessorLedgerLive,requireDurableSuccessorConsentLive,successorAuthorizationManifest}
+ requireConfirmedSuccessorLedgerLive,requireDurableSuccessorConsentLive,successorAuthorizationManifest,inspectSuccessorInitialClaimBinding}
  from './b00106-successor-reservation.mjs';
 import {requireParentDatabaseFence} from './b00106-parent-database-fence.mjs';
 import {requireSuccessorObserverScope} from './b00106-successor-observer-scope.mjs';
 import {requireSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
 import {requireCurrentSuccessorAuthorization,requireB00106SuccessorReceiverProof} from './b00106-successor-checkpoint-client.mjs';
-import {isB00106SuccessorLifecycleEnabled} from './b00106-successor-runtime-gate.mjs';
+import {isB00106SuccessorLifecycleEnabled,isB00106SuccessorExecutionEnabled} from './b00106-successor-runtime-gate.mjs';
 const DENY=code=>{throw Error('B00106_SUCCESSOR_LIFECYCLE_'+code)};
 const exact=(o,fields)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join('|')===fields.slice().sort().join('|');
 const same=(a,b)=>canonicalJson(a)===canonicalJson(b);
@@ -99,7 +99,7 @@ async function load(c,config,{lock=false,terminal=false}={}){
    events[idx].payload.candidateSha!==config.sourceCommit||
    events[idx].payload.reservationSha256!==plan.reservationSha256||
    !/^[a-f0-9]{64}$/.test(events[idx].payload.leaseFenceHash??'')))DENY('CLAIM_CHAIN_CHANGED');
- if(events.length>=2&&!/^[a-f0-9]{64}$/.test(events[1].payload.confirmationRecordSha256??''))DENY('INITIAL_CONSENT_BINDING_REQUIRED');
+ if(events.length>=2)inspectSuccessorInitialClaimBinding(plan,events[0],events[1]);
  for(const idx of [2,4,5])if(events[idx]&&events[idx].sender!==B006_WORKER)DENY('WORKER_SENDER_CHANGED');
  if(events.length>=7&&(events[6].sender!==RECEIVER||events[6].payload.callbackId!==s.callbackId))DENY('RECEIVER_CHAIN_CHANGED');
  const proofs=historyProofs(j,events,config);
@@ -154,10 +154,7 @@ export async function readSuccessorResultRegistry({client,config,terminal=false}
   const s=await load(client,config,{terminal});
   phase(s,terminal?8:6);
   const p=s.proofs;
-  const initial=s.events[1];
-  const firstClaimAt=stamp(initial.received_at);
-  if(firstClaimAt<stamp(s.plan.payload.confirmedAt)||firstClaimAt>=stamp(s.plan.payload.expiresAt)||
-     firstClaimAt-stamp(s.plan.payload.confirmedAt)>120000)DENY('ORIGINAL_CONSENT_CLAIM_MISMATCH');
+  inspectSuccessorInitialClaimBinding(s.plan,s.events[0],s.events[1]);
   const data={successorId:s.j.id,parentBridgeId:PARENT,bridgeStatus:s.j.status,logicalStatus:s.parent.batchStatus,
    reservationSha256:s.plan.reservationSha256,authorizationManifestSha256:s.plan.payload.authorizationManifestSha256,
    exclusionSha256:s.plan.payload.exclusionSha256,candidateSha:s.plan.payload.candidateSha,
@@ -205,7 +202,9 @@ export async function observeSuccessorResultFixture({client,config,observed}={})
 function createLifecycle({client,config,consentReadback,authority}={},live=false){
  if(live){requireSuccessorRuntimeWriter(client);requireCurrentSuccessorAuthorization(authority)}else fixtureGate();
  config=Object.freeze({...config});
- const write=fn=>tx(client,async c=>{
+ const write=(fn,readOnly=false)=>{
+ if(live&&!readOnly&&!isB00106SuccessorExecutionEnabled())DENY('EXECUTION_DEFAULT_OFF');
+ return tx(client,async c=>{
   const s=await load(c,config,{lock:true,terminal:true});
   if(live){
    const a=requireCurrentSuccessorAuthorization(authority);
@@ -215,15 +214,17 @@ function createLifecycle({client,config,consentReadback,authority}={},live=false
    if(s.events.length===1&&(a.checkpoint.reservation?.receiptId!==s.events[0].id||
       a.checkpoint.reservation.reservationSha256!==s.plan.reservationSha256))
     DENY('INDEPENDENT_RESERVATION_READBACK_REQUIRED');
-   if(s.events.length>1)await requireDurableSuccessorConsentLive(c,s.plan,s.events[1]);
+   if(s.events.length>1)await requireDurableSuccessorConsentLive(c,s.plan,s.events[0],s.events[1]);
   }
   return fn(c,s,await clock(c));
  },false,live);
+ };
  const claim=async(c,s,at,remedial)=>{
   phase(s,remedial?3:1);
   if(remedial&&stamp(s.j.lease_until)>stamp(at))DENY('WAIT_FOR_ORIGINAL_LEASE_EXPIRY');
   if(!remedial){
-   if(stamp(at)>=stamp(s.plan.payload.expiresAt)||stamp(at)-stamp(s.plan.payload.confirmedAt)>120000)DENY('FRESH_INITIAL_CONSENT_REQUIRED');
+   // Recheck the exact current review, reserved event and committed V3
+   // ledger. No code is accepted after OTP expiry; this is durable consent.
    if(live)await requireConfirmedSuccessorLedgerLive(c,s.plan,consentReadback);
    else await requireConfirmedSuccessorLedgerFixture(c,s.plan,consentReadback);
   }
@@ -231,11 +232,10 @@ function createLifecycle({client,config,consentReadback,authority}={},live=false
   const task=one(await c.query("UPDATE ai_task_bridge.jobs SET status='RUNNING',owner=$2,lease_token=$3,lease_until=$4,updated_at=$5 WHERE id=$1 RETURNING id,status,owner,lease_token,lease_until",[s.j.id,B006_WORKER,leaseToken,leaseUntil,at]));
   const claimId=await insert(c,s,{eventId:(remedial?'b00106-solution-claimed:':'claimed:')+leaseToken,kind:'JOB_CLAIMED',sender:B006_WORKER,at,
    payload:{candidateSha:config.sourceCommit,reservationSha256:s.plan.reservationSha256,leaseFenceHash:evidenceHash(leaseToken),
-   ...(remedial?{failureProofHash:s.proofs.failure.proofHash}:{initial:true,confirmationRecordSha256:consentReadback.confirmationRecordSha256})}});
+   ...(remedial?{failureProofHash:s.proofs.failure.proofHash}:{initial:true,reservationReceiptId:s.events[0].id,confirmationRecordSha256:consentReadback.confirmationRecordSha256})}});
   if(!remedial){
-   const admittedAt=one(await c.query('SELECT received_at FROM ai_task_bridge.job_events WHERE id=$1',[claimId])).received_at;
-   if(stamp(admittedAt)<stamp(s.plan.payload.confirmedAt)||stamp(admittedAt)>=stamp(s.plan.payload.expiresAt)||
-      stamp(admittedAt)-stamp(s.plan.payload.confirmedAt)>120000)DENY('CONSENT_EXPIRED_BEFORE_CLAIM_RECEIPT');
+   const initial=one(await c.query('SELECT id::text,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE id=$1',[claimId]));
+   inspectSuccessorInitialClaimBinding(s.plan,s.events[0],initial);
   }
   return {accepted:true,task:{...task,lease_until:new Date(task.lease_until).toISOString()},fixtureOnly:!live,
    reservationSha256:s.plan.reservationSha256,...(remedial?{failureProof:s.proofs.failure,config}:{})};
@@ -277,7 +277,7 @@ function createLifecycle({client,config,consentReadback,authority}={},live=false
  return Object.freeze({
   preflight:()=>write(async(c,s,at)=>({successorId:s.j.id,parentBridgeId:PARENT,bridgeStatus:s.j.status,
    reservationSha256:s.plan.reservationSha256,proofs:s.proofs,config,leaseExpiresAt:s.j.lease_until,
-   recoveryEligible:s.events.length===3&&stamp(s.j.lease_until)<=stamp(at),eventCount:s.events.length,fixtureOnly:!live})),
+   recoveryEligible:s.events.length===3&&stamp(s.j.lease_until)<=stamp(at),eventCount:s.events.length,fixtureOnly:!live}),true),
   claimInitial:()=>write((c,s,at)=>claim(c,s,at,false)),
   recordFailure:input=>write(async(c,s,at)=>{
    phase(s,2);const parsed=parseInitialFailure(input,s.s,config);
