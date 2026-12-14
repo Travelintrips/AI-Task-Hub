@@ -71,7 +71,7 @@ function ledger(){
     rows.set(table,row);return {rowCount:1,rows:[]};
    }
    if(sql.includes('FROM ai_task_bridge.b00106_recovery_otp_')){
-    assert.equal(reader,true);assert.deepEqual(params,[parent,SUCCESSOR_ACTION]);
+    assert.equal(reader,true);assert.deepEqual(params.slice(0,2),[parent,SUCCESSOR_ACTION]);
     const table=sql.match(/ FROM (\S+)/)[1].split('_').at(-1),row=rows.get(table);
     const fields=sql.slice(7,sql.indexOf(' FROM ')).split(',');
     return row?{rowCount:1,rows:[Object.fromEntries(fields.map(k=>[k,row[k]]))]}:{rowCount:0,rows:[]};
@@ -103,7 +103,7 @@ test('successor OTP is unmounted by default',async()=>{
 });
 test('actual HMAC OTP composition uses the same ledger ports with distinct action and manifest, no grants',async t=>{
  enabled(t);const f=fixture(),l=ledger(),i=await issued(f,l);
- assert.match(i.ticket,/^b00106-successor-v3\./);
+ assert.match(i.ticket,/^b00106-successor-v4\./);
  assert.equal(i.record.snapshotSha256,successorAuthorizationManifest(f.authorizationManifest).manifestSha256);
  assert.equal(i.r.grantsExecution,false);
  let attempt;
@@ -131,7 +131,7 @@ test('changed scope or historical purpose cannot spend the successor attempt',as
  enabled(t);const f=fixture(),l=ledger(),i=await issued(f,l);
  let calls=0;const base={...updated(f,1000),ticket:i.ticket,otp:i.otp,reserveAttemptOnce:async()=>{calls++;return {accepted:true,rowCount:1}}};
  for(const change of [
-  {explicitAction:OLD},{ticket:i.ticket.replace('successor-v3','recovery-v1')},{ticket:i.ticket.replace('successor-v3','successor-v1')},{ticket:i.ticket.replace('successor-v3','successor-v2')},
+  {explicitAction:OLD},{ticket:i.ticket.replace('successor-v4','recovery-v1')},{ticket:i.ticket.replace('successor-v4','successor-v1')},{ticket:i.ticket.replace('successor-v4','successor-v2')},{ticket:i.ticket.replace('successor-v4','successor-v3')},
   {sessionToken:f.sessionToken+'changed'},{authorizationManifest:{...f.authorizationManifest,successorId:randomUUID()}},
   {parentFacts:{...base.parentFacts,bridgeStatus:'RUNNING'}},
   {reviewEvidence:{...f.reviewEvidence,reviewer:f.reviewEvidence.author}},

@@ -84,11 +84,11 @@ function createGenerationOtpHandlers({env=process.env,getPorts,verifyOwner,now=D
    const p=await getPorts();
    if(!validPorts(p)||(successor&&(typeof p.reserveConfirmedSuccessor!=='function'||(!fixtureOnly()&&typeof p.readConfirmedSuccessorReservation!=='function')))||(fixtureOnly()&&await p.preflightLedger()!==true))
     return deny(res,503,'B00106_RECOVERY_PORTS_NOT_READY');
-   if(!fixtureOnly()){
+   if(!fixtureOnly()||(successor&&typeof p.readLedgerState==='function')){
     if(typeof p.readLedgerState!=='function')return deny(res,503,'B00106_RECOVERY_LEDGER_UNAVAILABLE');
     const state=await p.readLedgerState();
-    if(state.confirmations===1||state.attempts===1){
-     // Never mutate on GET. A confirmed V3 is not a reserved successor
+    if(state.confirmations===1||(!successor&&state.attempts===1)){
+     // Never mutate on GET. A confirmed V4 is not a reserved successor
      // until the exact live independent observer says it is.
      let successorReserved=false;
      if(successor&&state.confirmations===1){
@@ -99,16 +99,18 @@ function createGenerationOtpHandlers({env=process.env,getPorts,verifyOwner,now=D
       }catch{}
      }
      return res.status(200).json({kind:STATUS_KIND,configured:false,
-      action:ACTION,candidateSha:p.candidateSha,...flags,sourceOnly:false,
+      action:ACTION,candidateSha:p.candidateSha,...flags,sourceOnly:fixtureOnly(),
       confirmationRecorded:state.confirmations===1,attemptConsumed:true,
       ...(successor?{successorReserved,reservationPending:state.confirmations===1&&!successorReserved}:{})});
     }
     const review=await p.readCurrentReview({candidateSha:p.candidateSha});
     const checkpoint=await p.readCurrentSnapshot();
-    if(successor)requireCurrentSuccessorAuthorization({checkpoint,reviewEvidence:review,authorizationManifest:deriveSuccessorManifest(checkpoint,review),requireUnreserved:true});
-    return res.status(200).json({kind:STATUS_KIND,configured:true,
+    if(successor&&!fixtureOnly())requireCurrentSuccessorAuthorization({checkpoint,reviewEvidence:review,authorizationManifest:deriveSuccessorManifest(checkpoint,review),requireUnreserved:true});
+    return res.status(200).json({kind:STATUS_KIND,configured:!successor||state.attempts===0,
      action:ACTION,candidateSha:p.candidateSha,csrf:csrf(jwt,env.B00106_OWNER_CSRF_SECRET_BASE64URL,successor),
-     ...flags,sourceOnly:false,issueAlreadyReserved:state.issues===1});
+     ...flags,sourceOnly:fixtureOnly(),issueAlreadyReserved:state.issues===1,
+     ...(successor?{activeExpiresAt:state.active_expires_at??null,attemptConsumed:state.attempts===1,
+       retryAfterExpiry:state.issues===1,previousGenerations:state.total_issues-state.issues}:{})});
    }
    return res.status(200).json({kind:STATUS_KIND+'_SOURCE_ONLY',configured:true,
     action:ACTION,candidateSha:p.candidateSha,csrf:csrf(jwt,env.B00106_OWNER_CSRF_SECRET_BASE64URL,successor),...flags});
@@ -134,7 +136,7 @@ function createGenerationOtpHandlers({env=process.env,getPorts,verifyOwner,now=D
    const p=await getPorts();
    if(!validPorts(p)||(successor&&(typeof p.reserveConfirmedSuccessor!=='function'||(!fixtureOnly()&&typeof p.readConfirmedSuccessorReservation!=='function')))||(fixtureOnly()&&await p.preflightLedger()!==true))
     return deny(res,503,'B00106_RECOVERY_PORTS_NOT_READY');
-   if(!fixtureOnly()){
+   if(!fixtureOnly()||(successor&&typeof p.readLedgerState==='function')){
     if(typeof p.readLedgerState!=='function')return deny(res,503,'B00106_RECOVERY_LEDGER_UNAVAILABLE');
     const state=await p.readLedgerState();
     if(state.attempts!==0||state.confirmations!==0||
@@ -164,7 +166,7 @@ function createGenerationOtpHandlers({env=process.env,getPorts,verifyOwner,now=D
     secretBase64url:p.secretBase64url,explicitAction:ACTION,...(fixtureOnly()?{nowMs:now()}:{})};
    if(phase==='issue'){
     // Resolve the actual purpose-scoped mail port BEFORE reserving the one-shot
-    // issue. A bad sender configuration must not burn the sole reservation.
+    // issue. A bad sender configuration must not create a needless generation.
     const send=await p.deliverOwnerOtp({owner});
     if(typeof send!=='function')throw Error('B00106_RECOVERY_MAIL_UNAVAILABLE');
     const issued=await issueOtp({...base,

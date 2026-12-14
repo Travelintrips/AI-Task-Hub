@@ -37,6 +37,7 @@ export default function B00106OwnerOtpPage() {
   const [priorConsent, setPriorConsent] = useState<{ status: string; confirmedAt: string } | null>(null);
   const [recoveryReserved,setRecoveryReserved]=useState(false);
   const [successorPending,setSuccessorPending]=useState(false);
+  const [activeOtpExpiry,setActiveOtpExpiry]=useState<string|null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [otp, setOtp] = useState("");
@@ -61,7 +62,7 @@ export default function B00106OwnerOtpPage() {
 
   useEffect(() => {
     if (isLoading) return;
-    setPriorConsent(null); setRecoveryReserved(false);setSuccessorPending(false);
+    setPriorConsent(null); setRecoveryReserved(false);setSuccessorPending(false);setActiveOtpExpiry(null);
     if (!owner || !devHost) {
       clearB00106OwnerOtpMemory();
       setStatus("denied");
@@ -82,6 +83,7 @@ export default function B00106OwnerOtpPage() {
         setVerified(mode==='successor'?r.successorReserved===true:r.confirmationRecorded===true);
         setSuccessorPending(mode==='successor'&&r.confirmationRecorded===true&&r.successorReserved!==true);
         setRecoveryReserved(r.issueAlreadyReserved===true||r.attemptConsumed===true);
+        setActiveOtpExpiry(mode==="successor"&&r.retryAfterExpiry===true?r.activeExpiresAt??null:null);
         setStatus(r.configured?"configured":"disabled");
       }).catch(()=>{if(!cancelled)setStatus("denied")});
       return ()=>{cancelled=true;controller.abort()};
@@ -265,13 +267,13 @@ export default function B00106OwnerOtpPage() {
       </CardHeader>
       <CardContent className="space-y-4">
         {status === "checking" && <p className="text-sm">Memeriksa konfigurasi DEV…</p>}
-        {mode !== "identity" && (status === "disabled" || (flow.phase === "google_ready" && status === "configured")) &&
+        {mode !== "identity" && (status === "disabled" || status === "denied" || recoveryReserved || error || (flow.phase === "google_ready" && status === "configured")) &&
           <Button type="button" variant="outline" disabled={busy} onClick={() => setRefreshKey(v => v + 1)}>
             Periksa kesiapan persetujuan lagi
           </Button>}
         {mode === "consent" && priorConsent && <Alert><ShieldAlert className="h-4 w-4" /><AlertTitle>Persetujuan Owner historis tercatat</AlertTitle><AlertDescription>Konfirmasi: {new Date(priorConsent.confirmedAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB. {priorConsent.status === "RECORDED_SAME_REVIEW" ? "Bukti cocok dengan review aktif." : "Bukti tidak terverifikasi untuk review aktif; perlu penyelarasan."} Tidak perlu meminta OTP ulang. Claim, worker, ACK dan PROD tetap tidak diizinkan.</AlertDescription></Alert>}
         {successorPending&&<Alert><AlertTitle>OTP sudah dikonfirmasi</AlertTitle><AlertDescription>Persetujuan tersimpan. Reservasi successor belum terverifikasi. Jangan meminta kode baru; server dapat memulihkan reservasi yang sama tanpa mengulang OTP.</AlertDescription></Alert>}
-        {(mode==="recovery"||mode==="successor")&&recoveryReserved&&!verified&&!successorPending&&flow.phase!=="issued"&&<Alert><AlertTitle>OTP sudah direservasi</AlertTitle><AlertDescription>Jangan meminta OTP ulang. Jika tiket tidak tersedia, periksa bukti server.</AlertDescription></Alert>}
+        {(mode==="recovery"||mode==="successor")&&recoveryReserved&&!verified&&!successorPending&&flow.phase!=="issued"&&<Alert><AlertTitle>OTP sudah direservasi</AlertTitle><AlertDescription>{mode==="successor"&&activeOtpExpiry?("Tiket masih berlaku sampai "+new Date(activeOtpExpiry).toLocaleString("id-ID",{timeZone:"Asia/Jakarta"})+" WIB. Jika kode atau tiket tidak tersedia, periksa kesiapan setelah waktu tersebut; server hanya mengizinkan tiket baru apabila tidak ada konfirmasi sah."):"Jangan meminta OTP ulang. Jika tiket tidak tersedia, periksa bukti server."}</AlertDescription></Alert>}
         {status === "disabled" && !priorConsent && !verified && <Alert><ShieldAlert className="h-4 w-4" /><AlertTitle>OTP belum siap</AlertTitle><AlertDescription>{mode === "identity"
           ? "OTP identitas DEV belum siap. Tidak ada OTP dikirim."
           : (mode==="recovery"||mode==="successor")?"Runtime generasi belum siap atau tiket sudah dikonsumsi.":"Persetujuan terkunci sampai bukti review OpenClaw untuk commit aktif dan kesiapan server PASS. Review tidak perlu diulang hanya karena menunggu OTP."}</AlertDescription></Alert>}

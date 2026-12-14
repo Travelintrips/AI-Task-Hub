@@ -140,7 +140,7 @@ for(const opt of [{wrongMode:true},{missingChild:true},{missingPredecessor:true}
  test('reader denies '+Object.keys(opt)[0],async()=>{const f=fixture(),c=mock(f,opt);
   await assert.rejects(read({client:c,plan:f.plan,receiptId:receipt}));assert.equal(c.trace.at(-1).sql,'ROLLBACK');});
 
-test('V3 durable consent permits exact reservation and separately enabled claim after code expiry',()=>{
+test('V4 durable consent permits exact reservation and separately enabled claim after code expiry',()=>{
  const f=fixture(),late=at(86400000),later=at(86401000);
  const plan=inspect(f.intent,late);
  assert.equal(plan.reservationSha256,f.plan.reservationSha256);
@@ -151,6 +151,6 @@ test('V3 durable consent permits exact reservation and separately enabled claim 
  const claim={kind:'JOB_CLAIMED',sender:'gpt02-dev',received_at:later,payload:{initial:true,reservationReceiptId:receipt,reservationSha256:plan.reservationSha256,confirmationRecordSha256:h('2')}};
  assert.equal(inspectSuccessorInitialClaimBinding(plan,res,claim),true);
  for(const bad of [{...claim,received_at:at(1000)},{...claim,payload:{...claim.payload,reservationReceiptId:randomUUID()}}])assert.throws(()=>inspectSuccessorInitialClaimBinding(plan,res,bad));
- for(const action of ['APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V1','APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V2'])assert.throws(()=>inspect({...f.intent,action},late));
+ for(const action of ['APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V1','APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V2','APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V3'])assert.throws(()=>inspect({...f.intent,action},late));
  assert.throws(()=>inspect({...f.intent,confirmedAt:at(100001)},late));
 });

@@ -115,8 +115,8 @@ test('successor OTP cannot be consumed by the recovery action',async t=>{
  const {issueB00106SuccessorOtpFromFreshGoogle,confirmB00106SuccessorOtpFromFreshGoogle}=await import('./b00106-owner-otp-client.ts');
  clearB00106OwnerOtpMemory();t.after(clearB00106OwnerOtpMemory);
  assert.equal(bindB00106FreshGoogleMemory({providerToken:google,signedAppToken:jwt,ownerEmail:'owner@example.invalid',ownerRole:'super_admin'}),true);
- const successorAction='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V3';
- const successorTicket=ticket.replace('b00106-recovery-v1','b00106-successor-v3');
+ const successorAction='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V4';
+ const successorTicket=ticket.replace('b00106-recovery-v1','b00106-successor-v4');
  const calls=[];
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
   const phase=url.split('/').at(-1);calls.push(phase);
@@ -135,4 +135,30 @@ test('successor OTP cannot be consumed by the recovery action',async t=>{
  await confirmB00106SuccessorOtpFromFreshGoogle(jwt,'12345678');
  assert.equal(getB00106OwnerOtpMemoryState().phase,'idle');
  assert.deepEqual(calls,['status','issue','confirm']);
+});
+
+test('successor reissue requires server-confirmed expiry and fresh Google; active and confirmed generations never send another request',async t=>{
+ const {getB00106SuccessorOtpStatus,issueB00106SuccessorOtpFromFreshGoogle}=await import('./b00106-owner-otp-client.ts');
+ const a='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V4';
+ const tk=ticket.replace('b00106-recovery-v1','b00106-successor-v4');
+ const genStatus=extra=>({...status(),kind:'B00106_SUCCESSOR_OTP_STATUS',action:a,...extra});
+ const calls=[];let current=genStatus({issueAlreadyReserved:true,retryAfterExpiry:true,activeExpiresAt:new Date(Date.now()+60000).toISOString(),previousGenerations:2});
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+  const phase=url.split('/').at(-1);calls.push(phase);
+  if(phase==='status')return Response.json(current);
+  assert.equal(phase,'issue');assert.equal(JSON.parse(opts.body).explicitAction,a);
+  return Response.json({...issued(),kind:'B00106_SUCCESSOR_OWNER_OTP_ISSUED_SOURCE_ONLY',action:a,ticket:tk});
+ });
+ function fresh(){clearB00106OwnerOtpMemory();assert.equal(bindB00106FreshGoogleMemory({providerToken:google,signedAppToken:jwt,ownerEmail:'owner@example.invalid',ownerRole:'super_admin'}),true)}
+ t.after(clearB00106OwnerOtpMemory);
+ fresh();assert.equal((await getB00106SuccessorOtpStatus(jwt)).retryAfterExpiry,true);
+ await assert.rejects(issueB00106SuccessorOtpFromFreshGoogle(jwt));
+ assert.equal(calls.filter(x=>x==='issue').length,0);
+ current=genStatus({issueAlreadyReserved:false,retryAfterExpiry:false,activeExpiresAt:null,previousGenerations:3});
+ await assert.rejects(issueB00106SuccessorOtpFromFreshGoogle(jwt)); // previous Google proof was discarded
+ fresh();await issueB00106SuccessorOtpFromFreshGoogle(jwt);
+ assert.equal(calls.filter(x=>x==='issue').length,1);
+ current=genStatus({configured:false,csrf:undefined,confirmationRecorded:true,attemptConsumed:true,successorReserved:true,reservationPending:false});
+ fresh();await assert.rejects(issueB00106SuccessorOtpFromFreshGoogle(jwt));
+ assert.equal(calls.filter(x=>x==='issue').length,1);
 });
