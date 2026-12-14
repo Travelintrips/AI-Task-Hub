@@ -415,6 +415,18 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
    finally{await admin.query('ALTER TABLE ai_task_bridge.jobs DROP CONSTRAINT fixture_no_archival_failed')}
    const rolled=await getState();
    for(const k of ['row','events','ledger','next'])assert.deepEqual(rolled[k],before[k]);
+   // A trigger that modifies an unrelated column must roll back the
+   // receipt and status transition before COMMIT, not merely fail readback.
+   await admin.query("CREATE FUNCTION ai_task_bridge.fixture_archival_drift() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status='FAILED' THEN NEW.title=NEW.title||' fixture drift'; END IF; RETURN NEW; END $$");
+   await admin.query("CREATE TRIGGER fixture_archival_drift BEFORE UPDATE ON ai_task_bridge.jobs FOR EACH ROW EXECUTE FUNCTION ai_task_bridge.fixture_archival_drift()");
+   try{
+    await assert.rejects(reconcileArchivedInitialDispositionFixture({client:a,proof:await readback()}),/ARCHIVAL_PRECOMMIT_DELTA_CHANGED/);
+   }finally{
+    await admin.query('DROP TRIGGER fixture_archival_drift ON ai_task_bridge.jobs');
+    await admin.query('DROP FUNCTION ai_task_bridge.fixture_archival_drift()');
+   }
+   const afterDriftRollback=await getState();
+   for(const k of ['row','events','ledger','next'])assert.deepEqual(afterDriftRollback[k],before[k]);
    const observed=await readback();
    const attempts=await Promise.allSettled([reconcileArchivedInitialDispositionFixture({client:a,proof:observed}),reconcileArchivedInitialDispositionFixture({client:b,proof:observed})]);
    assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);

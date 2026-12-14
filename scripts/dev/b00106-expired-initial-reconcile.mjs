@@ -22,6 +22,7 @@ import {isB00106SuccessorLifecycleEnabled,successorReviewSettings} from '../../a
 import {readB00106RecoveryGithubReview,requireB00106RecoveryGithubReview} from '../../artifacts/api-server/src/lib/b00106-recovery-github-review.mjs';
 import {inspectExpiredInitialAdminAuthority,verifyExpiredInitialScopeBinding,requireExpiredInitialAdminOffGates} from './b00106-expired-initial-admin-authority.mjs';
 import {verifyExpiredInitialReviewedSource} from './b00106-expired-initial-reviewed-source.mjs';
+import {ARCHIVAL_POLICY_SHA,requireArchivalAdminGates,inspectArchivalAdminInputs,readArchivalReviewStatement} from './b00106-archival-admin-authority.mjs';
 import {join,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
@@ -37,7 +38,8 @@ const admitted=new WeakMap();
 const flags={fixtureOnly:true,independentOriginAuthenticated:false,grantsClaim:false,grantsExecution:false,grantsAck:false};
 export const RECONCILED_EVENT='B00106_INITIAL_FAILURE_RECONCILED';
 export const ARCHIVAL_DISPOSITION_KIND='B00106_ARCHIVED_INITIAL_ADMIN_DISPOSITION';
-const archivalPolicy='50f9fe1e1d07bd4e6cb2b600b6a9382e8d2fda8f07d71af3694f9b9a1c4d3162';
+const archivalPolicy=ARCHIVAL_POLICY_SHA;
+const admittedArchivalAdmin=new WeakSet();
 function archivalFixtureGate(){
  if(process.env.B00106_ARCHIVAL_DISPOSITION_FIXTURE!=='true')DENY('ARCHIVAL_DISPOSITION_DEFAULT_OFF');
 }
@@ -144,14 +146,18 @@ export async function reconcileArchivedInitialDispositionFixture({client,proof}=
 // Not exported. Live callers must pass the internal root admission and the
 // original V4 writer identity; fixtures cannot obtain that identity.
 async function commitReconciliation({client,a,proof,live,archivalOnly=false}){
- // Do not route a policy change through the existing live administrative
- // adapter: genuine DELL origin requirements remain intact there.
+ // Separate root admission. The original DELL-origin path never admits
+ // archival evidence, and fixture flags cannot authorize the live branch.
  if(archivalOnly){
-  if(live)DENY('ARCHIVAL_DISPOSITION_LIVE_DENIED');
-  archivalFixtureGate();
+  if(live){
+   requireArchivalAdminGates(process.env,true);
+   if(!admittedArchivalAdmin.has(a)||a.archivalProof!==proof)DENY('ARCHIVAL_ADMIN_ADMISSION_REQUIRED');
+  }else archivalFixtureGate();
  }
- if(live){requireExpiredInitialAdminOffGates(process.env);requireSuccessorRuntimeWriter(client)}
- else await gate(client,false);
+ if(live){
+  if(!archivalOnly)requireExpiredInitialAdminOffGates(process.env);
+  requireSuccessorRuntimeWriter(client);
+ }else await gate(client,false);
  let began=false;
  try{
   await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');began=true;
@@ -168,7 +174,8 @@ async function commitReconciliation({client,a,proof,live,archivalOnly=false}){
    kind:'B00106_SUCCESSOR_CONSENT_READBACK_SOURCE_ONLY',manifestSha256:plan.payload.authorizationManifestSha256,
    successorId:s.j.id,exactLedgerBinding:true,confirmationRecordSha256:s.events[1].payload.confirmationRecordSha256});
   if(live){
-   requireExpiredInitialAdminOffGates(process.env);
+   if(archivalOnly)requireArchivalAdminGates(process.env,true);
+   else requireExpiredInitialAdminOffGates(process.env);
    await a.recheckFiles();
    a.recheckReview();
   }
@@ -189,9 +196,12 @@ async function commitReconciliation({client,a,proof,live,archivalOnly=false}){
    intentHash:current.intentHash,archivedArtifactExit:current.observedFailureExit,
    dbFirstTwoEventsSha256:s.dbFirstTwoEventsSha256,dbOriginalJobSha256:s.dbJobSha256,
    observedAt:current.observedAt,recordedAt,
-   fixtureOnly:true,nativeOriginAuthenticated:false,independentOriginAuthenticated:false,
-   independentDbAuthenticated:false,scopedFixtureObserverReadback:true,
-   originalConsentVerified:true,ownerDecisionAuthorized:false,independentPolicyReviewAccepted:false,
+   fixtureOnly:!live,nativeOriginAuthenticated:false,independentOriginAuthenticated:false,
+   independentDbAuthenticated:live,scopedFixtureObserverReadback:!live,
+   originalConsentVerified:true,ownerDecisionAuthorized:live,independentPolicyReviewAccepted:live,
+   ...(live?{scopeSha256:a.authority.scopeSha256,administrativeApprovalSha256:a.authority.approvalSha256,
+    reviewedSourceSha256:a.reviewSha256,independentEvidenceReviewSha256:a.evidenceReview.statementSha256,
+    rootAdministrativeCustodyVerified:true}:{}),
    grantsClaim:false,grantsExecution:false,grantsAck:false,
    grantsResult:false,hold:true
   }:live?{kind:'B00106_EXPIRED_INITIAL_ADMIN_RECONCILIATION',...current,recordedAt,
@@ -216,6 +226,27 @@ async function commitReconciliation({client,a,proof,live,archivalOnly=false}){
   const e=one(await client.query('INSERT INTO ai_task_bridge.job_events(id,job_id,event_id,kind,sender,payload,received_at) VALUES($1,$2,$3,$4,$5,$6::jsonb,clock_timestamp()) RETURNING id::text AS id',[id,current.successorId,'b00106-initial-reconciled:'+current.claimReceiptId,RECONCILED_EVENT,SENDER,JSON.stringify(payload)]));
   const row=await client.query("UPDATE ai_task_bridge.jobs SET status='FAILED',result_summary=$2,updated_at=clock_timestamp() WHERE id=$1 AND status='RUNNING' AND lease_token=$3 AND lease_until=$4::timestamptz AND lease_until<clock_timestamp() AND result_summary IS NULL AND callback_id IS NULL AND callback_received_at IS NULL AND result_verified_at IS NULL RETURNING id::text AS id",[current.successorId,JSON.stringify({kind:receipt.kind,receiptId:id,fingerprint:current.fingerprint}),s.j.lease_token,s.j.lease_until]);
   if(e.id!==id||one(row).id!==current.successorId)DENY('ATOMIC_RECONCILIATION_REQUIRED');
+  if(archivalOnly){
+   // Verify the exact proposed delta before commit, as well as with the
+   // independent observer afterward. A trigger or unrelated field change
+   // must roll back, rather than leave a bad administrative event committed.
+   const post=await read(client,false),last=post.events[2];
+   const originalJob={...s.j},updatedJob={...post.j};
+   for(const k of ['status','result_summary','updated_at']){delete originalJob[k];delete updatedJob[k]}
+   if(!same(originalJob,updatedJob)||post.events.length!==3||
+    post.dbFirstTwoEventsSha256!==s.dbFirstTwoEventsSha256||last?.id!==id||
+    last.kind!==RECONCILED_EVENT||last.sender!==SENDER||
+    last.event_id!=='b00106-initial-reconciled:'+current.claimReceiptId||
+    evidenceHash(last.payload)!==expectedPayloadHash||
+    post.j.status!=='FAILED'||post.j.result_summary!==JSON.stringify({kind:receipt.kind,receiptId:id,fingerprint:current.fingerprint}))
+    DENY('ARCHIVAL_PRECOMMIT_DELTA_CHANGED');
+   inspectSuccessorParentFacts(post.parent,plan);
+   if(post.predecessor.acceptanceSha256!==plan.payload.predecessorAcceptanceSha256)
+    DENY('PREDECESSOR_CHANGED');
+   if(at(post.observedAt)<at(recordedAt)||at(post.observedAt)-at(proof.observedAt)>5000||
+    (live&&at(post.observedAt)>=at(a.authority.approval.expiresAt)))
+    DENY('CURRENT_FINGERPRINT_REQUIRED');
+  }
   await client.query('COMMIT');began=false;
   return Object.freeze({receiptId:id,status:'FAILED',...receipt,...((live||archivalOnly)?{expectedPayloadHash}:{})});
  }finally{if(began)await client.query('ROLLBACK').catch(()=>{})}
@@ -224,7 +255,15 @@ export async function readArchivedInitialDispositionFixture({client,proof,result
  archivalFixtureGate();
  await gate(client,true);
  const a=admitted.get(proof);
- if(!a||a.client!==client||result?.kind!==ARCHIVAL_DISPOSITION_KIND||
+ if(!a||a.client!==client)DENY('ARCHIVAL_READBACK_REQUIRED');
+ return readArchivalDisposition({client,a,proof,result,live:false});
+}
+async function readArchivalDisposition({client,a,proof,result,live}){
+ if(live){
+  requireArchivalAdminGates(process.env);
+  if(!admittedArchivalAdmin.has(a)||a.archivalProof!==proof)DENY('ARCHIVAL_ADMIN_ADMISSION_REQUIRED');
+ }
+ if(result?.kind!==ARCHIVAL_DISPOSITION_KIND||
     result.policyProposalSha256!==archivalPolicy||!hex(result.expectedPayloadHash))
   DENY('ARCHIVAL_READBACK_REQUIRED');
  let began=false;
@@ -250,9 +289,12 @@ export async function readArchivedInitialDispositionFixture({client,proof,result
    at(r.recordedAt)<=at(proof.originalLeaseExpiresAt)||at(r.recordedAt)>at(e.received_at)||
    at(r.recordedAt)>at(s.observedAt)||
    r.classification!=='ADMINISTRATIVE_DISPOSITION_NOT_NATIVE_WORKER_RESULT'||
-   ['nativeOriginAuthenticated','independentOriginAuthenticated','independentDbAuthenticated',
-    'ownerDecisionAuthorized','independentPolicyReviewAccepted','grantsClaim','grantsExecution','grantsAck','grantsResult'].some(k=>r[k]!==false)||
-   r.hold!==true||r.fixtureOnly!==true||
+   ['nativeOriginAuthenticated','independentOriginAuthenticated','grantsClaim','grantsExecution','grantsAck','grantsResult'].some(k=>r[k]!==false)||
+   ['independentDbAuthenticated','ownerDecisionAuthorized','independentPolicyReviewAccepted'].some(k=>r[k]!==live)||
+   r.hold!==true||r.fixtureOnly!==!live||r.scopedFixtureObserverReadback!==!live||
+   (live&&(r.scopeSha256!==a.authority.scopeSha256||r.administrativeApprovalSha256!==a.authority.approvalSha256||
+    r.reviewedSourceSha256!==a.reviewSha256||r.independentEvidenceReviewSha256!==a.evidenceReview.statementSha256||
+    r.rootAdministrativeCustodyVerified!==true))||
    s.j.result_summary!==JSON.stringify({kind:r.kind,receiptId:e.id,fingerprint:r.fingerprint}))
     DENY('ARCHIVAL_READBACK_CHANGED');
   const originalJob={...a.originalJob},readJob={...s.j};
@@ -261,9 +303,9 @@ export async function readArchivedInitialDispositionFixture({client,proof,result
   const plan=reservationPlan(s.events[0]);inspectSuccessorParentFacts(s.parent,plan);
   if(s.predecessor.acceptanceSha256!==plan.payload.predecessorAcceptanceSha256)DENY('PREDECESSOR_CHANGED');
   await client.query('ROLLBACK');began=false;
-  return Object.freeze({kind:'B00106_ARCHIVAL_DISPOSITION_FIXTURE_READBACK',receiptId:e.id,
+  return Object.freeze({kind:live?'B00106_ARCHIVAL_DISPOSITION_ADMIN_READBACK':'B00106_ARCHIVAL_DISPOSITION_FIXTURE_READBACK',receiptId:e.id,
    successorId:s.j.id,status:'FAILED',eventCount:3,originalEventsPreserved:true,originalLeasePreserved:true,
-   fixtureOnly:true,nativeOriginAuthenticated:false,independentDbAuthenticated:false,
+   fixtureOnly:!live,nativeOriginAuthenticated:false,independentDbAuthenticated:live,
    grantsClaim:false,grantsExecution:false,grantsAck:false,grantsResult:false,hold:true});
  }finally{if(began)await client.query('ROLLBACK').catch(()=>{})}
 }
@@ -299,6 +341,32 @@ async function readAdminInputs(){
  };
  return {config,bundle,state,authority,oldReviewSha256:evidenceHash(oldReview),reviewSha256:evidenceHash(newReview),recheckFiles,recheckReview};
 }
+// Archive-based admission is a different, non-executable administrative
+// decision. All authority files must be placed by the authorized administrator;
+// this program never writes or manufactures them.
+async function readArchivalAdminInputs(){
+ requireArchivalAdminGates(process.env);
+ if(process.platform!=='linux'||process.geteuid?.()!==0||!isB00106SuccessorLifecycleEnabled())DENY('ORIGINAL_REVIEWED_RUNTIME_REQUIRED');
+ const p=await loadSuccessorRootPlan(),config=b006Admission(process.env),original=successorReviewSettings();
+ if(!config||!same(config,p.config)||original.candidateSha!==p.candidateSha||original.expectedMergeSha!==p.mergeSha)DENY('ORIGINAL_MANIFEST_CHANGED');
+ const names=['archival-reconciliation/scope.json','archival-reconciliation/policy.json',
+  'archival-reconciliation/approval.json','archival-reconciliation/source-manifest.json',
+  'plan.json','coordinator/state.json','receiver/'+p.successorId+'/initial.json'];
+ const readFiles=()=>Promise.all(names.map(n=>readSuccessorRootProtectedFile(join(ROOT,n),4194304)));
+ const files=await readFiles(),[scope,proposal,approval,sourceManifest]=files.slice(0,4).map(parseRoot);
+ const authority=inspectArchivalAdminInputs({scope,proposal,approval,sourceManifest,rootPlan:p,
+  planFileSha256:evidenceHash(files[4]),journalFileSha256:evidenceHash(files[5]),archiveFileSha256:evidenceHash(files[6])});
+ const state=parseRoot(files[5]),bundle=parseRoot(files[6]);
+ await verifyExpiredInitialReviewedSource({sourceManifest,approval,sourceRoot:resolve(fileURLToPath(new URL('../..',import.meta.url)))});
+ const newReviewOptions={prNumber:approval.reviewPr,candidateSha:approval.reviewHead,expectedMergeSha:approval.reviewMerge};
+ const [oldReview,newReview]=await Promise.all([readB00106RecoveryGithubReview(original),readB00106RecoveryGithubReview(newReviewOptions)]);
+ const evidenceReview=await readArchivalReviewStatement({authority,review:newReview});
+ const recheckReview=()=>{requireB00106RecoveryGithubReview(oldReview,original);requireB00106RecoveryGithubReview(newReview,newReviewOptions)};
+ recheckReview();
+ const recheckFiles=async()=>{const again=await readFiles();if(again.some((b,i)=>!b.equals(files[i])))DENY('ROOT_AUTHORITY_OR_ARCHIVE_CHANGED')};
+ const a={config,bundle,state,authority,oldReviewSha256:evidenceHash(oldReview),reviewSha256:evidenceHash(newReview),evidenceReview,recheckFiles,recheckReview};
+ admittedArchivalAdmin.add(a);return a;
+}
 async function observeAdmin(a){
  const c=await connectAuthenticatedB00106ObserverClient();let began=false;
  try{
@@ -308,7 +376,12 @@ async function observeAdmin(a){
   verifyExpiredInitialScopeBinding({authority:a.authority,snapshot:s,assessment});
   if(s.events[0].payload.reviewEvidenceSha256!==a.oldReviewSha256)DENY('ORIGINAL_REVIEW_CHANGED');
   await c.query('ROLLBACK');began=false;
-  return Object.freeze(assessment);
+  const proof=Object.freeze(assessment);
+  if(admittedArchivalAdmin.has(a)){
+   a.archivalProof=proof;a.dbJobSha256=s.dbJobSha256;
+   a.dbFirstTwoEventsSha256=s.dbFirstTwoEventsSha256;a.originalJob=structuredClone(s.j);
+  }
+  return proof;
  }finally{if(began)await c.query('ROLLBACK').catch(()=>{});await c.end()}
 }
 // Compare the complete committed payload with the writer's in-memory digest.
@@ -368,9 +441,36 @@ export async function runExpiredInitialAdmin(mode){
  // If this readback fails, never repeat apply or reset the old claim.
  return independentAdministrativeReadback(a,result);
 }
+// Explicit separate mode, never selected by the original admin entrypoint.
+// No native failure proof or continuation permission is produced by apply.
+export async function runArchivedInitialAdmin(mode){
+ if(!['preflight','apply'].includes(mode))DENY('EXACT_ARCHIVAL_ADMIN_MODE_REQUIRED');
+ requireArchivalAdminGates(process.env,mode==='apply');
+ const a=await readArchivalAdminInputs();
+ if(mode==='preflight'){
+  const proof=await observeAdmin(a);
+  return {kind:'B00106_ARCHIVAL_ADMIN_PREFLIGHT',scopeSha256:a.authority.scopeSha256,
+   policySha256:a.authority.policySha256,fingerprint:proof.fingerprint,dbObservedAt:proof.observedAt,
+   nativeOriginAuthenticated:false,independentDbAuthenticated:true,
+   grantsClaim:false,grantsExecution:false,grantsAck:false,grantsResult:false,hold:true};
+ }
+ let c,result,proof;
+ try{
+  c=await connectSuccessorRuntimeWriter();
+  proof=await observeAdmin(a);
+  result=await commitReconciliation({client:c,a,proof,live:true,archivalOnly:true});
+ }finally{if(c)await c.end()}
+ // If commit/readback is uncertain, stop. Never repeat the write.
+ const observer=await connectAuthenticatedB00106ObserverClient();
+ try{return await readArchivalDisposition({client:observer,a,proof,result,live:true})}
+ finally{await observer.end()}
+}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
   if(process.argv.length!==3)DENY('EXACT_ADMIN_MODE_REQUIRED');
-  const result=await runExpiredInitialAdmin(process.argv[2]);console.log(canonicalJson(result));
+  const mode=process.argv[2];
+  const result=mode==='archival-preflight'?await runArchivedInitialAdmin('preflight'):
+   mode==='archival-apply'?await runArchivedInitialAdmin('apply'):await runExpiredInitialAdmin(mode);
+  console.log(canonicalJson(result));
  }catch(e){console.error(/^B00106_[A-Z0-9_]+$/.test(e?.message??'')?e.message:'B00106_EXPIRED_INITIAL_ADMIN_RECONCILE_REQUIRED');process.exitCode=2}
 }
