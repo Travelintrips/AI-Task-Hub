@@ -17,6 +17,38 @@ const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[8
 const stages=['reserve','claim-initial','handoff-initial','failure','claim-remedial','handoff-solve','plan','stage-solution','handoff-execute','result'];
 const producerActions=['reserve','claim-initial','failure','claim-remedial','plan','result'];
 const receiverActions=['complete'];
+// Only static, public denial categories may enter the durable intent journal.
+// Never persist a response body or change reconciliation/retry semantics.
+const conflicts=new Map([
+ ['B00106_SUCCESSOR_CHECKPOINT_EXACT_FRESH_PROOF_REQUIRED','CHECKPOINT_PROOF'],
+ ['B00106_SUCCESSOR_CHECKPOINT_AUTHENTICATED_CURRENT_HOST_REQUIRED','HOST_PROOF'],
+ ['B00106_SUCCESSOR_CHECKPOINT_SUCCESSOR_STATE_MISMATCH','STATE_MISMATCH'],
+ ['B00106_SUCCESSOR_LIFECYCLE_ACTIVE_EXACT_LEASE_REQUIRED','LEASE'],
+ ['B00106_SUCCESSOR_LIFECYCLE_PHASE_ORDER_OR_REPLAY','PHASE'],
+ ['B00106_SUCCESSOR_LIFECYCLE_LIVE_HOST_RESERVATION_CHANGED','RESERVATION'],
+ ['B00106_SUCCESSOR_RUNTIME_NATIVE_EVIDENCE_REQUIRED','EVIDENCE'],
+ ['B00106_SUCCESSOR_RUNTIME_CONFIGURATION_CHANGED','CONFIGURATION']
+]);
+async function conflictSuffix(r){
+ try{
+  const n=Number(r.headers.get('content-length'));
+  if(!Number.isInteger(n)||n<1||n>512)return '';
+  const reader=r.body.getReader(),bytes=Buffer.alloc(n);
+  let used=0;
+  for(;;){
+   const {done,value}=await reader.read();
+   if(done)break;
+   if(!value.length||used+value.length>n){await reader.cancel();return ''}
+   bytes.set(value,used);used+=value.length;
+  }
+  if(used!==n)return '';
+  const raw=bytes.toString('utf8');
+  const obj=JSON.parse(raw);
+  const label=exact(obj,['error'])&&conflicts.get(obj.error);
+  if(label)return '_'+label;
+ }catch{/* A malformed or interrupted reply remains a generic conflict. */}
+ return '';
+}
 export function successorTransport({token,kind,enabled,fetchImpl=fetch}={}){
  if(enabled!==true||!['producer','receiver'].includes(kind)||typeof token!=='string'||token.length<32||token.length>4096)
   deny('TRANSPORT_DISABLED');
@@ -30,7 +62,7 @@ export function successorTransport({token,kind,enabled,fetchImpl=fetch}={}){
    ...(!get?{'Content-Type':'application/json'}:{})},...(!get?{body:JSON.stringify(body??{})}:{}),
    signal:AbortSignal.timeout(45000)});}
   catch{deny('TRANSPORT_UNCERTAIN_RECONCILE')}
-  if(!r.ok)deny('HTTP_'+r.status);
+  if(!r.ok)deny('HTTP_'+r.status+(r.status===409?await conflictSuffix(r):''));
   const raw=await r.text();if(raw.length>1048576)deny('RESPONSE_LIMIT');
   try{return JSON.parse(raw)}catch{deny('RESPONSE_UNCERTAIN_RECONCILE')}
  };
