@@ -1,16 +1,19 @@
 import { Router, type Request, type Response } from 'express';
 import { attachB005OwnerRoutes } from './b00105-failed-recovery';
 import { attachB006OwnerRoutes } from './b00106-openai-solution';
-import { isB006, B006_BATCH } from '../lib/b00106-openai-solution.mjs';
+import { isB006, B006_BATCH, B006_JOB } from '../lib/b00106-openai-solution.mjs';
 import { isB005 } from '../lib/b00105-failed-recovery.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { requireAuth, getCompanyIdForWrite } from '../middleware/auth';
 import { supabasePool } from '../lib/supabase-db';
 import { assertBatchRecord, type BatchRecord } from '../lib/autonomous-batch-contract';
-import { matchServiceSecret } from '../lib/job-bridge-validation';
+import { matchServiceSecret, isReservedB00106SuccessorBridge } from '../lib/job-bridge-validation';
 import { evaluateVerifiedAutonomousBatchAcceptance } from '../lib/verified-autonomous-batch-accept.mjs';
 import { isB00104, B00104_NORMAL_WORKER, B00104_RECOVERY_WORKER, parseControlledCheckpoint, checkpointInputHash, makeCheckpointProof, readCheckpointProof, validateFunctionalSummary } from '../lib/b00104-worker-evidence.mjs';
 
+// Reserved job family: ordinary batch routes must never admit a new B001-06 scope.
+const reservedB006JobKey = (value: unknown): boolean =>
+  typeof value === 'string' && value.trim().toUpperCase() === B006_JOB;
 const router = Router();
 attachB005OwnerRoutes(router);
 attachB006OwnerRoutes(router);
@@ -48,6 +51,7 @@ router.post('/autonomous-batches', requireAuth, async (req: Request, res: Respon
   const label = req.body?.label;
   const jobs = req.body?.jobs;
   if (typeof label !== 'string' || !Array.isArray(jobs) || jobs.length < 1 || jobs.length > 50 || jobs.some((j: unknown) => typeof j !== 'object' || j === null || typeof (j as {jobKey?:unknown}).jobKey !== 'string' || typeof (j as {title?:unknown}).title !== 'string')) {res.status(400).json({error:'INVALID_BATCH_PAYLOAD'});return;}
+  if (jobs.some((j: {jobKey:string}) => reservedB006JobKey(j.jobKey))) {res.status(409).json({error:'B00106_DEDICATED_REGISTRATION_REQUIRED'});return;}
   const batch: BatchRecord = {batchId:randomUUID(),label,companyId,jobs:jobs.map((j:{jobKey:string;title:string})=>({jobKey:j.jobKey,title:j.title,status:'PENDING',assignedWorker:null,aiTaskId:null,coreTaskId:null,checkpoint:null,evidence:[]}))};
   try {assertBatchRecord(batch);} catch(e) {res.status(400).json({error:String(e)});return;}
   if (!supabasePool) {res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
@@ -78,6 +82,7 @@ router.post('/autonomous-batches/:id/jobs/:jobKey/bridge-link', requireAuth, asy
  const batchId=req.params.id,jobKey=req.params.jobKey,bridgeJobId=req.body?.bridgeJobId,callbackId=req.body?.callbackId;
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
  if(typeof batchId!=='string'||!uuid.test(batchId)||typeof bridgeJobId!=='string'||!uuid.test(bridgeJobId)||typeof jobKey!=='string'||!jobKey.trim()||typeof callbackId!=='string'||callbackId.length<1||callbackId.length>180){res.status(400).json({error:'INVALID_BRIDGE_LINK'});return;}
+ if(reservedB006JobKey(jobKey)&&!isB006(batchId,jobKey)){res.status(409).json({error:'B00106_DEDICATED_REGISTRATION_REQUIRED'});return;}
  if(isB006(batchId,jobKey)&&(batchId!==B006_BATCH||callbackId!=='b00106-owner-'+bridgeJobId)){res.status(400).json({error:'B00106_CANONICAL_SCOPE_REQUIRED'});return;}
  if(!supabasePool){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
  const c=await supabasePool.connect().catch(()=>null);if(!c){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
@@ -88,8 +93,9 @@ router.post('/autonomous-batches/:id/jobs/:jobKey/bridge-link', requireAuth, asy
   if(!job.rowCount){await c.query('ROLLBACK');res.status(404).json({error:'JOB_NOT_FOUND'});return;}
   const old=job.rows[0];
   if(old.bridge_job_id && (old.bridge_job_id!==bridgeJobId||old.bridge_callback_id!==callbackId)){await c.query('ROLLBACK');res.status(409).json({error:'BRIDGE_LINK_ALREADY_SET'});return;}
-  const bridge=await c.query(`SELECT id,source,external_id,status,callback_id FROM ai_task_bridge.jobs WHERE id=$1`,[bridgeJobId]);
+  const bridge=await c.query(`SELECT id,source,external_id,status,callback_id,idempotency_key FROM ai_task_bridge.jobs WHERE id=$1`,[bridgeJobId]);
   const b=bridge.rows[0];
+  if(isReservedB00106SuccessorBridge(b)){await c.query('ROLLBACK');res.status(409).json({error:'B00106_SUCCESSOR_DEDICATED_LIFECYCLE_REQUIRED'});return;}
   if(!b||b.source!=='OPENCLAW'||b.external_id!==`batch:${batchId}:job:${jobKey}`|| (b.callback_id!==null&&b.callback_id!==callbackId)) {await c.query('ROLLBACK');res.status(409).json({error:'BRIDGE_IDENTITY_NOT_VERIFIED'});return;}
   const updated=await c.query(`UPDATE autonomous_batch_jobs SET bridge_job_id=$3,bridge_callback_id=$4,updated_at=now() WHERE batch_id=$1 AND job_key=$2 AND (bridge_job_id IS NULL OR (bridge_job_id=$3 AND bridge_callback_id=$4)) RETURNING job_key,bridge_job_id`,[batchId,jobKey,bridgeJobId,callbackId]);
   await c.query('COMMIT');res.json({linked:true,job:updated.rows[0]});
@@ -175,7 +181,7 @@ router.post('/autonomous-batches/:id/jobs/:jobKey/accept-verified-bridge', requi
  if(typeof batchId!=='string'||!uuid.test(batchId)||typeof jobKey!=='string'||!/^B[0-9]{3}-[0-9]{2}$/.test(jobKey)){
   res.status(400).json({error:'INVALID_BATCH_JOB_ID'});return;
  }
- if(isB006(batchId,jobKey)){res.status(409).json({error:'B00106_DEDICATED_ACCEPTANCE_REQUIRED'});return;}
+ if(reservedB006JobKey(jobKey)){res.status(409).json({error:'B00106_DEDICATED_ACCEPTANCE_REQUIRED'});return;}
  if(!supabasePool){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
  const c=await supabasePool.connect().catch(()=>null);
  if(!c){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}
@@ -192,9 +198,10 @@ router.post('/autonomous-batches/:id/jobs/:jobKey/accept-verified-bridge', requi
    await c.query('ROLLBACK');res.status(409).json({error:'VERIFIED_BRIDGE_LINK_REQUIRED'});return;
   }
   const found=await c.query(`SELECT id,source,external_id,status,owner,callback_id,
-    result_verified_at,callback_received_at,result_summary,lease_token
+    result_verified_at,callback_received_at,result_summary,lease_token,idempotency_key
     FROM ai_task_bridge.jobs WHERE id=$1 FOR SHARE`,[job.bridge_job_id]);
   const bridge=found.rows[0]??null;
+  if(isReservedB00106SuccessorBridge(bridge)){await c.query('ROLLBACK');res.status(409).json({error:'B00106_SUCCESSOR_DEDICATED_LIFECYCLE_REQUIRED'});return;}
   if(!bridge){await c.query('ROLLBACK');res.status(409).json({error:'ORIGINAL_BRIDGE_NOT_FOUND'});return;}
   const receipt=await c.query(`SELECT
     COUNT(*) FILTER(WHERE kind='RESULT_RECORDED' AND payload->>'callbackId'=$2 AND sender=$3)::integer AS result_count,
@@ -307,7 +314,7 @@ router.patch('/autonomous-batches/:id/jobs/:jobKey', requireAuth, async (req: Re
   // B004 progress and PASS require the dedicated source-proof paths; generic PATCH cannot erase proof history.
   if(isB00104(batchId,jobKey)){res.status(409).json({error:'B00104_GUARDED_PROGRESS_REQUIRED'});return;}
   if(isB005(batchId,jobKey)){res.status(409).json({error:'B00105_GUARDED_PROGRESS_REQUIRED'});return;}
-  if(isB006(batchId,jobKey)){res.status(409).json({error:'B00106_GUARDED_PROGRESS_REQUIRED'});return;}
+  if(reservedB006JobKey(jobKey)){res.status(409).json({error:'B00106_GUARDED_PROGRESS_REQUIRED'});return;}
   const {status,checkpoint,evidence,assignedWorker}=req.body??{};
   if(!['PENDING','RUNNING','PARTIAL','FAILED','BLOCKED','PASS'].includes(status)||!Array.isArray(evidence)||evidence.some((e:unknown)=>typeof e!=='string')||(status==='PASS'&&evidence.length===0)|| (checkpoint!==undefined&&checkpoint!==null&&typeof checkpoint!=='string')||(assignedWorker!==undefined&&assignedWorker!==null&&typeof assignedWorker!=='string')) {res.status(400).json({error:'INVALID_JOB_PROGRESS'});return;}
   if(!supabasePool){res.status(503).json({error:'DATABASE_UNAVAILABLE'});return;}

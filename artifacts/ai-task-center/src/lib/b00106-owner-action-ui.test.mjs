@@ -37,3 +37,21 @@ test('already selected Owner mode cannot reset readiness into permanent checking
   assert.match(page,/\[isLoading, owner, devHost, user\?\.id, mode, refreshKey\]/);
   assert.match(page,/setRefreshKey\(v => v \+ 1\)/);
 });
+
+
+test('normal Owner navigation exposes the existing successor OTP, not an extra identity OTP',()=>{
+  const owner=readFileSync(new URL('../components/b00106-owner-solution.tsx',import.meta.url),'utf8');
+  assert.match(owner,/href="\/gpt02\/b00106-owner-otp\?action=successor"/);
+  const panel=owner.split('<details className="border-t pt-3 text-sm">')[0];
+  assert.doesNotMatch(panel,/action=identity/);
+  assert.match(owner,/action=identity/);
+  assert.match(page,/aria-label="Tiga tahap persetujuan B001-06"/);
+  const main=page.split('<details className="border-t pt-3 text-sm">')[0];
+  assert.match(main,/Persetujuan Owner B001-06/);
+  assert.doesNotMatch(main,/Verifikasi identitas saja<\/Button>/);
+  assert.match(page,/sessionStorage\.setItem\(MODE_KEY, mode\);\s*stageB00106OtpStepup/);
+  assert.match(page,/action==="identity"\|\|action==="consent"/);
+  assert.match(page,/setVerified\(false\); setPriorConsent\(null\)/);
+  assert.match(page,/successorReserved===true/);
+  assert.match(page,/OTP sudah dikonfirmasi[\s\S]*Jangan meminta kode baru/);
+});

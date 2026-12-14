@@ -16,6 +16,10 @@ import { createB00106OwnerIdentityRuntimePorts } from "../lib/b00106-owner-ident
 import { createIssue1947Phase0PreconsentHandlers } from "../lib/issue1947_phase0_preconsent_http.mjs";
 import { createIssue1947Phase0PreconsentRuntimePorts } from "../lib/issue1947_phase0_preconsent_runtime_ports.mjs";
 import { createB00106OwnerRuntimePorts } from "../lib/b00106-owner-runtime-ports.mjs";
+import { createB00106RecoveryRuntimePorts, createB00106SuccessorRuntimePorts } from "../lib/b00106-recovery-runtime-ports.mjs";
+import { createB00106RecoveryOtpHandlers, createB00106SuccessorOtpHandlers } from "../lib/b00106-recovery-owner-otp-http.mjs";
+import { isB00106SuccessorLiveEnabled, successorReleaseRequested } from "../lib/b00106-successor-runtime-gate.mjs";
+import { isB00106RecoveryLiveEnabled } from "../lib/b00106-recovery-runtime-gate.mjs";
 import {
   selectUniqueActiveGoogleDevProfile,
   trustedGoogleDevProfilePin,
@@ -535,13 +539,15 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
 // NOT a browser-supplied Owner identity or permission to issue OTP.
 async function verifyB00106HttpOwner({ req, googleAccessToken, identityScope }: {
   req: Request; googleAccessToken: string;
-  identityScope?: "ISSUE1947_PHASE0_PRECONSENT";
+  identityScope?: "ISSUE1947_PHASE0_PRECONSENT" | "B00106_RECOVERY" | "B00106_SUCCESSOR";
 }): Promise<{ user: AuthUser; sessionToken: string; verifiedGoogleOwner: true;
   verifiedOwnerEmail: string;
   googleIdentityProof: { verifiedGoogleOwner: true; googleSubjectId: string;
     googleVerifiedAtMs: number } }> {
   const identityEnabled = identityScope === "ISSUE1947_PHASE0_PRECONSENT"
     ? process.env.ISSUE1947_PHASE0_PRECONSENT_ENABLED === "true"
+    : identityScope === "B00106_RECOVERY" ? isB00106RecoveryLiveEnabled()
+    : identityScope === "B00106_SUCCESSOR" ? isB00106SuccessorLiveEnabled()
     : (process.env.B00106_OWNER_IDENTITY_OTP_ENABLED === "true" ||
         (process.env.B00106_OWNER_OTP_ISSUE_ENABLED === "true" &&
          process.env.B00106_OWNER_OTP_HTTP_BINDING_ENABLED === "true"));
@@ -629,6 +635,12 @@ router.post("/auth/issue1947/phase0-preconsent/issue",requireAuth,
 router.post("/auth/issue1947/phase0-preconsent/confirm",requireAuth,
   issue1947Preconsent.confirm);
 
+// Disable only the historical OTP routes during explicitly requested successor mode.
+// Their underlying scoped TLS/SMTP ports are reused by the new action.
+for (const path of ["/auth/gpt02/b00106-owner-identity-otp","/auth/gpt02/b00106-owner-otp","/auth/gpt02/b00106-recovery-otp"]) {
+ router.use(path,(req,res,next)=>{if(successorReleaseRequested()){res.status(404).json({error:"B00106_LEGACY_OTP_RETIRED",ownerApprovalRecorded:false,grantsClaim:false,grantsAck:false});return;}next();});
+}
+
 // DEV-only Owner identity OTP. Separate from legacy command approval OTP.
 // No HMAC review, consent, event13, approval evidence or worker adapters.
 const b00106IdentityOtp = createB00106OwnerIdentityOnlyOtpHandlers({
@@ -656,6 +668,29 @@ router.use("/auth/gpt02/b00106-owner-otp",
   createB00106OwnerOtpHttpRouter({ requireAuth,
     verifyOwner: verifyB00106HttpOwner,
     ...createB00106OwnerRuntimePorts() }));
+
+// DEV recovery consent: default OFF and tied to the immutable image build SHA.
+const b00106RecoveryOtp=createB00106RecoveryOtpHandlers({
+  getPorts:()=>createB00106RecoveryRuntimePorts(),
+  verifyOwner:({req,googleAccessToken})=>verifyB00106HttpOwner({
+    req,googleAccessToken,identityScope:"B00106_RECOVERY"
+  }),
+});
+router.get("/auth/gpt02/b00106-recovery-otp/status",requireAuth,b00106RecoveryOtp.status);
+router.post("/auth/gpt02/b00106-recovery-otp/issue",requireAuth,b00106RecoveryOtp.issue);
+router.post("/auth/gpt02/b00106-recovery-otp/confirm",requireAuth,b00106RecoveryOtp.confirm);
+
+// Separate successor action. Same verified Google Owner/SMTP/ledger ports,
+// exact reviewed image and protected host checkpoint; default OFF.
+const b00106SuccessorOtp=createB00106SuccessorOtpHandlers({
+  getPorts:()=>createB00106SuccessorRuntimePorts(),
+  verifyOwner:({req,googleAccessToken})=>verifyB00106HttpOwner({
+    req,googleAccessToken,identityScope:"B00106_SUCCESSOR"
+  }),
+});
+router.get("/auth/gpt02/b00106-successor-otp/status",requireAuth,b00106SuccessorOtp.status);
+router.post("/auth/gpt02/b00106-successor-otp/issue",requireAuth,b00106SuccessorOtp.issue);
+router.post("/auth/gpt02/b00106-successor-otp/confirm",requireAuth,b00106SuccessorOtp.confirm);
 
 router.post("/auth/logout", (_req: Request, res: Response): void => {
   res.json({ message: "Logged out. Please clear your token on the client." });

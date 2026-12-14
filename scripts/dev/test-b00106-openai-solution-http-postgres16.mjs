@@ -2,6 +2,9 @@
 // No hosted database, OpenClaw invocation, native provider request or live acceptance occurs.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
+import {mkdtempSync,rmSync,readFileSync,chmodSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {findFixtureLoopbackPort,isDisposableLoopbackPortCollision} from './disposable-http-loopback.mjs';
@@ -11,6 +14,7 @@ import {CONFIG,initialFixture,solverFixture,executionFixture} from './b00106-evi
 import {receiverAck} from './b00106-openai-solution-orchestration.mjs';
 import {postgresTcpArgs,waitForPostgresTcp,parseDockerLoopbackPublishedPort} from './postgres-tcp-fixture.mjs';
 const name='b00106-solution-fixture-'+process.pid;
+const nextIntentEnabled=process.argv.includes('--b00107-next-intent-fixture');
 let pgPort; // Docker chooses an available localhost port.
 let httpPort,base;
 const batchId=B006_BATCH,jobKey=B006_JOB,secret='synthetic-b006-session-secret-never-hosted';
@@ -40,7 +44,7 @@ async function start(admitted){
  httpPort=await findFixtureLoopbackPort();base='http://127.0.0.1:'+httpPort+'/api';
  appLog='';app=spawn(process.execPath,['artifacts/api-server/dist/index.mjs'],{env:{PATH:process.env.PATH,NODE_ENV:'development',APP_ENV:'development',SESSION_SECRET:secret,
   DB_SSL:'false',DB_POOL_MAX:'4',DISABLE_BACKGROUND_SCHEDULERS:'true',SUPABASE_DATABASE_URL_DEV:'postgres://postgres@127.0.0.1:'+pgPort+'/postgres',
-  AI_TASK_BRIDGE_TOKEN:producer,AI_TASK_BRIDGE_ACK_TOKEN:receiver,AI_TASK_DEV_OPENCLAW_QUEUE_ENABLED:'true',HOST:'127.0.0.1',PORT:String(httpPort),
+  AI_TASK_BRIDGE_TOKEN:producer,AI_TASK_BRIDGE_ACK_TOKEN:receiver,AI_TASK_DEV_OPENCLAW_QUEUE_ENABLED:'true',AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED:nextIntentEnabled?'true':'false',HOST:'127.0.0.1',PORT:String(httpPort),
   ...(admitted?{AI_TASK_DEV_B00106_ENABLED:'true',AI_TASK_DEV_B00106_PROJECT_REF:B006_PROJECT,AI_TASK_DEV_B00106_RELEASE_ID:CONFIG.releaseId,
    AI_TASK_DEV_B00106_SOURCE_COMMIT:CONFIG.sourceCommit,AI_TASK_DEV_B00106_OPENAI_MODEL:CONFIG.model,AI_TASK_DEV_B00106_NODE_BIN:CONFIG.node}:{})
  },stdio:['ignore','pipe','pipe']});
@@ -66,14 +70,92 @@ try{
  run('run','-d','--rm','--name',name,'-p','127.0.0.1::5432','-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:16-alpine');
  pgPort=parseDockerLoopbackPublishedPort(run('port',name,'5432/tcp'));
  await waitForPostgresTcp(name);
+ if(!nextIntentEnabled){
+  // Same disposable Docker cluster; separate empty, explicitly marked database.
+  sql('CREATE DATABASE b00106_successor_registry_qa');
+  sql("ALTER DATABASE b00106_successor_registry_qa SET cst.b00106_successor_fixture='DISPOSABLE_REGISTRY_ONLY'");
+  // A short-lived, synthetic CA enables real TLS for the three existing
+  // OTP principals in this exact local registry. No hosted credentials.
+  const tlsDir=mkdtempSync(join(tmpdir(),'b00106-successor-fixture-tls-'));
+  try{
+   const cert=join(tlsDir,'server.crt'),key=join(tlsDir,'server.key');
+   execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1','-keyout',key,'-out',cert],{stdio:'ignore',timeout:20000});
+   chmodSync(key,0o600);
+   run('cp',key,name+':/var/lib/postgresql/server.key');
+   run('cp',cert,name+':/var/lib/postgresql/server.crt');
+   run('exec','-u','root',name,'sh','-c','chmod 600 /var/lib/postgresql/server.key && chown postgres:postgres /var/lib/postgresql/server.key /var/lib/postgresql/server.crt');
+   sql("ALTER SYSTEM SET ssl='on'");
+   sql("ALTER SYSTEM SET ssl_cert_file='/var/lib/postgresql/server.crt'");
+   sql("ALTER SYSTEM SET ssl_key_file='/var/lib/postgresql/server.key'");
+   assert.equal(sql('SELECT pg_reload_conf()'),'t');
+   let sslReady=false;
+   for(let n=0;n<40;n++){
+    if(sql('SHOW ssl')==='on'){sslReady=true;break}
+    await delay(100);
+   }
+   assert.equal(sslReady,true,'Disposable PostgreSQL TLS not ready');
+   execFileSync(process.execPath,['--test','scripts/dev/b00106-successor-registry-pg.qa.mjs'],{
+    stdio:'inherit',timeout:60000,env:{PATH:process.env.PATH,NODE_ENV:'test',APP_ENV:'development',
+     B00106_SUCCESSOR_DISPOSABLE_REGISTRY:'true',B00106_SUCCESSOR_TEST_CA_PEM:readFileSync(cert,'utf8'),
+     B00106_SUCCESSOR_TEST_DSN:'postgres://postgres@127.0.0.1:'+pgPort+'/b00106_successor_registry_qa'}});
+  }finally{rmSync(tlsDir,{recursive:true,force:true})}
+ }
  sql('CREATE TABLE IF NOT EXISTS ai_tasks(id INTEGER PRIMARY KEY)');
  for(const file of ['20261129_dev_autonomous_batches.sql','20261130_dev_batch_bridge_identity.sql','20261130_dev_batch_dispatch_outbox.sql']){
   run('cp','artifacts/api-server/migrations/'+file,name+':/tmp/'+file);run(...postgresTcpArgs(name,'-f','/tmp/'+file));
+ }
+ if(nextIntentEnabled){
+  run('cp','scripts/dev/b00107-sequential-outbox-review-candidate.sql',name+':/tmp/b00107-review.sql');
+  run(...postgresTcpArgs(name,'-f','/tmp/b00107-review.sql'));
  }
  sql("CREATE SCHEMA ai_task_bridge; CREATE TABLE ai_task_bridge.jobs(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),source text NOT NULL,external_id text NOT NULL,idempotency_key text NOT NULL,title text NOT NULL,status text NOT NULL DEFAULT 'QUEUED',owner text,lease_token uuid,lease_until timestamptz,callback_id text,result_summary text,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),callback_received_at timestamptz,result_verified_at timestamptz,source_session_id text,UNIQUE(source,idempotency_key)); CREATE TABLE ai_task_bridge.job_events(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),job_id uuid NOT NULL REFERENCES ai_task_bridge.jobs(id),event_id text UNIQUE NOT NULL,kind text NOT NULL,sender text NOT NULL,payload jsonb,received_at timestamptz DEFAULT now());");
  sql("INSERT INTO autonomous_batches(id,company_id,label) VALUES('"+batchId+"','default','Disposable B006 solution fixture')");
  for(let i=1;i<=12;i++){const key='B001-'+String(i).padStart(2,'0');sql("INSERT INTO autonomous_batch_jobs(batch_id,job_key,title,status,checkpoint,evidence) VALUES('"+batchId+"','"+key+"','Synthetic fixture "+key+"','"+(i<=5?'PASS':'PENDING')+"','historical fixture checkpoint','[\"historical fixture evidence\"]')");}
  await start(false);
+ await check('generic registration rejects reserved successor identities even while B6 is disabled',async()=>{
+  const otherBatch=randomUUID(),key='b00106-successor:'+randomUUID(),child=key+':'+randomUUID();
+  const before=rows('SELECT * FROM ai_task_bridge.jobs ORDER BY id');
+  for(const [source,externalId,idempotencyKey] of [
+   ['OPENCLAW',child,'ordinary-key'],['OPENCLAW','ordinary-external',key],
+   ['AI_CORE',child.toUpperCase(),'ordinary-key'],['OPENCLAW','batch:'+otherBatch+':job:B001-06','ordinary-key'],
+   ['OPENCLAW',('batch:'+batchId+':job:'+jobKey).toLowerCase(),'ordinary-key']
+  ]){
+   const reply=await call('POST','/bridge/jobs',{source,externalId,idempotencyKey,title:'Synthetic reserved namespace'},producerHeader);
+   assert.equal(reply.status,409);assert.equal(reply.data.error,'B00106_SUCCESSOR_DEDICATED_LIFECYCLE_REQUIRED');
+  }
+  assert.deepEqual(rows('SELECT * FROM ai_task_bridge.jobs ORDER BY id'),before);
+ });
+ await check('generic endpoints cannot mutate a reserved bridge, including duplicate event replay',async()=>{
+  // Seed only this disposable test database; a reserved row is not actually
+  // registered by an application API and has no genuine Owner approval.
+  const child=randomUUID(),lease=randomUUID(),key='b00106-successor:'+randomUUID();
+  const callback='fixture-successor:'+child,path='/bridge/jobs/'+child,prior='fixture-reservation:'+child;
+  sql("INSERT INTO ai_task_bridge.jobs(id,source,external_id,idempotency_key,title,status,owner,lease_token,lease_until) VALUES("+
+    [child,'OPENCLAW',key+':'+child,key,'Reserved fixture','RUNNING','gpt02-dev',lease].map(quote).join(',')+",clock_timestamp()+interval '5 minutes')");
+  sql("INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload) VALUES("+
+    [child,prior,'SUCCESSOR_RESERVED_FIXTURE','fixture','{}'].map(quote).join(',')+")");
+  const state=()=>({jobs:rows("SELECT * FROM ai_task_bridge.jobs WHERE id="+quote(child)),
+   events:rows("SELECT * FROM ai_task_bridge.job_events WHERE job_id="+quote(child)+" ORDER BY id")});
+  const running=state();
+  for(const id of ['new-result',prior]){
+   assert.equal((await call('POST',path+'/result',{eventId:id,owner:'gpt02-dev',leaseToken:lease,callbackId:callback,resultSummary:'fixture'},producerHeader)).status,409);
+   assert.equal((await call('POST',path+'/fail',{eventId:id,owner:'gpt02-dev',leaseToken:lease,reason:'fixture'},producerHeader)).status,409);
+  }
+  assert.equal((await call('POST',path+'/renew',{owner:'gpt02-dev',leaseToken:lease,leaseSeconds:900},producerHeader)).status,409);
+  assert.deepEqual(state(),running);
+  sql("UPDATE ai_task_bridge.jobs SET status='WAITING_FOR_ACK',callback_id="+quote(callback)+" WHERE id="+quote(child));
+  const waiting=state();
+  for(const eventId of ['new-ack',prior]){
+   assert.equal((await call('POST',path+'/ack',{eventId,callbackId:callback,receiver:'fixture-receiver',accepted:true},receiverHeader)).status,409);
+  }
+  assert.deepEqual(state(),waiting);
+  sql("UPDATE ai_task_bridge.jobs SET status='QUEUED',lease_until=NULL,lease_token=NULL,callback_id=NULL WHERE id="+quote(child));
+  const queued=state();
+  assert.equal((await call('POST',path+'/claim',{owner:'gpt02-dev',leaseSeconds:900},producerHeader)).status,409);
+  assert.deepEqual(state(),queued);
+  sql("DELETE FROM ai_task_bridge.job_events WHERE job_id="+quote(child));
+  sql("DELETE FROM ai_task_bridge.jobs WHERE id="+quote(child));
+ });
  await check('default-off functional routes and UUID-case progress guards preserve every batch row',async()=>{
   const before=batchRows();assert.deepEqual((await call('GET',jobPath+'/openai-solution-admission')).data,{enabled:false,proposal:true,predecessorReady:false,config:null});
   for(const suffix of ['openai-solution-preflight','openai-solution-failure','openai-solution-claim','openai-solution-plan','openai-solution-result'])assert.equal((await call(suffix.endsWith('preflight')?'GET':'POST',workerPath(suffix),suffix.endsWith('preflight')?undefined:{},producerHeader)).status,404);
@@ -213,7 +295,18 @@ try{
   sql("UPDATE ai_task_bridge.job_events SET sender='gpt02-dev' WHERE kind='CALLBACK_ACK'");assert.equal((await call('POST',jobPath+'/accept-verified-bridge',{acceptanceKind:'FUNCTIONAL'})).status,409);
   sql("UPDATE ai_task_bridge.job_events SET sender='synthetic-independent-receiver' WHERE kind='CALLBACK_ACK'");
  });
+ if(nextIntentEnabled)await check('synthetic outbox insertion failure rolls back Owner acceptance and leaves no successor intent',async()=>{
+  const before=batchRows();
+  sql("ALTER TABLE autonomous_batch_dispatch_outbox ADD CONSTRAINT synthetic_next_intent_failure CHECK(job_key<>'B001-07')");
+  try{
+   const denied=await call('POST',jobPath+'/accept-verified-bridge',{acceptanceKind:'FUNCTIONAL'});
+   assert.equal(denied.status,503,JSON.stringify(denied));
+   assert.deepEqual(batchRows(),before);
+   assert.equal(sql("SELECT count(*) FROM autonomous_batch_dispatch_outbox WHERE batch_id='"+batchId+"' AND job_key='B001-07'"),'0');
+  }finally{sql("ALTER TABLE autonomous_batch_dispatch_outbox DROP CONSTRAINT synthetic_next_intent_failure");}
+ });
  await check('exact functional receipt chain completes once, retains failure history, and preserves B5 and other jobs',async()=>{
+  assert.equal(sql("SELECT count(*) FROM autonomous_batch_dispatch_outbox WHERE batch_id='"+batchId+"' AND job_key='B001-07'"),'0');
   const history=job().evidence,result=await call('POST',jobPath+'/accept-verified-bridge',{acceptanceKind:'FUNCTIONAL'});assert.equal(result.status,200,JSON.stringify(result));assert.equal(result.data.acceptanceKind,'FUNCTIONAL');
   const completed=job();assert.equal(completed.status,'PASS');assert.match(completed.checkpoint,/^FUNCTIONAL_COMPLETE_B00106 /);assert.deepEqual(completed.evidence.slice(0,history.length),history);
   const replay=await call('POST',jobPath+'/accept-verified-bridge',{acceptanceKind:'FUNCTIONAL'});assert.equal(replay.status,200);assert.equal(replay.data.alreadyAccepted,true);assert.deepEqual(job(),completed);
@@ -221,7 +314,13 @@ try{
   assert.deepEqual(batchRows().filter(j=>j.job_key!==jobKey),preserved);
   assert.equal(sql("SELECT count(*) FROM ai_task_bridge.job_events WHERE kind='JOB_CLAIMED'"),'2');
   for(const kind of ['WORKER_FAILED','RESULT_RECORDED','CALLBACK_ACK'])assert.equal(sql("SELECT count(*) FROM ai_task_bridge.job_events WHERE kind="+quote(kind)),'1');
-  assert.equal(sql("SELECT count(*) FROM autonomous_batch_dispatch_outbox WHERE batch_id='"+batchId+"' AND job_key='B001-07'"),'0');
+  assert.equal(sql("SELECT count(*) FROM autonomous_batch_dispatch_outbox WHERE batch_id='"+batchId+"' AND job_key='B001-07'"),nextIntentEnabled?'1':'0');
+  assert.equal(result.data.nextJobIntentQueued,nextIntentEnabled?true:undefined);
+  if(nextIntentEnabled){
+   assert.equal(sql("SELECT status||':'||trigger_job_key FROM autonomous_batch_dispatch_outbox WHERE batch_id='"+batchId+"' AND job_key='B001-07'"),'PENDING:B001-06');
+   assert.equal(sql("SELECT count(*) FROM ai_task_bridge.jobs WHERE external_id='batch:"+batchId+":job:B001-07'"),'0');
+   console.log('B00107_ACCEPTED_EVENT_INTENT_FIXTURE_PASS: exact acceptance creates one pending intent; replay no duplicate; no B00107 worker or bridge');
+  }
  });
  console.log('B00106_OPENAI_SOLUTION_HTTP_POSTGRES16_FIXTURE_PASS checks='+checks+' liveBatchTouched=false realOpenClawExecuted=false runtimeAdmissionGranted=false');
 }finally{await stop();try{run('rm','-f',name);}catch{}}

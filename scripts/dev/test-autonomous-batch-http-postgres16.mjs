@@ -43,6 +43,19 @@ try {
  const jobs=Array.from({length:12},(_,i)=>({jobKey:`J${String(i+1).padStart(2,'0')}`,title:`Synthetic ${i+1}`}));
  const created=await call('POST','','super_admin','company-a',{label:'Batch 001',jobs});assert.equal(created.status,201,JSON.stringify(created));assert.equal(created.data.jobs.length,12);const id=created.data.batchId;
  const duplicate=await call('POST','','super_admin','company-a',{label:'Batch 001',jobs});assert.equal(duplicate.status,409);
+ // Reserved B001-06 cannot be created through the ordinary registry, including aliases.
+ for(const reserved of ['B001-06','b001-06',' B001-06 ']){
+  const denied=await call('POST','','super_admin','company-a',{label:'Reserved synthetic test',jobs:[{jobKey:'J01',title:'Ordinary'},{jobKey:reserved,title:'Reserved'}]});
+  assert.equal(denied.status,409,JSON.stringify(denied));assert.equal(denied.data.error,'B00106_DEDICATED_REGISTRATION_REQUIRED');
+ }
+ const reservedList=await call('GET','','super_admin','company-a');
+ assert.ok(!reservedList.data.some(b=>b.label==='Reserved synthetic test'));
+ const reservedPatch=await call('PATCH',`/${id}/jobs/B001-06`,'super_admin','company-a',{status:'PASS',evidence:['synthetic only']});
+ assert.equal(reservedPatch.status,409);assert.equal(reservedPatch.data.error,'B00106_GUARDED_PROGRESS_REQUIRED');
+ const reservedAccept=await call('POST',`/${id}/jobs/B001-06/accept-verified-bridge`,'super_admin','company-a',{});
+ assert.equal(reservedAccept.status,409);assert.equal(reservedAccept.data.error,'B00106_DEDICATED_ACCEPTANCE_REQUIRED');
+ console.log('B00106_RESERVED_HTTP_PASS: THREE_REGISTRATION_ALIASES_DENIED NO_PARTIAL_BATCH PATCH_DENIED ACCEPT_DENIED');
+
  const list=await call('GET','','super_admin','company-a');assert.equal(list.status,200);assert.equal(list.data[0].job_count,12);
  const hidden=await call('GET',`/${id}`,'super_admin','company-b');assert.equal(hidden.status,404);
  const bad=await call('PATCH',`/${id}/jobs/J01`,'super_admin','company-a',{status:'PASS',evidence:[]});assert.equal(bad.status,400);

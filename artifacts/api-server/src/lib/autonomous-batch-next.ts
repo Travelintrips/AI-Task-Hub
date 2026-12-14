@@ -11,5 +11,10 @@ export function nextBatchDispatch(jobs:readonly BatchJob[], event:BatchEvent):st
   const sorted=[...jobs].sort((a,b)=>a.job_key.localeCompare(b.job_key));
   const index=sorted.findIndex(j=>j.job_key===event.jobKey);
   if(index<0)return null;
-  return sorted.slice(index+1).find(j=>j.status==='PENDING')?.job_key??null;
+  // Reject ambiguous registry rows, unfinished predecessors and stale PASS events.
+  if(new Set(sorted.map(j=>j.job_key)).size!==sorted.length) return null;
+  if(index<0||sorted.slice(0,index+1).some(j=>j.status!=='PASS')) return null;
+  const remaining=sorted.slice(index+1);
+  if(remaining.some(j=>j.status!=='PENDING')) return null;
+  return remaining[0]?.job_key??null;
 }

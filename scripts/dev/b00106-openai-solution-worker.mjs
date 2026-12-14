@@ -5,7 +5,7 @@ import {spawn} from 'node:child_process';
 import {mkdir,lstat,open,readFile} from 'node:fs/promises';
 import {join,win32} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {B006_WORKER,B006_SOURCE,B006_EVIDENCE,scopeFor,validateRelease,evidenceHash,canonicalJson,projectB006Native,b006Command,findProof} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {B006_WORKER,B006_SOURCE,B006_EVIDENCE,scopeFor,validateRelease,evidenceHash,canonicalJson,projectB006Native,b006Command,findProof,requireB006ExecutableOperation,B006_RETIRED_OPERATION} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {POSTNATIVE_SOURCE} from '../../artifacts/api-server/src/lib/b00106-postnative-recovery.mjs';
 import {readB00106PostnativeFailureContext} from '../../artifacts/api-server/src/lib/b00106-postnative-failure-adapter.mjs';
 
@@ -32,6 +32,14 @@ export function matchesExistingOpenAIModel(value,model) {
 export function pinnedWorkerSessionKey(value,{phase,operationId,sourceCommit}) {
   const scope=scopeFor(operationId);
   const base='batch-'+scope.batchId+'-'+scope.jobKey+'-'+phase;
+  if(value?.successorReservation!==undefined){
+   const r=value.successorReservation;
+   if(!r||Object.keys(r).sort().join('|')!=='parentBridgeId|reservationSha256|successorId'||
+    r.parentBridgeId!==B006_RETIRED_OPERATION||r.successorId!==scope.operationId||
+    r.successorId.toLowerCase()===B006_RETIRED_OPERATION||!/^[a-f0-9]{64}$/.test(r.reservationSha256??''))
+    fail('B00106_SUCCESSOR_SESSION_BINDING_REQUIRED');
+   return base+'-successor-'+scope.operationId;
+  }
   if(!['solve','execute'].includes(phase)||
      value?.failureProof?.kind!=='B00106_POSTNATIVE_FAILURE_PROOF')return base;
   // A new generation MUST NOT reuse the preexisting solver/execute session.
@@ -143,7 +151,7 @@ function nativeJson(bytes) {
 }
 export async function runB006Worker({phase,operationId,sourceCommit,env=process.env,platform=process.platform,runNative,now=Date.now}) {
   if(platform!=='win32'||env.AI_TASK_DEV_B00106_WORKER_EXECUTE!=='true')fail('B00106_WORKER_EXECUTION_DISABLED');
-  scopeFor(operationId);if(!/^[a-f0-9]{40}$/.test(sourceCommit??'')||!TIMEOUT[phase])fail('B00106_WORKER_SCOPE_REQUIRED');
+  requireB006ExecutableOperation(operationId);if(!/^[a-f0-9]{40}$/.test(sourceCommit??'')||!TIMEOUT[phase])fail('B00106_WORKER_SCOPE_REQUIRED');
   const directory=join(B006_EVIDENCE,operationId),stat=await lstat(directory);
   if(!stat.isDirectory()||stat.isSymbolicLink())fail('B00106_WORKER_DIRECTORY_UNSAFE');
   const bytes=await readBounded(join(directory,phase+'-instruction.json'));

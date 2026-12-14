@@ -1,0 +1,204 @@
+// Dedicated successor coordinator. Reuses the existing source-plan and
+// worker instruction contract, never generic registration or dispatch.
+// A private durable journal precedes every external mutation. Unknown
+// outcomes are reconciled by readback, never silently retried.
+import {B006_BATCH,B006_JOB,B006_WORKER,B006_RETIRED_OPERATION,scopeFor,canonicalJson,evidenceHash,findProof,artifactPath}
+ from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {successorIdentity} from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
+import {sourcePlan,workerInstruction,assertBudget} from './b00106-openai-solution-orchestration.mjs';
+import {inspectSuccessorNativePhase} from './b00106-successor-native-readback.mjs';
+const prefix='/api/bridge/dev/batches/'+B006_BATCH+'/jobs/'+B006_JOB+'/successor';
+export const SUCCESSOR_INTERNAL_BASE='http://127.0.0.1:18181';
+const deny=x=>{throw Error('B00106_SUCCESSOR_COORDINATOR_'+x)};
+const exact=(o,ks)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join('|')===ks.slice().sort().join('|');
+const same=(a,b)=>canonicalJson(a)===canonicalJson(b);
+const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(x);
+const stages=['reserve','claim-initial','handoff-initial','failure','claim-remedial','handoff-solve','plan','stage-solution','handoff-execute','result'];
+const producerActions=['reserve','claim-initial','failure','claim-remedial','plan','result'];
+const receiverActions=['complete'];
+// Only static, public denial categories may enter the durable intent journal.
+// Never persist a response body or change reconciliation/retry semantics.
+const conflicts=new Map([
+ ['B00106_SUCCESSOR_CHECKPOINT_EXACT_FRESH_PROOF_REQUIRED','CHECKPOINT_PROOF'],
+ ['B00106_SUCCESSOR_CHECKPOINT_AUTHENTICATED_CURRENT_HOST_REQUIRED','HOST_PROOF'],
+ ['B00106_SUCCESSOR_CHECKPOINT_SUCCESSOR_STATE_MISMATCH','STATE_MISMATCH'],
+ ['B00106_SUCCESSOR_LIFECYCLE_ACTIVE_EXACT_LEASE_REQUIRED','LEASE'],
+ ['B00106_SUCCESSOR_LIFECYCLE_PHASE_ORDER_OR_REPLAY','PHASE'],
+ ['B00106_SUCCESSOR_LIFECYCLE_LIVE_HOST_RESERVATION_CHANGED','RESERVATION'],
+ ['B00106_SUCCESSOR_RUNTIME_NATIVE_EVIDENCE_REQUIRED','EVIDENCE'],
+ ['B00106_SUCCESSOR_RUNTIME_CONFIGURATION_CHANGED','CONFIGURATION']
+]);
+async function conflictSuffix(r){
+ try{
+  const n=Number(r.headers.get('content-length'));
+  if(!Number.isInteger(n)||n<1||n>512)return '';
+  const reader=r.body.getReader(),bytes=Buffer.alloc(n);
+  let used=0;
+  for(;;){
+   const {done,value}=await reader.read();
+   if(done)break;
+   if(!value.length||used+value.length>n){await reader.cancel();return ''}
+   bytes.set(value,used);used+=value.length;
+  }
+  if(used!==n)return '';
+  const raw=bytes.toString('utf8');
+  const obj=JSON.parse(raw);
+  const label=exact(obj,['error'])&&conflicts.get(obj.error);
+  if(label)return '_'+label;
+ }catch{/* A malformed or interrupted reply remains a generic conflict. */}
+ return '';
+}
+export function successorTransport({token,kind,enabled,fetchImpl=fetch}={}){
+ if(enabled!==true||!['producer','receiver'].includes(kind)||typeof token!=='string'||token.length<32||token.length>4096)
+  deny('TRANSPORT_DISABLED');
+ return async(action,body)=>{
+  const get=kind==='producer'&&action==='preflight'||kind==='receiver'&&action==='final-readback';
+  if(!get&&!(kind==='producer'?producerActions:receiverActions).includes(action))deny('PRINCIPAL_PATH_DENIED');
+  if(get&&body!==undefined)deny('READ_ONLY_BODY_DENIED');
+  let r;
+  try{r=await fetchImpl(SUCCESSOR_INTERNAL_BASE+prefix+'/'+action,{method:get?'GET':'POST',
+   redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+token,Accept:'application/json',
+   ...(!get?{'Content-Type':'application/json'}:{})},...(!get?{body:JSON.stringify(body??{})}:{}),
+   signal:AbortSignal.timeout(45000)});}
+  catch{deny('TRANSPORT_UNCERTAIN_RECONCILE')}
+  if(!r.ok)deny('HTTP_'+r.status+(r.status===409?await conflictSuffix(r):''));
+  const raw=await r.text();if(raw.length>1048576)deny('RESPONSE_LIMIT');
+  try{return JSON.parse(raw)}catch{deny('RESPONSE_UNCERTAIN_RECONCILE')}
+ };
+}
+export function createSuccessorCoordinator({config,manifest,successorId,store,request,readBundle,writeHandoff,stageSolution,now=Date.now}={}){
+ const identity=successorIdentity(successorId),scope=scopeFor(successorId);
+ const plan=sourcePlan(config,manifest),planHash=evidenceHash({config,plan,identity});
+ if(!store?.readEntry||!store?.writeState||!store?.withLock||typeof request!=='function'||typeof now!=='function')
+  deny('DURABLE_STORE_REQUIRED');
+ const required=(s,k)=>{const v=s.steps[k]?.result;if(!v)deny('REQUIRED_'+k.toUpperCase().replaceAll('-','_'));return v};
+ function validate(s){
+  if(!exact(s,['version','planHash','steps'])||s.version!==1||s.planHash!==planHash||!s.steps||Array.isArray(s.steps))deny('JOURNAL_CHANGED');
+  const keys=Object.keys(s.steps);
+  if(keys.some(k=>!stages.includes(k)))deny('UNEXPECTED_STAGE');
+  for(let i=0;i<stages.length;i++){
+   const k=stages[i],entry=s.steps[k];if(!entry)continue;
+   if(stages.slice(0,i).some(prev=>!s.steps[prev]?.result))deny('OUT_OF_ORDER_JOURNAL');
+   if(!entry||entry.intent!==true||!hex(entry.inputHash)||!Number.isFinite(Date.parse(entry.requestedAt))||
+    Object.keys(entry).some(x=>!['intent','inputHash','requestedAt','result','error','instruction'].includes(x))||
+    (entry.result!==undefined&&(!entry.result||typeof entry.result!=='object'||Array.isArray(entry.result)))||
+    (entry.instruction!==undefined&&(!k.startsWith('handoff-')||evidenceHash(entry.instruction)!==entry.inputHash)))deny('JOURNAL_ENTRY_CHANGED');
+  }
+ }
+ async function locked(work){return store.withLock(async()=>{
+  const entry=await store.readEntry('state.json');
+  if(!entry||typeof entry.found!=='boolean')deny('DURABLE_READ_REQUIRED');
+  const s=entry.found?entry.value:{version:1,planHash,steps:{}};validate(s);
+  const save=async()=>{validate(s);await store.writeState(structuredClone(s))};
+  return work(s,save);
+ })}
+ async function once(s,save,k,input,run,reconcile){
+  const digest=evidenceHash(input),old=s.steps[k];
+  if(old){
+   if(old.inputHash!==digest)deny('INTENT_CHANGED');
+   if(old.result)return old.result;
+   if(reconcile){const result=await reconcile();if(result){old.result=result;delete old.error;await save();return result}}
+   deny('UNRESOLVED_'+k.toUpperCase().replaceAll('-','_'));
+  }
+  s.steps[k]={intent:true,inputHash:digest,requestedAt:new Date(now()).toISOString()};
+  await save();
+  try{const r=await run();s.steps[k].result=r;await save();return r}
+  catch(e){s.steps[k].error=/^B00106_[A-Z0-9_]+$/.test(e?.message??'')?e.message:'B00106_SUCCESSOR_UNCERTAIN';await save();throw e}
+ }
+ function reservation(s){const r=required(s,'reserve');return {parentBridgeId:identity.parentBridgeId,successorId,reservationSha256:r.reservationSha256}}
+ function checkedPreflight(r,s){
+  if(r?.successorId!==successorId||r.parentBridgeId!==identity.parentBridgeId||
+   r.reservationSha256!==reservation(s).reservationSha256||!same(r.config,config))deny('PREFLIGHT_CHANGED');
+  return r;
+ }
+ function claim(r,s,phase){
+  const task=r?.task;
+  if(r?.accepted!==true||r.reservationSha256!==reservation(s).reservationSha256||
+   task?.id!==successorId||task.status!=='RUNNING'||task.owner!==B006_WORKER||
+   !uuid(task.lease_token)||!Number.isFinite(Date.parse(task.lease_until)))deny('EXACT_CLAIM_REQUIRED');
+  assertBudget(task,phase,now());return r;
+ }
+ async function handoff(s,save,phase,task,failure,solution){
+  if(typeof writeHandoff!=='function')deny('HANDOFF_ADAPTER_REQUIRED');
+  const key='handoff-'+phase,existing=s.steps[key];
+  if(existing?.result)return existing.result;
+  const ins=existing?.instruction??workerInstruction({config,manifest,scope,phase,task,
+   failureProof:failure,solutionProof:solution,successorReservation:reservation(s),now:now()});
+  if(existing){
+   // Rewriting is allowed only through a readback-capable immutable
+   // handoff adapter; it must return the same bytes, never invoke a model.
+   if(existing.inputHash!==evidenceHash(ins))deny('INSTRUCTION_CHANGED');
+  }else{
+   s.steps[key]={intent:true,inputHash:evidenceHash(ins),instruction:ins,requestedAt:new Date(now()).toISOString()};
+   await save();
+  }
+  const h=await writeHandoff(phase,ins);
+  if(h?.instructionSha256!==evidenceHash(canonicalJson(ins)+'\n'))deny('HANDOFF_READBACK_REQUIRED');
+  const result={phase,successorId,reservationSha256:reservation(s).reservationSha256,
+   instructionSha256:h.instructionSha256,pending:true};
+  s.steps[key].result=result;await save();return result;
+ }
+ async function record(s,save,phase,key,proofKey,task,failure,solution){
+  if(typeof readBundle!=='function')deny('INDEPENDENT_FILE_ADAPTER_REQUIRED');
+  if(s.steps[key]?.result)return s.steps[key].result;
+  const handoff=required(s,'handoff-'+phase),ins=s.steps['handoff-'+phase].instruction;
+  const bundle=await readBundle(phase);
+  const c=inspectSuccessorNativePhase({bundle,phase,config,reservation:reservation(s),failure,solution});
+  if(c.filesSha256[phase+'-instruction.json']!==handoff.instructionSha256||
+    c.parsed.report.release.releaseHash!==ins.release.releaseHash)deny('HANDOFF_NATIVE_MISMATCH');
+  const body={...c.observed,leaseToken:task.lease_token};
+  const inputHash=evidenceHash({native:c.parsed.native,observation:c.observed.observation,leaseFenceHash:evidenceHash(task.lease_token)});
+  const proofKind=phase==='initial'?'B00106_FAILURE_PROOF':phase==='solve'?'B00106_SOLUTION_PROOF':'B00106_EXECUTION_PROOF';
+  const verify=r=>{
+   const p=findProof([JSON.stringify(r?.proof)],proofKind,scope,config);
+   if(p.inputHash!==inputHash||p.report.release.releaseHash!==ins.release.releaseHash||
+    !same(p.native,c.parsed.native))deny('RECORD_PROOF_CHANGED');
+   if(phase==='solve'&&p.solutionHash!==c.parsed.solutionHash)deny('SOLUTION_PROOF_CHANGED');
+   if(phase==='execute'&&p.resultReceiptId!==r.receiptId)deny('RESULT_RECEIPT_CHANGED');
+   return r;
+  };
+  return once(s,save,key,{inputHash,bundleSha256:c.bundleSha256},async()=>{
+   const r=await request(key,body);if(r?.recorded!==true)deny('RECORD_REQUIRED');return verify(r);
+  },async()=>{
+   const current=checkedPreflight(await request('preflight'),s),p=current.proofs?.[proofKey];
+   if(!p||p.inputHash!==inputHash)return null;
+   return verify({recorded:true,proof:p,status:current.bridgeStatus,duplicate:true,...(phase==='execute'?{receiptId:p.resultReceiptId}:{})});
+  });
+ }
+ return Object.freeze({
+  inspect:()=>locked(async s=>({successorId,planHash,steps:Object.fromEntries(Object.entries(s.steps).map(([k,v])=>[k,{intent:true,completed:!!v.result,error:v.error??null}]))})),
+  initial:()=>locked(async(s,save)=>{
+   await once(s,save,'reserve',{successorId,candidateSha:config.sourceCommit},async()=>{
+    const r=await request('reserve',{});if(r?.successorId!==successorId||!hex(r.reservationSha256)||!uuid(r.receiptId)||r.grantsClaim!==false||r.grantsExecution!==false||r.grantsAck!==false)deny('RESERVATION_READBACK_REQUIRED');return r;
+   });
+   const r=await once(s,save,'claim-initial',reservation(s),async()=>claim(await request('claim-initial',{}),s,'initial'));
+   return handoff(s,save,'initial',r.task);
+  }),
+  'record-initial':()=>locked((s,save)=>record(s,save,'initial','failure','failure',required(s,'claim-initial').task)),
+  solve:()=>locked(async(s,save)=>{
+   const failure=required(s,'failure').proof;
+   if(!s.steps['claim-remedial']?.intent){
+    const p=checkedPreflight(await request('preflight'),s);
+    if(p.proofs?.failure?.proofHash!==failure.proofHash)deny('FAILURE_READBACK_CHANGED');
+    if(p.recoveryEligible!==true)return {waiting:true,leaseExpiresAt:p.leaseExpiresAt,reason:'B00106_WAIT_FOR_NATURAL_LEASE_EXPIRY'};
+   }
+   const r=await once(s,save,'claim-remedial',{...reservation(s),failureProofHash:failure.proofHash},async()=>{
+    const r=claim(await request('claim-remedial',{}),s,'solve');
+    if(r.failureProof?.proofHash!==failure.proofHash||!same(r.config,config))deny('REMEDIAL_CLAIM_CHANGED');return r;
+   });
+   return handoff(s,save,'solve',r.task,failure);
+  }),
+  'record-solve':()=>locked((s,save)=>record(s,save,'solve','plan','solution',required(s,'claim-remedial').task,required(s,'failure').proof)),
+  execute:()=>locked(async(s,save)=>{
+   const failure=required(s,'failure').proof,solution=required(s,'plan').proof,task=required(s,'claim-remedial').task;
+   if(!s.steps['handoff-execute']?.result)assertBudget(task,'execute',now());
+   if(typeof stageSolution!=='function')deny('SOLUTION_ADAPTER_REQUIRED');
+   const value={path:artifactPath(scope,'solution.json'),bytes:solution.solutionBytes,sha256:solution.solutionHash,successorId};
+   const read=async()=>{const p=await stageSolution(value);if(p?.sha256!==value.sha256||p.path!==value.path)deny('SOLUTION_FILE_READBACK_REQUIRED');return p};
+   await once(s,save,'stage-solution',value,read,read);
+   return handoff(s,save,'execute',task,failure,solution);
+  }),
+  'record-execute':()=>locked((s,save)=>record(s,save,'execute','result','execution',required(s,'claim-remedial').task,required(s,'failure').proof,required(s,'plan').proof))
+ });
+}

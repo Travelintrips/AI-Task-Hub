@@ -183,9 +183,9 @@ export function B00106OwnerSolution(props: Props) {
       Hanya tiga tahap untuk Owner. Pemeriksaan keamanan tetap dilakukan sistem, bukan meminta Anda mengulang OTP atau menandatangani setiap langkah teknis.
     </p>
     <ol className="space-y-2 text-sm" aria-label="Tiga tahap B001-06">
-      <li><strong>1. Owner — identitas</strong><p className="text-muted-foreground">Login Google dan OTP email hanya untuk identitas. Tidak otomatis menyetujui pekerjaan.</p></li>
-      <li><strong>2. OpenClaw — review teknis</strong><p className="text-muted-foreground">Gateway AI Core memverifikasi bukti OpenClaw. Jalur satu reviewer tanpa saksi Windows tambahan sedang disiapkan di DEV dan tetap terkunci sampai lulus.</p></li>
-      <li><strong>3. Owner dan AI Core — keputusan dan hasil</strong><p className="text-muted-foreground">{complete ? 'PASS telah dikonfirmasi dari checkpoint fungsional.' : 'Claim, worker, ACK, dan PROD tetap terkunci sampai izin dan bukti terpisah lulus.'}</p></li>
+      <li><strong>1. OpenClaw — review teknis</strong><p className="text-muted-foreground">Server memverifikasi bukti review dan ruang lingkup CST-DEV.</p></li>
+      <li><strong>2. Owner — persetujuan</strong><p className="text-muted-foreground">Satu OTP email untuk tindakan yang siap dan disetujui. Login Google membuktikan identitas; bukan persetujuan eksekusi.</p></li>
+      <li><strong>3. AI Core Executor — eksekusi dan FINAL ACK</strong><p className="text-muted-foreground">{complete ? 'PASS telah dikonfirmasi dari checkpoint fungsional.' : 'Claim, worker, ACK, dan PROD tetap terkunci sampai izin dan bukti terpisah lulus.'}</p></li>
     </ol>
     <p role="status" className="text-sm font-medium">Langkah berikut: {simple.nextInstruction}</p>
     {ownerActionFailed && <p role="alert" className="text-sm text-red-600">
@@ -205,8 +205,8 @@ export function B00106OwnerSolution(props: Props) {
       }}>
         Periksa status terbaru
       </Button>
-      <a href="/gpt02/b00106-owner-otp" className="text-sm text-primary underline underline-offset-2">
-        Buka OTP identitas
+      <a href="/gpt02/b00106-owner-otp?action=successor" className="text-sm text-primary underline underline-offset-2">
+        Buka persetujuan Owner (OTP)
       </a>
       {simple.action && actionLabel && <Button size="sm" disabled={busy ||
         (simple.action === 'accept' && admission.isFetching) ||
@@ -216,6 +216,7 @@ export function B00106OwnerSolution(props: Props) {
     </div>
     <details className="border-t pt-3 text-sm">
       <summary className="cursor-pointer font-medium">Detail teknis dan pemulihan khusus (opsional)</summary>
+      <a href="/gpt02/b00106-owner-otp?action=identity" className="text-sm text-primary underline underline-offset-2">Verifikasi identitas saja (opsional)</a>
       <div className="mt-3 space-y-3">
         <p className="text-xs text-muted-foreground">Termasuk jalur solusi OpenAI untuk coding sulit bila memang diaktifkan. Tidak ada penggunaan OpenAI dari tampilan status ini.</p>
     {admission.isFetching && <p role="status" className="text-sm">Membaca kesiapan B001-06…</p>}
