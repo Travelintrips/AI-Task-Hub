@@ -246,7 +246,7 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  // Native OpenClaw envelopes, Owner identity and mail are explicit fixtures;
  // the actual HMAC OTP and committed role-separated ledger are real.
  const config={...CONFIG,sourceCommit:intent.candidateSha};
- const life=createSuccessorLifecycleFixture({client:a,config,consentReadback:consent});
+ let life=createSuccessorLifecycleFixture({client:a,config,consentReadback:consent});
  const concurrentLife=createSuccessorLifecycleFixture({client:b,config,consentReadback:consent});
  const invalidLife=createSuccessorLifecycleFixture({client:a,config,consentReadback:{...consent,confirmationRecordSha256:h('9')}});
  const candidateRoot=await mkdtemp(join(tmpdir(),'b00106-full-local-'));
@@ -370,6 +370,7 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  first.workerRun=fixtureNative(first.report,'initial',{config});
  await assert.rejects(life.recordFailure({...first,leaseToken:randomUUID()}),/ACTIVE_EXACT_LEASE_REQUIRED/);
  const initialObserved=await capturePhase('initial',first);
+ let fail,priorReconciledEvents,priorReconciledLedger;
  if(expiredFixture){
   const state=await journal(),bundle=bundles.initial,leaseFenceHash=evidenceHash(normal.lease_token);
   const native=inspectSuccessorNativePhase({bundle,phase:'initial',config,reservation});
@@ -417,23 +418,40 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
   assert.deepEqual(after.ledger,before.ledger);assert.equal(after.next,before.next);
   for(const k of ['parentRowSha256','historySha256','oldFenceSha256','eventCount','claimCount','batchStatus'])assert.equal(after.parent[k],before.parent[k]);
   await assert.rejects(reconcileExpiredInitialFixture({client:a,proof}),/EXPIRED_TWO_EVENT_CLAIM_REQUIRED/);
-  // The original live-shaped parser does NOT accept this proposed event.
-  // This is a transaction candidate, not permission to resume a worker.
+  // Default consumer still denies the new event. Only the explicit disposable
+  // compatibility seam can read it, with all original lease checks retained.
   await assert.rejects(life.preflight(),/EXACT_HISTORY_REQUIRED/);
+  life=createSuccessorLifecycleFixture({client:a,config,consentReadback:consent,allowReconciledFixture:true});
+  const recorded=await life.preflight();
+  assert.equal(recorded.proofs.failure.reconciliationReceiptSha256,evidenceHash(after.events[2].payload.receipt));
+  const event=after.events[2],bad=structuredClone(event.payload);
+  bad.receipt.fingerprint=h('0');
+  await admin.query('UPDATE ai_task_bridge.job_events SET payload=$2::jsonb WHERE id=$1',[event.id,JSON.stringify(bad)]);
+  await assert.rejects(life.preflight(),/RECONCILED_FIXTURE_PROOF_CHANGED/);
+  await admin.query('UPDATE ai_task_bridge.job_events SET payload=$2::jsonb WHERE id=$1',[event.id,JSON.stringify(event.payload)]);
+  coordinator=createSuccessorCoordinator(options);
+  fail=await coordinator['record-initial'](); // readback only, no repeat POST
+  assert.equal(fail.duplicate,true);assert.equal(fail.status,'FAILED');
+  assert.equal(calls.filter(x=>x==='failure').length,0);
+  assert.equal(fail.proof.failureReceiptId,event.id);
+  assert.equal(fail.proof.inputHash,inputHash);
+  assert.equal((await journal()).steps.failure.result.proof.proofHash,fail.proof.proofHash);
+  await assert.rejects(life.recordFailure({...initialObserved,leaseToken:normal.lease_token}),/PHASE_ORDER/);
+  priorReconciledEvents=after.events;priorReconciledLedger=after.ledger;
   console.log('EXPIRED_INITIAL_RECONCILIATION=PASS; actual isolated registry; independent scoped observer, preserved first two events, rollback, one concurrent winner, replay denied, no claim or ACK; SYNTHETIC_ORIGIN_FIXTURE_ONLY');
-  return;
+ }else{
+  await assert.rejects(coordinator['record-initial'](),/B00106_TEST_TRANSPORT_UNCERTAIN/);
+  coordinator=createSuccessorCoordinator(options);
+  fail=await coordinator['record-initial']();
+  assert.equal(calls.filter(x=>x==='failure').length,1);
+  assert.equal(fail.duplicate,true);
+  assert.equal(fail.status,'FAILED');
+  await assert.rejects(life.recordFailure({...first,leaseToken:normal.lease_token}),/PHASE_ORDER/);
+  await assert.rejects(life.claimRemedial(),/WAIT_FOR_ORIGINAL_LEASE_EXPIRY/);
+  assert.equal((await coordinator.solve()).waiting,true);assert.equal(remedialDeliveryCount,0);
+  // Advance only the isolated fixture lease, not a real production clock.
+  await admin.query("UPDATE ai_task_bridge.jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",[child]);
  }
- await assert.rejects(coordinator['record-initial'](),/B00106_TEST_TRANSPORT_UNCERTAIN/);
- coordinator=createSuccessorCoordinator(options); // Reopen the same on-disk journal.
- const fail=await coordinator['record-initial']();
- assert.equal(calls.filter(x=>x==='failure').length,1);
- assert.equal(fail.duplicate,true);
- assert.equal(fail.status,'FAILED');
- await assert.rejects(life.recordFailure({...first,leaseToken:normal.lease_token}),/PHASE_ORDER/);
- await assert.rejects(life.claimRemedial(),/WAIT_FOR_ORIGINAL_LEASE_EXPIRY/);
- assert.equal((await coordinator.solve()).waiting,true);assert.equal(remedialDeliveryCount,0);
- // Advance only the isolated fixture lease, not a real production clock.
- await admin.query("UPDATE ai_task_bridge.jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",[child]);
  await rejectShortWindow(life.claimRemedial,'FAILED');
  await windowMinutes(30);
  const solveHandoff=await coordinator.solve();assert.equal(solveHandoff.pending,true);
@@ -464,7 +482,8 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  // Independent receiver reads filesystem bytes AGAIN, not worker-provided
  // observation hashes, and reads registry via the separate observer login.
  const observed={initial:initialObserved,solve:solveObserved,execute:executeObserved};
- const registry=await readSuccessorResultRegistry({client:observer,config});
+ if(expiredFixture)await assert.rejects(readSuccessorResultRegistry({client:observer,config}),/EXACT_HISTORY_REQUIRED/);
+ const registry=await readSuccessorResultRegistry({client:observer,config,allowReconciledFixture:expiredFixture});
  const planForReceiver={successorId:child,candidateSha:config.sourceCommit,mergeSha:'b'.repeat(40),config,configSha256:evidenceHash(config),exclusionSha256:registry.exclusionSha256};
  const receiverArchiveReceipt={kind:'B00106_SUCCESSOR_ADMINISTRATIVE_RECEIVER_RECEIPT',version:1,environment:'CST-DEV',host:'DELL',successorId:child,
   candidateSha:config.sourceCommit,mergeSha:planForReceiver.mergeSha,exclusionSha256:registry.exclusionSha256,
@@ -483,8 +502,9 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  await assert.rejects(readSuccessorDellPhase({phase:'initial',successorId:child,root:captureRoot}),/INITIAL_ALREADY_ADVANCED/);
  await assert.rejects(observeSuccessorResultFixture({client:admin,config,observed}),/EXACT_FIXTURE_CLIENT_REQUIRED/);
  const wrong=structuredClone(observed);wrong.execute.observation.outputSha256=h('a');
- await assert.rejects(observeSuccessorResultFixture({client:observer,config,observed:wrong}));
- const receiptProof=await observeSuccessorResultFixture({client:observer,config,observed});
+ await assert.rejects(observeSuccessorResultFixture({client:observer,config,observed:wrong,allowReconciledFixture:expiredFixture}));
+ if(expiredFixture)await assert.rejects(observeSuccessorResultFixture({client:observer,config,observed}),/EXACT_HISTORY_REQUIRED/);
+ const receiptProof=await observeSuccessorResultFixture({client:observer,config,observed,allowReconciledFixture:expiredFixture});
  await assert.rejects(life.complete({...receiptProof}),/INDEPENDENT_CURRENT_RECEIVER_REQUIRED/);
  // Failure of the last acceptance INSERT must roll back BOTH ACK and PASS.
  await admin.query("ALTER TABLE ai_task_bridge.job_events ADD CONSTRAINT fixture_reject_acceptance CHECK(kind<>'B00106_SUCCESSOR_ACCEPTED')");
@@ -496,7 +516,7 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  const accepted=await life.complete(receiptProof);
  assert.equal(accepted.status,'PASS');assert.equal(accepted.nextJobIntentQueued,false);
  await assert.rejects(life.complete(receiptProof),/PHASE_ORDER/);
- const final=await readSuccessorResultRegistry({client:observer,config,terminal:true});
+ const final=await readSuccessorResultRegistry({client:observer,config,terminal:true,allowReconciledFixture:expiredFixture});
  assert.equal(final.ackReceiptId,accepted.ackReceiptId);assert.equal(final.acceptanceReceiptId,accepted.acceptanceReceiptId);
  assert.equal(final.acceptanceProofHash,accepted.proof.proofHash);
  assert.equal(inspectSuccessorReceiverArchive({...archiveArgs,registry:final}).archiveManifestSha256,archive.archiveManifestSha256);
@@ -512,5 +532,16 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  assert.equal(await one(admin,"SELECT status FROM public.autonomous_batch_dispatch_outbox WHERE batch_id=$1 AND job_key='B001-07'",[B006_BATCH]),'PENDING');
  const replay=await runB006Qa({root:candidateRoot,operationId:child,sourceCommit:config.sourceCommit,phase:'execute'});
  assert.equal(replay.cached,true);assert.equal(replay.effectPerformed,false);
+ if(expiredFixture){
+  const events=await one(admin,'SELECT jsonb_agg(to_jsonb(e) ORDER BY received_at,id) FROM ai_task_bridge.job_events e WHERE job_id=$1',[child]);
+  assert.deepEqual(events.slice(0,3),priorReconciledEvents);
+  assert.equal(events.filter(e=>e.kind==='WORKER_FAILED').length,0);
+  assert.equal(events.filter(e=>e.kind==='JOB_CLAIMED').length,2);
+  assert.equal(events.filter(e=>e.kind===RECONCILED_EVENT).length,1);
+  const ledger=await one(admin,"SELECT jsonb_build_array((SELECT jsonb_agg(to_jsonb(i) ORDER BY action,issue_nonce_sha256) FROM ai_task_bridge.b00106_recovery_otp_issues i),(SELECT jsonb_agg(to_jsonb(a) ORDER BY action,issue_nonce_sha256) FROM ai_task_bridge.b00106_recovery_otp_attempts a),(SELECT jsonb_agg(to_jsonb(c) ORDER BY action,issue_nonce_sha256) FROM ai_task_bridge.b00106_recovery_otp_confirmations c))");
+  assert.deepEqual(ledger,priorReconciledLedger);
+  assert.equal(calls.filter(x=>x==='failure').length,0);
+  console.log('EXPIRED_INITIAL_FULL_FIXTURE_ACK=PASS; no repeat initial POST or native run; distinct reconciliation event; one repair; atomic ACK and acceptance; ledger/history preserved; SYNTHETIC_ONLY');
+ }
  console.log('SUCCESSOR_FULL_LOCAL_LIFECYCLE=PASS; real QA exit65->exit0, one repair, atomic claims and separate receiver/ACK, parent preserved; SYNTHETIC_NATIVE_AND_CONSENT_ONLY');
 });

@@ -3,7 +3,7 @@
 // This module is deliberately not imported by the live API/worker/receiver.
 // Real Origin/Owner/review authorization is NOT provided by this fixture.
 import {randomUUID} from 'node:crypto';
-import {canonicalJson,evidenceHash,B006_BATCH,B006_JOB,B006_WORKER,scopeFor}
+import {canonicalJson,evidenceHash,B006_BATCH,B006_JOB,B006_WORKER,scopeFor,sealProof}
  from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE as PARENT} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
 import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,inspectB00106SuccessorPredecessor}
@@ -89,7 +89,8 @@ function assess({j,events,parent,predecessor,observedAt},config,bundle,state){
  return {fingerprint,successorId:j.id,claimReceiptId:claim.id,reservationReceiptId:reservation.id,
   reservationSha256:plan.reservationSha256,originalLeaseExpiresAt:iso(j.lease_until),leaseFenceHash,
   nativeRunId:parsed.native.runId,observedFailureExit:parsed.artifact.exitCode,bundleSha256:a.bundleSha256,
-  inputHash,intentHash:failure.inputHash,observedAt:iso(observedAt)};
+  inputHash,intentHash:failure.inputHash,failedRequestAt:iso(failure.requestedAt),failedRequestError:failure.error,
+  capturedAt:iso(bundle.capturedAt),artifactRecordedAt:iso(parsed.artifact.recordedAt),observedAt:iso(observedAt)};
 }
 export async function observeExpiredInitialFixture({client,config,bundle,state}={}){
  await gate(client,true);
@@ -118,7 +119,15 @@ export async function reconcileExpiredInitialFixture({client,proof}={}){
   at(current.observedAt)-at(proof.observedAt)>5000)DENY('CURRENT_FINGERPRINT_REQUIRED');
   const id=randomUUID(),recordedAt=current.observedAt;
   const receipt=Object.freeze({kind:'B00106_EXPIRED_INITIAL_FIXTURE_RECONCILIATION',...current,recordedAt,...flags});
-  const e=one(await client.query('INSERT INTO ai_task_bridge.job_events(id,job_id,event_id,kind,sender,payload,received_at) VALUES($1,$2,$3,$4,$5,$6::jsonb,clock_timestamp()) RETURNING id::text AS id',[id,current.successorId,'b00106-initial-reconciled:'+current.claimReceiptId,RECONCILED_EVENT,SENDER,JSON.stringify({receipt})]));
+  const archive=inspectSuccessorNativePhase({bundle:a.bundle,phase:'initial',config:a.config,
+   reservation:{parentBridgeId:PARENT,successorId:current.successorId,reservationSha256:current.reservationSha256}});
+  // A historical evidence proof, not a newly submitted worker event.
+  const failureProof=sealProof('B00106_FAILURE_PROOF',{...scopeFor(current.successorId),...a.config,
+   recordedAt,native:archive.parsed.native,report:archive.parsed.report,observation:archive.parsed.observation,
+   normalClaimReceiptId:current.claimReceiptId,failureReceiptId:id,leaseFenceHash:current.leaseFenceHash,
+   inputHash:current.inputHash,previousCheckpoint:null,fixtureOnly:true,
+   reconciliationReceiptSha256:evidenceHash(receipt)});
+  const e=one(await client.query('INSERT INTO ai_task_bridge.job_events(id,job_id,event_id,kind,sender,payload,received_at) VALUES($1,$2,$3,$4,$5,$6::jsonb,clock_timestamp()) RETURNING id::text AS id',[id,current.successorId,'b00106-initial-reconciled:'+current.claimReceiptId,RECONCILED_EVENT,SENDER,JSON.stringify({receipt,proof:failureProof})]));
   const row=await client.query("UPDATE ai_task_bridge.jobs SET status='FAILED',result_summary=$2,updated_at=clock_timestamp() WHERE id=$1 AND status='RUNNING' AND lease_token=$3 AND lease_until=$4::timestamptz AND lease_until<clock_timestamp() AND result_summary IS NULL AND callback_id IS NULL AND callback_received_at IS NULL AND result_verified_at IS NULL RETURNING id::text AS id",[current.successorId,JSON.stringify({kind:'B00106_EXPIRED_INITIAL_FIXTURE_RECONCILIATION',receiptId:id,fingerprint:current.fingerprint}),s.j.lease_token,s.j.lease_until]);
   if(e.id!==id||one(row).id!==current.successorId)DENY('ATOMIC_RECONCILIATION_REQUIRED');
   await client.query('COMMIT');began=false;
