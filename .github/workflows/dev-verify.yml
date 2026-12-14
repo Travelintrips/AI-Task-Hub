@@ -521,6 +521,12 @@ jobs:
           cache: pnpm
       - name: Install locked test dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify B001-06 administrative reconciliation scope and default-OFF gates
+        run: node --test scripts/dev/b00106-expired-initial-admin-authority.test.mjs
+      - name: Verify expired B001-06 initial reconciliation candidate on disposable PG17
+        run: |
+          docker pull --quiet postgres:17-alpine
+          timeout --kill-after=10s 180s bash scripts/dev/test-b00106-expired-initial-pg17.sh
       - name: Bind actual Linux role processes to one disposable PostgreSQL transaction
         shell: bash
         run: |
