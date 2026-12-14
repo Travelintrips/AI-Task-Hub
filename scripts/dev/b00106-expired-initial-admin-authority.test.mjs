@@ -7,7 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {ACTUAL_SCOPE_SHA,inspectExpiredInitialAdminAuthority,verifyExpiredInitialScopeBinding,requireExpiredInitialAdminOffGates} from './b00106-expired-initial-admin-authority.mjs';
 import {verifyExpiredInitialReviewedSource} from './b00106-expired-initial-reviewed-source.mjs';
-import {runExpiredInitialAdmin} from './b00106-expired-initial-reconcile.mjs';
+import {runExpiredInitialAdmin,requireExactAdminAppend} from './b00106-expired-initial-reconcile.mjs';
 
 const scope=JSON.parse(await readFile(new URL('../../docs/ops/b00106-expired-initial-reconciliation-scope.json',import.meta.url),'utf8'));
 const now=Date.parse('2026-12-14T16:12:00.000Z');
@@ -108,4 +108,20 @@ test('root-only actual Git checkout verifies every tracked byte and rejects modi
  git('update-index','--no-assume-unchanged','source.mjs');await writeFile(join(root,'source.mjs'),'export const x=1;\n');
  await writeFile(join(root,'untracked.mjs'),'untracked');
  await assert.rejects(verifyExpiredInitialReviewedSource(args),/REVIEWED_TREE_MISMATCH/);
+});
+
+test('administrative readback requires exactly three events and the full committed payload',()=>{
+ const payload={receipt:{grantsAck:false,scopeSha256:'a'.repeat(64)},proof:{proofHash:'b'.repeat(64)}};
+ const result={receiptId:'third',expectedPayloadHash:evidenceHash(payload)};
+ const rows=[{id:'first'},{id:'second'},{id:'third',payload}];
+ assert.doesNotThrow(()=>requireExactAdminAppend(rows,result));
+ for(const mutate of [
+  a=>a.push({id:'fourth'}),a=>a.pop(),a=>a[2].id='changed',
+  a=>a[2].payload.receipt.grantsAck=true,a=>a[2].payload.proof.proofHash='c'.repeat(64),
+  a=>a[2].payload.extra=true,a=>delete a[2].payload.proof
+ ]){
+  const changed=structuredClone(rows);mutate(changed);
+  assert.throws(()=>requireExactAdminAppend(changed,result),/ADMIN_APPEND_READBACK_CHANGED/);
+ }
+ assert.throws(()=>requireExactAdminAppend(rows,{receiptId:'third'}),/ADMIN_APPEND_READBACK_CHANGED/);
 });

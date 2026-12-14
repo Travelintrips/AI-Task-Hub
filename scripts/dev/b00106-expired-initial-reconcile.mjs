@@ -54,7 +54,7 @@ async function read(c,lock){
  const parent=one(await c.query(SUCCESSOR_PARENT_FACTS_SQL,[B006_BATCH,B006_JOB,PARENT])).facts;
  const job=one(await c.query("SELECT to_jsonb(j) AS row,encode(sha256(convert_to(to_jsonb(j)::text,'UTF8')),'hex') AS digest FROM ai_task_bridge.jobs j WHERE j.source='OPENCLAW' AND j.idempotency_key=$1"+(lock?' FOR UPDATE':''),[SUCCESSOR_KEY]));
  const j=job.row;
- const events=(await c.query("SELECT id::text,event_id,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 ORDER BY received_at,id LIMIT 3"+(lock?' FOR SHARE':''),[j.id])).rows.map(x=>({...x,received_at:iso(x.received_at)}));
+ const events=(await c.query("SELECT id::text,event_id,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 ORDER BY received_at,id LIMIT 4"+(lock?' FOR SHARE':''),[j.id])).rows.map(x=>({...x,received_at:iso(x.received_at)}));
  const predecessor=inspectB00106SuccessorPredecessor(one(await c.query(B00106_PREDECESSOR_SQL,[B006_BATCH,'B001-05',PREDECESSOR])).snapshot);
  const digests=one(await c.query("SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(e) ORDER BY received_at,id)::text,'[]'),'UTF8')),'hex') AS digest FROM (SELECT * FROM ai_task_bridge.job_events WHERE job_id=$1 ORDER BY received_at,id LIMIT 2) e",[j.id]));
  const now=one(await c.query('SELECT clock_timestamp() AS at')).at;
@@ -170,11 +170,13 @@ async function commitReconciliation({client,a,proof,live}){
    normalClaimReceiptId:current.claimReceiptId,failureReceiptId:id,leaseFenceHash:current.leaseFenceHash,
    inputHash:current.inputHash,previousCheckpoint:null,fixtureOnly:!live,
    reconciliationReceiptSha256:evidenceHash(receipt)});
-  const e=one(await client.query('INSERT INTO ai_task_bridge.job_events(id,job_id,event_id,kind,sender,payload,received_at) VALUES($1,$2,$3,$4,$5,$6::jsonb,clock_timestamp()) RETURNING id::text AS id',[id,current.successorId,'b00106-initial-reconciled:'+current.claimReceiptId,RECONCILED_EVENT,SENDER,JSON.stringify({receipt,proof:failureProof})]));
+  const payload={receipt,proof:failureProof};
+  const expectedPayloadHash=evidenceHash(payload);
+  const e=one(await client.query('INSERT INTO ai_task_bridge.job_events(id,job_id,event_id,kind,sender,payload,received_at) VALUES($1,$2,$3,$4,$5,$6::jsonb,clock_timestamp()) RETURNING id::text AS id',[id,current.successorId,'b00106-initial-reconciled:'+current.claimReceiptId,RECONCILED_EVENT,SENDER,JSON.stringify(payload)]));
   const row=await client.query("UPDATE ai_task_bridge.jobs SET status='FAILED',result_summary=$2,updated_at=clock_timestamp() WHERE id=$1 AND status='RUNNING' AND lease_token=$3 AND lease_until=$4::timestamptz AND lease_until<clock_timestamp() AND result_summary IS NULL AND callback_id IS NULL AND callback_received_at IS NULL AND result_verified_at IS NULL RETURNING id::text AS id",[current.successorId,JSON.stringify({kind:receipt.kind,receiptId:id,fingerprint:current.fingerprint}),s.j.lease_token,s.j.lease_until]);
   if(e.id!==id||one(row).id!==current.successorId)DENY('ATOMIC_RECONCILIATION_REQUIRED');
   await client.query('COMMIT');began=false;
-  return Object.freeze({receiptId:id,status:'FAILED',...receipt});
+  return Object.freeze({receiptId:id,status:'FAILED',...receipt,...(live?{expectedPayloadHash}:{})});
  }finally{if(began)await client.query('ROLLBACK').catch(()=>{})}
 }
 function parseRoot(bytes){
@@ -221,12 +223,21 @@ async function observeAdmin(a){
   return Object.freeze(assessment);
  }finally{if(began)await c.query('ROLLBACK').catch(()=>{});await c.end()}
 }
+// Compare the complete committed payload with the writer's in-memory digest.
+// Read one extra row so a fourth event cannot hide behind the expected three.
+export function requireExactAdminAppend(events,result){
+ if(events.length!==3||events[2]?.id!==result.receiptId||!hex(result.expectedPayloadHash)||
+    !exact(events[2]?.payload,['receipt','proof'])||
+    evidenceHash(events[2].payload)!==result.expectedPayloadHash)
+  DENY('ADMIN_APPEND_READBACK_CHANGED');
+}
 async function independentAdministrativeReadback(a,result){
  const c=await connectAuthenticatedB00106ObserverClient();let began=false;
  try{
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');began=true;
   await c.query("SET LOCAL TIME ZONE 'UTC'");await requireSuccessorObserverScope(c);
   const s=await read(c,false),e=s.events[2],scope=a.authority.scope;
+  requireExactAdminAppend(s.events,result);
   if(s.j.id!==scope.successorId||s.j.status!=='FAILED'||s.events.length!==3||
     s.dbFirstTwoEventsSha256!==scope.expectedEventsSha256||e?.id!==result.receiptId||
     e.kind!==RECONCILED_EVENT||e.sender!==SENDER||e.event_id!=='b00106-initial-reconciled:'+scope.originalClaimId||
