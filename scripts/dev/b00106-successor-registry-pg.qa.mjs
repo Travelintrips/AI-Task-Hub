@@ -201,7 +201,8 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  // disposable observer. Historical receipt cryptography is synthetic in
  // this fixture; production historicalProof remains the fixed verifier.
  const {collectFreshObserverFactsFixture}=await import('./b00106-successor-host-checkpoint.mjs');
- const slowObserver={query:async(...args)=>{await new Promise(r=>setTimeout(r,225));return observer.query(...args)}};
+ const observerQueries=[];
+ const slowObserver={query:async(...args)=>{observerQueries.push(args[0]);await new Promise(r=>setTimeout(r,225));return observer.query(...args)}};
  const ordered=await collectFreshObserverFactsFixture({
   readHistorical:async()=>{await new Promise(r=>setTimeout(r,5100));return {parentFacts:observation.parentFacts,historicalReceiptSha256:h('d')}},
   readSnapshot:()=>readSuccessorObserverSnapshot({client:slowObserver})
@@ -210,6 +211,13 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  const freshAge=Date.now()-Date.parse(ordered.snapshot.parentFacts.dbObservedAt);
  assert.ok(oldAge>5000,'old observation must expire in the delayed fixture');
  assert.ok(freshAge>=0&&freshAge<5000,'fresh actual DB observation must remain within unchanged gate');
+ assert.ok(freshAge<1000,'compact snapshot must leave practical network headroom');
+ const compact=observerQueries.filter(sql=>typeof sql==='string'&&sql.includes('WITH parent_read AS MATERIALIZED'));
+ assert.equal(compact.length,1);
+ assert.ok(compact[0].includes('predecessor_read AS MATERIALIZED')&&compact[0].includes('child_read AS MATERIALIZED'));
+ assert.equal(observerQueries.filter(sql=>sql===SUCCESSOR_PARENT_FACTS_SQL||sql===B00106_PREDECESSOR_SQL).length,0);
+ assert.equal(observerQueries.at(-1),'ROLLBACK');
+ console.log('SINGLE_STATEMENT_OBSERVER=PASS; actual same-role parent/predecessor/child; no timestamp change; observer round trips='+observerQueries.length);
  assert.equal(ordered.snapshot.parentFacts.parentRowSha256,observation.parentFacts.parentRowSha256);
  assert.equal(ordered.snapshot.parentFacts.historySha256,observation.parentFacts.historySha256);
  assert.equal(ordered.snapshot.parentFacts.oldFenceSha256,observation.parentFacts.oldFenceSha256);

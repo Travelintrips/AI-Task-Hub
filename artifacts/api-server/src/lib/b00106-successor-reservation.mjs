@@ -304,6 +304,18 @@ async function readSuccessorReservationInternal({client,plan,receiptId}={},scope
 }
 export const readSuccessorReservation=input=>readSuccessorReservationInternal(input,false);
 export const readSuccessorReservationFromScopedObserver=input=>readSuccessorReservationInternal(input,true);
+// Compose the three existing fixed, scoped SELECTs as one actual database
+// observation. No caller-provided SQL, no clock rewriting, no cached facts.
+// Separate parameter positions preserve the original exact WHERE bindings.
+const successorObserverSnapshotSql=`
+WITH parent_read AS MATERIALIZED (${SUCCESSOR_PARENT_FACTS_SQL}),
+ predecessor_read AS MATERIALIZED (${B00106_PREDECESSOR_SQL.replace(/\$2\b/g,'$4').replace(/\$3\b/g,'$5')}),
+ child_read AS MATERIALIZED (${SUCCESSOR_READBACK_SQL.replace(/\$1\b/g,'$6')})
+SELECT jsonb_build_object(
+ 'parents',(SELECT coalesce(jsonb_agg(facts),'[]'::jsonb) FROM parent_read),
+ 'predecessors',(SELECT coalesce(jsonb_agg(snapshot),'[]'::jsonb) FROM predecessor_read),
+ 'children',(SELECT coalesce(jsonb_agg(snapshot),'[]'::jsonb) FROM child_read)
+) AS snapshot`;
 // Fixed pre-reservation observation using the same scoped principal and snapshot.
 // An expired lease, absent heartbeat or BLOCKED status is NOT host exclusion.
 export async function readSuccessorObserverSnapshot({client}={}){
@@ -313,12 +325,20 @@ export async function readSuccessorObserverSnapshot({client}={}){
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;
   await client.query("SET LOCAL TIME ZONE 'UTC'");
   const scope=await requireSuccessorObserverScope(client);
-  const parentFacts=row(await client.query(SUCCESSOR_PARENT_FACTS_SQL,parentArgs),'facts');
-  const fence=parentFacts.bridgeStatus==='BLOCKED'?await requireParentDatabaseFence(client):null;
-  const predecessor=inspectB00106SuccessorPredecessor(row(await client.query(B00106_PREDECESSOR_SQL,predecessorArgs),'snapshot'));
-  const children=await client.query(SUCCESSOR_READBACK_SQL,[SUCCESSOR_KEY]);
-  if(![0,1].includes(children.rowCount)||children.rows?.length!==children.rowCount)deny('SUCCESSOR_COUNT_INVALID');
-  const child=children.rows[0]?.snapshot;
+  // Require the existing catalog fence before the final observation. All
+  // checks and the single actual observation remain in the SAME repeatable
+  // read, read-only transaction under the independent scoped principal.
+  const fence=await requireParentDatabaseFence(client);
+  const observed=row(await client.query(successorObserverSnapshotSql,
+   [...parentArgs,...predecessorArgs.slice(1),SUCCESSOR_KEY]),'snapshot');
+  if(!exact(observed,['parents','predecessors','children'])||
+    !Array.isArray(observed.parents)||observed.parents.length!==1||
+    !Array.isArray(observed.predecessors)||observed.predecessors.length!==1)deny('EXACT_ROW_REQUIRED');
+  if(!Array.isArray(observed.children)||![0,1].includes(observed.children.length))deny('SUCCESSOR_COUNT_INVALID');
+  const parentFacts=observed.parents[0];
+  if(parentFacts?.bridgeStatus!=='BLOCKED')deny('PARENT_NOT_EXCLUDED_OR_CHANGED');
+  const predecessor=inspectB00106SuccessorPredecessor(observed.predecessors[0]);
+  const child=observed.children[0];
   if(child&&(child.idempotencyKey!==SUCCESSOR_KEY||child.source!=='OPENCLAW'||
    child.externalId!==successorIdentity(child.id).externalId))deny('SUCCESSOR_IDENTITY_CHANGED');
   let reservation=null;
