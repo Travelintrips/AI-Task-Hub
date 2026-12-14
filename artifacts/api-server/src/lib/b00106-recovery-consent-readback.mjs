@@ -108,11 +108,14 @@ async function readGenerationConsent({client,checkpoint,reviewEvidence,authoriza
   if(matrix.rowCount!==3||matrix.rows.some(x=>x.rls!==true||x.sel!==true||x.extra!==false))
    fail('READ_ONLY_LEDGER_GRANTS_REQUIRED');
   const records={};
-  for(const [key,table,fields] of [['issue','issues',issueFields],
-   ['attempt','attempts',[...attemptFields,'attempted_at']],
-   ['confirmation','confirmations',[...attemptFields,'confirmed_at']]]){
+  // V4 permits multiple expired issue/attempt generations, but exactly
+  // one confirmation per action. Read its nonce FIRST and bind both other
+  // records to that nonce, never to the most recently issued ticket.
+  for(const [key,table,fields] of [['confirmation','confirmations',[...attemptFields,'confirmed_at']],
+   ['issue','issues',issueFields],['attempt','attempts',[...attemptFields,'attempted_at']]]){
    const q=await client.query('SELECT '+fields.join(',')+' FROM ai_task_bridge.b00106_recovery_otp_'+table+
-     ' WHERE job_id=$1::uuid AND action=$2::text LIMIT 2',[B006_RECLAIM_BRIDGE,action]);
+     ' WHERE job_id=$1::uuid AND action=$2::text'+(action===SUCCESSOR_ACTION&&key!=='confirmation'?' AND issue_nonce_sha256=$3::text':'')+' LIMIT 2',
+     [B006_RECLAIM_BRIDGE,action,...(action===SUCCESSOR_ACTION&&key!=='confirmation'?[records.confirmation.issue_nonce_sha256]:[])]);
    if(q.rowCount!==1||q.rows.length!==1)fail('EXACT_'+key.toUpperCase()+'_REQUIRED');
    records[key]=q.rows[0];
   }

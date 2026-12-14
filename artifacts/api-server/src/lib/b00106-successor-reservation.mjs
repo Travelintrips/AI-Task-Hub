@@ -10,7 +10,7 @@ import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,
 import {requireSuccessorObserverScope} from './b00106-successor-observer-scope.mjs';
 import {requireParentDatabaseFence} from './b00106-parent-database-fence.mjs';
 import {requireSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
-export const SUCCESSOR_ACTION='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V3';
+export const SUCCESSOR_ACTION='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V4';
 export const SUCCESSOR_KEY='b00106-successor:'+PARENT;
 export const SUCCESSOR_EVENT_ID='b00106-successor-reserved:'+PARENT;
 export const SUCCESSOR_EVENT_KIND='B00106_SUCCESSOR_RESERVED';
@@ -54,10 +54,10 @@ export function inspectSuccessorReservationIntent(input,observedAt){
   issued=clock(input.issuedAt),confirmed=clock(input.confirmedAt),expires=clock(input.expiresAt);
  if(expires<=issued||expires-issued>300000||confirmed<issued||confirmed>=expires||
   confirmed>now)deny('FRESH_CONSENT_REQUIRED');
- // V3 only: a code must be confirmed within its original five-minute
+ // V4 only: a code must be confirmed within its original five-minute
  // lifetime. Once correct consent is durably committed, it authorizes one
  // BLOCKED reservation for this unchanged reviewed manifest. The OTP
- // expiry is not an execution deadline. Never use V1/V2 for this path.
+ // expiry is not an execution deadline. Never use V1/V2/V3 for this path.
  const bindings={...input,issuedAt:iso(input.issuedAt),confirmedAt:iso(input.confirmedAt),expiresAt:iso(input.expiresAt)};
  const authorization=successorAuthorizationManifest(Object.fromEntries(manifestFields.map(k=>[k,input[k]])));
  const payload=Object.freeze({kind:SUCCESSOR_EVENT_KIND,version:1,scope:'CST-DEV-B00106-SUCCESSOR',
@@ -188,8 +188,8 @@ async function verifyConfirmedLedger(c,plan,expected){
   !sha(expected.confirmationRecordSha256))deny('EXACT_LEDGER_READBACK_REQUIRED');
  const q=await c.query(`SELECT to_jsonb(k) AS confirmation,i.issued_at,i.expires_at
   FROM ai_task_bridge.b00106_recovery_otp_issues i
-  JOIN ai_task_bridge.b00106_recovery_otp_attempts a USING(job_id,action)
-  JOIN ai_task_bridge.b00106_recovery_otp_confirmations k USING(job_id,action)
+  JOIN ai_task_bridge.b00106_recovery_otp_attempts a USING(job_id,action,issue_nonce_sha256)
+  JOIN ai_task_bridge.b00106_recovery_otp_confirmations k USING(job_id,action,issue_nonce_sha256)
   WHERE i.job_id=$1::uuid AND i.action=$2 AND i.snapshot_sha256=$3 AND i.candidate_sha=$4
    AND i.review_evidence_sha256=$5 AND i.issue_nonce_sha256=$6
    AND k.consent_sha256=$7 AND k.issue_nonce_sha256=i.issue_nonce_sha256
@@ -261,7 +261,7 @@ export async function requireConfirmedSuccessorLedgerLive(client,plan,readback){
 }
 // The initial claim is a separate, explicitly enabled action after the exact
 // reservation. Bind it to the actual persisted reservation event, not an
-// expiring code. V1/V2 actions never enter the V3 parser.
+// expiring code. V1/V2/V3 actions never enter the V4 parser.
 export function inspectSuccessorInitialClaimBinding(plan,reservation,initialClaim){
  const p=plan.payload,at=clock(initialClaim?.received_at),reservedAt=clock(reservation?.received_at);
  if(p.action!==SUCCESSOR_ACTION||reservation?.kind!==SUCCESSOR_EVENT_KIND||

@@ -24,6 +24,24 @@ const readinessSql=`SELECT r.rolname,n.nspname||'.'||c.relname AS table_name,
  has_schema_privilege(r.rolname,'ai_task_bridge','CREATE') AS extra
  FROM pg_roles r CROSS JOIN pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
  WHERE r.rolname=ANY($1::text[]) AND c.oid IN (SELECT unnest($2::text[])::regclass)`;
+
+// Internal read-only state projection; callers own the dedicated TLS reader.
+export async function readB00106SuccessorGenerationState(c){
+ const q=(await c.query(`WITH active AS (
+     SELECT issue_nonce_sha256,expires_at FROM ai_task_bridge.b00106_recovery_otp_issues
+     WHERE job_id=$1::uuid AND action=$2 AND expires_at>statement_timestamp()
+    )
+    SELECT (SELECT count(*)::int FROM active) AS issues,
+     (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_attempts a JOIN active i USING(issue_nonce_sha256) WHERE a.job_id=$1::uuid AND a.action=$2) AS attempts,
+     (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_confirmations WHERE job_id=$1::uuid AND action=$2) AS confirmations,
+     (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_issues WHERE job_id=$1::uuid AND action=$2) AS total_issues,
+     (SELECT max(expires_at) FROM active) AS active_expires_at`,['978fd789-c82f-487a-8a6c-ba5039f0bf5c',SUCCESSOR_ACTION])).rows[0];
+ if(!q||![q.issues,q.attempts,q.confirmations].every(x=>x===0||x===1)||q.attempts>q.issues||
+ !Number.isSafeInteger(q.total_issues)||q.total_issues<q.issues||q.confirmations>q.total_issues||
+ (q.issues===1)!==(q.active_expires_at instanceof Date))fail('GENERATION_STATE_INVALID');
+ return Object.freeze({...q,active_expires_at:q.active_expires_at?.toISOString()??null});
+}
+
 function createRuntimePorts(successor=false){
  const e=process.env;
  if(!(successor?isB00106SuccessorLiveEnabled(e):isB00106RecoveryLiveEnabled(e)))return Object.freeze({});
@@ -49,9 +67,9 @@ function createRuntimePorts(successor=false){
     if(!ROLES.includes(r.rolname)||!TABLES.includes(r.table_name)||r.scoped!==true||r.rls!==true||
      r.ins!==(r.rolname===writer)||r.sel!==(r.rolname===ROLES[1])||r.extra!==false)fail('ROLE_DRIFT');
    }
-   const q=(await c.query("SELECT (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_issues WHERE job_id=$1::uuid AND action=$2) AS issues,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_attempts WHERE job_id=$1::uuid AND action=$2) AS attempts,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_confirmations WHERE job_id=$1::uuid AND action=$2) AS confirmations",['978fd789-c82f-487a-8a6c-ba5039f0bf5c',action])).rows[0];
-   if(!q||![q.issues,q.attempts,q.confirmations].every(x=>x===0||x===1)||q.confirmations>q.attempts||q.attempts>q.issues)
-    fail('LEDGER_STATE_INVALID');
+   const q=successor?await readB00106SuccessorGenerationState(c):
+    (await c.query("SELECT (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_issues WHERE job_id=$1::uuid AND action=$2) AS issues,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_attempts WHERE job_id=$1::uuid AND action=$2) AS attempts,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_confirmations WHERE job_id=$1::uuid AND action=$2) AS confirmations",['978fd789-c82f-487a-8a6c-ba5039f0bf5c',action])).rows[0];
+   if(!q||![q.issues,q.attempts,q.confirmations].every(x=>x===0||x===1)||q.attempts>q.issues||(!successor&&q.confirmations>q.attempts))fail('LEDGER_STATE_INVALID');
    await c.query('ROLLBACK');return Object.freeze(q);
   }finally{if(c)await c.end().catch(()=>{})}
  };

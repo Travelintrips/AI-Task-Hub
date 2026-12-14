@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {createServer,request} from 'node:http';
 import {createB00106SuccessorOtpHandlers} from '../../artifacts/api-server/src/lib/b00106-recovery-owner-otp-http.mjs';
+import {readB00106SuccessorGenerationState} from '../../artifacts/api-server/src/lib/b00106-recovery-runtime-ports.mjs';
 import {createB00106OwnerMailPort} from '../../artifacts/api-server/src/lib/b00106-owner-smtp-mail.mjs';
 import {B006_BATCH,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {B00106_PREDECESSOR_BRIDGE,B00106_PREDECESSOR_SQL,inspectB00106SuccessorPredecessor}
@@ -88,6 +89,20 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
  await admin.query(migrateV3);assert.equal(await oldHash(),preservedV1);assert.deepEqual(await preservedV2(),v2Digests);
  await assert.rejects(admin.query(migrateV3),/SUCCESSOR_OTP_REISSUE_LEDGER_LAYOUT_CHANGED/);await admin.query('ROLLBACK');
  console.log('V1_V2_HISTORICAL_ROWS_PRESERVED_V3_MIGRATION=PASS');
+ // Seed only the known expired, unconfirmed historical V3 incident in
+ // the marked disposable registry. The actual V4 migration pins live
+ // row digests; this local fixture verifies its exact DDL and guards.
+ const v3='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V3';
+ await admin.query(issueV1,[PARENT,v3,h('f'),h('1'),'e'.repeat(40),h('2'),h('3'),h('7'),h('4')]);
+ const historicalV3=async()=>one(await admin.query("SELECT encode(sha256(convert_to(to_jsonb(i)::text,'UTF8')),'hex') AS h FROM ai_task_bridge.b00106_recovery_otp_issues i WHERE job_id=$1 AND action=$2",[PARENT,v3])).h;
+ const v3Digest=await historicalV3();
+ const migrateV4=file('b00106-successor-otp-v4-review-candidate.sql');
+ await assert.rejects(admin.query(migrateV4),/SUCCESSOR_OTP_REISSUE_EXPLICIT_GATE_REQUIRED/);await admin.query('ROLLBACK');
+ await admin.query("SET cst.b00106_successor_otp_v4_fixture='DISPOSABLE_ONLY'");
+ await admin.query(migrateV4);
+ assert.equal(await historicalV3(),v3Digest);assert.equal(await oldHash(),preservedV1);assert.deepEqual(await preservedV2(),v2Digests);
+ await assert.rejects(admin.query(migrateV4),/SUCCESSOR_OTP_REISSUE_LEDGER_LAYOUT_CHANGED/);await admin.query('ROLLBACK');
+ console.log('V1_V2_V3_PRESERVED_V4_SCHEMA=PASS');
  async function connectRole(role){
   const x=new URL(dsn);x.username=role;
   const c=new Client({connectionString:x.href,ssl:{ca,rejectUnauthorized:true,servername:'localhost'},connectionTimeoutMillis:5000,query_timeout:15000});
@@ -119,17 +134,20 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
    authSupabaseId:randomUUID(),authVerifiedAt:initial.nowMs-1000},sessionToken:['fixtureHeader'.repeat(4),'fixturePayload'.repeat(4),'fixtureSignature'.repeat(4)].join('.'),
   env:{NODE_ENV:'development',APP_ENV:'development',SESSION_SECRET:'fixture-only-session-secret-never-hosted'},
   secretBase64url:randomBytes(32).toString('base64url'),explicitAction:SUCCESSOR_ACTION};
- let code,deliveries=0,portCalls=0,mailFactoryUnavailable=true;
+ let code,deliveries=0,portCalls=0,mailFactoryUnavailable=true,readbackUnavailable=false,mailTransportUnavailable=false,receipt;
  const env={...base.env,B00106_SUCCESSOR_OTP_HTTP_ENABLED:'true',AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED:'false',
   B00106_OWNER_CSRF_SECRET_BASE64URL:randomBytes(32).toString('base64url')};
  const googleAccessToken='fixture-provider-token-never-hosted',token=base.sessionToken;
  const ports={candidateSha,secretBase64url:base.secretBase64url,preflightLedger:async()=>true,
-  withIssuer:()=>connectRole(ISSUER),withConsentWriter:()=>connectRole(WRITER),withReader:()=>connectRole(READER),
+  withIssuer:()=>connectRole(ISSUER),withConsentWriter:()=>connectRole(WRITER),
+  withReader:()=>{if(readbackUnavailable)throw Error('SYNTHETIC_READER_INTERRUPTED_AFTER_COMMIT');return connectRole(READER)},
+  readLedgerState:()=>withRole(READER,c=>readB00106SuccessorGenerationState(c)),
   reserveHttpAttemptOnce:async()=>true,readCurrentReview:async()=>reviewEvidence,
   reserveConfirmedSuccessor:async()=>{
    const readback=await withRole(READER,c=>readConsent({client:c,authorizationManifest,historicalReceiptSha256:base.historicalReceiptSha256,reviewEvidence}));
-   return reserveAfterConfirm(readback);
+   receipt=await reserveAfterConfirm(readback);return receipt;
   },
+  readConfirmedSuccessorReservation:async()=>receipt??null,
   readCurrentSnapshot:async()=>({...await context(),authorizationManifest,historicalReceiptSha256:base.historicalReceiptSha256}),
   deliverOwnerOtp:async({owner})=>mailFactoryUnavailable?null:createB00106OwnerMailPort({purpose:'successor',verifiedOwnerEmail:owner.verifiedOwnerEmail,
    env:{...env,SMTP_HOST:'smtp.hostinger.com',SMTP_PORT:'465',SMTP_USER:'sender@example.invalid',SMTP_FROM:'sender@example.invalid',SMTP_PASS:'synthetic-only'},
@@ -137,6 +155,7 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
    // Only the transport network is simulated.
    createTransport:()=>({sendMail:async message=>{
     assert.equal(message.to,base.user.email);assert.equal(message.subject,'OTP successor khusus B001-06 CST-DEV');
+    if(mailTransportUnavailable)throw Error('SYNTHETIC_SMTP_UNAVAILABLE');
     code=message.text.match(/\b\d{8}\b/)?.[0];assert.equal(code?.length,8);deliveries++;
     return {accepted:[base.user.email],rejected:[]}
    }})})};
@@ -184,8 +203,70 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
   const rejectedFactory=await call('issue',body,{csrf});assert.equal(rejectedFactory.status,409);
   assert.equal((await admin.query("SELECT count(*)::int AS n FROM ai_task_bridge.b00106_recovery_otp_issues WHERE action=$1",[SUCCESSOR_ACTION])).rows[0].n,0);
   assert.equal(deliveries,0);mailFactoryUnavailable=false;
+  // Expiry projection is strictly test-only: the database was created
+  // for this integration test above and no hosted DSN is accepted.
+  // Shift synthetic timestamps oldest-first to emulate elapsed wall time
+  // without waiting five minutes per case. Never remove an audit row.
+  async function elapsedFixture(){
+   assert.equal(process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY,'true');
+   const marker=one(await admin.query("SELECT current_database() AS name,current_setting('cst.b00106_successor_fixture',true) AS marker"));
+   assert.deepEqual(marker,{name:DB,marker:'DISPOSABLE_REGISTRY_ONLY'});
+   const r=await admin.query("SELECT issue_nonce_sha256 FROM ai_task_bridge.b00106_recovery_otp_issues WHERE action=$1 ORDER BY issued_at",[SUCCESSOR_ACTION]);
+   for(const x of r.rows){
+    await admin.query("UPDATE ai_task_bridge.b00106_recovery_otp_issues SET issued_at=issued_at-interval '6 minutes',expires_at=expires_at-interval '6 minutes',created_at=created_at-interval '6 minutes' WHERE action=$1 AND issue_nonce_sha256=$2",[SUCCESSOR_ACTION,x.issue_nonce_sha256]);
+    await admin.query("UPDATE ai_task_bridge.b00106_recovery_otp_attempts SET attempted_at=attempted_at-interval '6 minutes' WHERE action=$1 AND issue_nonce_sha256=$2",[SUCCESSOR_ACTION,x.issue_nonce_sha256]);
+   }
+   const status=await call('status');
+   assert.equal(status.status,200);assert.equal(status.data.configured,true);assert.equal(status.data.issueAlreadyReserved,false);assert.equal(status.data.retryAfterExpiry,false);
+   assert.equal(status.data.previousGenerations,r.rowCount);
+  }
+  // Exercise the actual scoped insert adapter below HTTP admission. The
+  // database itself must reject a different active generation or a new
+  // generation after correct confirmation. All inputs are synthetic.
+  async function databaseRejectsAnotherIssue(){
+   const t=Date.now()-1000;
+   const hash=()=>randomBytes(32).toString('hex');
+   const record={jobId:PARENT,action:SUCCESSOR_ACTION,historicalReceiptSha256:base.historicalReceiptSha256,
+    snapshotSha256:evidenceHash(authorizationManifest),candidateSha,reviewEvidenceSha256:evidenceHash(reviewEvidence),
+    ownerSessionSha256:hash(),ticketSha256:hash(),issueNonceSha256:hash(),
+    issuedAt:new Date(t).toISOString(),expiresAt:new Date(t+300000).toISOString()};
+   const before=await ports.readLedgerState();
+   await assert.rejects(withRole(ISSUER,c=>writeIssue({client:c,record})),/DATABASE_REJECTED_NO_RETRY/);
+   assert.equal((await ports.readLedgerState()).total_issues,before.total_issues);
+  }
+  async function activeCannotReissue(){
+   const status=await call('status');
+   assert.equal(status.status,200);assert.equal(status.data.issueAlreadyReserved,true);
+   assert.equal(status.data.retryAfterExpiry,true);
+   assert.ok(Date.parse(status.data.activeExpiresAt)>Date.now());
+   assert.equal((await call('issue',body,{csrf})).status,409);
+  }
+  readbackUnavailable=true;
+  const interrupted=await call('issue',body,{csrf});assert.equal(interrupted.status,409);assert.match(interrupted.data.error,/RECOVERY_ISSUE_RESERVATION_UNAVAILABLE/);
+  readbackUnavailable=false;
+  assert.equal(deliveries,0);
+  await activeCannotReissue();await databaseRejectsAnotherIssue();await elapsedFixture();
+  console.log('OTP_V4_COMMIT_THEN_READER_FAILURE_RECOVERABLE_AND_DB_ACTIVE_GUARD=PASS');
+  mailTransportUnavailable=true;
+  const smtpFailure=await call('issue',body,{csrf});assert.equal(smtpFailure.status,409);
+  mailTransportUnavailable=false;assert.equal(deliveries,0);
+  await activeCannotReissue();await elapsedFixture();
+  console.log('OTP_V4_SMTP_FAILURE_RECOVERABLE=PASS');
+  // The server delivered, but emulate a lost client response by discarding
+  // its ticket. The only admissible recovery is a new expired generation.
+  const lostResponse=await call('issue',body,{csrf});assert.equal(lostResponse.status,202);
+  const lostTicket=lostResponse.data.ticket,lostCode=code;
+  await activeCannotReissue();await elapsedFixture();
+  console.log('OTP_V4_LOST_RESPONSE_RECOVERABLE=PASS');
+  const wrong=await call('issue',body,{csrf});assert.equal(wrong.status,202);
+  const wrongCode=code==='00000000'?'00000001':'00000000';
+  assert.equal((await call('confirm',{...body,ticket:wrong.data.ticket,otp:wrongCode},{csrf})).status,409);
+  assert.equal((await call('confirm',{...body,ticket:wrong.data.ticket,otp:code},{csrf})).status,409);
+  await activeCannotReissue();await elapsedFixture();
+  console.log('OTP_V4_WRONG_CODE_ONE_SHOT_AND_EXPIRY_RECOVERY=PASS');
   const issued=await call('issue',body,{csrf});assert.equal(issued.status,202,issued.data.error);
-  assert.match(issued.data.ticket,/^b00106-successor-v3\./);assert.equal(deliveries,1);
+  assert.equal((await call('confirm',{...body,ticket:lostTicket,otp:lostCode},{csrf})).status,409);
+  assert.match(issued.data.ticket,/^b00106-successor-v4\./);assert.equal(deliveries,3);
   assert.equal((await call('issue',body,{csrf})).status,409);
   const confirmation={...body,ticket:issued.data.ticket,otp:code};
   assert.equal((await call('confirm',confirmation,{csrf:'wrong'})).status,403);
@@ -195,6 +276,10 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
   assert.equal(matched.fixtureConfirmationReadback,true);
   assert.equal(matched.successorReserved,true);assert.equal(matched.reservationPending,false);
   assert.equal((await call('confirm',confirmation,{csrf})).status,409);
+  assert.equal((await call('issue',body,{csrf})).status,409);
+  const done=await call('status');assert.equal(done.data.confirmationRecorded,true);assert.equal(done.data.successorReserved,true);assert.equal(done.data.configured,false);
+  await databaseRejectsAnotherIssue();
+  console.log('OTP_V4_DB_REISSUE_AFTER_CONFIRMATION_DENIED=PASS');
  }finally{await new Promise(resolve=>server.close(resolve))}
  const readback=await withRole(READER,c=>readConsent({client:c,authorizationManifest,
   historicalReceiptSha256:base.historicalReceiptSha256,reviewEvidence}));
@@ -202,14 +287,15 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
  assert.equal(readback.intent.successorId,successorId);
  assert.equal(readback.intent.consentSha256,matched.consentSha256);
  const counts=one(await admin.query("SELECT (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_issues) AS issues,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_attempts) AS attempts,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_confirmations) AS confirmations"));
- assert.deepEqual(counts,{issues:3,attempts:2,confirmations:2});
+ assert.deepEqual(counts,{issues:8,attempts:3,confirmations:2});
+ assert.equal(await historicalV3(),v3Digest);
  assert.deepEqual(await preservedV2(),v2Digests);
  assert.equal(await oldHash(),preservedV1);
  assert.equal((await admin.query("SELECT count(*)::int AS n FROM ai_task_bridge.b00106_recovery_otp_confirmations WHERE action=$1",[v1])).rows[0].n,0);
  const oldAttempt="INSERT INTO ai_task_bridge.b00106_recovery_otp_attempts(job_id,action,historical_receipt_sha256,snapshot_sha256,candidate_sha,review_evidence_sha256,ticket_sha256,issue_nonce_sha256,consent_sha256,otp_attempt_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)";
  await assert.rejects(withRole(ISSUER,c=>c.query(oldAttempt,[PARENT,v1,h('1'),h('2'),'c'.repeat(40),h('3'),h('4'),h('5'),h('7'),h('8')])),e=>['42501','23514'].includes(e.code));
  await assert.rejects(withRole(ISSUER,c=>c.query(oldAttempt,[...oldCommon,h('d'),h('e')])),e=>['42501','23514'].includes(e.code));
- console.log('V1_V2_PRESERVED_V3_ONE_SHOT_AND_AUTO_RESERVE=PASS; actual SMTP adapter; no historical overwrite');
- console.log('SUCCESSOR_REAL_HTTP_TLS_OTP_LEDGER=PASS; loopback HTTP, three separate principals; V1/V2 preserved; V3 1 issue/attempt/confirmation and automatic reservation; real SMTP adapter with mock transport and identity; no hosted data');
+ console.log('V1_V2_V3_PRESERVED_V4_RECOVERABLE_GENERATIONS_AUTO_RESERVE=PASS; actual SMTP adapter, synthetic failures, no historical overwrite');
+ console.log('SUCCESSOR_REAL_HTTP_TLS_OTP_LEDGER=PASS; loopback HTTP, three separate principals; V1/V2/V3 preserved; V4 5 issues, 2 attempts, 1 confirmation and automatic reservation; real SMTP adapter with mock transport and identity; no hosted data');
  return readback;
 }

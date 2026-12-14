@@ -168,8 +168,8 @@ async function readRecoveryRecord({client,record,kind}={},successor=false){
     g.can_delete!==false||g.can_trigger!==false||g.can_truncate!==false||g.can_create!==false)
    fail('READ_ONLY_FORCE_RLS_REQUIRED');
   const query='SELECT '+fields.map(snake).join(',')+' FROM '+table+
-    ' WHERE job_id=$1::uuid AND action=$2::text LIMIT 2';
-  const found=await client.query(query,[BRIDGE,successor?SUCCESSOR_ACTION:RECOVERY_ACTION]),r=found?.rows?.[0];
+    ' WHERE job_id=$1::uuid AND action=$2::text'+(successor?' AND issue_nonce_sha256=$3::text':'')+' LIMIT 2';
+  const found=await client.query(query,[BRIDGE,successor?SUCCESSOR_ACTION:RECOVERY_ACTION,...(successor?[record.issueNonceSha256]:[])]),r=found?.rows?.[0];
   if(found?.rowCount!==1||found.rows.length!==1||!exact(r,fields.map(snake)))
    fail('EXACT_RECOVERY_READBACK_REQUIRED');
   for(let i=0;i<fields.length;i++){

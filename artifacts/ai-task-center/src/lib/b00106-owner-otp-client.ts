@@ -269,12 +269,12 @@ export async function confirmB00106IdentityOnlyOtpFromFreshGoogle({
 // historical consent endpoint. Only a server-confirmed readback is success.
 const RECOVERY_ACTION = "APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1";
 const RECOVERY_API = "/api/auth/gpt02/b00106-recovery-otp";
-const SUCCESSOR_ACTION = "APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V3";
+const SUCCESSOR_ACTION = "APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V4";
 const SUCCESSOR_API = "/api/auth/gpt02/b00106-successor-otp";
 type GenerationPurpose="recovery"|"successor";
-const generation=(purpose:GenerationPurpose)=>purpose==="successor"?{api:SUCCESSOR_API,action:SUCCESSOR_ACTION,kind:"B00106_SUCCESSOR",csrf:"x-b00106-successor-csrf",prefix:"b00106-successor-v3"}:{api:RECOVERY_API,action:RECOVERY_ACTION,kind:"B00106_RECOVERY",csrf:"x-b00106-recovery-csrf",prefix:"b00106-recovery-v1"};
+const generation=(purpose:GenerationPurpose)=>purpose==="successor"?{api:SUCCESSOR_API,action:SUCCESSOR_ACTION,kind:"B00106_SUCCESSOR",csrf:"x-b00106-successor-csrf",prefix:"b00106-successor-v4"}:{api:RECOVERY_API,action:RECOVERY_ACTION,kind:"B00106_RECOVERY",csrf:"x-b00106-recovery-csrf",prefix:"b00106-recovery-v1"};
 type RecoveryStatus = {configured:boolean;csrf?:string;issueAlreadyReserved?:boolean;
-  confirmationRecorded?:boolean;attemptConsumed?:boolean;successorReserved?:boolean;reservationPending?:boolean};
+  confirmationRecorded?:boolean;attemptConsumed?:boolean;successorReserved?:boolean;reservationPending?:boolean;activeExpiresAt?:string;retryAfterExpiry?:boolean;previousGenerations?:number};
 function recoverySafety(v:Record<string,unknown>):boolean {
   return v.sourceOnly === false && v.grantsClaim === false && v.grantsWorker === false &&
     v.grantsAck === false && v.releaseDecision === "NO_GO_RECOVERY_EXECUTION_SEPARATELY_AUTHORIZED";
@@ -291,7 +291,7 @@ async function recoveryRequest(appToken:string,phase:"status"|"issue"|"confirm",
     signal:signal?AbortSignal.any([signal,AbortSignal.timeout(45000)]):AbortSignal.timeout(45000),
   }); } catch { throw new Error("Koneksi OTP pemulihan tidak terverifikasi. Periksa status sebelum melanjutkan."); }
   if(!res.ok)throw new Error(res.status===409
-    ?"Tiket pemulihan sudah digunakan atau status berubah. Jangan meminta OTP ulang."
+    ?(purpose==="successor"?"Status tiket berubah. Periksa kesiapan server; tiket baru hanya tersedia setelah tiket sebelumnya kedaluwarsa dan belum ada konfirmasi.":"Tiket pemulihan sudah digunakan atau status berubah. Jangan meminta OTP ulang.")
     :"OTP pemulihan DEV belum siap. Periksa status sebelum melanjutkan.");
   let v: Record<string,unknown>;
   try { v=await res.json() as Record<string,unknown>; }
@@ -304,16 +304,19 @@ async function getGenerationStatus(appToken:string,signal:AbortSignal|undefined,
   const v=await recoveryRequest(appToken,"status",undefined,undefined,signal,purpose);
   if(v.kind!==g.kind+"_OTP_STATUS"||v.action!==g.action||
     typeof v.configured!=="boolean"||v.ownerApprovalRecorded!==false||
-    ["issueAlreadyReserved","confirmationRecorded","attemptConsumed","successorReserved","reservationPending"].some(k=>v[k]!==undefined&&typeof v[k]!=="boolean")||
+    ["issueAlreadyReserved","confirmationRecorded","attemptConsumed","successorReserved","reservationPending","retryAfterExpiry"].some(k=>v[k]!==undefined&&typeof v[k]!=="boolean")||
     (v.configured&&(v.confirmationRecorded===true||v.attemptConsumed===true||
       typeof v.csrf!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(v.csrf)))||
     (v.confirmationRecorded===true&&v.attemptConsumed!==true)||
+    (v.retryAfterExpiry===true&&(v.issueAlreadyReserved!==true||v.confirmationRecorded===true||typeof v.activeExpiresAt!=="string"||!Number.isFinite(Date.parse(v.activeExpiresAt))))||
+    (v.previousGenerations!==undefined&&(!Number.isSafeInteger(v.previousGenerations)||Number(v.previousGenerations)<0))||
     (purpose==="successor"&&((v.successorReserved===true&&(v.confirmationRecorded!==true||v.reservationPending!==false))||
      (v.reservationPending===true&&(v.confirmationRecorded!==true||v.successorReserved!==false)))))
     throw new Error("Status pemulihan DEV tidak valid.");
   return {configured:v.configured,csrf:typeof v.csrf==="string"?v.csrf:undefined,
     issueAlreadyReserved:v.issueAlreadyReserved===true,confirmationRecorded:v.confirmationRecorded===true,
-    attemptConsumed:v.attemptConsumed===true,successorReserved:v.successorReserved===true,reservationPending:v.reservationPending===true};
+    attemptConsumed:v.attemptConsumed===true,successorReserved:v.successorReserved===true,reservationPending:v.reservationPending===true,
+    activeExpiresAt:typeof v.activeExpiresAt==="string"?v.activeExpiresAt:undefined,retryAfterExpiry:v.retryAfterExpiry===true,previousGenerations:typeof v.previousGenerations==="number"?v.previousGenerations:undefined};
 }
 async function issueGenerationOtp(appToken:string,purpose:GenerationPurpose):Promise<number>{
   const g=generation(purpose);
@@ -324,14 +327,14 @@ async function issueGenerationOtp(appToken:string,purpose:GenerationPurpose):Pro
   try{
     const status=await getGenerationStatus(appToken,undefined,purpose);
     if(!status.configured||!status.csrf||status.issueAlreadyReserved||status.attemptConsumed||status.confirmationRecorded)
-      throw new Error("OTP pemulihan sudah diminta atau belum siap. Jangan mengulang.");
+      throw new Error(purpose==="successor"?"OTP belum siap atau masih aktif. Periksa status server setelah masa berlaku berakhir; jangan ulangi tiket aktif.":"OTP pemulihan sudah diminta atau belum siap. Jangan mengulang.");
     proof.csrf=status.csrf;
     const v=await recoveryRequest(appToken,"issue",{csrf:proof.csrf,googleAccessToken:proof.googleToken,
       explicitAction:g.action},proof.csrf,undefined,purpose);
     const expires=typeof v.expiresAt==="string"?Date.parse(v.expiresAt):NaN;
     if(v.kind!==g.kind+"_OWNER_OTP_ISSUED_SOURCE_ONLY"||v.action!==g.action||
       v.ownerApprovalRecorded!==false||typeof v.ticket!=="string"||
-      !v.ticket.startsWith(g.prefix+".")||!/^b00106-(?:recovery-v1|successor-v3)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(v.ticket)||
+      !v.ticket.startsWith(g.prefix+".")||!/^b00106-(?:recovery-v1|successor-v4)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(v.ticket)||
       v.ticket.length>4096||!Number.isFinite(expires)||expires<=Date.now()||expires>Date.now()+305000)
       throw new Error("Tiket pemulihan tidak valid. Jangan mengulang.");
     proof.ticket=v.ticket;
