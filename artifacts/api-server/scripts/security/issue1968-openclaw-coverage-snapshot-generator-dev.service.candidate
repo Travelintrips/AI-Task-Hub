@@ -1,0 +1,50 @@
+[Unit]
+Description=CST-DEV Issue #1968 filtered OpenClaw reviewer read-coverage snapshot generator (candidate, default OFF)
+ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/enable-openclaw-coverage-snapshot
+ConditionPathExists=/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/agents/cst-engineering-reviewer/agent/openclaw-agent.sqlite
+ConditionPathExists=/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/workspace/cst-engineering-reviewer/issue1968-pr360-review-current/PR360.diff
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Group=cst1968-audits
+# Enable only with a separately authorized drop-in and marker.
+Environment=CST_DEV_ISSUE1968_OPENCLAW_COVERAGE_SNAPSHOT_GENERATOR_ENABLED=false
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONNOUSERSITE=1
+RuntimeDirectory=cst1968-openclaw-coverage-stage
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=no
+ExecStart=/usr/bin/python3 -I -B /opt/cst1968-audit/coverage_snapshot_generator.py --source-db /run/cst1968-openclaw-coverage-stage/openclaw-agent.sqlite --target-dir /var/lib/cst1968-audit-snapshot --staging-dir /run/cst1968-openclaw-coverage-stage --source-uid 1000 --source-gid 1000 --bundle-file /run/cst1968-openclaw-coverage-stage/review-bundle.diff --bundle-original-path /home/node/.openclaw/workspace/cst-engineering-reviewer/issue1968-pr360-review-current/PR360.diff --bundle-uid 0 --bundle-gid 0 --output-uid 0 --output-gid 971
+BindReadOnlyPaths=/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/agents/cst-engineering-reviewer/agent/openclaw-agent.sqlite:/run/cst1968-openclaw-coverage-stage/openclaw-agent.sqlite
+BindReadOnlyPaths=-/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/agents/cst-engineering-reviewer/agent/openclaw-agent.sqlite-wal:/run/cst1968-openclaw-coverage-stage/openclaw-agent.sqlite-wal
+BindReadOnlyPaths=-/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/agents/cst-engineering-reviewer/agent/openclaw-agent.sqlite-shm:/run/cst1968-openclaw-coverage-stage/openclaw-agent.sqlite-shm
+BindReadOnlyPaths=/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/workspace/cst-engineering-reviewer/issue1968-pr360-review-current/PR360.diff:/run/cst1968-openclaw-coverage-stage/review-bundle.diff
+ReadWritePaths=/var/lib/cst1968-audit-snapshot /run/cst1968-openclaw-coverage-stage
+InaccessiblePaths=/var/lib/docker /root /home
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+TimeoutStartSec=30s
