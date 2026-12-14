@@ -57,3 +57,25 @@ test('receiver completion journals intent before POST; lost response only reconc
  assert.equal(final.acceptanceProofHash,proof.acceptanceProofHash);
  assert.equal(posts,1);assert.equal(reads,1);
 });
+
+test('409 stores only fixed denial labels and never retries the initial record',async()=>{
+ const error='B00106_SUCCESSOR_LIFECYCLE_ACTIVE_EXACT_LEASE_REQUIRED';
+ for(const [raw,status,suffix,length] of [
+  [JSON.stringify({error}),409,'_LEASE'],
+  ['{"error":"B00106_SUCCESSOR_CHECKPOINT_EXACT_FRESH_PROOF_REQUIRED"}',409,'_CHECKPOINT_PROOF'],
+  [JSON.stringify({error,secret:'sensitive'}),409,''],
+  [JSON.stringify({error:error+'_SECRET'}),409,''],
+  [JSON.stringify({error}),503,''],
+  [JSON.stringify({error}),409,'','9999'],
+  [JSON.stringify({error}),409,'','2'],
+  ['invalid',409,'']
+ ]){
+  let calls=0;
+  const request=successorTransport({kind:'producer',enabled:true,token:'p'.repeat(40),fetchImpl:async()=>{
+   calls++;
+   return new Response(raw,{status,headers:{'content-length':length??String(Buffer.byteLength(raw))}});
+  }});
+  await assert.rejects(request('failure',{}),{message:'B00106_SUCCESSOR_COORDINATOR_HTTP_'+status+suffix});
+  assert.equal(calls,1);
+ }
+});
