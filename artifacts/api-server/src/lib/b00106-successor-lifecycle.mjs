@@ -229,6 +229,12 @@ function createLifecycle({client,config,consentReadback,authority}={},live=false
    else await requireConfirmedSuccessorLedgerFixture(c,s.plan,consentReadback);
   }
   const leaseToken=randomUUID(),leaseUntil=new Date(stamp(at)+(remedial?900000:600000));
+  // A successful snapshot proves access now only. Check the observer's
+  // catalog deadline against this exact DB-derived lease before any write.
+  const observer=await c.query(`SELECT rolcanlogin AND rolvaliduntil IS NOT NULL
+    AND isfinite(rolvaliduntil) AND rolvaliduntil > $1::timestamptz AS covers
+    FROM pg_catalog.pg_roles WHERE rolname='ai_task_b00106_observer_dev'`,[leaseUntil]);
+  if(observer.rowCount!==1||observer.rows[0]?.covers!==true)DENY('OBSERVER_WINDOW_INSUFFICIENT');
   const task=one(await c.query("UPDATE ai_task_bridge.jobs SET status='RUNNING',owner=$2,lease_token=$3,lease_until=$4,updated_at=$5 WHERE id=$1 RETURNING id,status,owner,lease_token,lease_until",[s.j.id,B006_WORKER,leaseToken,leaseUntil,at]));
   const claimId=await insert(c,s,{eventId:(remedial?'b00106-solution-claimed:':'claimed:')+leaseToken,kind:'JOB_CLAIMED',sender:B006_WORKER,at,
    payload:{candidateSha:config.sourceCommit,reservationSha256:s.plan.reservationSha256,leaseFenceHash:evidenceHash(leaseToken),

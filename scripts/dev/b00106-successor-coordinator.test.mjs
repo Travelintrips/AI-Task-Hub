@@ -62,6 +62,8 @@ test('409 stores only fixed denial labels and never retries the initial record',
  const error='B00106_SUCCESSOR_LIFECYCLE_ACTIVE_EXACT_LEASE_REQUIRED';
  for(const [raw,status,suffix,length] of [
   [JSON.stringify({error}),409,'_LEASE'],
+  ['{"error":"B00106_SUCCESSOR_CHECKPOINT_UNAVAILABLE"}',409,'_CHECKPOINT_UNAVAILABLE'],
+  ['{"error":"B00106_SUCCESSOR_LIFECYCLE_OBSERVER_WINDOW_INSUFFICIENT"}',409,'_OBSERVER_WINDOW'],
   ['{"error":"B00106_SUCCESSOR_CHECKPOINT_EXACT_FRESH_PROOF_REQUIRED"}',409,'_CHECKPOINT_PROOF'],
   [JSON.stringify({error,secret:'sensitive'}),409,''],
   [JSON.stringify({error:error+'_SECRET'}),409,''],
