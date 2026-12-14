@@ -32,6 +32,10 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Check isolated Issue1968 recovery behavior (no service installation)
+        run: |
+          python3 -B scripts/dev/issue1968-recovery/test_recovery.py
+          bash -n scripts/dev/issue1968-recovery/pg-test.sh
       - name: Verify Issue1947 receipt Compose staging stays DEV-only and OFF (isolated)
         run: |
           python3 -B scripts/dev/issue1947-preconsent-staging-preflight.test.py
