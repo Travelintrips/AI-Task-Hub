@@ -10,6 +10,7 @@ import {readFileSync} from 'node:fs';
 import {mkdtemp,rm,readFile,mkdir,writeFile,copyFile,rename,open,unlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {observeExpiredInitialFixture,reconcileExpiredInitialFixture,RECONCILED_EVENT} from './b00106-expired-initial-reconcile.fixture.mjs';
 import {createSuccessorLifecycleFixture,observeSuccessorResultFixture,readSuccessorResultRegistry} from '../../artifacts/api-server/src/lib/b00106-successor-lifecycle.mjs';
 import {CONFIG,initialFixture,solverFixture,executionFixture,fixtureNative} from './b00106-evidence-fixture.mjs';
 import {B006_SOURCE_FILES,sourceManifest} from './b00106-openai-solution-orchestration.mjs';
@@ -341,7 +342,26 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  await windowMinutes(12);
  const initialHandoff=await coordinator.initial();
  assert.equal(initialHandoff.pending,true);
- const normal=(await journal()).steps['claim-initial'].result.task;
+ let normal=(await journal()).steps['claim-initial'].result.task;
+ const expiredFixture=process.env.B00106_INITIAL_RECONCILE_FIXTURE==='true';
+ if(expiredFixture){
+  // Scratch registry only: model an original short historical lease instead
+  // of waiting ten minutes. Never change a live lease or inject a live clock.
+  const deadline=await one(admin,"SELECT clock_timestamp()+interval '8 seconds'");
+  await admin.query('UPDATE ai_task_bridge.jobs SET lease_until=$2 WHERE id=$1',[child,deadline]);
+  normal={...normal,lease_until:deadline.toISOString()};
+  const short=initialFixture({scope:localScope,config,task:normal,issuedAt:new Date().toISOString()});
+  const h=handoffs.initial;
+  h.release=short.report.release;h.resultContract.release=short.report.release;
+  const raw=canonicalJson(h)+'\n',hash=evidenceHash(raw);
+  await writeFile(join(captureDir,'initial-instruction.json'),raw);
+  const j=await journal();
+  j.steps['claim-initial'].result.task=normal;
+  j.steps['handoff-initial'].instruction=h;
+  j.steps['handoff-initial'].inputHash=evidenceHash(h);
+  j.steps['handoff-initial'].result.instructionSha256=hash;
+  await store.writeState(j);
+ }
  const first=initialFixture({scope:localScope,config,task:normal,issuedAt:handoffs.initial.release.issuedAt});
  const actualFirst=runQaChild('initial',first.report.release.issuedAt,65);
  assert.equal(actualFirst.exitCode,65);assert.equal(actualFirst.cached,false);
@@ -350,6 +370,59 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  first.workerRun=fixtureNative(first.report,'initial',{config});
  await assert.rejects(life.recordFailure({...first,leaseToken:randomUUID()}),/ACTIVE_EXACT_LEASE_REQUIRED/);
  const initialObserved=await capturePhase('initial',first);
+ if(expiredFixture){
+  const state=await journal(),bundle=bundles.initial,leaseFenceHash=evidenceHash(normal.lease_token);
+  const native=inspectSuccessorNativePhase({bundle,phase:'initial',config,reservation});
+  const inputHash=evidenceHash({native:native.parsed.native,observation:native.observed.observation,leaseFenceHash});
+  state.steps.failure={intent:true,inputHash:evidenceHash({inputHash,bundleSha256:native.bundleSha256}),requestedAt:new Date().toISOString(),error:'B00106_SUCCESSOR_COORDINATOR_HTTP_409'};
+  await store.writeState(state);
+  const readback=()=>observeExpiredInitialFixture({client:observer,config,bundle,state});
+  await assert.rejects(readback(),/EXPIRED_TWO_EVENT_CLAIM_REQUIRED/);
+  await new Promise(r=>setTimeout(r,Math.max(0,Date.parse(normal.lease_until)-Date.now()+100)));
+  const getState=async()=>({
+   row:await one(admin,'SELECT to_jsonb(j) FROM ai_task_bridge.jobs j WHERE id=$1',[child]),
+   events:await one(admin,'SELECT jsonb_agg(to_jsonb(e) ORDER BY received_at,id) FROM ai_task_bridge.job_events e WHERE job_id=$1',[child]),
+   parent:await facts(admin),
+   ledger:await one(admin,"SELECT jsonb_build_array((SELECT jsonb_agg(to_jsonb(i) ORDER BY action,issue_nonce_sha256) FROM ai_task_bridge.b00106_recovery_otp_issues i),(SELECT jsonb_agg(to_jsonb(a) ORDER BY action,issue_nonce_sha256) FROM ai_task_bridge.b00106_recovery_otp_attempts a),(SELECT jsonb_agg(to_jsonb(c) ORDER BY action,issue_nonce_sha256) FROM ai_task_bridge.b00106_recovery_otp_confirmations c))"),
+   next:await one(admin,"SELECT status FROM public.autonomous_batch_jobs WHERE batch_id=$1 AND job_key='B001-07'",[B006_BATCH])
+  });
+  const before=await getState();
+  await assert.rejects(life.recordFailure({...initialObserved,leaseToken:normal.lease_token}),/ACTIVE_EXACT_LEASE_REQUIRED/);
+  await assert.rejects(life.claimRemedial(),/PHASE_ORDER/);
+  const invalid=structuredClone(state);invalid.steps.failure.inputHash=h('0');
+  await assert.rejects(observeExpiredInitialFixture({client:observer,config,bundle,state:invalid}),/FAILURE_INTENT_HASH/);
+  const changed=structuredClone(bundle);changed.files['attempt1.json']='YQ==';
+  await assert.rejects(observeExpiredInitialFixture({client:observer,config,bundle:changed,state}),/FILE_HASH_CHANGED/);
+  const p=await readback();
+  assert.equal(p.independentOriginAuthenticated,false);
+  assert.equal(p.observedFailureExit,65);
+  await assert.rejects(reconcileExpiredInitialFixture({client:a,proof:{...p}}),/INDEPENDENT_FIXTURE_READBACK_REQUIRED/);
+  await admin.query("ALTER TABLE ai_task_bridge.jobs ADD CONSTRAINT fixture_no_failed_reconciliation CHECK(status<>'FAILED') NOT VALID");
+  await assert.rejects(reconcileExpiredInitialFixture({client:a,proof:await readback()}));
+  await admin.query('ALTER TABLE ai_task_bridge.jobs DROP CONSTRAINT fixture_no_failed_reconciliation');
+  const afterRollback=await getState();
+  // Parent facts contain a new observation timestamp; compare protected hashes.
+  for(const k of ['row','events','ledger','next'])assert.deepEqual(afterRollback[k],before[k]);
+  const proof=await readback();
+  const attempts=await Promise.allSettled([reconcileExpiredInitialFixture({client:a,proof}),reconcileExpiredInitialFixture({client:b,proof})]);
+  assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
+  const result=attempts.find(x=>x.status==='fulfilled').value;
+  assert.equal(result.grantsClaim,false);assert.equal(result.grantsExecution,false);assert.equal(result.grantsAck,false);
+  const after=await getState();
+  assert.equal(after.row.status,'FAILED');assert.equal(after.row.lease_token,before.row.lease_token);
+  assert.equal(after.row.lease_until,before.row.lease_until);
+  assert.equal(after.events.length,3);assert.deepEqual(after.events.slice(0,2),before.events);
+  assert.equal(after.events[2].kind,RECONCILED_EVENT);assert.equal(after.events[2].sender,'cst-dev-successor-reconciler');
+  assert.equal(after.events[2].id,result.receiptId);
+  assert.deepEqual(after.ledger,before.ledger);assert.equal(after.next,before.next);
+  for(const k of ['parentRowSha256','historySha256','oldFenceSha256','eventCount','claimCount','batchStatus'])assert.equal(after.parent[k],before.parent[k]);
+  await assert.rejects(reconcileExpiredInitialFixture({client:a,proof}),/EXPIRED_TWO_EVENT_CLAIM_REQUIRED/);
+  // The original live-shaped parser does NOT accept this proposed event.
+  // This is a transaction candidate, not permission to resume a worker.
+  await assert.rejects(life.preflight(),/EXACT_HISTORY_REQUIRED/);
+  console.log('EXPIRED_INITIAL_RECONCILIATION=PASS; actual isolated registry; independent scoped observer, preserved first two events, rollback, one concurrent winner, replay denied, no claim or ACK; SYNTHETIC_ORIGIN_FIXTURE_ONLY');
+  return;
+ }
  await assert.rejects(coordinator['record-initial'](),/B00106_TEST_TRANSPORT_UNCERTAIN/);
  coordinator=createSuccessorCoordinator(options); // Reopen the same on-disk journal.
  const fail=await coordinator['record-initial']();
