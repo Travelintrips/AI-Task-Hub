@@ -358,7 +358,8 @@ async function readArchivalAdminInputs(){
   planFileSha256:evidenceHash(files[4]),journalFileSha256:evidenceHash(files[5]),archiveFileSha256:evidenceHash(files[6])});
  const state=parseRoot(files[5]),bundle=parseRoot(files[6]);
  await verifyExpiredInitialReviewedSource({sourceManifest,approval,sourceRoot:resolve(fileURLToPath(new URL('../..',import.meta.url)))});
- const newReviewOptions={prNumber:approval.reviewPr,candidateSha:approval.reviewHead,expectedMergeSha:approval.reviewMerge};
+ const newReviewOptions={prNumber:approval.reviewPr,candidateSha:approval.reviewHead,expectedMergeSha:approval.reviewMerge,
+  reviewStatementSha256:approval.reviewStatementSha256};
  const [oldReview,newReview]=await Promise.all([readB00106RecoveryGithubReview(original),readB00106RecoveryGithubReview(newReviewOptions)]);
  const evidenceReview=await readArchivalReviewStatement({authority,review:newReview});
  const recheckReview=()=>{requireB00106RecoveryGithubReview(oldReview,original);requireB00106RecoveryGithubReview(newReview,newReviewOptions)};

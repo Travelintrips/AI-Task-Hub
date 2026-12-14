@@ -35,3 +35,39 @@ for(const [name,mutate] of [
 ]){
  test('rejects '+name,()=>{const x=fixture();mutate(x);assert.throws(()=>inspect(x),/B00106_RECOVERY_GITHUB_/);});
 }
+
+import {evidenceHash} from './b00106-openai-solution.mjs';
+function archival(){
+ const x=fixture();
+ x.pr.number=x.prNumber=447;
+ // Synthetic selector input only. Not a valid evidence attestation.
+ const stub={kind:'CST_B00106_ARCHIVAL_EVIDENCE_REVIEW_V1',testOnly:true};
+ x.reviewStatementSha256=evidenceHash(stub);
+ x.reviews.push({...x.reviews[0],id:52,user:{login:'alternate-human',type:'User'},
+  body:JSON.stringify(stub,null,2)});
+ return x;
+}
+test('archival selection follows the pinned body across reviewers and ordering',()=>{
+ const x=archival();
+ assert.equal(inspect(x).reviewer,'alternate-human');
+ x.reviews.reverse();
+ assert.equal(inspect(x).reviewId,'52');
+ x.reviews[0].user.login='different-human';
+ assert.equal(inspect(x).reviewer,'different-human');
+});
+for(const [label,change] of [
+ ['missing digest',x=>delete x.reviewStatementSha256],
+ ['wrong digest',x=>x.reviewStatementSha256='0'.repeat(64)],
+ ['empty',x=>x.reviews[1].body=''],
+ ['malformed',x=>x.reviews[1].body='{'],
+ ['oversized',x=>x.reviews[1].body+=' '.repeat(8193)],
+ ['author',x=>x.reviews[1].user.login=x.pr.user.login],
+ ['bot',x=>x.reviews[1].user.type='Bot'],
+ ['wrong commit',x=>x.reviews[1].commit_id='d'.repeat(40)],
+ ['other reviewer veto',x=>x.reviews[0].state='CHANGES_REQUESTED'],
+ ['superseded',x=>x.reviews.push({...x.reviews[1],id:53,body:''})],
+ ['dismissed',x=>x.reviews.push({...x.reviews[1],id:53,state:'DISMISSED'})],
+ ['failed CI',x=>x.checks.check_runs[0].conclusion='failure']
+])test('archival selection rejects '+label,()=>{
+ const x=archival();change(x);assert.throws(()=>inspect(x),/B00106_RECOVERY_GITHUB_/);
+});

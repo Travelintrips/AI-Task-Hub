@@ -109,3 +109,15 @@ branches passed, including the archival precommit rollback on unrelated
 trigger drift and independent readback. Original native lifecycle and
 fixture ACK path are preserved. All tests use synthetic admission records
 or isolated registry; actual live admission and transition remain HOLD.
+
+## Reviewer selection for PR #447
+
+Any eligible independent human reviewer with authorized evidence access can
+perform the examination. No named GitHub account or Windows collector login
+is required for this archival path. Preserve the original Windows checks on
+the separate native path. Use the latest substantive review per account.
+A pending change request still blocks acceptance. Among eligible approvals
+on the exact reviewed commit, match the canonical statement digest bound
+by the Owner decision. Earlier approvals with empty bodies cannot select
+the reviewer. The selected record must still pass the full evidence checks.
+Never reuse an old approval after changing the commit.
