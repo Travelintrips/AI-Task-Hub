@@ -320,6 +320,25 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  };
  await assert.rejects(life.accept(),/PHASE_ORDER/);
  await assert.rejects(invalidLife.claimInitial(),/LEDGER_CONFIRMATION_CHANGED/);
+ // Change only the scratch role in the admitted loopback registry.
+ const windowMinutes=async minutes=>{
+  assert.ok([4,12,30].includes(minutes));
+  const deadline=await one(admin,"SELECT clock_timestamp()+make_interval(mins => $1::int)",[minutes]);
+  await admin.query("ALTER ROLE ai_task_b00106_observer_dev LOGIN VALID UNTIL '"+deadline.toISOString()+"'");
+ };
+ const rejectShortWindow=async (claim,expected)=>{
+  const snapshot=()=>admin.query('SELECT status,lease_until,lease_token,(SELECT count(*) FROM ai_task_bridge.job_events WHERE job_id=$1) events FROM ai_task_bridge.jobs WHERE id=$1',[child]).then(r=>r.rows[0]);
+  const before=await snapshot();
+  assert.equal(before.status,expected);
+  await assert.rejects(claim(),/OBSERVER_WINDOW_INSUFFICIENT/);
+  assert.deepEqual(await snapshot(),before);
+ };
+ await windowMinutes(4);
+ await rejectShortWindow(life.claimInitial,'BLOCKED');
+ await windowMinutes(12);
+ await admin.query('ALTER ROLE ai_task_b00106_observer_dev NOLOGIN');
+ await rejectShortWindow(life.claimInitial,'BLOCKED');
+ await windowMinutes(12);
  const initialHandoff=await coordinator.initial();
  assert.equal(initialHandoff.pending,true);
  const normal=(await journal()).steps['claim-initial'].result.task;
@@ -342,6 +361,8 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  assert.equal((await coordinator.solve()).waiting,true);assert.equal(remedialDeliveryCount,0);
  // Advance only the isolated fixture lease, not a real production clock.
  await admin.query("UPDATE ai_task_bridge.jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",[child]);
+ await rejectShortWindow(life.claimRemedial,'FAILED');
+ await windowMinutes(30);
  const solveHandoff=await coordinator.solve();assert.equal(solveHandoff.pending,true);
  const remedy=(await journal()).steps['claim-remedial'].result;
  assert.notEqual(remedy.task.lease_token,normal.lease_token);
