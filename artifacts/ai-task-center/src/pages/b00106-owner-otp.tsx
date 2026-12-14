@@ -36,6 +36,7 @@ export default function B00106OwnerOtpPage() {
   const [status, setStatus] = useState<Status>("checking");
   const [priorConsent, setPriorConsent] = useState<{ status: string; confirmedAt: string } | null>(null);
   const [recoveryReserved,setRecoveryReserved]=useState(false);
+  const [successorPending,setSuccessorPending]=useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [otp, setOtp] = useState("");
@@ -60,7 +61,7 @@ export default function B00106OwnerOtpPage() {
 
   useEffect(() => {
     if (isLoading) return;
-    setPriorConsent(null); setRecoveryReserved(false);
+    setPriorConsent(null); setRecoveryReserved(false);setSuccessorPending(false);
     if (!owner || !devHost) {
       clearB00106OwnerOtpMemory();
       setStatus("denied");
@@ -78,7 +79,8 @@ export default function B00106OwnerOtpPage() {
     if(mode==="recovery"||mode==="successor"){
       void (mode==="successor"?getB00106SuccessorOtpStatus:getB00106RecoveryOtpStatus)(session,controller.signal).then(r=>{
         if(cancelled)return;
-        setVerified(r.confirmationRecorded===true);
+        setVerified(mode==='successor'?r.successorReserved===true:r.confirmationRecorded===true);
+        setSuccessorPending(mode==='successor'&&r.confirmationRecorded===true&&r.successorReserved!==true);
         setRecoveryReserved(r.issueAlreadyReserved===true||r.attemptConsumed===true);
         setStatus(r.configured?"configured":"disabled");
       }).catch(()=>{if(!cancelled)setStatus("denied")});
@@ -268,7 +270,8 @@ export default function B00106OwnerOtpPage() {
             Periksa kesiapan persetujuan lagi
           </Button>}
         {mode === "consent" && priorConsent && <Alert><ShieldAlert className="h-4 w-4" /><AlertTitle>Persetujuan Owner historis tercatat</AlertTitle><AlertDescription>Konfirmasi: {new Date(priorConsent.confirmedAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB. {priorConsent.status === "RECORDED_SAME_REVIEW" ? "Bukti cocok dengan review aktif." : "Bukti tidak terverifikasi untuk review aktif; perlu penyelarasan."} Tidak perlu meminta OTP ulang. Claim, worker, ACK dan PROD tetap tidak diizinkan.</AlertDescription></Alert>}
-        {(mode==="recovery"||mode==="successor")&&recoveryReserved&&!verified&&flow.phase!=="issued"&&<Alert><AlertTitle>OTP sudah direservasi</AlertTitle><AlertDescription>Jangan meminta OTP ulang. Jika tiket tidak tersedia, periksa bukti server.</AlertDescription></Alert>}
+        {successorPending&&<Alert><AlertTitle>OTP sudah dikonfirmasi</AlertTitle><AlertDescription>Persetujuan tersimpan. Reservasi successor belum terverifikasi. Jangan meminta kode baru; server dapat memulihkan reservasi yang sama tanpa mengulang OTP.</AlertDescription></Alert>}
+        {(mode==="recovery"||mode==="successor")&&recoveryReserved&&!verified&&!successorPending&&flow.phase!=="issued"&&<Alert><AlertTitle>OTP sudah direservasi</AlertTitle><AlertDescription>Jangan meminta OTP ulang. Jika tiket tidak tersedia, periksa bukti server.</AlertDescription></Alert>}
         {status === "disabled" && !priorConsent && !verified && <Alert><ShieldAlert className="h-4 w-4" /><AlertTitle>OTP belum siap</AlertTitle><AlertDescription>{mode === "identity"
           ? "OTP identitas DEV belum siap. Tidak ada OTP dikirim."
           : (mode==="recovery"||mode==="successor")?"Runtime generasi belum siap atau tiket sudah dikonsumsi.":"Persetujuan terkunci sampai bukti review OpenClaw untuk commit aktif dan kesiapan server PASS. Review tidak perlu diulang hanya karena menunggu OTP."}</AlertDescription></Alert>}
@@ -302,7 +305,7 @@ export default function B00106OwnerOtpPage() {
         </>}
         {verified && <Alert>
           <CheckCircle2 className="h-4 w-4" />
-          <AlertTitle>{mode === "identity" ? "Identitas OTP terverifikasi" : "Persetujuan Owner tercatat"}</AlertTitle>
+          <AlertTitle>{mode === "identity" ? "Identitas OTP terverifikasi" : mode==="successor"?"OTP terverifikasi dan successor direservasi":"Persetujuan Owner tercatat"}</AlertTitle>
           <AlertDescription>{mode === "identity"
             ? "Kode email telah memverifikasi identitas saja; tidak ada persetujuan operasional. claim, worker, dan ACK tetap tidak diizinkan."
             : "Server mengonfirmasi persetujuan khusus B001-06 telah tercatat. Claim, worker, ACK, dan PROD memerlukan izin terpisah."}</AlertDescription>

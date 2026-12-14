@@ -10,7 +10,7 @@ import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,
 import {requireSuccessorObserverScope} from './b00106-successor-observer-scope.mjs';
 import {requireParentDatabaseFence} from './b00106-parent-database-fence.mjs';
 import {requireSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
-export const SUCCESSOR_ACTION='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V2';
+export const SUCCESSOR_ACTION='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V3';
 export const SUCCESSOR_KEY='b00106-successor:'+PARENT;
 export const SUCCESSOR_EVENT_ID='b00106-successor-reserved:'+PARENT;
 export const SUCCESSOR_EVENT_KIND='B00106_SUCCESSOR_RESERVED';
@@ -53,7 +53,11 @@ export function inspectSuccessorReservationIntent(input,observedAt){
  const id=successorIdentity(input.successorId),now=clock(observedAt),
   issued=clock(input.issuedAt),confirmed=clock(input.confirmedAt),expires=clock(input.expiresAt);
  if(expires<=issued||expires-issued>300000||confirmed<issued||confirmed>=expires||
-  confirmed>now||now>=expires||now-confirmed>120000)deny('FRESH_CONSENT_REQUIRED');
+  confirmed>now)deny('FRESH_CONSENT_REQUIRED');
+ // V3 only: a code must be confirmed within its original five-minute
+ // lifetime. Once correct consent is durably committed, it authorizes one
+ // BLOCKED reservation for this unchanged reviewed manifest. The OTP
+ // expiry is not an execution deadline. Never use V1/V2 for this path.
  const bindings={...input,issuedAt:iso(input.issuedAt),confirmedAt:iso(input.confirmedAt),expiresAt:iso(input.expiresAt)};
  const authorization=successorAuthorizationManifest(Object.fromEntries(manifestFields.map(k=>[k,input[k]])));
  const payload=Object.freeze({kind:SUCCESSOR_EVENT_KIND,version:1,scope:'CST-DEV-B00106-SUCCESSOR',
@@ -159,8 +163,7 @@ export function inspectSuccessorReservationReadback({snapshot:s,parentFacts,plan
  if(!equal(rebuilt.identity,plan.identity)||!equal(rebuilt.payload,plan.payload)||rebuilt.reservationSha256!==plan.reservationSha256)deny('READBACK_INTENT_CHANGED');
  if(e.id!==receiptId||e.eventId!==SUCCESSOR_EVENT_ID||e.kind!==SUCCESSOR_EVENT_KIND||
  e.sender!==PRODUCER||!equal(e.payload,plan.payload)||
- recorded<clock(plan.payload.confirmedAt)||recorded>=clock(plan.payload.expiresAt)||
- recorded-clock(plan.payload.confirmedAt)>120000||recorded>seen)deny('READBACK_RECEIPT_CHANGED');
+ recorded<clock(plan.payload.confirmedAt)||recorded>seen)deny('READBACK_RECEIPT_CHANGED');
  return Object.freeze({kind:'B00106_SUCCESSOR_RESERVATION_READBACK',parentBridgeId:PARENT,
   successorId:s.id,receiptId,reservationSha256:plan.reservationSha256,
   recordedAt:iso(e.receivedAt),dbObservedAt:iso(s.dbObservedAt),parentUnchanged:true,
@@ -177,7 +180,7 @@ function fixtureContext(){
 // Recheck the durable, exact-action consent ledger inside the same locked
 // registry transaction, not just a hash received from a caller. The
 // independent consent reader supplies the confirmation-record digest.
-async function verifyConfirmedLedger(c,plan,expected,historical=false){
+async function verifyConfirmedLedger(c,plan,expected){
  const p=plan.payload;
  if(!expected||expected.kind!=='B00106_SUCCESSOR_CONSENT_READBACK_SOURCE_ONLY'||
   expected.manifestSha256!==p.authorizationManifestSha256||
@@ -194,9 +197,11 @@ async function verifyConfirmedLedger(c,plan,expected,historical=false){
    AND k.review_evidence_sha256=i.review_evidence_sha256 AND k.ticket_sha256=i.ticket_sha256
    AND k.historical_receipt_sha256=i.historical_receipt_sha256
    AND a.consent_sha256=k.consent_sha256 AND a.otp_attempt_sha256=k.otp_attempt_sha256
-   AND a.attempted_at<=k.confirmed_at AND k.confirmed_at<i.expires_at
-   AND ($8::boolean OR (i.expires_at>clock_timestamp() AND k.confirmed_at>clock_timestamp()-interval '120 seconds'))`,
-  [PARENT,SUCCESSOR_ACTION,p.authorizationManifestSha256,p.candidateSha,p.reviewEvidenceSha256,p.issueNonceSha256,p.consentSha256,historical]);
+   AND i.expires_at>i.issued_at AND i.expires_at<=i.issued_at+interval '300 seconds'
+   AND i.created_at>=i.issued_at AND i.created_at<i.expires_at
+   AND a.attempted_at>=i.created_at AND a.attempted_at<=k.confirmed_at
+   AND k.confirmed_at<i.expires_at AND k.confirmed_at<=clock_timestamp()`,
+  [PARENT,SUCCESSOR_ACTION,p.authorizationManifestSha256,p.candidateSha,p.reviewEvidenceSha256,p.issueNonceSha256,p.consentSha256]);
  const result=row(q,'confirmation'),record={...result,confirmed_at:iso(result.confirmed_at)};
  if(evidenceHash(record)!==expected.confirmationRecordSha256||
   record.confirmed_at!==p.confirmedAt||iso(q.rows[0].issued_at)!==p.issuedAt||
@@ -234,9 +239,7 @@ async function reserveWithAdmission({client,intent}={},confirmedLedger=null,live
    plan.identity.externalId,SUCCESSOR_KEY,SUCCESSOR_EVENT_ID,JSON.stringify(plan.payload)]);
   const receipt=row(inserted,'receiptId');
   if(!uuid(receipt)||inserted.rows[0].successorId!==plan.identity.bridgeJobId||
-   clock(inserted.rows[0].receivedAt)<clock(plan.payload.confirmedAt)||
-   clock(inserted.rows[0].receivedAt)>=clock(plan.payload.expiresAt)||
-   clock(inserted.rows[0].receivedAt)-clock(plan.payload.confirmedAt)>120000)deny('INSERT_RECEIPT_INVALID');
+   clock(inserted.rows[0].receivedAt)<clock(plan.payload.confirmedAt))deny('INSERT_RECEIPT_INVALID');
   await client.query('COMMIT');begun=false;
   return Object.freeze({kind:live?'B00106_SUCCESSOR_RESERVED':'B00106_SUCCESSOR_DISPOSABLE_RESERVATION',receiptId:receipt,
    successorId:plan.identity.bridgeJobId,reservationSha256:plan.reservationSha256,
@@ -256,17 +259,27 @@ export async function requireConfirmedSuccessorLedgerLive(client,plan,readback){
  (await import('./b00106-recovery-consent-readback.mjs')).requireAuthenticatedSuccessorConsent(readback);
  await verifyConfirmedLedger(client,plan,readback);
 }
-// Never renew consent: subsequent phases prove the exact historical initial
-// claim was admitted while the one-shot confirmation was still fresh.
-export async function requireDurableSuccessorConsentLive(client,plan,initialClaim){
+// The initial claim is a separate, explicitly enabled action after the exact
+// reservation. Bind it to the actual persisted reservation event, not an
+// expiring code. V1/V2 actions never enter the V3 parser.
+export function inspectSuccessorInitialClaimBinding(plan,reservation,initialClaim){
+ const p=plan.payload,at=clock(initialClaim?.received_at),reservedAt=clock(reservation?.received_at);
+ if(p.action!==SUCCESSOR_ACTION||reservation?.kind!==SUCCESSOR_EVENT_KIND||
+ reservation.event_id!==SUCCESSOR_EVENT_ID||reservation.sender!==PRODUCER||!uuid(reservation.id)||
+ !equal(reservation.payload,p)||reservedAt<clock(p.confirmedAt)||
+ initialClaim?.kind!=='JOB_CLAIMED'||initialClaim.sender!=='gpt02-dev'||initialClaim.payload?.initial!==true||
+ initialClaim.payload?.reservationSha256!==plan.reservationSha256||
+ initialClaim.payload?.reservationReceiptId!==reservation.id||!sha(initialClaim.payload?.confirmationRecordSha256)||
+ at<reservedAt)deny('ORIGINAL_CONSENT_CLAIM_MISMATCH');
+ return true;
+}
+export async function requireDurableSuccessorConsentLive(client,plan,reservation,initialClaim){
  requireSuccessorRuntimeWriter(client);
- const at=clock(initialClaim?.received_at),p=plan.payload;
- if(initialClaim?.kind!=='JOB_CLAIMED'||initialClaim.sender!=='gpt02-dev'||initialClaim.payload?.initial!==true||
- initialClaim.payload?.reservationSha256!==plan.reservationSha256||!sha(initialClaim.payload?.confirmationRecordSha256)||
- at<clock(p.confirmedAt)||at>=clock(p.expiresAt)||at-clock(p.confirmedAt)>120000)deny('ORIGINAL_CONSENT_CLAIM_MISMATCH');
+ inspectSuccessorInitialClaimBinding(plan,reservation,initialClaim);
+ const p=plan.payload;
  await verifyConfirmedLedger(client,plan,{kind:'B00106_SUCCESSOR_CONSENT_READBACK_SOURCE_ONLY',
  manifestSha256:p.authorizationManifestSha256,successorId:plan.identity.bridgeJobId,exactLedgerBinding:true,
- confirmationRecordSha256:initialClaim.payload.confirmationRecordSha256},true);
+ confirmationRecordSha256:initialClaim.payload.confirmationRecordSha256});
 }
 // Read-only composition can inspect exact persisted reservation after a
 // separate authorized client is provided. Present observer RLS is insufficient.

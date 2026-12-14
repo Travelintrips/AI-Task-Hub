@@ -29,6 +29,9 @@ export function isB00106SuccessorLiveEnabled(env=process.env){
   exactImageBuild(env.B00106_SUCCESSOR_REVIEW_MERGE);
 }
 export const isB00106SuccessorLifecycleEnabled=()=>isB00106SuccessorLiveEnabled();
+// Owner OTP authorizes a BLOCKED reservation only. Execution is a separate
+// deliberate server-side gate; OTP readiness never activates the worker.
+export const isB00106SuccessorExecutionEnabled=()=>isB00106SuccessorLifecycleEnabled()&&process.env.AI_TASK_DEV_B00106_EXECUTE==='true';
 export function successorReviewSettings(){
  if(!isB00106SuccessorLiveEnabled())throw Error('B00106_SUCCESSOR_DEFAULT_OFF');
  return Object.freeze({prNumber:Number(process.env.B00106_SUCCESSOR_REVIEW_PR),

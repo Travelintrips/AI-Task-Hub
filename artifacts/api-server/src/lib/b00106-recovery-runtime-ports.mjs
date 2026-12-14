@@ -7,8 +7,8 @@ import {readB00106RecoveryGithubReview} from './b00106-recovery-github-review.mj
 import {readB00106RecoveryHostCheckpoint} from './b00106-recovery-snapshot-client.mjs';
 import {readB00106RecoveryConsent,readB00106AuthenticatedSuccessorConsent} from './b00106-recovery-consent-readback.mjs';
 import {isB00106SuccessorLiveEnabled,successorReviewSettings} from './b00106-successor-runtime-gate.mjs';
-import {readB00106SuccessorHostCheckpoint,deriveSuccessorManifest} from './b00106-successor-checkpoint-client.mjs';
-import {SUCCESSOR_ACTION} from './b00106-successor-reservation.mjs';
+import {readB00106SuccessorHostCheckpoint,deriveSuccessorManifest,requireCurrentSuccessorAuthorization} from './b00106-successor-checkpoint-client.mjs';
+import {SUCCESSOR_ACTION,inspectSuccessorReservationIntent,reserveSuccessorFromAuthenticatedConsent} from './b00106-successor-reservation.mjs';
 import {requireSuccessorDirectTls,connectSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
 const ROLES=['ai_task_b00106_v2_owner_issuer_dev','ai_task_b00106_owner_approval_reader_dev','ai_task_b00106_consent_writer_dev'];
 const TABLES=['issues','attempts','confirmations'].map(x=>'ai_task_bridge.b00106_recovery_otp_'+x);
@@ -78,12 +78,53 @@ function createRuntimePorts(successor=false){
     authorizationManifest:deriveSuccessorManifest(checkpoint,reviewEvidence)}):await readB00106RecoveryConsent({client,checkpoint,reviewEvidence});
   }finally{if(client)await client.end().catch(()=>{})}
  };
+ // The same server-owned action is used immediately after OTP confirmation
+ // and for safe producer reconciliation. No caller supplies a consent hash,
+ // reservation identity, review/plan override or execution parameters.
+ const reconcileConfirmedSuccessor=async({reviewEvidence:providedReview,reserve=false}={})=>{
+  if(!successor||!isB00106SuccessorLiveEnabled())fail('SUCCESSOR_RUNTIME_UNMOUNTED');
+  let writer,reader;
+  try{
+   if(reserve)writer=await connectSuccessorRuntimeWriter();
+   reader=await base.withApprovalReader();
+   const reviewEvidence=providedReview??await readCurrentReview();
+   const checkpoint=await readCurrentSnapshot();
+   const authorizationManifest=deriveSuccessorManifest(checkpoint,reviewEvidence);
+   const authority={checkpoint,reviewEvidence,authorizationManifest};
+   requireCurrentSuccessorAuthorization(authority);
+   const consent=await readB00106AuthenticatedSuccessorConsent({client:reader,...authority});
+   const expected=inspectSuccessorReservationIntent(consent.intent,checkpoint.dbObservedAt);
+   const match=(s,receiptId)=>{
+    requireCurrentSuccessorAuthorization({checkpoint:s,reviewEvidence,authorizationManifest});
+    if(s.successor?.id!==expected.identity.bridgeJobId||s.successor.status!=='BLOCKED'||
+      s.successor.hasLease!==false||s.successor.hasResult!==false||s.successor.hasCallback!==false||
+      s.reservation?.reservationSha256!==expected.reservationSha256||
+      (receiptId!==undefined&&s.reservation.receiptId!==receiptId))
+     fail('INDEPENDENT_RESERVATION_READBACK_REQUIRED');
+    return Object.freeze({kind:'B00106_SUCCESSOR_RESERVED',receiptId:s.reservation.receiptId,
+     successorId:s.successor.id,reservationSha256:s.reservation.reservationSha256,
+     independentReservationVerified:true,grantsClaim:false,grantsExecution:false,grantsAck:false,fixtureOnly:false});
+   };
+   if(checkpoint.successor!==null)return match(checkpoint);
+   if(!reserve)return null;
+   let committed;
+   try{committed=await reserveSuccessorFromAuthenticatedConsent({client:writer,readback:consent})}
+   catch(e){
+    // A concurrent or uncertain commit can only be reconciled by a fresh,
+    // authenticated observer. Never repeat an INSERT blindly.
+    try{return match(await readCurrentSnapshot())}catch{throw e}
+   }
+   return match(await readCurrentSnapshot(),committed.receiptId);
+  }finally{await Promise.allSettled([reader,writer].filter(Boolean).map(c=>c.end()))}
+ };
  return Object.freeze({
   candidateSha:successor?e.B00106_SUCCESSOR_REVIEW_HEAD:e.B00106_RECOVERY_REVIEW_HEAD,secretBase64url:base.secretBase64url,
   withIssuer:base.withIssuer,withConsentWriter,withReader:base.withApprovalReader,
   deliverOwnerOtp:({owner}={})=>base.deliverOwnerOtp({owner,purpose:successor?'successor':'recovery'}),reserveHttpAttemptOnce:base.reserveHttpAttemptOnce,
   preflightLedger,preflightWriters,readLedgerState,readCurrentSnapshot,
-  readCurrentReview,readConfirmedRecoveryConsent
+  readCurrentReview,readConfirmedRecoveryConsent,...(successor?{
+   reserveConfirmedSuccessor:({reviewEvidence}={})=>reconcileConfirmedSuccessor({reviewEvidence,reserve:true}),
+   readConfirmedSuccessorReservation:()=>reconcileConfirmedSuccessor({reserve:false})}:{})
  });
 }
 export const createB00106RecoveryRuntimePorts=()=>createRuntimePorts(false);
