@@ -36,6 +36,11 @@ const intentFields=['successorId','candidateSha','reviewEvidenceSha256','parentR
 const admitted=new WeakMap();
 const flags={fixtureOnly:true,independentOriginAuthenticated:false,grantsClaim:false,grantsExecution:false,grantsAck:false};
 export const RECONCILED_EVENT='B00106_INITIAL_FAILURE_RECONCILED';
+export const ARCHIVAL_DISPOSITION_KIND='B00106_ARCHIVED_INITIAL_ADMIN_DISPOSITION';
+const archivalPolicy='50f9fe1e1d07bd4e6cb2b600b6a9382e8d2fda8f07d71af3694f9b9a1c4d3162';
+function archivalFixtureGate(){
+ if(process.env.B00106_ARCHIVAL_DISPOSITION_FIXTURE!=='true')DENY('ARCHIVAL_DISPOSITION_DEFAULT_OFF');
+}
 const SENDER='cst-dev-successor-reconciler';
 async function gate(c,reader){
  if(process.env.NODE_ENV!=='test'||process.env.APP_ENV!=='development'||
@@ -114,10 +119,10 @@ export async function observeExpiredInitialFixture({client,config,bundle,state}=
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');began=true;
   await client.query("SET LOCAL TIME ZONE 'UTC'");
   await requireSuccessorObserverScope(client);
-  const data=assess(await read(client,false),config,bundle,state);
+  const snapshot=await read(client,false),data=assess(snapshot,config,bundle,state);
   await client.query('ROLLBACK');began=false;
   const proof=Object.freeze({kind:'B00106_EXPIRED_INITIAL_FIXTURE_READBACK',...data,...flags});
-  admitted.set(proof,{client,config:structuredClone(config),bundle:structuredClone(bundle),state:structuredClone(state)});
+  admitted.set(proof,{client,config:structuredClone(config),bundle:structuredClone(bundle),state:structuredClone(state),dbJobSha256:snapshot.dbJobSha256,dbFirstTwoEventsSha256:snapshot.dbFirstTwoEventsSha256,originalJob:structuredClone(snapshot.j)});
   return proof;
  }finally{if(began)await client.query('ROLLBACK').catch(()=>{})}
 }
@@ -127,9 +132,24 @@ export async function reconcileExpiredInitialFixture({client,proof}={}){
  if(!a||a.client===client)DENY('INDEPENDENT_FIXTURE_READBACK_REQUIRED');
  return commitReconciliation({client,a,proof,live:false});
 }
+// Candidate for separate policy review. Neither this method nor its receipt
+// is live authority. It uses the same protected fixture registry transaction.
+export async function reconcileArchivedInitialDispositionFixture({client,proof}={}){
+ archivalFixtureGate();
+ await gate(client,false);
+ const a=admitted.get(proof);
+ if(!a||a.client===client)DENY('INDEPENDENT_FIXTURE_READBACK_REQUIRED');
+ return commitReconciliation({client,a,proof,live:false,archivalOnly:true});
+}
 // Not exported. Live callers must pass the internal root admission and the
 // original V4 writer identity; fixtures cannot obtain that identity.
-async function commitReconciliation({client,a,proof,live}){
+async function commitReconciliation({client,a,proof,live,archivalOnly=false}){
+ // Do not route a policy change through the existing live administrative
+ // adapter: genuine DELL origin requirements remain intact there.
+ if(archivalOnly){
+  if(live)DENY('ARCHIVAL_DISPOSITION_LIVE_DENIED');
+  archivalFixtureGate();
+ }
  if(live){requireExpiredInitialAdminOffGates(process.env);requireSuccessorRuntimeWriter(client)}
  else await gate(client,false);
  let began=false;
@@ -139,6 +159,7 @@ async function commitReconciliation({client,a,proof,live}){
   const s=await read(client,true),current=assess(s,a.config,a.bundle,a.state);
   if(current.fingerprint!==proof.fingerprint||at(current.observedAt)<at(proof.observedAt)||
   at(current.observedAt)-at(proof.observedAt)>5000)DENY('CURRENT_FINGERPRINT_REQUIRED');
+  if(archivalOnly&&(s.dbJobSha256!==a.dbJobSha256||s.dbFirstTwoEventsSha256!==a.dbFirstTwoEventsSha256))DENY('ARCHIVAL_FINGERPRINT_CHANGED');
   const plan=reservationPlan(s.events[0]);
   if(live){
    verifyExpiredInitialScopeBinding({authority:a.authority,snapshot:s,assessment:current});
@@ -157,12 +178,31 @@ async function commitReconciliation({client,a,proof,live}){
   const id=randomUUID();
   // The fixture retains its historical receipt shape. The live administrative
   // record is deliberately distinct and is not an ordinary WORKER_FAILED.
-  const receipt=Object.freeze(live?{kind:'B00106_EXPIRED_INITIAL_ADMIN_RECONCILIATION',...current,recordedAt,
+  const receipt=Object.freeze(archivalOnly?{
+   kind:ARCHIVAL_DISPOSITION_KIND,
+   policyProposalSha256:archivalPolicy,
+   classification:'ADMINISTRATIVE_DISPOSITION_NOT_NATIVE_WORKER_RESULT',
+   fingerprint:current.fingerprint,successorId:current.successorId,
+   claimReceiptId:current.claimReceiptId,reservationReceiptId:current.reservationReceiptId,
+   reservationSha256:current.reservationSha256,originalLeaseExpiresAt:current.originalLeaseExpiresAt,
+   leaseFenceHash:current.leaseFenceHash,bundleSha256:current.bundleSha256,
+   intentHash:current.intentHash,archivedArtifactExit:current.observedFailureExit,
+   dbFirstTwoEventsSha256:s.dbFirstTwoEventsSha256,dbOriginalJobSha256:s.dbJobSha256,
+   observedAt:current.observedAt,recordedAt,
+   fixtureOnly:true,nativeOriginAuthenticated:false,independentOriginAuthenticated:false,
+   independentDbAuthenticated:false,scopedFixtureObserverReadback:true,
+   originalConsentVerified:true,ownerDecisionAuthorized:false,independentPolicyReviewAccepted:false,
+   grantsClaim:false,grantsExecution:false,grantsAck:false,
+   grantsResult:false,hold:true
+  }:live?{kind:'B00106_EXPIRED_INITIAL_ADMIN_RECONCILIATION',...current,recordedAt,
    fixtureOnly:false,independentOriginAuthenticated:false,rootAdministrativeCustodyVerified:true,
    independentDbAuthenticated:true,originalConsentVerified:true,scopeSha256:a.authority.scopeSha256,
    administrativeApprovalSha256:a.authority.approvalSha256,administrativeOriginSha256:a.authority.originSha256,
    reviewedSourceSha256:a.reviewSha256,grantsClaim:false,grantsExecution:false,grantsAck:false}:
    {kind:'B00106_EXPIRED_INITIAL_FIXTURE_RECONCILIATION',...current,observedAt:recordedAt,recordedAt,...flags});
+  let payload;
+  if(archivalOnly)payload={receipt};
+  else{
   const archive=inspectSuccessorNativePhase({bundle:a.bundle,phase:'initial',config:a.config,
    reservation:{parentBridgeId:PARENT,successorId:current.successorId,reservationSha256:current.reservationSha256}});
   const failureProof=sealProof('B00106_FAILURE_PROOF',{...scopeFor(current.successorId),...a.config,
@@ -170,13 +210,61 @@ async function commitReconciliation({client,a,proof,live}){
    normalClaimReceiptId:current.claimReceiptId,failureReceiptId:id,leaseFenceHash:current.leaseFenceHash,
    inputHash:current.inputHash,previousCheckpoint:null,fixtureOnly:!live,
    reconciliationReceiptSha256:evidenceHash(receipt)});
-  const payload={receipt,proof:failureProof};
+  payload={receipt,proof:failureProof};
+  }
   const expectedPayloadHash=evidenceHash(payload);
   const e=one(await client.query('INSERT INTO ai_task_bridge.job_events(id,job_id,event_id,kind,sender,payload,received_at) VALUES($1,$2,$3,$4,$5,$6::jsonb,clock_timestamp()) RETURNING id::text AS id',[id,current.successorId,'b00106-initial-reconciled:'+current.claimReceiptId,RECONCILED_EVENT,SENDER,JSON.stringify(payload)]));
   const row=await client.query("UPDATE ai_task_bridge.jobs SET status='FAILED',result_summary=$2,updated_at=clock_timestamp() WHERE id=$1 AND status='RUNNING' AND lease_token=$3 AND lease_until=$4::timestamptz AND lease_until<clock_timestamp() AND result_summary IS NULL AND callback_id IS NULL AND callback_received_at IS NULL AND result_verified_at IS NULL RETURNING id::text AS id",[current.successorId,JSON.stringify({kind:receipt.kind,receiptId:id,fingerprint:current.fingerprint}),s.j.lease_token,s.j.lease_until]);
   if(e.id!==id||one(row).id!==current.successorId)DENY('ATOMIC_RECONCILIATION_REQUIRED');
   await client.query('COMMIT');began=false;
-  return Object.freeze({receiptId:id,status:'FAILED',...receipt,...(live?{expectedPayloadHash}:{})});
+  return Object.freeze({receiptId:id,status:'FAILED',...receipt,...((live||archivalOnly)?{expectedPayloadHash}:{})});
+ }finally{if(began)await client.query('ROLLBACK').catch(()=>{})}
+}
+export async function readArchivedInitialDispositionFixture({client,proof,result}={}){
+ archivalFixtureGate();
+ await gate(client,true);
+ const a=admitted.get(proof);
+ if(!a||a.client!==client||result?.kind!==ARCHIVAL_DISPOSITION_KIND||
+    result.policyProposalSha256!==archivalPolicy||!hex(result.expectedPayloadHash))
+  DENY('ARCHIVAL_READBACK_REQUIRED');
+ let began=false;
+ try{
+  await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');began=true;
+  await client.query("SET LOCAL TIME ZONE 'UTC'");await requireSuccessorObserverScope(client);
+  const s=await read(client,false),e=s.events[2],r=e?.payload?.receipt;
+  if(s.events.length!==3||!exact(e?.payload,['receipt'])||r?.kind!==ARCHIVAL_DISPOSITION_KIND||
+   evidenceHash(e.payload)!==result.expectedPayloadHash||
+   e.id!==result.receiptId||e.kind!==RECONCILED_EVENT||e.sender!==SENDER||
+   e.event_id!=='b00106-initial-reconciled:'+proof.claimReceiptId||
+   s.j.id!==proof.successorId||s.j.status!=='FAILED'||s.j.callback_id!==null||
+   s.j.callback_received_at!==null||s.j.result_verified_at!==null||
+   s.events[0].id!==proof.reservationReceiptId||s.events[1].id!==proof.claimReceiptId||
+   s.dbFirstTwoEventsSha256!==r.dbFirstTwoEventsSha256||r.dbFirstTwoEventsSha256!==a.dbFirstTwoEventsSha256||r.dbOriginalJobSha256!==a.dbJobSha256||
+   r.policyProposalSha256!==archivalPolicy||r.fingerprint!==proof.fingerprint||
+   r.successorId!==proof.successorId||r.claimReceiptId!==proof.claimReceiptId||
+   r.reservationReceiptId!==proof.reservationReceiptId||
+   r.reservationSha256!==proof.reservationSha256||r.bundleSha256!==proof.bundleSha256||
+   r.intentHash!==proof.intentHash||r.archivedArtifactExit!==65||
+   r.leaseFenceHash!==proof.leaseFenceHash||r.originalLeaseExpiresAt!==proof.originalLeaseExpiresAt||
+   evidenceHash(s.j.lease_token)!==proof.leaseFenceHash||iso(s.j.lease_until)!==proof.originalLeaseExpiresAt||
+   at(r.recordedAt)<=at(proof.originalLeaseExpiresAt)||at(r.recordedAt)>at(e.received_at)||
+   at(r.recordedAt)>at(s.observedAt)||
+   r.classification!=='ADMINISTRATIVE_DISPOSITION_NOT_NATIVE_WORKER_RESULT'||
+   ['nativeOriginAuthenticated','independentOriginAuthenticated','independentDbAuthenticated',
+    'ownerDecisionAuthorized','independentPolicyReviewAccepted','grantsClaim','grantsExecution','grantsAck','grantsResult'].some(k=>r[k]!==false)||
+   r.hold!==true||r.fixtureOnly!==true||
+   s.j.result_summary!==JSON.stringify({kind:r.kind,receiptId:e.id,fingerprint:r.fingerprint}))
+    DENY('ARCHIVAL_READBACK_CHANGED');
+  const originalJob={...a.originalJob},readJob={...s.j};
+  for(const k of ['status','result_summary','updated_at']){delete originalJob[k];delete readJob[k]}
+  if(!same(originalJob,readJob))DENY('ARCHIVAL_UNRELATED_JOB_FIELDS_CHANGED');
+  const plan=reservationPlan(s.events[0]);inspectSuccessorParentFacts(s.parent,plan);
+  if(s.predecessor.acceptanceSha256!==plan.payload.predecessorAcceptanceSha256)DENY('PREDECESSOR_CHANGED');
+  await client.query('ROLLBACK');began=false;
+  return Object.freeze({kind:'B00106_ARCHIVAL_DISPOSITION_FIXTURE_READBACK',receiptId:e.id,
+   successorId:s.j.id,status:'FAILED',eventCount:3,originalEventsPreserved:true,originalLeasePreserved:true,
+   fixtureOnly:true,nativeOriginAuthenticated:false,independentDbAuthenticated:false,
+   grantsClaim:false,grantsExecution:false,grantsAck:false,grantsResult:false,hold:true});
  }finally{if(began)await client.query('ROLLBACK').catch(()=>{})}
 }
 function parseRoot(bytes){
