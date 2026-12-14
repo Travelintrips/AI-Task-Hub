@@ -30,6 +30,8 @@ const predecessorLock=`SELECT b.id::text AS id FROM public.autonomous_batch_jobs
  WHERE a.id=$1::uuid AND a.company_id='default' AND j.job_key=$2 AND b.id=$3::uuid FOR SHARE OF j,b`;
 const eventSequence=[SUCCESSOR_EVENT_KIND,'JOB_CLAIMED','WORKER_FAILED','JOB_CLAIMED','B00106_SUCCESSOR_SOLUTION','RESULT_RECORDED','CALLBACK_ACK','B00106_SUCCESSOR_ACCEPTED'];
 const OWNER='cst-dev-successor-owner',RECEIVER='cst-dev-successor-receiver';
+const RECONCILED_FIXTURE_EVENT='B00106_INITIAL_FAILURE_RECONCILED';
+const RECONCILED_FIXTURE_SENDER='cst-dev-successor-reconciler';
 const intentFields=['successorId','candidateSha','reviewEvidenceSha256','parentRowSha256','historySha256','oldFenceSha256','predecessorAcceptanceSha256','exclusionSha256','action','consentSha256','issueNonceSha256','issuedAt','confirmedAt','expiresAt'];
 function configCheck(config,p){
  if(!exact(config,['releaseId','sourceCommit','provider','model','node'])||
@@ -39,7 +41,37 @@ function configCheck(config,p){
  typeof config.node!=='string'||! /^[a-z]:\\[^\r\n"'<>|]*\\node\.exe$/i.test(config.node))
  DENY('REVIEWED_CONFIGURATION_REQUIRED');
 }
-function historyProofs(j,events,config){
+// Fixture compatibility is deliberately not available to the live lifecycle
+// or default receiver. The append is not a WORKER_FAILED event.
+function verifyReconciledFixtureFailure(j,events,plan,f,q){
+ const e=events[2],c=events[1],r=e.payload.receipt;
+ if(!exact(e.payload,['receipt','proof'])||
+  !exact(r,['kind','fingerprint','successorId','claimReceiptId','reservationReceiptId','reservationSha256',
+   'originalLeaseExpiresAt','leaseFenceHash','nativeRunId','observedFailureExit','bundleSha256','inputHash',
+   'intentHash','failedRequestAt','failedRequestError','capturedAt','artifactRecordedAt','observedAt','recordedAt',
+   'fixtureOnly','independentOriginAuthenticated','grantsClaim','grantsExecution','grantsAck'])||
+  r.kind!=='B00106_EXPIRED_INITIAL_FIXTURE_RECONCILIATION'||r.fixtureOnly!==true||
+  r.independentOriginAuthenticated!==false||r.grantsClaim!==false||r.grantsExecution!==false||r.grantsAck!==false||
+  f.fixtureOnly!==true||f.reconciliationReceiptSha256!==evidenceHash(r)||
+  e.sender!==RECONCILED_FIXTURE_SENDER||e.event_id!=='b00106-initial-reconciled:'+c.id||
+  r.successorId!==j.id||r.claimReceiptId!==c.id||r.reservationReceiptId!==events[0].id||
+  r.reservationSha256!==plan.reservationSha256||r.nativeRunId!==q.native.runId||r.observedFailureExit!==65||
+  r.leaseFenceHash!==f.leaseFenceHash||r.inputHash!==f.inputHash||
+  r.originalLeaseExpiresAt!==q.report.release.leaseExpiresAt||r.artifactRecordedAt!==q.artifact.recordedAt||
+  r.failedRequestError!=='B00106_SUCCESSOR_COORDINATOR_HTTP_409'||
+  [r.fingerprint,r.bundleSha256,r.inputHash,r.intentHash].some(v=>!/^[a-f0-9]{64}$/.test(v??''))||
+  r.inputHash!==evidenceHash({native:q.native,observation:q.observation,leaseFenceHash:f.leaseFenceHash})||
+  r.intentHash!==evidenceHash({inputHash:r.inputHash,bundleSha256:r.bundleSha256})||
+  r.observedAt!==r.recordedAt||r.recordedAt!==f.recordedAt||
+  stamp(r.recordedAt)>stamp(e.received_at)||stamp(r.originalLeaseExpiresAt)>=stamp(r.recordedAt))
+  DENY('RECONCILED_FIXTURE_PROOF_CHANGED');
+ const times=[events[0].received_at,c.received_at,q.report.release.issuedAt,r.artifactRecordedAt,r.capturedAt,r.failedRequestAt,r.originalLeaseExpiresAt,r.recordedAt,e.received_at].map(stamp);
+ if(times.some((v,i)=>i>0&&v<times[i-1])||times[5]>=times[6])DENY('RECONCILED_FIXTURE_CHRONOLOGY');
+ if(events.length===3&&(evidenceHash(j.lease_token)!==r.leaseFenceHash||stamp(j.lease_until)!==stamp(r.originalLeaseExpiresAt)||
+   j.result_summary!==JSON.stringify({kind:r.kind,receiptId:e.id,fingerprint:r.fingerprint})))
+  DENY('RECONCILED_FIXTURE_STATE_CHANGED');
+}
+function historyProofs(j,events,config,plan,reconciledFixture){
  const s=scopeFor(j.id),p={};
  if(events.length>=3){
   p.failure=findProof([JSON.stringify(events[2].payload.proof)],'B00106_FAILURE_PROOF',s,config);
@@ -47,6 +79,8 @@ function historyProofs(j,events,config){
   if(!same(q.report,p.failure.report)||p.failure.failureReceiptId!==events[2].id||
      p.failure.normalClaimReceiptId!==events[1].id||p.failure.leaseFenceHash!==events[1].payload.leaseFenceHash||
      p.failure.report.release.leaseFenceHash!==p.failure.leaseFenceHash)DENY('FAILURE_CHAIN_CHANGED');
+  if(reconciledFixture)verifyReconciledFixtureFailure(j,events,plan,p.failure,q);
+  else if(Object.hasOwn(p.failure,'reconciliationReceiptSha256')||p.failure.fixtureOnly===true)DENY('FIXTURE_FAILURE_DENIED');
  }
  if(events.length>=5){
   p.solution=findProof([JSON.stringify(events[4].payload.proof)],'B00106_SOLUTION_PROOF',s,config);
@@ -65,7 +99,7 @@ function historyProofs(j,events,config){
  }
  return p;
 }
-async function load(c,config,{lock=false,terminal=false}={}){
+async function load(c,config,{lock=false,terminal=false,allowReconciledFixture=false}={}){
  if(lock){
   if(one(await c.query(predecessorLock,predArgs)).id!==PREDECESSOR)DENY('PREDECESSOR_LOCK');
   if(one(await c.query(SUCCESSOR_PARENT_LOCK_SQL,parentArgs)).id!==PARENT)DENY('PARENT_LOCK');
@@ -76,7 +110,8 @@ async function load(c,config,{lock=false,terminal=false}={}){
  const s=successorIdentity(j.id);
  if(j.external_id!==s.externalId)DENY('CHILD_IDENTITY_CHANGED');
  const events=(await c.query('SELECT id::text,event_id,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 ORDER BY received_at,id LIMIT 9',[j.id])).rows;
- if(events.length<1||events.length>8||events.some((e,i)=>e.kind!==eventSequence[i]||
+ const reconciledFixture=events[2]?.kind===RECONCILED_FIXTURE_EVENT&&allowReconciledFixture===true;
+ if(events.length<1||events.length>8||events.some((e,i)=>e.kind!==(reconciledFixture&&i===2?RECONCILED_FIXTURE_EVENT:eventSequence[i])||
    i>0&&stamp(e.received_at)<stamp(events[i-1].received_at)))DENY('EXACT_HISTORY_REQUIRED');
  const first=events[0],p=first.payload;
  if(first.event_id!==SUCCESSOR_EVENT_ID||first.sender!=='cst-dev-successor-producer')DENY('RESERVATION_RECEIPT_REQUIRED');
@@ -100,9 +135,9 @@ async function load(c,config,{lock=false,terminal=false}={}){
    events[idx].payload.reservationSha256!==plan.reservationSha256||
    !/^[a-f0-9]{64}$/.test(events[idx].payload.leaseFenceHash??'')))DENY('CLAIM_CHAIN_CHANGED');
  if(events.length>=2)inspectSuccessorInitialClaimBinding(plan,events[0],events[1]);
- for(const idx of [2,4,5])if(events[idx]&&events[idx].sender!==B006_WORKER)DENY('WORKER_SENDER_CHANGED');
+ for(const idx of [2,4,5])if(events[idx]&&events[idx].sender!==(reconciledFixture&&idx===2?RECONCILED_FIXTURE_SENDER:B006_WORKER))DENY('WORKER_SENDER_CHANGED');
  if(events.length>=7&&(events[6].sender!==RECEIVER||events[6].payload.callbackId!==s.callbackId))DENY('RECEIVER_CHAIN_CHANGED');
- const proofs=historyProofs(j,events,config);
+ const proofs=historyProofs(j,events,config,plan,reconciledFixture);
  return {j,s,events,plan,parent,proofs,predecessor};
 }
 function lease(s,input,report,at,claim){
@@ -122,6 +157,10 @@ function inputHash(input,parsed){return evidenceHash({native:parsed.native,obser
 function fixtureGate(){
  if(process.env.NODE_ENV!=='test'||process.env.NODE_TEST_CONTEXT!=='child-v8'||
  process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY!=='true')DENY('UNMOUNTED_TEST_ONLY');
+}
+function reconciledFixtureGate(){
+ fixtureGate();
+ if(process.env.APP_ENV!=='development'||process.env.B00106_INITIAL_RECONCILE_FIXTURE!=='true')DENY('RECONCILED_FIXTURE_DEFAULT_OFF');
 }
 async function fixtureClient(c,reader){
  fixtureGate();
@@ -144,14 +183,15 @@ const publicProof=(s)=>Object.freeze({successorId:s.j.id,parentBridgeId:PARENT,s
 const admittedReceiver=new WeakMap();
 // Read-only result view for the independent observer. No raw token, writable
 // connection, claim or ACK. The root connector separately authenticates TLS.
-export async function readSuccessorResultRegistry({client,config,terminal=false}={}){
+export async function readSuccessorResultRegistry({client,config,terminal=false,allowReconciledFixture=false}={}){
+ if(allowReconciledFixture===true){reconciledFixtureGate();await fixtureClient(client,true)}
  if(!client||typeof client.query!=='function')DENY('READER_REQUIRED');
  let begun=false;
  try{
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;
   await client.query("SET LOCAL TIME ZONE 'UTC'");
   await requireSuccessorObserverScope(client);
-  const s=await load(client,config,{terminal});
+  const s=await load(client,config,{terminal,allowReconciledFixture:allowReconciledFixture===true});
   phase(s,terminal?8:6);
   const p=s.proofs;
   inspectSuccessorInitialClaimBinding(s.plan,s.events[0],s.events[1]);
@@ -182,9 +222,10 @@ export async function readSuccessorResultRegistry({client,config,terminal=false}
 // Explicit isolated integration: the distinct observer reads actual rows, and
 // an independent file adapter supplies observations. A plain result/callback
 // or caller-constructed proof cannot be passed to the ACK method.
-export async function observeSuccessorResultFixture({client,config,observed}={}){
+export async function observeSuccessorResultFixture({client,config,observed,allowReconciledFixture=false}={}){
+ if(allowReconciledFixture===true)reconciledFixtureGate();
  return tx(client,async c=>{
-  const s=await load(c,config);phase(s,6);
+  const s=await load(c,config,{allowReconciledFixture:allowReconciledFixture===true});phase(s,6);
   const {failure,solution,execution}=s.proofs;
   const a=parseInitialFailure(observed?.initial,s.s,config);
   const b=parseSolver(observed?.solve,s.s,config,failure);
@@ -196,16 +237,17 @@ export async function observeSuccessorResultFixture({client,config,observed}={})
    failureProofHash:failure.proofHash,solutionProofHash:solution.proofHash,executionProofHash:execution.proofHash,
    resultReceiptId:execution.resultReceiptId,callbackId:s.s.callbackId,summaryHash:evidenceHash(s.j.result_summary),
    observedAt:(await clock(c)).toISOString(),independentDbRoleChecked:true,syntheticNativeAllowed:true});
-  admittedReceiver.set(proof,{client,config});return proof;
+  admittedReceiver.set(proof,{client,config,allowReconciledFixture:allowReconciledFixture===true});return proof;
  },true);
 }
-function createLifecycle({client,config,consentReadback,authority}={},live=false){
+function createLifecycle({client,config,consentReadback,authority,allowReconciledFixture=false}={},live=false){
+ if(allowReconciledFixture===true){if(live)DENY('RECONCILED_FIXTURE_DEFAULT_OFF');reconciledFixtureGate()}
  if(live){requireSuccessorRuntimeWriter(client);requireCurrentSuccessorAuthorization(authority)}else fixtureGate();
  config=Object.freeze({...config});
  const write=(fn,readOnly=false)=>{
  if(live&&!readOnly&&!isB00106SuccessorExecutionEnabled())DENY('EXECUTION_DEFAULT_OFF');
  return tx(client,async c=>{
-  const s=await load(c,config,{lock:true,terminal:true});
+  const s=await load(c,config,{lock:true,terminal:true,allowReconciledFixture:!live&&allowReconciledFixture===true});
   if(live){
    const a=requireCurrentSuccessorAuthorization(authority);
    if(a.checkpoint.successor?.id!==s.j.id||a.checkpoint.successor.status!==s.j.status||
@@ -229,6 +271,12 @@ function createLifecycle({client,config,consentReadback,authority}={},live=false
    else await requireConfirmedSuccessorLedgerFixture(c,s.plan,consentReadback);
   }
   const leaseToken=randomUUID(),leaseUntil=new Date(stamp(at)+(remedial?900000:600000));
+  // A successful snapshot proves access now only. Check the observer's
+  // catalog deadline against this exact DB-derived lease before any write.
+  const observer=await c.query(`SELECT rolcanlogin AND rolvaliduntil IS NOT NULL
+    AND isfinite(rolvaliduntil) AND rolvaliduntil > $1::timestamptz AS covers
+    FROM pg_catalog.pg_roles WHERE rolname='ai_task_b00106_observer_dev'`,[leaseUntil]);
+  if(observer.rowCount!==1||observer.rows[0]?.covers!==true)DENY('OBSERVER_WINDOW_INSUFFICIENT');
   const task=one(await c.query("UPDATE ai_task_bridge.jobs SET status='RUNNING',owner=$2,lease_token=$3,lease_until=$4,updated_at=$5 WHERE id=$1 RETURNING id,status,owner,lease_token,lease_until",[s.j.id,B006_WORKER,leaseToken,leaseUntil,at]));
   const claimId=await insert(c,s,{eventId:(remedial?'b00106-solution-claimed:':'claimed:')+leaseToken,kind:'JOB_CLAIMED',sender:B006_WORKER,at,
    payload:{candidateSha:config.sourceCommit,reservationSha256:s.plan.reservationSha256,leaseFenceHash:evidenceHash(leaseToken),
@@ -245,7 +293,7 @@ function createLifecycle({client,config,consentReadback,authority}={},live=false
   if(live)requireB00106SuccessorReceiverProof(observation,authority,stamp(at));
   else {
    const trusted=admittedReceiver.get(observation);
-   if(!trusted||trusted.client===client||!same(trusted.config,config))DENY('INDEPENDENT_CURRENT_RECEIVER_REQUIRED');
+   if(!trusted||trusted.client===client||!same(trusted.config,config)||trusted.allowReconciledFixture!==(allowReconciledFixture===true))DENY('INDEPENDENT_CURRENT_RECEIVER_REQUIRED');
   }
   const p=s.proofs;
   if(observation.successorId!==s.j.id||observation.reservationSha256!==s.plan.reservationSha256||
