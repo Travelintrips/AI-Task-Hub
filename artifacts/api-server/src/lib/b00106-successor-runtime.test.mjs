@@ -96,3 +96,53 @@ test('administrative receipt binds all ten archived files, actual archive digest
  assert.equal(successorReleaseConfigured({...e,AI_TASK_BRIDGE_ACK_TOKEN:e.AI_TASK_BRIDGE_TOKEN}),false);
  assert.equal(successorReleaseRequested({...e,APP_ENV:'production'}),false);
 });
+
+test('independent observer verifies history before taking the actual final snapshot; no timestamp refresh or authority change',async()=>{
+ const {collectFreshObserverFactsFixture}=await import('../../../../scripts/dev/b00106-successor-host-checkpoint.mjs');
+ const {B006_BATCH,B006_JOB}=await import('./b00106-openai-solution.mjs');
+ const {B006_RECLAIM_BRIDGE:parent,B006_RECLAIM_CALLBACK}=await import('./b00106-noeffect-reclaim.mjs');
+ const {inspectSuccessorHostCheckpoint}=await import('./b00106-successor-checkpoint-client.mjs');
+ const {PARENT_GUARD_SOURCE_SHA}=await import('./b00106-parent-database-fence.mjs');
+ const h=x=>x.repeat(64),now=Date.now(),stamp=n=>new Date(now+n).toISOString();
+ const parentFacts={id:parent,batchStatus:'PENDING',bridgeStatus:'BLOCKED',source:'OPENCLAW',
+  externalId:'batch:'+B006_BATCH+':job:'+B006_JOB,owner:'gpt02-dev',expectedCallbackId:B006_RECLAIM_CALLBACK,
+  hasCallback:false,hasResult:false,leaseExpired:true,eventCount:13,claimCount:3,terminalCount:0,activeSessions:0,
+  outboxStatus:'DELIVERED',dbObservedAt:stamp(-8000),parentRowSha256:h('a'),historySha256:h('b'),oldFenceSha256:h('c')};
+ const history={parentFacts,historicalReceiptSha256:h('d')};
+ const snapshot={scopePolicyVerified:true,databaseFenceVerified:true,guardSourceSha256:PARENT_GUARD_SOURCE_SHA,
+  parentFacts:{...parentFacts,dbObservedAt:stamp(-1000)},
+  predecessor:{kind:'B00106_SUCCESSOR_ORIGINAL_PREDECESSOR_READBACK',predecessorBridgeId:'11a51a2c-05f6-4a4f-972a-6b88f19b6e7d',
+   predecessorJobKey:'B001-05',originalPredecessorProofMatched:true,acceptanceSha256:h('e'),dbObservedAt:stamp(-500)},
+  successor:null,reservation:null};
+ const order=[];
+ const run=(hist=history,current=snapshot)=>collectFreshObserverFactsFixture({
+  readHistorical:async()=>{order.push('historical');return hist},
+  readSnapshot:async()=>{order.push('fresh');return current}});
+ const r=await run();
+ assert.deepEqual(order,['historical','fresh']);
+ assert.equal(r.snapshot,snapshot);
+ assert.equal(r.snapshot.parentFacts.dbObservedAt,stamp(-1000));
+ assert.equal(r.historicalReceiptSha256,history.historicalReceiptSha256);
+ const proof={kind:'B00106_SUCCESSOR_HOST_CHECKPOINT_V1',version:1,environment:'CST-DEV',
+  candidateSha:'a'.repeat(40),mergeSha:'b'.repeat(40),configSha256:h('f'),successorId:'10000000-0000-4000-8000-000000000011',
+  parentFacts:r.snapshot.parentFacts,predecessor:r.snapshot.predecessor,historicalReceiptSha256:r.historicalReceiptSha256,
+  exclusionSha256:h('1'),oldWorkerExclusionVerified:true,oldWorkerExclusionScope:'MANAGED_EXECUTION_ONLY',databaseFenceVerified:true,
+  guardSourceSha256:PARENT_GUARD_SOURCE_SHA,scopePolicyVerified:true,independentDbAuthenticated:true,successor:null,reservation:null,
+  dbObservedAt:r.snapshot.parentFacts.dbObservedAt,grantsClaim:false,grantsExecution:false,grantsAck:false};
+ assert.equal(inspectSuccessorHostCheckpoint(proof,now).dbObservedAt,stamp(-1000));
+ // Existing freshness still fails after five seconds; no restamping.
+ assert.throws(()=>inspectSuccessorHostCheckpoint(proof,now+5000),/EXACT_FRESH_PROOF_REQUIRED/);
+ assert.throws(()=>requireB00106SuccessorHostCheckpoint(proof,now),/AUTHENTICATED_CURRENT_HOST_REQUIRED/);
+ for(const key of ['parentRowSha256','historySha256','oldFenceSha256']){
+  await assert.rejects(run(history,{...snapshot,parentFacts:{...snapshot.parentFacts,[key]:h('2')}}),/PARENT_NOT_EXCLUDED_OR_CHANGED/);
+ }
+ for(const change of [{scopePolicyVerified:false},{databaseFenceVerified:false}]){
+  await assert.rejects(run(history,{...snapshot,...change}),/QUARANTINED_PARENT_REQUIRED/);
+ }
+ await assert.rejects(run(history,{...snapshot,parentFacts:{...snapshot.parentFacts,dbObservedAt:stamp(-9000)}}),/HISTORICAL_CURRENT_BINDING_REQUIRED/);
+ await assert.rejects(run({...history,historicalReceiptSha256:'invalid'}),/HISTORICAL_CURRENT_BINDING_REQUIRED/);
+ let freshCalled=false;
+ await assert.rejects(collectFreshObserverFactsFixture({readHistorical:async()=>{throw Error('invalid old signature')},
+  readSnapshot:async()=>{freshCalled=true;return snapshot}}),/invalid old signature/);
+ assert.equal(freshCalled,false);
+});

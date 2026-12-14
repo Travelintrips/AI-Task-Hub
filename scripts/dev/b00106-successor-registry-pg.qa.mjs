@@ -197,6 +197,25 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  assert.equal(observation.parentFacts.id,PARENT);assert.equal(observation.predecessor.predecessorBridgeId,PREDECESSOR);
  assert.equal(observation.successor.id,child);assert.equal(observation.oldWorkerExclusionVerified,false);
  assert.equal(observation.grantsExecution,false);
+ // Model the measured VPS round-trip delay on the real independent
+ // disposable observer. Historical receipt cryptography is synthetic in
+ // this fixture; production historicalProof remains the fixed verifier.
+ const {collectFreshObserverFactsFixture}=await import('./b00106-successor-host-checkpoint.mjs');
+ const slowObserver={query:async(...args)=>{await new Promise(r=>setTimeout(r,225));return observer.query(...args)}};
+ const ordered=await collectFreshObserverFactsFixture({
+  readHistorical:async()=>{await new Promise(r=>setTimeout(r,5100));return {parentFacts:observation.parentFacts,historicalReceiptSha256:h('d')}},
+  readSnapshot:()=>readSuccessorObserverSnapshot({client:slowObserver})
+ });
+ const oldAge=Date.now()-Date.parse(observation.parentFacts.dbObservedAt);
+ const freshAge=Date.now()-Date.parse(ordered.snapshot.parentFacts.dbObservedAt);
+ assert.ok(oldAge>5000,'old observation must expire in the delayed fixture');
+ assert.ok(freshAge>=0&&freshAge<5000,'fresh actual DB observation must remain within unchanged gate');
+ assert.equal(ordered.snapshot.parentFacts.parentRowSha256,observation.parentFacts.parentRowSha256);
+ assert.equal(ordered.snapshot.parentFacts.historySha256,observation.parentFacts.historySha256);
+ assert.equal(ordered.snapshot.parentFacts.oldFenceSha256,observation.parentFacts.oldFenceSha256);
+ assert.equal(ordered.snapshot.reservation.receiptId,receipt.receiptId);
+ assert.equal(ordered.snapshot.grantsExecution,false);
+ console.log('ORDERED_CHECKPOINT_LATENCY_FIXTURE=PASS '+JSON.stringify({oldAgeMs:oldAge,freshAgeMs:freshAge,simulatedRoundTripMs:225,syntheticHistoricalDelayMs:5100,unchangedFreshnessMs:5000}));
  // A permissive policy alone cannot broaden the observer's restrictive guard.
  await admin.query('CREATE POLICY fixture_broad_probe ON ai_task_bridge.jobs FOR SELECT TO ai_task_b00106_observer_dev USING(true)');
  assert.equal(await one(observer,'SELECT count(*)::int FROM ai_task_bridge.jobs'),3);
