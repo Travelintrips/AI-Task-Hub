@@ -117,14 +117,16 @@ export async function loadSuccessorRootPlan(){
  }
  return result;
 }
-async function historicalProof(c,expected){
+async function historicalProof(c){
  let begun=false;
  try{
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;
   await c.query("SET LOCAL TIME ZONE 'UTC'");
   await requireSuccessorObserverScope(c);await requireParentDatabaseFence(c);
   const facts=(await c.query(SUCCESSOR_PARENT_FACTS_SQL,[B006_BATCH,'B001-06',PARENT])).rows[0]?.facts;
-  inspectSuccessorParentFacts(facts,{payload:expected});
+  // Validate the frozen parent in the historical transaction. The exact
+  // immutable digests are compared with the final snapshot below.
+  inspectSuccessorParentFacts(facts,{payload:facts});
   const job=await c.query("SELECT a.id::text AS batch_id,j.job_key,j.status AS batch_status,j.evidence,j.bridge_callback_id AS expected_callback_id,b.id::text,b.source,b.external_id,b.status AS bridge_status,b.owner,b.lease_token::text,b.lease_until,b.callback_id,b.callback_received_at,b.result_verified_at FROM public.autonomous_batches a JOIN public.autonomous_batch_jobs j ON j.batch_id=a.id JOIN ai_task_bridge.jobs b ON b.id=j.bridge_job_id WHERE a.id=$1::uuid AND a.company_id='default' AND j.job_key='B001-06'",[B006_BATCH]);
   if(job.rowCount!==1||job.rows[0].id!==PARENT||job.rows[0].bridge_status!=='BLOCKED'||
    job.rows[0].expected_callback_id!==B006_RECLAIM_CALLBACK)deny('HISTORICAL_PARENT_REQUIRED');
@@ -137,18 +139,42 @@ async function historicalProof(c,expected){
   const proof=inspectB00106ExpiredV2RecoveryCheckpoint({row,events:events.rows.map(e=>({...e,received_at:iso(e.received_at)})),dbObservedAt:iso(observed)});
   if(proof.historicalSignatureVerifiedAtReceipt!==true||proof.oldReceiptReusableForOtp!==false||
    proof.oldReceiptReusableForExecution!==false||proof.grantsClaim!==false)deny('ARCHIVED_RECEIPT_REQUIRED');
-  await c.query('ROLLBACK');begun=false;return proof.historicalCustodianReceiptSha256;
+  await c.query('ROLLBACK');begun=false;return Object.freeze({
+   parentFacts:Object.freeze(facts),historicalReceiptSha256:proof.historicalCustodianReceiptSha256
+  });
  }finally{if(begun)await c.query('ROLLBACK').catch(()=>{})}
+}
+// Historical verification may take several network round trips. Do it first,
+// then take a genuinely new independent operational snapshot. Never restamp
+// the old observation or extend the unchanged five-second application gate.
+async function collectFreshObserverFacts(client,readHistorical=historicalProof,readSnapshot=readSuccessorObserverSnapshot){
+ const historical=await readHistorical(client);
+ const s=await readSnapshot({client});
+ if(s.scopePolicyVerified!==true||s.databaseFenceVerified!==true||
+    s.parentFacts.bridgeStatus!=='BLOCKED'||s.parentFacts.batchStatus!=='PENDING')
+  deny('QUARANTINED_PARENT_REQUIRED');
+ // Both transactions must agree on the exact frozen parent row, original
+ // events and old fence. A changed parent is denied, not cached or rebound.
+ inspectSuccessorParentFacts(historical.parentFacts,{payload:historical.parentFacts});
+ inspectSuccessorParentFacts(s.parentFacts,{payload:historical.parentFacts});
+ const before=Date.parse(historical.parentFacts.dbObservedAt),after=Date.parse(s.parentFacts.dbObservedAt);
+ if(!Number.isFinite(before)||!Number.isFinite(after)||after<before||
+    !hex(historical.historicalReceiptSha256))deny('HISTORICAL_CURRENT_BINDING_REQUIRED');
+ return Object.freeze({snapshot:s,historicalReceiptSha256:historical.historicalReceiptSha256});
+}
+// Explicit test-only composition seam. Live socket calls only the fixed
+// historical signature verifier and scoped observer functions above.
+export async function collectFreshObserverFactsFixture({readHistorical,readSnapshot}={}){
+ if(process.env.NODE_ENV!=='test'||process.env.APP_ENV!=='development'||
+    process.env.NODE_TEST_CONTEXT!=='child-v8'||typeof readHistorical!=='function'||typeof readSnapshot!=='function')
+  deny('ORDERING_FIXTURE_ONLY');
+ return collectFreshObserverFacts(undefined,readHistorical,readSnapshot);
 }
 export async function readSuccessorHostCheckpoint(){
  const plan=await loadSuccessorRootPlan();
  const client=await connectAuthenticatedB00106ObserverClient();
  try{
- const s=await readSuccessorObserverSnapshot({client});
- if(s.scopePolicyVerified!==true||s.databaseFenceVerified!==true||
-    s.parentFacts.bridgeStatus!=='BLOCKED'||s.parentFacts.batchStatus!=='PENDING')
-  deny('QUARANTINED_PARENT_REQUIRED');
- const historicalReceiptSha256=await historicalProof(client,s.parentFacts);
+ const {snapshot:s,historicalReceiptSha256}=await collectFreshObserverFacts(client);
  return inspectSuccessorHostCheckpoint({kind:'B00106_SUCCESSOR_HOST_CHECKPOINT_V1',version:1,environment:'CST-DEV',
   candidateSha:plan.candidateSha,mergeSha:plan.mergeSha,configSha256:plan.configSha256,successorId:plan.successorId,
   parentFacts:{...s.parentFacts,dbObservedAt:iso(s.parentFacts.dbObservedAt)},predecessor:s.predecessor,
