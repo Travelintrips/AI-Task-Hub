@@ -3,6 +3,10 @@
 // HTTP/worker route. It cannot mint its root-custodied Owner decision or
 // administrative origin receipt, and it never grants execution or ACK.
 import {randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {ACTUAL_SCOPE_SHA} from './b00106-expired-initial-admin-authority.mjs';
+import {requireDeterministicReviewGates,buildDeterministicComparisonReport} from './b00106-deterministic-review-report.mjs';
 import {canonicalJson,evidenceHash,B006_BATCH,B006_JOB,B006_WORKER,scopeFor,sealProof,b006Admission}
  from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE as PARENT} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
@@ -466,11 +470,56 @@ export async function runArchivedInitialAdmin(mode){
  try{return await readArchivalDisposition({client:observer,a,proof,result,live:true})}
  finally{await observer.end()}
 }
+// Separate report-only entrypoint: reuses the exact existing observer and
+// assessment. No writer, admitted authority, signature, or database mutation.
+export async function runDeterministicArchivalReview(){
+ requireDeterministicReviewGates(process.env);
+ if(process.platform!=='linux'||process.geteuid?.()!==0)DENY('DETERMINISTIC_REVIEW_ROOT_CUSTODY_REQUIRED');
+ const sourceRoot=resolve(fileURLToPath(new URL('../..',import.meta.url)));
+ const git=args=>execFileSync('/usr/bin/git',args,{cwd:sourceRoot,timeout:5000,maxBuffer:1048576,
+  stdio:['ignore','pipe','ignore'],env:{PATH:'/usr/bin:/bin',HOME:'/nonexistent',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_NO_REPLACE_OBJECTS:'1',GIT_OPTIONAL_LOCKS:'0'}}).toString().trim();
+ const sourceCommit=git(['rev-parse','HEAD']);
+ if(!/^[a-f0-9]{40}$/.test(sourceCommit)||git(['status','--porcelain=v1','--untracked-files=all'])!=='')
+  DENY('DETERMINISTIC_REVIEW_CLEAN_SOURCE_REQUIRED');
+ const scope=JSON.parse(readFileSync(new URL('../../docs/ops/b00106-expired-initial-reconciliation-scope.json',import.meta.url),'utf8'));
+ if(evidenceHash(scope)!==ACTUAL_SCOPE_SHA)DENY('DETERMINISTIC_REVIEW_SCOPE_CHANGED');
+ const plan=await loadSuccessorRootPlan();
+ if(plan.successorId!==scope.successorId||plan.candidateSha!==scope.originalCandidateSha||
+ plan.mergeSha!==scope.originalMergeSha||plan.configSha256!==scope.originalConfigSha256||
+ plan.exclusionSha256!==scope.originalExclusionSha256)DENY('DETERMINISTIC_REVIEW_PLAN_CHANGED');
+ const names=['plan.json','coordinator/state.json','receiver/'+scope.successorId+'/initial.json'];
+ const load=()=>Promise.all(names.map(n=>readSuccessorRootProtectedFile(join(ROOT,n),4194304)));
+ const before=await load();
+ const [planFileSha256,journalFileSha256,archiveFileSha256]=before.map(b=>evidenceHash(b));
+ if(planFileSha256!==scope.protectedPlanFileSha256||journalFileSha256!==scope.coordinatorJournalFileSha256||
+ archiveFileSha256!==scope.initialArchiveFileSha256)DENY('DETERMINISTIC_REVIEW_ARCHIVE_CHANGED');
+ const state=parseRoot(before[1]),bundle=parseRoot(before[2]);
+ if(!same(bundle.filesSha256,scope.initialFilesSha256))DENY('DETERMINISTIC_REVIEW_EIGHT_FILES_CHANGED');
+ const client=await connectAuthenticatedB00106ObserverClient();
+ let began=false;
+ try{
+  await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');began=true;
+  await client.query("SET LOCAL TIME ZONE 'UTC'");
+  const scopeProof=await requireSuccessorObserverScope(client);
+  if(scopeProof.scopePolicyVerified!==true||scopeProof.readOnly!==true||scopeProof.grantsExecution!==false)
+   DENY('DETERMINISTIC_REVIEW_OBSERVER_SCOPE_REQUIRED');
+  const snapshot=await read(client,false),assessment=assess(snapshot,plan.config,bundle,state);
+  const after=await load();
+  if(after.some((b,i)=>!b.equals(before[i])))DENY('DETERMINISTIC_REVIEW_ARCHIVE_CHANGED');
+  const comparison=buildDeterministicComparisonReport({scope,snapshot,assessment,sourceCommit,planFileSha256,journalFileSha256,archiveFileSha256});
+  await client.query('ROLLBACK');began=false;
+  // Authentication here is of the existing DB observer, not of bizportal
+  // or a separately enrolled examiner. No signature or live trust is minted.
+  return Object.freeze({...comparison,observerTransportAuthenticated:true,scopePolicyVerified:true,
+   databaseFenceVerified:true,readOnly:true,independentExaminerAuthenticated:false,decision:'HOLD'});
+ }finally{if(began)await client.query('ROLLBACK').catch(()=>{});await client.end()}
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
   if(process.argv.length!==3)DENY('EXACT_ADMIN_MODE_REQUIRED');
   const mode=process.argv[2];
-  const result=mode==='archival-preflight'?await runArchivedInitialAdmin('preflight'):
+  const result=mode==='deterministic-review'?await runDeterministicArchivalReview():mode==='archival-preflight'?await runArchivedInitialAdmin('preflight'):
    mode==='archival-apply'?await runArchivedInitialAdmin('apply'):await runExpiredInitialAdmin(mode);
   console.log(canonicalJson(result));
  }catch(e){console.error(/^B00106_[A-Z0-9_]+$/.test(e?.message??'')?e.message:'B00106_EXPIRED_INITIAL_ADMIN_RECONCILE_REQUIRED');process.exitCode=2}
