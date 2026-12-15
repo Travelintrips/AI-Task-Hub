@@ -598,6 +598,10 @@ jobs:
           timeout --kill-after=10s 180s bash scripts/dev/test-b00106-expired-initial-pg17.sh
       - name: Verify archival-only B001-06 administrative disposition without execution authority
         run: timeout --kill-after=10s 180s bash scripts/dev/test-b00106-expired-initial-pg17.sh --archival-only
+      - name: Verify automated archival review candidate with synthetic keys (no authority)
+        run: node --test scripts/dev/b00106-archival-openclaw-review-candidate.test.mjs
+      - name: Verify candidate archival nonce uniqueness on disposable PG17 (no live access)
+        run: timeout --kill-after=10s 90s bash scripts/dev/test-archival-nonce-pg17-fixture.sh
       - name: Bind actual Linux role processes to one disposable PostgreSQL transaction
         shell: bash
         run: |
