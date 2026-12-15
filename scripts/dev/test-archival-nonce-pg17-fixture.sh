@@ -36,6 +36,8 @@ CREATE POLICY insert_only ON archival_nonce_fixture.consumptions FOR INSERT TO a
 SQL
 node "$(dirname "$0")/test-archival-review-nonce-composition.mjs" "$cid"
 admin -c 'TRUNCATE archival_nonce_fixture.consumptions'
+node "$(dirname "$0")/test-archival-evidence-v3-nonce-composition.mjs" "$cid"
+admin -c 'TRUNCATE archival_nonce_fixture.consumptions'
 a=$(printf 'a%.0s' {1..64}); b=$(printf 'b%.0s' {1..64}); c=$(printf 'c%.0s' {1..64})
 run='10000000-0000-4000-8000-000000000001'
 insert="INSERT INTO archival_nonce_fixture.consumptions (purpose,nonce_sha256,run_id,receipt_sha256) VALUES ('ARCHIVAL_REVIEW_FIXTURE_ONLY','$a','$run','$b') ON CONFLICT DO NOTHING"
