@@ -17,3 +17,7 @@ Stacked on exact PR #447 head `dbf1fb22c4506a8d1bd1b29ed95283ea3b4f4de0`. This c
 5. Only after actual evidence and new policy gates pass, consider the exact administrative RUNNING -> FAILED transition plus one event. No native DELL proof or FINAL ACK can be inferred.
 
 The candidate returns HOLD, liveTrustEnrolled=false, nonceConsumed=false, independentExaminationProven=false and all execution grants false, even for valid synthetic receipts. It has no live caller. The PG17 test is isolated QA only. Do not merge as an operational bypass.
+
+## Integrated receipt/nonce fixture
+
+The existing disposable PG17 CI fixture now verifies a synthetic dual-signed receipt before attempting a scoped nonce insert. Invalid and expired signed receipts cause zero insert attempts; concurrent valid receipts have exactly one winner, and replay is denied. The fixture container is explicitly labelled, network-isolated and has no published ports or persistent mounts. VPS composition QA 12/12 checks PASS, including all seven prior database checks. This is not an authenticated live OpenClaw run and does not establish live authority; the original gate remains unchanged.

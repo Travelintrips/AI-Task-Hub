@@ -8,7 +8,7 @@ cleanup(){ if [ -n "$cid" ]; then docker rm -f "$cid" >/dev/null 2>&1 || true; f
 trap cleanup EXIT
 image=$(docker image inspect postgres:17-alpine --format '{{.Id}}')
 [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
-cid=$(docker run --pull=never --rm -d --network none --memory 256m --cpus 1 --tmpfs /var/lib/postgresql/data:rw,size=200m -e POSTGRES_HOST_AUTH_METHOD=trust "$image")
+cid=$(docker run --pull=never --rm -d --label cst.b00106.fixture=archival-review-nonce-composition-only --network none --memory 256m --cpus 1 --tmpfs /var/lib/postgresql/data:rw,size=200m -e POSTGRES_HOST_AUTH_METHOD=trust "$image")
 admin(){ docker exec -i "$cid" psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d postgres "$@"; }
 writer(){ docker exec -i "$cid" psql -XAt -v ON_ERROR_STOP=1 -U archival_nonce_fixture -d postgres "$@"; }
 ready=false
@@ -34,6 +34,8 @@ GRANT USAGE ON SCHEMA archival_nonce_fixture TO archival_nonce_fixture;
 GRANT INSERT(purpose,nonce_sha256,run_id,receipt_sha256) ON archival_nonce_fixture.consumptions TO archival_nonce_fixture;
 CREATE POLICY insert_only ON archival_nonce_fixture.consumptions FOR INSERT TO archival_nonce_fixture WITH CHECK(purpose='ARCHIVAL_REVIEW_FIXTURE_ONLY');
 SQL
+node "$(dirname "$0")/test-archival-review-nonce-composition.mjs" "$cid"
+admin -c 'TRUNCATE archival_nonce_fixture.consumptions'
 a=$(printf 'a%.0s' {1..64}); b=$(printf 'b%.0s' {1..64}); c=$(printf 'c%.0s' {1..64})
 run='10000000-0000-4000-8000-000000000001'
 insert="INSERT INTO archival_nonce_fixture.consumptions (purpose,nonce_sha256,run_id,receipt_sha256) VALUES ('ARCHIVAL_REVIEW_FIXTURE_ONLY','$a','$run','$b') ON CONFLICT DO NOTHING"
