@@ -288,50 +288,88 @@ if [ "$TARGET" = "development" ] &&
   COMPOSE_FILES+=(-f deploy/hostinger/docker-compose.development.b00106-recovery.yml)
 fi
 
+# Resolve the protected successor overlays only after the ordinary staging
+# checks. The planner never edits the host's approval or activation files.
+if [ "$TARGET" = "development" ]; then
+  DEV_BASE_FILES=("${COMPOSE_FILES[@]}")
+  dev_compose_plan() {
+    python3 -I -B scripts/dev/hostinger-dev-compose.py "$1" \
+      "$AI_TASK_DEV_EXPECTED_SHA" "$COMPOSE_ENV" "${DEV_BASE_FILES[@]}"
+  }
+  DEV_PLAN="$(dev_compose_plan before)" || exit 1
+  mapfile -t DEV_LINES <<< "$DEV_PLAN"
+  case "${DEV_LINES[0]}" in
+    CURRENT) echo "DEV_ALREADY_RUNNING_REVIEWED_SHA" ;;
+    BASE) ;;
+    PRESERVE\ *)
+      for overlay in "${DEV_LINES[@]:1}"; do
+        COMPOSE_FILES+=(-f "$overlay")
+      done ;;
+    *) echo "DEV_INVALID_COMPOSE_PLAN" >&2; exit 1 ;;
+  esac
+fi
+
 BUILD_ARGS=()
 if [ "$TARGET" = "development" ]; then
   BUILD_ARGS+=(--build-arg "AI_TASK_DEV_BUILD_SHA=$AI_TASK_DEV_EXPECTED_SHA")
 fi
 
-# DEV-only: use the verified locally imported Node 24 base if Docker Hub TLS is unavailable.
-# Classic Docker builder honors local FROM images; BuildKit may still query registry metadata.
-# This does not change production builds or Docker daemon configuration.
-if [ "$TARGET" = "development" ] &&
-   [ "$(docker image inspect node:24-bookworm-slim --format '{{.Id}}' 2>/dev/null || true)" = "sha256:54fd1466908ea9171d0428d28601c3e8195c3481f30c194c1d03560339b7a70c" ]; then
-  export DOCKER_BUILDKIT=0
-  echo "DEV verified local Node 24 base available; using classic builder to avoid registry metadata timeout."
-fi
-echo "Building AI Task Hub image (bounded to 12 minutes)..."
-if ! timeout --foreground --kill-after=30s 12m docker compose \
+# An already-current DEV still has to pass the ordinary trust and health checks.
+if [ "$TARGET" != "development" ] || [ "$DEV_PLAN" != "CURRENT" ]; then
+  # DEV-only: use the verified locally imported Node 24 base if Docker Hub TLS is unavailable.
+  # Classic Docker builder honors local FROM images; BuildKit may still query registry metadata.
+  # This does not change production builds or Docker daemon configuration.
+  if [ "$TARGET" = "development" ] &&
+     [ "$(docker image inspect node:24-bookworm-slim --format '{{.Id}}' 2>/dev/null || true)" = "sha256:54fd1466908ea9171d0428d28601c3e8195c3481f30c194c1d03560339b7a70c" ]; then
+    export DOCKER_BUILDKIT=0
+    echo "DEV verified local Node 24 base available; using classic builder to avoid registry metadata timeout."
+  fi
+  echo "Building AI Task Hub image (bounded to 12 minutes)..."
+  if ! timeout --foreground --kill-after=30s 12m docker compose \
   --env-file "$COMPOSE_ENV" \
   "${COMPOSE_FILES[@]}" \
   build "${BUILD_ARGS[@]}"; then
-  echo "Docker build failed or exceeded 12 minutes; keeping the current container untouched." >&2
-  docker compose --env-file "$COMPOSE_ENV" "${COMPOSE_FILES[@]}" ps >&2 || true
-  exit 1
-fi
+    echo "Docker build failed or exceeded 12 minutes; keeping the current container untouched." >&2
+    docker compose --env-file "$COMPOSE_ENV" "${COMPOSE_FILES[@]}" ps >&2 || true
+    exit 1
+  fi
 
-docker compose \
-  --env-file "$COMPOSE_ENV" \
-  "${COMPOSE_FILES[@]}" \
-  up -d --remove-orphans
+  if [ "$TARGET" = "development" ]; then
+    AFTER_BUILD="$(dev_compose_plan after)" || exit 1
+    if [ "$DEV_PLAN" != "$AFTER_BUILD" ] ||
+       [ "$(git rev-parse HEAD)" != "$AI_TASK_DEV_EXPECTED_SHA" ]; then
+      echo "DEV_COMPOSE_CHANGED_DURING_BUILD" >&2
+      exit 1
+    fi
+  fi
 
-# DEV-only private bridge: attach AI Task to the existing AI Core worker network.
-# Production is intentionally excluded.
-if [ "$TARGET" = "development" ] && docker network inspect ai-core-workers_control >/dev/null 2>&1; then
-  docker network connect ai-core-workers_control "$CONTAINER_NAME" >/dev/null 2>&1 || true
-fi
+  if [ "$TARGET" = "development" ] && [[ "$DEV_PLAN" == PRESERVE* ]]; then
+    docker compose --env-file "$COMPOSE_ENV" "${COMPOSE_FILES[@]}" \
+      up -d --no-build --pull never app
+  else
+    docker compose \
+      --env-file "$COMPOSE_ENV" \
+      "${COMPOSE_FILES[@]}" \
+      up -d --remove-orphans
+  fi
 
-# DEV-only: restore the private AI Task -> CST WA Gateway link whenever
-# Docker Compose recreates the DEV app. This does not enable the gateway,
-# create a WhatsApp session, send messages, or touch production containers.
-# Link only if explicitly configured and the dedicated DEV helper exists.
-if [ "$TARGET" = "development" ] &&
-   grep -qx 'AI_CORE_JOB_WA_ENABLED=true' "$APP_ENV_FILE" &&
-   [ -f /opt/cst-wa-gateway-dev/deploy/connect-ai-core-dev-private.sh ]; then
-  echo "Restoring private AI Task DEV -> WhatsApp Gateway DEV connectivity..."
-  if ! bash /opt/cst-wa-gateway-dev/deploy/connect-ai-core-dev-private.sh; then
-    echo "WARNING: WhatsApp DEV private link failed; notification delivery is unavailable." >&2
+  # DEV-only private bridge: attach AI Task to the existing AI Core worker network.
+  # Production is intentionally excluded.
+  if [ "$TARGET" = "development" ] && docker network inspect ai-core-workers_control >/dev/null 2>&1; then
+    docker network connect ai-core-workers_control "$CONTAINER_NAME" >/dev/null 2>&1 || true
+  fi
+
+  # DEV-only: restore the private AI Task -> CST WA Gateway link whenever
+  # Docker Compose recreates the DEV app. This does not enable the gateway,
+  # create a WhatsApp session, send messages, or touch production containers.
+  # Link only if explicitly configured and the dedicated DEV helper exists.
+  if [ "$TARGET" = "development" ] &&
+     grep -qx 'AI_CORE_JOB_WA_ENABLED=true' "$APP_ENV_FILE" &&
+     [ -f /opt/cst-wa-gateway-dev/deploy/connect-ai-core-dev-private.sh ]; then
+    echo "Restoring private AI Task DEV -> WhatsApp Gateway DEV connectivity..."
+    if ! bash /opt/cst-wa-gateway-dev/deploy/connect-ai-core-dev-private.sh; then
+      echo "WARNING: WhatsApp DEV private link failed; notification delivery is unavailable." >&2
+    fi
   fi
 fi
 
