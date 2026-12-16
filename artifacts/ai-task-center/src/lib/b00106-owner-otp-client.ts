@@ -1,6 +1,7 @@
 // B001-06: reuse the EXISTING DEV Google login and Orval-generated OTP client.
 // Provider access token and ticket live only in JS module memory, never URL,
 // storage, analytics, logs or React props. Release/claim/worker/ACK unsupported.
+import { PLAN_API, PLAN_ACTION, parsePlanResponse, requirePlanOrigin } from "./b00106-recovery-plan.ts";
 import {
   B00106_OTP_ACTION, b00106MemoryGoogleProofUntil,
   assertB00106OwnerCsrf, assertB00106OtpIssued, assertB00106OtpConfirmed,
@@ -370,3 +371,30 @@ export const confirmB00106RecoveryOtpFromFreshGoogle=(token:string,otp:string)=>
 export const getB00106SuccessorOtpStatus=(token:string,signal?:AbortSignal)=>getGenerationStatus(token,signal,"successor");
 export const issueB00106SuccessorOtpFromFreshGoogle=(token:string)=>issueGenerationOtp(token,"successor");
 export const confirmB00106SuccessorOtpFromFreshGoogle=(token:string,otp:string)=>confirmGenerationOtp(token,otp,"successor");
+
+// The plan has a single, fixed destination. Never expose the Google proof
+// to the view, a caller-supplied transport, a URL, or any OTP operation.
+let planPending = false;
+export async function approveRecoveryPlanFromFreshGoogle(appToken: string, requestId: string) {
+  requirePlanOrigin();
+  if (planPending || inFlight || !/^[0-9a-f]{64}$/.test(requestId))
+    throw new Error("Permintaan tidak tersedia.");
+  const proof = activeProof(appToken, Date.now());
+  if (proof.ticket) throw new Error("Selesaikan tindakan OTP yang masih aktif.");
+  planPending = true;
+  clearB00106OwnerOtpMemory();
+  try {
+    const response = await fetch(PLAN_API + "/approve", {
+      method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
+      headers: { Authorization: "Bearer " + appToken, Accept: "application/json",
+        "Content-Type": "application/json", "X-B00106-Plan": requestId },
+      body: JSON.stringify({ action: PLAN_ACTION, requestId, googleAccessToken: proof.googleToken }),
+      signal: AbortSignal.timeout(20000),
+    });
+    return await parsePlanResponse(response, requestId);
+  } catch {
+    throw new Error("Pencatatan belum terkonfirmasi. Periksa status tanpa mengirim ulang.");
+  } finally {
+    planPending = false;
+  }
+}

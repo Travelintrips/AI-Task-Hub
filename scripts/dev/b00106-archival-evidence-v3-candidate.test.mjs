@@ -67,3 +67,13 @@ test('reject examiner envelope bound to another observer even with valid MAC',()
 
 // Keep automated DEV checks in the existing required V3 CI step.
 import "./b00106-automated-review.test.mjs";
+
+// The plan is intentionally separate from runtime consent. Isolate the
+// frontend transport tests so their mock browser cannot affect V3 checks.
+import {execFileSync as runNode} from 'node:child_process';
+test('Owner plan UI, readback and default-off API contracts',()=>{
+  const {NODE_TEST_CONTEXT: unused, ...env}=process.env;
+  runNode(process.execPath,['--test','scripts/dev/b00106-recovery-plan.test.mjs',
+    'artifacts/ai-task-center/src/lib/b00106-recovery-plan.test.mjs'],
+    {cwd:new URL('../../',import.meta.url),env,timeout:30000,stdio:'inherit'});
+});
