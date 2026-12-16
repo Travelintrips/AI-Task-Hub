@@ -4,6 +4,7 @@ import pinoHttp from "pino-http";
 import path from "path";
 import fs from "fs";
 import router from "./routes";
+import { createIssue1968Hold } from "./lib/issue1968-panel-hold";
 import { logger } from "./lib/logger";
 import { startFollowUpScheduler } from "./lib/follow-up-scheduler";
 import { startOrderSyncScheduler } from "./lib/order-sync-scheduler";
@@ -44,6 +45,11 @@ app.use(
     },
   }),
 );
+
+const issue1968Hold = createIssue1968Hold(process.env, () =>
+  fs.readFileSync(path.join(import.meta.dirname, "issue1968-hold.html")),
+);
+if (issue1968Hold) app.use(issue1968Hold);
 
 const allowedOrigins = (() => {
   const configured = (process.env.CORS_ALLOWED_ORIGINS ?? "")
