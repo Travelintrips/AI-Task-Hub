@@ -11,11 +11,14 @@ globalThis.require = createRequire(import.meta.url);
 const artifactDir = path.dirname(fileURLToPath(import.meta.url));
 
 async function buildAll() {
-  const distDir = path.resolve(artifactDir, "dist");
+  const planOnly = process.argv[2] === "--recovery-plan";
+  const distDir = path.resolve(artifactDir, planOnly ? "dist-plan" : "dist");
   await rm(distDir, { recursive: true, force: true });
 
   await esbuild({
-    entryPoints: [path.resolve(artifactDir, "src/index.ts")],
+    entryPoints: planOnly
+      ? { index: path.resolve(artifactDir, "src/recovery-plan-service.ts") }
+      : [path.resolve(artifactDir, "src/index.ts")],
     platform: "node",
     bundle: true,
     format: "esm",

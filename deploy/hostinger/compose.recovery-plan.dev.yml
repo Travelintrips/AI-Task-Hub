@@ -1,0 +1,36 @@
+# Standalone project. Never append to the application's list of Compose files.
+name: ai-task-dev-recovery-plan
+services:
+  owner-plan:
+    image: ${CST_PLAN_IMAGE:?specify the reviewed plan-only image by digest}
+    pull_policy: never
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 96
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:18187:8080"
+    environment:
+      NODE_ENV: development
+      APP_ENV: development
+      PUBLIC_APP_BASE_URL: https://dev-ai-task.cstlogistic.co.id
+      B00106_PLAN_EXPECTED_SHA: ${CST_PLAN_SHA:?reviewed source SHA required}
+      B00106_RECOVERY_PLAN_ENABLED: "${CST_PLAN_ON:-false}"
+      SESSION_SECRET: "${CST_PLAN_SESSION_SECRET:-}"
+      SUPABASE_URL_DEV: https://xssrfshdrtdfupgqwfdw.supabase.co
+      SUPABASE_ANON_KEY_DEV: "${CST_PLAN_ANON_KEY:-}"
+      SUPABASE_DATABASE_URL_DEV: "${CST_PLAN_DATABASE_URL:-}"
+      DB_APPLICATION_NAME: ai-task-dev-recovery-plan
+      DB_POOL_MAX: "2"
+      DISABLE_BACKGROUND_SCHEDULERS: "true"
+      RUN_STARTUP_MIGRATIONS: "false"
+      AI_CORE_JOB_WA_ENABLED: "false"
+      GPT02_CORE_PREPARATION_ENABLED: "false"
+      AI_TASK_DEV_B00106_WORKER_EXECUTE: "false"
+      AI_TASK_DEV_B00106_EXECUTE: "false"
+      AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED: "false"
+      B00106_SUCCESSOR_COORDINATOR_ENABLED: "false"
+      B00106_SUCCESSOR_RECEIVER_EXECUTE: "false"
+      AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED: "false"

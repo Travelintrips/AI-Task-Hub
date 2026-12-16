@@ -621,11 +621,14 @@ async function verifyB00106HttpOwner({ req, googleAccessToken, identityScope }: 
 }
 
 // Plan-only, distinct from all OTP decisions. No provider fields in the response.
-attachRecoveryPlanRoutes(router, async (req, googleAccessToken) => {
-  const identity = await verifyB00106HttpOwner({req, googleAccessToken,
-    identityScope: "B00106_RECOVERY_PLAN"});
-  return identity.user;
-});
+export function registerRecoveryPlan(router: IRouter): void {
+  attachRecoveryPlanRoutes(router, async (req, googleAccessToken) => {
+    const identity = await verifyB00106HttpOwner({req, googleAccessToken,
+      identityScope: "B00106_RECOVERY_PLAN"});
+    return identity.user;
+  });
+}
+registerRecoveryPlan(router);
 
 // ISSUE1947 Phase-0 PRE-ACTIVATION consent: this route belongs to the
 // already-live Hub DEV, not the Phase-0 candidate. Its own purpose-scoped
