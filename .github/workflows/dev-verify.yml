@@ -187,6 +187,8 @@ jobs:
         run: python3 -B scripts/dev/b00105-boot-admission/test_boot_admission.py
       - name: Check the inactive Owner panel and interrupted DEV configuration changes offline
         run: python3 -I -B scripts/dev/issue1968-panel-hold/test_hold.py
+      - name: Verify offline recovery after interrupted Owner panel writes
+        run: python3 -I -B scripts/dev/issue1968-panel-hold/test_recovery.py
       - name: Verify B001-06 reclaimed coordinator overlay never overwrites original claim
         run: node --test scripts/dev/b00106-reclaim-overlay.test.mjs
       - name: Verify B001-06 root, DELL and recovered coordinator custody stays bounded
