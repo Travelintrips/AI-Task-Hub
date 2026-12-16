@@ -4,6 +4,8 @@ import { useAuth } from "@/contexts/auth-context";
 import { getStoredToken } from "@/lib/auth-api";
 import { getB00106OwnerIdentityOtpStatus, getB00106OwnerOtpStatus } from "@workspace/api-client-react";
 import { B00106_BATCH_ID } from "@/lib/b00106-owner-solution";
+import { isPlanView } from "@/lib/b00106-recovery-plan";
+import { B00106RecoveryPlanPage } from "./b00106-recovery-plan";
 import {
   B00106_OTP_DEV_HOST, stageB00106OtpStepup, assertB00106IdentityOtpStatus, assertB00106OtpStatus,
 } from "@/lib/b00106-owner-otp-flow";
@@ -31,6 +33,16 @@ function initialMode(): Mode {
   return saved==="consent"||saved==="recovery"||saved==="successor"?saved:"identity";
 }
 export default function B00106OwnerOtpPage() {
+  // Keep the plan separate so rendering it cannot start any OTP flow.
+  let saved: string | null = null;
+  if (typeof window !== "undefined") {
+    try { saved = window.sessionStorage.getItem(MODE_KEY); } catch { /* no saved action */ }
+    if (isPlanView(window.location.search, saved)) return <B00106RecoveryPlanPage modeKey={MODE_KEY} />;
+  }
+  return <OwnerOtpActions />;
+}
+
+function OwnerOtpActions() {
   const { user, isAuthenticated, isLoading } = useAuth();
   const [mode, setMode] = useState<Mode>(initialMode);
   const [status, setStatus] = useState<Status>("checking");

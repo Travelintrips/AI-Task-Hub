@@ -10,6 +10,7 @@ import { B00105OwnerRecovery } from '@/components/b00105-owner-recovery';
 import { B00105_JOB_KEY, isB00105Target } from '@/lib/b00105-owner-recovery';
 import { B00106OwnerSolution } from '@/components/b00106-owner-solution';
 import { B00106_JOB_KEY, isB00106Job } from '@/lib/b00106-owner-solution';
+import { canViewPlan, PLAN_PATH } from '@/lib/b00106-recovery-plan';
 import { isB00104FunctionalAcceptance, isB00104FunctionalTarget } from '@/lib/b00104-worker-checkpoint';
 
 type Batch = {id:string;label:string;created_at:string;job_count:number;pass_count:number};
@@ -154,6 +155,8 @@ export function AutonomousBatchDetailPage({params}:{params:{id:string}}){
   </div>}
   {j.job_key===B00104_JOB_KEY&&!detail.isError&&<B00104OwnerCheckpoint key={`${params.id}:${j.bridge_job_id}:${j.bridge_callback_id}`} batchId={params.id} jobKey={j.job_key} status={j.status} bridgeJobId={j.bridge_job_id} callbackId={j.bridge_callback_id} updatedAt={j.updated_at} />}
   {j.job_key===B00105_JOB_KEY&&!detail.isError&&<B00105OwnerRecovery key={params.id+":"+j.job_key} batchId={params.id} jobKey={j.job_key} status={j.status} bridgeJobId={j.bridge_job_id} callbackId={j.bridge_callback_id} updatedAt={j.updated_at} />}
+  {!detail.isError&&isB00106Job(params.id,j.job_key)&&canViewPlan(window.location.origin,getStoredUser())&&
+    <Link className="inline-block py-2 text-sm font-semibold text-primary underline underline-offset-4" href={PLAN_PATH}>Tinjau rencana pemulihan B001-06</Link>}
   {j.job_key===B00106_JOB_KEY&&!detail.isError&&<B00106OwnerSolution key={params.id+":"+j.job_key} batchId={params.id} jobKey={j.job_key} status={j.status} bridgeJobId={j.bridge_job_id} callbackId={j.bridge_callback_id} updatedAt={j.updated_at} checkpoint={j.checkpoint} />}
   {owner&&j.job_key==='B001-03'&&j.bridge_job_id===B00103_BRIDGE_ID&&j.bridge_callback_id===B00103_CALLBACK_ID&&<p className="pt-2 text-xs text-green-700">Bridge asli sudah terhubung. Tombol penerimaan Owner akan memverifikasi result dan ACK langsung dari sumber server.</p>}
   {owner&&(!functional||!detail.isError)&&(functional?j.status==='PARTIAL':(j.status==='PENDING'||j.status==='PARTIAL'))&&j.bridge_job_id&&j.bridge_callback_id&&!isB00105Target(window.location.hostname,params.id,j.job_key)&&!isB00106Job(params.id,j.job_key)&&<div className="pt-2 space-y-1">
