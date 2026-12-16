@@ -35,8 +35,20 @@ def run_child(fn, stop=None):
 class Recovery(unittest.TestCase):
     def setUp(self):
         hold.TransitionFixtures.setUp(self)
+        # Path.lstat can call os.lstat directly, independently of os.stat.
+        # Preserve the real mode, file type and inode for these temporary copies.
+        real_lstat = os.lstat
+
+        def fixture_lstat(path, *args, **kwargs):
+            info = real_lstat(path, *args, **kwargs)
+            if isinstance(path, (Path, str)) and Path(path).is_relative_to(self.root):
+                return hold.prior.stat_view(info, st_uid=0, st_gid=0)
+            return info
+
+        self.enterContext(mock.patch.object(os, "lstat", side_effect=fixture_lstat))
         self.work = self.root / "private"
         self.work.mkdir(mode=0o700)
+        self.work.chmod(0o700)
         self.html = self.root / "page"
         self.html.write_bytes(hold.PANEL.read_bytes())
         self.html.chmod(0o644)
@@ -162,6 +174,22 @@ class Recovery(unittest.TestCase):
         self.interrupted()
         self.backup.chmod(0o644)
         self.blocked()
+
+    def test_direct_lstat_fixture_preserves_file_type_and_mode(self):
+        with mock.patch.object(Path, "lstat", lambda p: os.lstat(p)):
+            self.assertEqual(self.tx().recover(), "unchanged")
+            self.work.chmod(0o755)
+            self.blocked()
+
+    def test_untrusted_directory_owner_stays_blocked(self):
+        stat_entry = Path.lstat
+        def wrong_owner(path):
+            info = stat_entry(path)
+            if path == self.work:
+                return hold.prior.stat_view(info, st_uid=1001)
+            return info
+        with mock.patch.object(Path, "lstat", wrong_owner):
+            self.blocked()
 
     def test_non_private_workspace(self):
         self.work.chmod(0o755)
