@@ -309,13 +309,13 @@ if [ "$TARGET" = "development" ]; then
   esac
 fi
 
+BUILD_ARGS=()
+if [ "$TARGET" = "development" ]; then
+  BUILD_ARGS+=(--build-arg "AI_TASK_DEV_BUILD_SHA=$AI_TASK_DEV_EXPECTED_SHA")
+fi
+
 # An already-current DEV still has to pass the ordinary trust and health checks.
 if [ "$TARGET" != "development" ] || [ "$DEV_PLAN" != "CURRENT" ]; then
-  BUILD_ARGS=()
-  if [ "$TARGET" = "development" ]; then
-    BUILD_ARGS+=(--build-arg "AI_TASK_DEV_BUILD_SHA=$AI_TASK_DEV_EXPECTED_SHA")
-  fi
-
   # DEV-only: use the verified locally imported Node 24 base if Docker Hub TLS is unavailable.
   # Classic Docker builder honors local FROM images; BuildKit may still query registry metadata.
   # This does not change production builds or Docker daemon configuration.
@@ -326,9 +326,9 @@ if [ "$TARGET" != "development" ] || [ "$DEV_PLAN" != "CURRENT" ]; then
   fi
   echo "Building AI Task Hub image (bounded to 12 minutes)..."
   if ! timeout --foreground --kill-after=30s 12m docker compose \
-    --env-file "$COMPOSE_ENV" \
-    "${COMPOSE_FILES[@]}" \
-    build "${BUILD_ARGS[@]}"; then
+  --env-file "$COMPOSE_ENV" \
+  "${COMPOSE_FILES[@]}" \
+  build "${BUILD_ARGS[@]}"; then
     echo "Docker build failed or exceeded 12 minutes; keeping the current container untouched." >&2
     docker compose --env-file "$COMPOSE_ENV" "${COMPOSE_FILES[@]}" ps >&2 || true
     exit 1
