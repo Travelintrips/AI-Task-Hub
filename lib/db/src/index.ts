@@ -1,5 +1,6 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
+import { devPoolLoginOptions } from "./dev-pool-login-guard.mjs";
 import * as schema from "./schema";
 
 const { Pool } = pg;
@@ -21,6 +22,7 @@ const intEnv = (name: string, fallback: number): number => {
 };
 
 export const pool = new Pool({
+  ...devPoolLoginOptions(pg.Client, connectionString, process.env),
   connectionString,
   ssl: process.env.DB_SSL === "false" ? false : { rejectUnauthorized: false },
   application_name: process.env.DB_APPLICATION_NAME?.trim() || "ai-task-hub",

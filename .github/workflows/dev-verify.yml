@@ -47,6 +47,8 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Verify CST-DEV pool login guard without network access
+        run: node --test artifacts/api-server/tests/dev-pool-login-guard.test.mjs artifacts/api-server/tests/postgres-pool-error-guard.test.mjs
       - name: Prepare Issue1968 Python security test environment
         timeout-minutes: 6
         run: |
