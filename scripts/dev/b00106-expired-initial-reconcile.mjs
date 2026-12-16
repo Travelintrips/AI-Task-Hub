@@ -472,7 +472,9 @@ export async function runArchivedInitialAdmin(mode){
 }
 // Separate report-only entrypoint: reuses the exact existing observer and
 // assessment. No writer, admitted authority, signature, or database mutation.
-export async function runDeterministicArchivalReview(){
+export const runDeterministicArchivalReview = () => collectReadOnlyComparison(false);
+export const runAutomatedArchivalReview = () => collectReadOnlyComparison(true);
+async function collectReadOnlyComparison(automated){
  requireDeterministicReviewGates(process.env);
  if(process.platform!=='linux'||process.geteuid?.()!==0)DENY('DETERMINISTIC_REVIEW_ROOT_CUSTODY_REQUIRED');
  const sourceRoot=resolve(fileURLToPath(new URL('../..',import.meta.url)));
@@ -483,6 +485,10 @@ export async function runDeterministicArchivalReview(){
   DENY('DETERMINISTIC_REVIEW_CLEAN_SOURCE_REQUIRED');
  const scope=JSON.parse(readFileSync(new URL('../../docs/ops/b00106-expired-initial-reconciliation-scope.json',import.meta.url),'utf8'));
  if(evidenceHash(scope)!==ACTUAL_SCOPE_SHA)DENY('DETERMINISTIC_REVIEW_SCOPE_CHANGED');
+ // The automated route has no caller-supplied target, report or client.
+ const examiner=automated
+  ? await (await import('./b00106-automated-review.mjs')).openAutomatedReview(scope)
+  : null;
  const plan=await loadSuccessorRootPlan();
  if(plan.successorId!==scope.successorId||plan.candidateSha!==scope.originalCandidateSha||
  plan.mergeSha!==scope.originalMergeSha||plan.configSha256!==scope.originalConfigSha256||
@@ -503,11 +509,20 @@ export async function runDeterministicArchivalReview(){
   const scopeProof=await requireSuccessorObserverScope(client);
   if(scopeProof.scopePolicyVerified!==true||scopeProof.readOnly!==true||scopeProof.grantsExecution!==false)
    DENY('DETERMINISTIC_REVIEW_OBSERVER_SCOPE_REQUIRED');
+  if(examiner)await examiner.requireObserverWindow(client);
   const snapshot=await read(client,false),assessment=assess(snapshot,plan.config,bundle,state);
+  let ledger;
+  if(examiner){
+   // Check the pinned job and original two events before contacting the
+   // separate V4 reader. An event digest alone is insufficient.
+   buildDeterministicComparisonReport({scope,snapshot,assessment,sourceCommit,planFileSha256,journalFileSha256,archiveFileSha256});
+   ledger=await examiner.compare({snapshot,sourceCommit});
+  }
   const after=await load();
   if(after.some((b,i)=>!b.equals(before[i])))DENY('DETERMINISTIC_REVIEW_ARCHIVE_CHANGED');
   const comparison=buildDeterministicComparisonReport({scope,snapshot,assessment,sourceCommit,planFileSha256,journalFileSha256,archiveFileSha256});
   await client.query('ROLLBACK');began=false;
+  if(examiner)return await examiner.finish(comparison,ledger);
   // Authentication here is of the existing DB observer, not of bizportal
   // or a separately enrolled examiner. No signature or live trust is minted.
   return Object.freeze({...comparison,observerTransportAuthenticated:true,scopePolicyVerified:true,
@@ -519,7 +534,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
   if(process.argv.length!==3)DENY('EXACT_ADMIN_MODE_REQUIRED');
   const mode=process.argv[2];
-  const result=mode==='deterministic-review'?await runDeterministicArchivalReview():mode==='archival-preflight'?await runArchivedInitialAdmin('preflight'):
+  const result=mode==='automated-review'?await runAutomatedArchivalReview():
+   mode==='deterministic-review'?await runDeterministicArchivalReview():mode==='archival-preflight'?await runArchivedInitialAdmin('preflight'):
    mode==='archival-apply'?await runArchivedInitialAdmin('apply'):await runExpiredInitialAdmin(mode);
   console.log(canonicalJson(result));
  }catch(e){console.error(/^B00106_[A-Z0-9_]+$/.test(e?.message??'')?e.message:'B00106_EXPIRED_INITIAL_ADMIN_RECONCILE_REQUIRED');process.exitCode=2}

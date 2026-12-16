@@ -64,3 +64,6 @@ test('reject reused key',()=>assert.throws(()=>inspect({...fixture(),examinerKey
 test('reject bad examiner MAC',()=>{const x=fixture();x.examinerEnvelope.mac='0'.repeat(64);assert.throws(()=>inspect(x),/MAC/)});
 test('reject missing pinned profile',()=>{const x=fixture();delete x.profile;assert.throws(()=>inspect(x),/V3_PINNED_PROFILE_REQUIRED/)});
 test('reject examiner envelope bound to another observer even with valid MAC',()=>{const x=fixture();x.examinerEnvelope=sign({...x.examinerEnvelope.claims,observerEnvelopeSha256:h()},examinerKey);assert.throws(()=>inspect(x),/V3_EXAMINER_BINDING_REQUIRED/)});
+
+// Keep automated DEV checks in the existing required V3 CI step.
+import "./b00106-automated-review.test.mjs";
