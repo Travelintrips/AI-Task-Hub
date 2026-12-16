@@ -501,6 +501,8 @@ jobs:
         run: pnpm run typecheck
       - name: Build
         run: pnpm run build
+      - name: Verify the opt-in DEV status page and closed Issue 1968 routes
+        run: node --test artifacts/api-server/tests/issue1968-panel-hold.test.mjs
       - name: Verify PR196 integrated DEV runtime with synthetic credentials (no live DB)
         run: node --test scripts/dev/ai-task-pr196-synthetic-runtime-smoke.test.mjs
       - name: Verify Pino worker image portability
