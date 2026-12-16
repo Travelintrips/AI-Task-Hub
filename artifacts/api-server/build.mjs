@@ -137,6 +137,9 @@ globalThis.__dirname = __bannerPath.dirname(globalThis.__filename);
     throw new Error("PINO_RELOCATABLE_WORKER_RESOLVER_UNVERIFIED:" + occurrences);
   }
   await writeFile(bundlePath, bundle.replace(buildTimeResolver, runtimeResolver));
+  // Reuse the reviewed #450 page outside the public frontend directory.
+  const holdPage = path.resolve(artifactDir, "../../scripts/dev/issue1968-panel-hold/index.html");
+  await writeFile(path.join(distDir, "issue1968-hold.html"), await readFile(holdPage));
   // Update sourcesContent too, so source maps do not retain build-host paths.
   const mapPath = path.join(distDir, "index.mjs.map");
   const map = await readFile(mapPath, "utf8");
