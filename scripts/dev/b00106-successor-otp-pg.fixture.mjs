@@ -2,6 +2,7 @@
 // TLS, three independent DB principals. Google identity, review and mail
 // delivery are explicit synthetic fixtures. No live runtime authority.
 import assert from 'node:assert/strict';
+import {compareV4Ledger} from './b00106-automated-ledger.mjs';
 import {readFileSync} from 'node:fs';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {createServer,request} from 'node:http';
@@ -286,6 +287,22 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
  assert.equal(readback.readerPrincipalAndLedgerGrantsChecked,true);
  assert.equal(readback.intent.successorId,successorId);
  assert.equal(readback.intent.consentSha256,matched.consentSha256);
+ // Read the real synthetic reservation through the dedicated TLS reader.
+ // The comparison must select the confirmed nonce among older generations.
+ const payload=one(await admin.query("SELECT payload FROM ai_task_bridge.job_events WHERE job_id=$1 AND kind='B00106_SUCCESSOR_RESERVED'",[successorId])).payload;
+ const scope={successorId,originalCandidateSha:candidateSha,originalReservationSha256:evidenceHash(payload),
+   originalAuthorizationManifestSha256:readback.manifestSha256,originalConfirmationRecordSha256:readback.confirmationRecordSha256};
+ const audit={scope,reservation:payload,reviewEvidence};
+ await withRole(READER,async c=>{
+   const result=await compareV4Ledger(c,audit);
+   assert.equal(result.confirmationRecordSha256,readback.confirmationRecordSha256);
+   assert.deepEqual(Object.keys(result).sort(),['confirmationRecordSha256','observedAt']);
+   await assert.rejects(compareV4Ledger(c,{...audit,scope:{...scope,originalConfirmationRecordSha256:h('0')}}),/RESERVATION_CHANGED/);
+   await assert.rejects(compareV4Ledger(c,{...audit,reservation:{...payload,consentSha256:h('0')}}),/RESERVATION_CHANGED/);
+   assert.equal((await c.query('SELECT 1')).rowCount,1);
+ });
+ await withRole(ISSUER,c=>assert.rejects(compareV4Ledger(c,audit),/AUTO_LEDGER_PRINCIPAL/));
+ console.log('B00106_AUTOMATED_V4_LEDGER_TLS=PASS; original confirmation only, digest drift and issuer rejected');
  const counts=one(await admin.query("SELECT (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_issues) AS issues,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_attempts) AS attempts,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_confirmations) AS confirmations"));
  assert.deepEqual(counts,{issues:8,attempts:3,confirmations:2});
  assert.equal(await historicalV3(),v3Digest);

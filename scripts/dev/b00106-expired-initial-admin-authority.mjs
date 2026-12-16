@@ -56,9 +56,11 @@ export function inspectExpiredInitialAdminAuthority({scope,approval,origin,sourc
   scopeSha256:ACTUAL_SCOPE_SHA,approvalSha256:evidenceHash(approval),originSha256:evidenceHash(origin),
   grantsClaim:false,grantsExecution:false,grantsAck:false});
 }
-export function verifyExpiredInitialScopeBinding({authority,snapshot:s,assessment:a}={}){
- const p=authority?.scope,r=s?.events?.[0],c=s?.events?.[1];
- if(!p||authority.scopeSha256!==ACTUAL_SCOPE_SHA||evidenceHash(p)!==ACTUAL_SCOPE_SHA||
+// Compare exact factual evidence without creating or substituting Owner authority.
+// Live admission still separately requires the authorized time window below.
+export function verifyExpiredInitialEvidenceBinding({scope:p,scopeSha256,snapshot:s,assessment:a}={}){
+ const r=s?.events?.[0],c=s?.events?.[1];
+ if(!p||scopeSha256!==ACTUAL_SCOPE_SHA||evidenceHash(p)!==ACTUAL_SCOPE_SHA||
  !s||!a||s.events.length!==2||s.j.id!==p.successorId||s.j.status!==p.expectedStatus||
  s.dbJobSha256!==p.expectedJobSha256||s.dbFirstTwoEventsSha256!==p.expectedEventsSha256||
  r?.id!==p.reservationId||c?.id!==p.originalClaimId||r.payload?.authorizationManifestSha256!==p.originalAuthorizationManifestSha256||
@@ -67,8 +69,13 @@ export function verifyExpiredInitialScopeBinding({authority,snapshot:s,assessmen
  a.successorId!==p.successorId||a.claimReceiptId!==p.originalClaimId||a.reservationReceiptId!==p.reservationId||
  a.reservationSha256!==p.originalReservationSha256||a.leaseFenceHash!==p.oldLeaseFenceSha256||
  a.originalLeaseExpiresAt!==p.oldLeaseExpiresAt||a.bundleSha256!==p.initialBundleSha256||a.intentHash!==p.failureIntentSha256||
- a.failedRequestAt!==p.failedRequestAt||a.failedRequestError!==p.failedRequestError||a.observedFailureExit!==p.originalFailureExitCode||
- stamp(a.observedAt)<stamp(authority.approval.issuedAt)||stamp(a.observedAt)>=stamp(authority.approval.expiresAt))
+ a.failedRequestAt!==p.failedRequestAt||a.failedRequestError!==p.failedRequestError||a.observedFailureExit!==p.originalFailureExitCode)
+  deny('FRESH_EXACT_SCOPE_BINDING_REQUIRED');
+ return true;
+}
+export function verifyExpiredInitialScopeBinding({authority,snapshot,assessment}={}){
+ verifyExpiredInitialEvidenceBinding({scope:authority?.scope,scopeSha256:authority?.scopeSha256,snapshot,assessment});
+ if(stamp(assessment.observedAt)<stamp(authority.approval.issuedAt)||stamp(assessment.observedAt)>=stamp(authority.approval.expiresAt))
   deny('FRESH_EXACT_SCOPE_BINDING_REQUIRED');
  return true;
 }

@@ -1,6 +1,17 @@
 // Read-only GitHub evidence for the exact reviewed DEV candidate.
 // Public repository: no GitHub credential or write operation.
 // This is review evidence, NOT execution authority.
+import {evidenceHash} from './b00106-openai-solution.mjs';
+
+// Filter only after resolving dismissals and objections across all reviewers.
+// The archival adapter separately fetches and validates the selected record.
+function matchesStatement(review,digest){
+ if(typeof review.body!=='string'||review.body.length>8192)return false;
+ try{
+  const statement=JSON.parse(review.body);
+  return statement?.kind==='CST_B00106_ARCHIVAL_EVIDENCE_REVIEW_V1'&&evidenceHash(statement)===digest;
+ }catch{return false}
+}
 const ROOT='https://api.github.com/repos/Travelintrips/AI-Task-Hub';
 const admitted=new WeakMap();
 const REQUIRED=['AI Task DEV test, typecheck, build','B00106 actual Linux OS and PostgreSQL 17 composition'];
@@ -17,7 +28,7 @@ async function get(path){
  const raw=await res.text();if(raw.length>2000000)fail('RESPONSE_TOO_LARGE');
  return JSON.parse(raw);
 }
-export function inspectB00106RecoveryGithubReview({prNumber,candidateSha,pr,reviews,checks}={}){
+export function inspectB00106RecoveryGithubReview({prNumber,candidateSha,pr,reviews,checks,reviewStatementSha256}={}){
  if(!Number.isSafeInteger(prNumber)||prNumber<1||!sha(candidateSha)||
   pr?.number!==prNumber||pr?.head?.sha!==candidateSha||
   pr?.base?.ref!=='develop'||pr?.base?.repo?.full_name!=='Travelintrips/AI-Task-Hub'||
@@ -41,9 +52,12 @@ export function inspectB00106RecoveryGithubReview({prNumber,candidateSha,pr,revi
   if(!old||time>old.time||(time===old.time&&r.id>old.r.id))latest.set(key,{r,time});
  }
  if([...latest.values()].some(({r})=>r.state==='CHANGES_REQUESTED'))fail('CHANGES_REQUESTED');
+ if(prNumber===447 && (typeof reviewStatementSha256!=='string'||!/^[a-f0-9]{64}$/.test(reviewStatementSha256)))
+  fail('ARCHIVAL_DIGEST_REQUIRED');
  const selected=[...latest.values()].map(x=>x.r).filter(r=>r.state==='APPROVED'&&
   r.commit_id===candidateSha&&r.user.login.toLowerCase()!==pr.user.login.toLowerCase()&&
-  ['OWNER','MEMBER','COLLABORATOR'].includes(r.author_association)&&r.user.type==='User')
+  ['OWNER','MEMBER','COLLABORATOR'].includes(r.author_association)&&r.user.type==='User'&&
+  (prNumber!==447||matchesStatement(r,reviewStatementSha256)))
   .sort((a,b)=>a.id-b.id)[0];
  if(!selected)fail('DISTINCT_EXACT_APPROVAL_REQUIRED');
  for(const name of REQUIRED){
@@ -57,20 +71,20 @@ export function inspectB00106RecoveryGithubReview({prNumber,candidateSha,pr,revi
   reviewer:selected.user.login,reviewId:String(selected.id),state:'APPROVED',
   ciConclusion:'success',reviewedAt:iso(selected.submitted_at)});
 }
-export async function readB00106RecoveryGithubReview({prNumber,candidateSha,expectedMergeSha}={}){
+export async function readB00106RecoveryGithubReview({prNumber,candidateSha,expectedMergeSha,reviewStatementSha256}={}){
  if(!Number.isSafeInteger(prNumber)||prNumber<1||!sha(candidateSha))fail('CONFIG_INVALID');
  const [pr,reviews,checks]=await Promise.all([get('/pulls/'+prNumber),
   get('/pulls/'+prNumber+'/reviews?per_page=100'),get('/commits/'+candidateSha+'/check-runs?per_page=100&filter=latest')]);
  if(expectedMergeSha!==undefined&&(!sha(expectedMergeSha)||pr?.merge_commit_sha!==expectedMergeSha))
   fail('MERGE_BINDING_MISMATCH');
- const evidence=inspectB00106RecoveryGithubReview({prNumber,candidateSha,pr,reviews,checks});
- admitted.set(evidence,{prNumber,mergeSha:pr.merge_commit_sha,readAt:Date.now()});
+ const evidence=inspectB00106RecoveryGithubReview({prNumber,candidateSha,pr,reviews,checks,reviewStatementSha256});
+ admitted.set(evidence,{prNumber,reviewStatementSha256,mergeSha:pr.merge_commit_sha,readAt:Date.now()});
  return evidence;
 }
 
-export function requireB00106RecoveryGithubReview(evidence,{prNumber,candidateSha,expectedMergeSha,now=Date.now()}={}){
+export function requireB00106RecoveryGithubReview(evidence,{prNumber,candidateSha,expectedMergeSha,reviewStatementSha256,now=Date.now()}={}){
  const bound=admitted.get(evidence);
- if(!bound||bound.prNumber!==prNumber||bound.mergeSha!==expectedMergeSha||
+ if(!bound||bound.reviewStatementSha256!==reviewStatementSha256||bound.prNumber!==prNumber||bound.mergeSha!==expectedMergeSha||
     evidence.headSha!==candidateSha||Math.abs(now-bound.readAt)>30000)
   fail('AUTHENTICATED_CURRENT_REVIEW_REQUIRED');
  return evidence;

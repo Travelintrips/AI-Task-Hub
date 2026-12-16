@@ -11,6 +11,7 @@ import {mkdtemp,rm,readFile,mkdir,writeFile,copyFile,rename,open,unlink} from 'n
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {observeExpiredInitialFixture,reconcileExpiredInitialFixture,RECONCILED_EVENT} from './b00106-expired-initial-reconcile.fixture.mjs';
+import {reconcileArchivedInitialDispositionFixture,readArchivedInitialDispositionFixture,ARCHIVAL_DISPOSITION_KIND} from './b00106-expired-initial-reconcile.mjs';
 import {createSuccessorLifecycleFixture,observeSuccessorResultFixture,readSuccessorResultRegistry} from '../../artifacts/api-server/src/lib/b00106-successor-lifecycle.mjs';
 import {CONFIG,initialFixture,solverFixture,executionFixture,fixtureNative} from './b00106-evidence-fixture.mjs';
 import {B006_SOURCE_FILES,sourceManifest} from './b00106-openai-solution-orchestration.mjs';
@@ -405,6 +406,65 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
   // Parent facts contain a new observation timestamp; compare protected hashes.
   for(const k of ['row','events','ledger','next'])assert.deepEqual(afterRollback[k],before[k]);
   const proof=await readback();
+  if(process.env.B00106_ARCHIVAL_DISPOSITION_FIXTURE==='true'){
+   // Exercise the archival-only policy proposal on the same disposable
+   // registry and original consent. No native proof may be minted.
+   await assert.rejects(reconcileArchivedInitialDispositionFixture({client:a,proof:{...proof}}),/INDEPENDENT_FIXTURE_READBACK_REQUIRED/);
+   await admin.query("ALTER TABLE ai_task_bridge.jobs ADD CONSTRAINT fixture_no_archival_failed CHECK(status<>'FAILED') NOT VALID");
+   try{await assert.rejects(reconcileArchivedInitialDispositionFixture({client:a,proof:await readback()}))}
+   finally{await admin.query('ALTER TABLE ai_task_bridge.jobs DROP CONSTRAINT fixture_no_archival_failed')}
+   const rolled=await getState();
+   for(const k of ['row','events','ledger','next'])assert.deepEqual(rolled[k],before[k]);
+   // A trigger that modifies an unrelated column must roll back the
+   // receipt and status transition before COMMIT, not merely fail readback.
+   await admin.query("CREATE FUNCTION ai_task_bridge.fixture_archival_drift() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status='FAILED' THEN NEW.title=NEW.title||' fixture drift'; END IF; RETURN NEW; END $$");
+   await admin.query("CREATE TRIGGER fixture_archival_drift BEFORE UPDATE ON ai_task_bridge.jobs FOR EACH ROW EXECUTE FUNCTION ai_task_bridge.fixture_archival_drift()");
+   try{
+    await assert.rejects(reconcileArchivedInitialDispositionFixture({client:a,proof:await readback()}),/ARCHIVAL_PRECOMMIT_DELTA_CHANGED/);
+   }finally{
+    await admin.query('DROP TRIGGER fixture_archival_drift ON ai_task_bridge.jobs');
+    await admin.query('DROP FUNCTION ai_task_bridge.fixture_archival_drift()');
+   }
+   const afterDriftRollback=await getState();
+   for(const k of ['row','events','ledger','next'])assert.deepEqual(afterDriftRollback[k],before[k]);
+   const observed=await readback();
+   const attempts=await Promise.allSettled([reconcileArchivedInitialDispositionFixture({client:a,proof:observed}),reconcileArchivedInitialDispositionFixture({client:b,proof:observed})]);
+   assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
+   const result=attempts.find(x=>x.status==='fulfilled').value,after=await getState();
+   assert.equal(result.kind,ARCHIVAL_DISPOSITION_KIND);
+   assert.equal(after.row.status,'FAILED');assert.equal(after.row.lease_token,before.row.lease_token);assert.equal(after.row.lease_until,before.row.lease_until);
+   assert.equal(after.row.callback_id,null);assert.equal(after.row.callback_received_at,null);assert.equal(after.row.result_verified_at,null);
+   assert.equal(after.events.length,3);assert.deepEqual(after.events.slice(0,2),before.events);
+   assert.equal(after.events[2].kind,RECONCILED_EVENT);assert.equal(after.events[2].id,result.receiptId);
+   assert.deepEqual(Object.keys(after.events[2].payload),['receipt']);
+   assert.equal(after.events[2].payload.receipt.nativeOriginAuthenticated,false);
+   assert.equal(after.events[2].payload.receipt.ownerDecisionAuthorized,false);
+   for(const key of ['grantsClaim','grantsExecution','grantsAck','grantsResult'])assert.equal(result[key],false);
+   assert.deepEqual(after.ledger,before.ledger);assert.equal(after.next,before.next);
+   for(const k of ['parentRowSha256','historySha256','oldFenceSha256','eventCount','claimCount','batchStatus'])assert.equal(after.parent[k],before.parent[k]);
+   const verified=await readArchivedInitialDispositionFixture({client:observer,proof:observed,result});
+   assert.equal(verified.eventCount,3);assert.equal(verified.hold,true);assert.equal(verified.nativeOriginAuthenticated,false);
+   await assert.rejects(readArchivedInitialDispositionFixture({client:observer,proof:{...observed},result}),/ARCHIVAL_READBACK_REQUIRED/);
+   await assert.rejects(readArchivedInitialDispositionFixture({client:observer,proof:observed,result:{...result,expectedPayloadHash:h('0')}}),/ARCHIVAL_READBACK_CHANGED/);
+   await assert.rejects(reconcileArchivedInitialDispositionFixture({client:a,proof:observed}),/EXPIRED_TWO_EVENT_CLAIM_REQUIRED/);
+   await assert.rejects(life.preflight(),/ARCHIVAL_DISPOSITION_NON_EXECUTABLE/);
+   const compatible=createSuccessorLifecycleFixture({client:a,config,consentReadback:consent,allowReconciledFixture:true});
+   await assert.rejects(compatible.preflight(),/ARCHIVAL_DISPOSITION_NON_EXECUTABLE/);
+   await assert.rejects(compatible.claimRemedial(),/ARCHIVAL_DISPOSITION_NON_EXECUTABLE/);
+   await assert.rejects(compatible.accept(),/ARCHIVAL_DISPOSITION_NON_EXECUTABLE/);
+   await assert.rejects(readSuccessorResultRegistry({client:observer,config,allowReconciledFixture:true}),/ARCHIVAL_DISPOSITION_NON_EXECUTABLE/);
+   const final=await getState();
+   for(const k of ['row','events','ledger','next'])assert.deepEqual(final[k],after[k]);
+   const strip=row=>Object.fromEntries(Object.entries(row).filter(([k])=>!['status','result_summary','updated_at'].includes(k)));
+   assert.deepEqual(strip(final.row),strip(before.row));
+   // The receipt-only readback must not ignore unrelated job-field drift.
+   await admin.query("UPDATE ai_task_bridge.jobs SET title=title||' fixture drift' WHERE id=$1",[child]);
+   try{await assert.rejects(readArchivedInitialDispositionFixture({client:observer,proof:observed,result}),/ARCHIVAL_UNRELATED_JOB_FIELDS_CHANGED/)}
+   finally{await admin.query('UPDATE ai_task_bridge.jobs SET title=$2,updated_at=$3 WHERE id=$1',[child,final.row.title,final.row.updated_at])}
+   console.log('ARCHIVAL_DISPOSITION_FIXTURE_PASS; actual isolated PG17 transaction and separate scoped readback, rollback, one concurrent winner, replay denied, old V4/lease/history preserved; no native proof, claim or ACK; policy and live apply NOT authorized');
+   return;
+  }
+  await assert.rejects(reconcileArchivedInitialDispositionFixture({client:a,proof}),/ARCHIVAL_DISPOSITION_DEFAULT_OFF/);
   const attempts=await Promise.allSettled([reconcileExpiredInitialFixture({client:a,proof}),reconcileExpiredInitialFixture({client:b,proof})]);
   assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
   const result=attempts.find(x=>x.status==='fulfilled').value;

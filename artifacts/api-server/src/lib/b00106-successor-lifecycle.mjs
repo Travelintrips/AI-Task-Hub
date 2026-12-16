@@ -110,6 +110,11 @@ async function load(c,config,{lock=false,terminal=false,allowReconciledFixture=f
  const s=successorIdentity(j.id);
  if(j.external_id!==s.externalId)DENY('CHILD_IDENTITY_CHANGED');
  const events=(await c.query('SELECT id::text,event_id,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 ORDER BY received_at,id LIMIT 9',[j.id])).rows;
+ // Archival administrative disposition is not a native failure proof, even
+ // when disposable reconciliation compatibility was explicitly enabled.
+ if(events[2]?.kind===RECONCILED_FIXTURE_EVENT&&
+  events[2]?.payload?.receipt?.kind==='B00106_ARCHIVED_INITIAL_ADMIN_DISPOSITION')
+  DENY('ARCHIVAL_DISPOSITION_NON_EXECUTABLE');
  const reconciledFixture=events[2]?.kind===RECONCILED_FIXTURE_EVENT&&allowReconciledFixture===true;
  if(events.length<1||events.length>8||events.some((e,i)=>e.kind!==(reconciledFixture&&i===2?RECONCILED_FIXTURE_EVENT:eventSequence[i])||
    i>0&&stamp(e.received_at)<stamp(events[i-1].received_at)))DENY('EXACT_HISTORY_REQUIRED');

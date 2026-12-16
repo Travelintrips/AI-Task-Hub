@@ -2,6 +2,12 @@
 # Disposable PostgreSQL 17 fixture only. No existing database or credentials.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+archival=false
+case "$#" in
+  0) ;;
+  1) [[ "$1" = "--archival-only" ]] || exit 2; archival=true ;;
+  *) exit 2 ;;
+esac
 node_bin=$(command -v node)
 test -x "$node_bin"
 image=$(docker image inspect postgres:17-alpine --format '{{.Id}}')
@@ -38,7 +44,7 @@ done
 test "$(sql -c 'SHOW ssl')" = on
 echo DISPOSABLE_PG17_TLS_READY
 env -i PATH="$PATH" HOME=/tmp NODE_ENV=test APP_ENV=development \
- B00106_SUCCESSOR_DISPOSABLE_REGISTRY=true B00106_INITIAL_RECONCILE_FIXTURE=true \
+ B00106_SUCCESSOR_DISPOSABLE_REGISTRY=true B00106_INITIAL_RECONCILE_FIXTURE=true B00106_ARCHIVAL_DISPOSITION_FIXTURE="$archival" \
  B00106_SUCCESSOR_TEST_CA_PEM="$(cat "$tls/server.crt")" \
  B00106_SUCCESSOR_TEST_DSN="postgres://postgres@127.0.0.1:$port/b00106_successor_registry_qa" \
  timeout 110 "$node_bin" --test scripts/dev/b00106-successor-registry-pg.qa.mjs
