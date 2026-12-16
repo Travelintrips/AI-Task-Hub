@@ -324,7 +324,7 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  await assert.rejects(invalidLife.claimInitial(),/LEDGER_CONFIRMATION_CHANGED/);
  // Change only the scratch role in the admitted loopback registry.
  const windowMinutes=async minutes=>{
-  assert.ok([4,12,30].includes(minutes));
+  assert.ok([4,12,15,30].includes(minutes));
   const deadline=await one(admin,"SELECT clock_timestamp()+make_interval(mins => $1::int)",[minutes]);
   await admin.query("ALTER ROLE ai_task_b00106_observer_dev LOGIN VALID UNTIL '"+deadline.toISOString()+"'");
  };
@@ -405,6 +405,24 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
   const afterRollback=await getState();
   // Parent facts contain a new observation timestamp; compare protected hashes.
   for(const k of ['row','events','ledger','next'])assert.deepEqual(afterRollback[k],before[k]);
+  // Exercise pre-commit readback on the native fixture independently of
+  // the archival path. A bad trigger must leave neither event nor update.
+  for(const [table,operation,change] of [
+   ['jobs','UPDATE',"NEW.title=NEW.title||' fixture drift'"],
+   ['job_events','INSERT',"NEW.payload=NEW.payload-'proof'"],
+   ['job_events','INSERT',"NEW.received_at=clock_timestamp()+interval '1 minute'"]
+  ]){
+   await admin.query(`CREATE FUNCTION ai_task_bridge.fixture_reconcile_drift() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN ${change}; RETURN NEW; END $$`);
+   await admin.query(`CREATE TRIGGER fixture_reconcile_drift BEFORE ${operation} ON ai_task_bridge.${table} FOR EACH ROW EXECUTE FUNCTION ai_task_bridge.fixture_reconcile_drift()`);
+   try{
+    await assert.rejects(reconcileExpiredInitialFixture({client:a,proof:await readback()}),/RECONCILIATION_PRECOMMIT_DELTA_CHANGED/);
+   }finally{
+    await admin.query(`DROP TRIGGER fixture_reconcile_drift ON ai_task_bridge.${table}`);
+    await admin.query('DROP FUNCTION ai_task_bridge.fixture_reconcile_drift()');
+   }
+   const rolled=await getState();
+   for(const k of ['row','events','ledger','next'])assert.deepEqual(rolled[k],before[k]);
+  }
   const proof=await readback();
   if(process.env.B00106_ARCHIVAL_DISPOSITION_FIXTURE==='true'){
    // Exercise the archival-only policy proposal on the same disposable
@@ -508,12 +526,38 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
   assert.equal(fail.status,'FAILED');
   await assert.rejects(life.recordFailure({...first,leaseToken:normal.lease_token}),/PHASE_ORDER/);
   await assert.rejects(life.claimRemedial(),/WAIT_FOR_ORIGINAL_LEASE_EXPIRY/);
-  assert.equal((await coordinator.solve()).waiting,true);assert.equal(remedialDeliveryCount,0);
+  assert.equal((await coordinator.solve()).reason,'B00106_WAIT_FOR_NATURAL_LEASE_EXPIRY');assert.equal(remedialDeliveryCount,0);
   // Advance only the isolated fixture lease, not a real production clock.
   await admin.query("UPDATE ai_task_bridge.jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",[child]);
  }
+ const beforeSolve=await journal();
+ const expectWindowWait=async runner=>{
+  assert.deepEqual(await runner.solve(),{waiting:true,reason:'B00106_WAIT_FOR_OBSERVER_WINDOW'});
+  assert.deepEqual(await journal(),beforeSolve);
+  assert.equal(remedialDeliveryCount,0);assert.equal(handoffs.solve,undefined);
+ };
+ await windowMinutes(15);
+ assert.equal((await life.preflight()).recoveryEligible,true);
+ await expectWindowWait(coordinator);
  await rejectShortWindow(life.claimRemedial,'FAILED');
  await windowMinutes(30);
+ assert.equal((await life.preflight()).remedialObserverWindowReady,true);
+ // A previous good preflight cannot authorize a claim after loss of LOGIN.
+ await admin.query('ALTER ROLE ai_task_b00106_observer_dev NOLOGIN');
+ await expectWindowWait(coordinator);
+ await rejectShortWindow(life.claimRemedial,'FAILED');
+ await windowMinutes(30);
+ for(const value of [undefined,'true']){
+  const oldApi=createSuccessorCoordinator({...options,async request(action){
+   assert.equal(action,'preflight');
+   const p=await life.preflight();
+   if(value===undefined)delete p.remedialObserverWindowReady;
+   else p.remedialObserverWindowReady=value;
+   return p;
+  }});
+  await expectWindowWait(oldApi);
+ }
+ console.log('REMEDIAL_OBSERVER_WAIT=PASS, short window, NOLOGIN and missing or invalid readiness preserve the journal and send zero claims');
  const solveHandoff=await coordinator.solve();assert.equal(solveHandoff.pending,true);
  const remedy=(await journal()).steps['claim-remedial'].result;
  assert.notEqual(remedy.task.lease_token,normal.lease_token);
