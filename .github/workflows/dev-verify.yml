@@ -115,6 +115,7 @@ jobs:
           bash -n deploy/hostinger/deploy.sh
           bash -n scripts/dev/test-hostinger-dev-sha-pin-isolated.sh
           bash scripts/dev/test-hostinger-dev-sha-pin-isolated.sh
+          python3 -I -B scripts/dev/hostinger-dev-compose-test.py
       - name: Verify exact B00104 closed boot snapshot and snippet admission (isolated, no activation)
         run: python3 -B scripts/dev/b00104-boot-admission/test_boot_admission.py
       - name: Verify DEV VPS inventory is read-only and scoped
