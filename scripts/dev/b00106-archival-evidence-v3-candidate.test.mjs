@@ -74,6 +74,7 @@ import {execFileSync as runNode} from 'node:child_process';
 test('Owner plan UI, readback and default-off API contracts',()=>{
   const {NODE_TEST_CONTEXT: unused, ...env}=process.env;
   runNode(process.execPath,['--test','scripts/dev/b00106-recovery-plan.test.mjs',
+    'scripts/dev/b00106-plan-service.test.mjs',
     'artifacts/ai-task-center/src/lib/b00106-recovery-plan.test.mjs'],
     {cwd:new URL('../../',import.meta.url),env,timeout:30000,stdio:'inherit'});
 });
