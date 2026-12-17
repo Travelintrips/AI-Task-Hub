@@ -1,5 +1,6 @@
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
+import { assertProductionConnectionAllowed } from "@workspace/db/production-connection-policy";
 
 // Use the same PostgreSQL pool as Drizzle. A second independent pool
 // exhausted transient Supabase pooler capacity and amplified connection timeouts.

@@ -17,8 +17,7 @@ import {
   isReservedB00106SuccessorBridge, b00106SuccessorGenericWriteDeniedSql,
 } from "../lib/job-bridge-validation";
 
-import { attachBridgeCleanupRoutes } from "./job-bridge-admin-cleanup";
-import { scopedDevLedgerRecoveryCommand, scopedDevLedgerRegistrationAllowed, scopedDevLedgerEventAllowed, SCOPED_DEV_PING_EVIDENCE_SQL, AUTO_DEV_PING_EVIDENCE_SQL, devLedgerEnvironmentAllowed, automaticDevPingSyncSince, canonicalDevPingId } from "../lib/dev-passive-ledger-recovery";
+import { attachBridgeCleanupRoutes } from "./job-bridge-admin-cleanup";import { scopedDevLedgerRecoveryCommand, scopedDevLedgerRegistrationAllowed, scopedDevLedgerEventAllowed, SCOPED_DEV_PING_EVIDENCE_SQL, AUTO_DEV_PING_EVIDENCE_SQL, devLedgerEnvironmentAllowed, automaticDevPingSyncSince, canonicalDevPingId } from "../lib/dev-passive-ledger-recovery";
 import { DEV_BRIDGE_SOURCE_GAP_SQL, projectDevBridgeSourceGap, unavailableDevBridgeSourceGap, type DevBridgeSourceGap } from "../lib/dev-bridge-source-gap";
 import { attachBridgeDashboardVisibilityRoutes } from "./job-bridge-dashboard-visibility";
 import {
@@ -792,6 +791,7 @@ router.get("/bridge/admin/jobs", ...adminOnly, async (req: Request, res: Respons
     res.json({ jobs, hiddenTaskIds: hidden.rows.map(row => Number(row.entity_id)),
       ...(passiveEventClassification ? { passiveEventClassification } : {}),
       ...(sourceSyncGap ? { sourceSyncGap } : {}) });
+    res.json({ jobs: result.rows, hiddenTaskIds: hidden.rows.map(row => Number(row.entity_id)) });
   } catch (error) { queryError(res, error); }
 });
 router.get("/bridge/admin/sessions", ...adminOnly, async (_req: Request, res: Response): Promise<void> => {

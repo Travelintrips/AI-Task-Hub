@@ -12,6 +12,7 @@
     "test:job-bridge": "node ./tests/run-job-bridge-tests.mjs",
     "test:gpt02-lineage": "node ./tests/run-gpt02-lineage-gate-tests.mjs",
     "test:build-portability": "node ./tests/run-pino-relocatable-build-tests.mjs"
+    "test:production-db-policy": "node ./tests/run-production-connection-policy-tests.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.106.2",

@@ -107,6 +107,7 @@ export default function UnifiedDashboard() {
   const bridge = useQuery({
     queryKey: ["bridge-admin-jobs"],
     queryFn: () => getJson<{ jobs: BridgeJob[]; hiddenTaskIds?: number[]; passiveEventClassification?: PassiveEventClassification; sourceSyncGap?: SourceSyncGap }>("/api/bridge/admin/jobs"),
+    queryFn: () => getJson<{ jobs: BridgeJob[]; hiddenTaskIds?: number[] }>("/api/bridge/admin/jobs"),
     enabled: canSeeBridge, retry: false, refetchInterval: false, refetchOnWindowFocus: false,
   });
   const sessions = useQuery({
@@ -322,6 +323,8 @@ export default function UnifiedDashboard() {
         {canSeeBridge && <BridgeSourceGap gap={bridge.data?.sourceSyncGap} />}
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-7 gap-3">
           {stats.map(s => <button type="button" key={s.key} onClick={() => {setSource(source === "session" ? "all" : source); setSelectedJobs([]); setSelectedTasks([]); setKasbonFilter("all"); setStatus(current => current === s.key && s.key !== "all" && kasbonFilter === "all" ? "all" : s.key);}}
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          {stats.map(s => <button type="button" key={s.key} onClick={() => {setSource(source === "session" ? "all" : source); setSelectedJobs([]); setSelectedTasks([]); setStatus(current => current === s.key && s.key !== "all" ? "all" : s.key);}}
             aria-pressed={status === s.key && source !== "session"}
             className={"text-left rounded-xl border-2 bg-white p-4 transition-colors hover:border-blue-400 focus-visible:outline-2 focus-visible:outline-blue-600 " +
               (status === s.key && source !== "session" ? "border-blue-500" : "border-slate-200")}>
@@ -387,8 +390,8 @@ export default function UnifiedDashboard() {
           <section className="rounded-xl border bg-white overflow-hidden">
             <div className="p-4 flex flex-wrap justify-between gap-3 items-center">
               <div><h2 className="font-semibold">Daftar pekerjaan terpadu</h2>
-                <p className="text-xs text-muted-foreground mt-1">{filtered.length} pekerjaan ditampilkan · klik baris untuk detail dan bukti</p>
-                <p className="text-xs text-muted-foreground">Bisa disembunyikan: job AI Core COMPLETED/FAILED dan AI Tasks new_inquiry yang belum ditugaskan. QUEUED/RUNNING tetap terkunci; event pasif juga tidak dapat diarsipkan melalui kontrol ini. Riwayat dan ACK tidak dihapus.</p>
+                <p className="text-xs text-muted-foreground mt-1">{filtered.length} pekerjaan ditampilkan · klik baris untuk detail dan bukti</p>                <p className="text-xs text-muted-foreground">Bisa disembunyikan: job AI Core COMPLETED/FAILED dan AI Tasks new_inquiry yang belum ditugaskan. QUEUED/RUNNING tetap terkunci; event pasif juga tidak dapat diarsipkan melalui kontrol ini. Riwayat dan ACK tidak dihapus.</p>
+                <p className="text-xs text-muted-foreground">Bisa disembunyikan: job AI Core COMPLETED/FAILED dan AI Tasks new_inquiry yang belum ditugaskan. QUEUED/RUNNING tetap terkunci karena terkait eksekusi. Riwayat dan ACK tidak dihapus.</p>
               </div>
               <div className="flex items-center gap-2">
                 <Button type="button" size="sm" variant="destructive"
