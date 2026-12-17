@@ -136,3 +136,13 @@ test('V2 requires a bounded Owner decision and one matching independent journal 
  assert.throws(()=>inspectJournal(authority,bytes,[entry],x.now-1));
  assert.throws(()=>inspectJournal(authority,Buffer.concat([bytes,Buffer.from(' ')]),[entry],x.now));
 });
+
+ test('optimized archival implementation requires V2 bounded automation, not a generic review',()=>{
+ const {x,bytes,entry,result}=automaticFixture();
+ x.approval.reviewPr=464;
+ const a=inspectArchivalAdminInputs(x);
+ assert.equal(inspectJournal(a,bytes,[entry],x.now).statementSha256,result.runSha256);
+ const v1=input();v1.approval.reviewPr=464;
+ assert.throws(()=>inspectArchivalAdminInputs(v1));
+ x.approval.reviewPr=465;assert.throws(()=>inspectArchivalAdminInputs(x));
+});

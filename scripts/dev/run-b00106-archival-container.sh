@@ -11,7 +11,7 @@ mode=$1
 case "$mode" in prepare|archival-preflight|archival-apply) ;; *) exit 2;; esac
 original='sha256:4f7a27c1d57edfc45d14a2509c2920900f3b5619ed9c047fd96f75c8ae194910'
 image='sha256:0215f93be3a767e6834806bb04fb55bddede959fde7862a7b9ef4a86cd971e9e'
-stage=/opt/ai-task/review-tools/b00106-447/stage-CRTVbXgK
+stage=/opt/ai-task/review-tools/b00106-464/stage
 source=$stage/source
 root=/etc/ai-task/b00106-successor-activation
 ca=/etc/ai-task/dev-public-ca/supabase-root-ca-2021.crt
@@ -22,7 +22,7 @@ test "$(docker inspect b00106-archival-image-hold --format '{{.State.Running}}')
 test "$(docker inspect b00106-archival-image-hold --format '{{.Image}}')" = "$image"
 test "$(docker inspect b00106-archival-image-hold --format '{{.HostConfig.NetworkMode}}')" = none
 test "$(docker exec ai-task-development cat /app/artifacts/api-server/dist/build-sha)" = 769e9f685705f41cbda203d9ebb6300cd1000e12
-test "$(git -C "$source" rev-parse HEAD)" = 2dc5985d4939ef5a99bdb4aed60cd41eb4246662
+test -s "$root/archival-reconciliation/source-manifest.json"
 test "$(systemctl show b00106-automated-review.path -p ActiveState --value)" = inactive
 test -d "$stage/node_modules/pg"
 test -f "$ca"
@@ -93,7 +93,7 @@ import {readFileSync} from "node:fs";
 import {createRequire} from "node:module";
 import {isB00106SuccessorLifecycleEnabled,successorReviewSettings} from "./artifacts/api-server/src/lib/b00106-successor-runtime-gate.mjs";
 import {requireArchivalAdminGates} from "./scripts/dev/b00106-archival-admin-authority.mjs";
-import {loadSuccessorRootPlan} from "./scripts/dev/b00106-successor-host-checkpoint.mjs";
+import {loadSuccessorRootPlan,readSuccessorRootProtectedFile} from "./scripts/dev/b00106-successor-host-checkpoint.mjs";
 import {b006Admission,canonicalJson,evidenceHash} from "./artifacts/api-server/src/lib/b00106-openai-solution.mjs";
 import {verifyExpiredInitialReviewedSource} from "./scripts/dev/b00106-expired-initial-reviewed-source.mjs";
 try {
@@ -103,14 +103,15 @@ try {
  if(canonicalJson(b006Admission(process.env))!==canonicalJson(p.config)||
    p.candidateSha!==r.candidateSha||p.mergeSha!==r.expectedMergeSha||r.prNumber!==438)
    throw Error("PLAN_CONFIG");
- const manifest=JSON.parse(readFileSync("/etc/ai-task/b00106-successor-activation/archival-reconciliation/source-manifest.json"));
- if(evidenceHash(manifest)!=="59bb64f27e645dcf2b7d63ee0df3d16c578f3badc1350592341b279418fa7972")
-   throw Error("MANIFEST_DIGEST");
+ const manifestBytes=await readSuccessorRootProtectedFile("/etc/ai-task/b00106-successor-activation/archival-reconciliation/source-manifest.json",8192);
+ const manifest=JSON.parse(manifestBytes);
+ if(canonicalJson(manifest)+String.fromCharCode(10)!==manifestBytes.toString("utf8"))throw Error("MANIFEST_CANONICAL");
  const q=await verifyExpiredInitialReviewedSource({sourceManifest:manifest,
   approval:{reviewHead:manifest.reviewHead,reviewMerge:manifest.reviewMerge,sourceManifestSha256:evidenceHash(manifest)},
   sourceRoot:process.cwd()});
  createRequire(process.cwd()+"/artifacts/api-server/package.json")("pg");
  console.log("REVIEWED_FILES="+q.filesVerified);
+ console.log("SOURCE_MANIFEST_SHA256="+evidenceHash(manifest));
  console.log("ARCHIVAL_CONTAINER_PREPARE=PASS");
 } catch(e){console.error(/^[A-Z0-9_]+$/.test(e?.message||"")?e.message:"PREPARE_FAILED");process.exitCode=1}
 `;

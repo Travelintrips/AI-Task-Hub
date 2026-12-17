@@ -95,3 +95,10 @@ test('automated window requires distinct technical approval, exact commit and CI
   assert.throws(()=>inspect(y),/B00106_RECOVERY_GITHUB_/);
  }
 });
+
+ test('PR 464 needs its own exact V2 window review and CI',()=>{
+ const x=fixture();x.prNumber=x.pr.number=464;
+ assert.throws(()=>inspect(x),/ARCHIVAL_WINDOW_INVALID/);
+ x.reviewWindowSha256='c'.repeat(64);assert.equal(inspect(x).reviewId,'42');
+ x.prNumber=x.pr.number=465;assert.throws(()=>inspect(x),/ARCHIVAL_WINDOW_INVALID/);
+});

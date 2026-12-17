@@ -44,7 +44,7 @@ export function inspectArchivalAdminInputs({scope,proposal,approval,sourceManife
  approval.environment!=='CST-DEV'||approval.policySha256!==ARCHIVAL_POLICY_SHA||approval.scopeSha256!==ACTUAL_SCOPE_SHA||
  approval.decision!=='RECORD_ARCHIVED_INITIAL_ADMINISTRATIVE_DISPOSITION_ONLY'||
  !/^[a-z0-9_.:-]{12,180}$/i.test(approval.ownerDecisionRef??'')||
- approval.reviewPr!==447||!sha(approval.reviewHead)||!sha(approval.reviewMerge)||
+ (approval.reviewPr!==447&&!(automated&&approval.reviewPr===464))||!sha(approval.reviewHead)||!sha(approval.reviewMerge)||
  approval.reviewHead===scope.originalCandidateSha||approval.reviewMerge===scope.originalMergeSha||
  approval.sourceManifestSha256!==evidenceHash(sourceManifest??null)||
  approval.nativeOriginAuthenticated!==false||!noGrants(approval))

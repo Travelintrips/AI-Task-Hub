@@ -25,12 +25,16 @@ SELECT
   AND t.tgoldtable IS NULL AND t.tgnewtable IS NULL) AS exact_triggers,
  (SELECT count(*)::int FROM pg_trigger t WHERE t.tgfoid=f.oid OR t.tgname LIKE 'b00106_frozen_parent_%') AS all_triggers
 FROM f`;
-export async function requireParentDatabaseFence(client){
- if(!client||typeof client.query!=='function')throw Error('B00106_PARENT_FENCE_READER_REQUIRED');
- const q=await client.query(PARENT_GUARD_SQL),r=q.rows?.[0];
- if(q.rowCount!==1||q.rows?.length!==1||r?.source_sha!==PARENT_GUARD_SOURCE_SHA||
+export function inspectParentDatabaseFenceResult(q){
+ const r=q?.rows?.[0];
+ if(q?.rowCount!==1||q.rows?.length!==1||r?.source_sha!==PARENT_GUARD_SOURCE_SHA||
   r.exact_function!==true||r.exact_triggers!==10||r.all_triggers!==10)
   throw Error('B00106_PARENT_DATABASE_FENCE_NOT_VERIFIED');
  return Object.freeze({databaseFenceVerified:true,guardSourceSha256:r.source_sha,
   triggerCount:10,oldWorkerExclusionVerified:false,grantsExecution:false});
+}
+
+export async function requireParentDatabaseFence(client){
+ if(!client||typeof client.query!=='function')throw Error('B00106_PARENT_FENCE_READER_REQUIRED');
+ return inspectParentDatabaseFenceResult(await client.query(PARENT_GUARD_SQL));
 }

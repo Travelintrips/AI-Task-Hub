@@ -427,9 +427,26 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
    }
    const afterDriftRollback=await getState();
    for(const k of ['row','events','ledger','next'])assert.deepEqual(afterDriftRollback[k],before[k]);
-   const observed=await readback();
-   const attempts=await Promise.allSettled([reconcileArchivedInitialDispositionFixture({client:a,proof:observed}),reconcileArchivedInitialDispositionFixture({client:b,proof:observed})]);
+   // Enforce the existing five-second bound even after batching.
+   const stale=await readback();
+   await new Promise(resolve=>setTimeout(resolve,5100));
+   await assert.rejects(reconcileArchivedInitialDispositionFixture({client:a,proof:stale}),/CURRENT_FINGERPRINT_REQUIRED/);
+   const staleRollback=await getState();
+   for(const k of ['row','events','ledger','next'])assert.deepEqual(staleRollback[k],before[k]);
+   // Emulate the measured VPS RTT on actual disposable PG17 statements.
+   const observed=await readback(),clients=[a,b],originals=clients.map(c=>c.query),counts=[0,0];
+   let attempts;
+   for(const [i,c] of clients.entries())c.query=async function(...args){
+    counts[i]++;await new Promise(resolve=>setTimeout(resolve,232));
+    return originals[i].apply(this,args);
+   };
+   try{
+    attempts=await Promise.allSettled(clients.map(client=>reconcileArchivedInitialDispositionFixture({client,proof:observed})));
+   }finally{for(const [i,c] of clients.entries())c.query=originals[i]}
    assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
+   const winner=attempts.findIndex(x=>x.status==='fulfilled');
+   assert.ok(counts[winner]<=16,'archival round-trip budget exceeded');
+   console.log('ARCHIVAL_RTT_232MS_FIXTURE_PASS');
    const result=attempts.find(x=>x.status==='fulfilled').value,after=await getState();
    assert.equal(result.kind,ARCHIVAL_DISPOSITION_KIND);
    assert.equal(after.row.status,'FAILED');assert.equal(after.row.lease_token,before.row.lease_token);assert.equal(after.row.lease_until,before.row.lease_until);
