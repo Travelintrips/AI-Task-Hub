@@ -17,7 +17,7 @@ import {SUCCESSOR_KEY,SUCCESSOR_PARENT_LOCK_SQL,SUCCESSOR_PARENT_FACTS_SQL,
  inspectSuccessorReservationIntent,inspectSuccessorInitialClaimBinding,inspectSuccessorParentFacts,
  requireConfirmedSuccessorLedgerFixture,requireDurableSuccessorConsentLive}
  from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
-import {requireParentDatabaseFence} from '../../artifacts/api-server/src/lib/b00106-parent-database-fence.mjs';
+import {requireParentDatabaseFence,PARENT_GUARD_SQL,inspectParentDatabaseFenceResult} from '../../artifacts/api-server/src/lib/b00106-parent-database-fence.mjs';
 import {requireSuccessorObserverScope} from '../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs';
 import {inspectSuccessorNativePhase} from './b00106-successor-native-readback.mjs';
 import {loadSuccessorRootPlan,readSuccessorRootProtectedFile,SUCCESSOR_ACTIVATION_ROOT as ROOT} from './b00106-successor-host-checkpoint.mjs';
@@ -57,11 +57,12 @@ async function gate(c,reader){
  if(p.db!=='b00106_successor_registry_qa'||p.marker!=='DISPOSABLE_REGISTRY_ONLY'||p.local!==true||
  p.actor!==(reader?'ai_task_b00106_observer_dev':'postgres')||p.actor!==p.login)DENY('EXACT_FIXTURE_CLIENT');
 }
-async function read(c,lock){
- if(lock){
+async function lockHistoricalDependencies(c){
   const pred=one(await c.query("SELECT b.id::text AS id FROM public.autonomous_batch_jobs j JOIN public.autonomous_batches a ON a.id=j.batch_id JOIN ai_task_bridge.jobs b ON b.id=j.bridge_job_id WHERE a.id=$1::uuid AND a.company_id='default' AND j.job_key='B001-05' AND b.id=$2::uuid FOR SHARE OF j,b",[B006_BATCH,PREDECESSOR]));
   if(pred.id!==PREDECESSOR||one(await c.query(SUCCESSOR_PARENT_LOCK_SQL,[B006_BATCH,B006_JOB,PARENT])).id!==PARENT)DENY('PARENT_LOCK');
- }
+}
+async function read(c,lock){
+ if(lock)await lockHistoricalDependencies(c);
  await requireParentDatabaseFence(c);
  const parent=one(await c.query(SUCCESSOR_PARENT_FACTS_SQL,[B006_BATCH,B006_JOB,PARENT])).facts;
  const job=one(await c.query("SELECT to_jsonb(j) AS row,encode(sha256(convert_to(to_jsonb(j)::text,'UTF8')),'hex') AS digest FROM ai_task_bridge.jobs j WHERE j.source='OPENCLAW' AND j.idempotency_key=$1"+(lock?' FOR UPDATE':''),[SUCCESSOR_KEY]));
@@ -71,6 +72,48 @@ async function read(c,lock){
  const digests=one(await c.query("SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(e) ORDER BY received_at,id)::text,'[]'),'UTF8')),'hex') AS digest FROM (SELECT * FROM ai_task_bridge.job_events WHERE job_id=$1 ORDER BY received_at,id LIMIT 2) e",[j.id]));
  const now=one(await c.query('SELECT clock_timestamp() AS at')).at;
  return {j,events,parent,predecessor,dbJobSha256:job.digest,dbFirstTwoEventsSha256:digests.digest,observedAt:iso(now)};
+}
+
+// The archival writer's two snapshots preserve the existing locks and checks,
+// while evaluating the same fixed read expressions in one PostgreSQL statement.
+// Native paths retain the original sequential reader. No clock substitution,
+// timeout relaxation, new SQL function, role grant or injected SQL.
+const archivalSnapshotSql=lock=>`
+WITH guard AS MATERIALIZED (${PARENT_GUARD_SQL}),
+parent AS MATERIALIZED (${SUCCESSOR_PARENT_FACTS_SQL}),
+predecessor AS MATERIALIZED (${B00106_PREDECESSOR_SQL.replace(/\$2\b/g,'$4').replace(/\$3\b/g,'$5')}),
+child AS MATERIALIZED (
+ SELECT j.id AS job_id,to_jsonb(j) AS row,
+  encode(sha256(convert_to(to_jsonb(j)::text,'UTF8')),'hex') AS digest
+ FROM ai_task_bridge.jobs j WHERE j.source='OPENCLAW' AND j.idempotency_key=$6
+ ${lock?'FOR UPDATE OF j':''}
+),
+event_set AS MATERIALIZED (
+ SELECT e.* FROM ai_task_bridge.job_events e JOIN child ON e.job_id=child.job_id
+ ORDER BY e.received_at,e.id LIMIT 4 ${lock?'FOR SHARE OF e':''}
+),
+event_facts AS MATERIALIZED (
+ SELECT coalesce(jsonb_agg(jsonb_build_object('id',e.id::text,'event_id',e.event_id,
+  'kind',e.kind,'sender',e.sender,'payload',e.payload,'received_at',e.received_at)
+  ORDER BY e.received_at,e.id),'[]'::jsonb) AS events,
+ (SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(x) ORDER BY received_at,id)::text,'[]'),'UTF8')),'hex')
+  FROM (SELECT * FROM event_set ORDER BY received_at,id LIMIT 2) x) AS digest
+ FROM event_set e
+)
+SELECT to_jsonb(guard) AS guard,parent.facts AS parent_facts,predecessor.snapshot AS predecessor_snapshot,
+ child.row AS job_row,child.digest AS job_digest,event_facts.events,event_facts.digest AS events_digest,
+ clock_timestamp() AS at
+FROM guard CROSS JOIN parent CROSS JOIN predecessor CROSS JOIN child CROSS JOIN event_facts`;
+async function readArchivalSnapshot(c,lock){
+ if(lock)await lockHistoricalDependencies(c);
+ const s=one(await c.query(archivalSnapshotSql(lock),
+  [B006_BATCH,B006_JOB,PARENT,'B001-05',PREDECESSOR,SUCCESSOR_KEY]));
+ inspectParentDatabaseFenceResult({rowCount:1,rows:[s.guard]});
+ if(!Array.isArray(s.events)||s.events.length>4)DENY('ARCHIVAL_SNAPSHOT_EVENTS');
+ const events=s.events.map(x=>({...x,received_at:iso(x.received_at)}));
+ return {j:s.job_row,events,parent:s.parent_facts,
+  predecessor:inspectB00106SuccessorPredecessor(s.predecessor_snapshot),
+  dbJobSha256:s.job_digest,dbFirstTwoEventsSha256:s.events_digest,observedAt:iso(s.at)};
 }
 function reservationPlan(reservation){
  return inspectSuccessorReservationIntent(Object.fromEntries(intentFields.map(k=>[k,reservation.payload[k]])),reservation.received_at);
@@ -167,7 +210,7 @@ async function commitReconciliation({client,a,proof,live,archivalOnly=false}){
  try{
   await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');began=true;
   await client.query("SET LOCAL TIME ZONE 'UTC'");
-  const s=await read(client,true),current=assess(s,a.config,a.bundle,a.state);
+  const s=await (archivalOnly?readArchivalSnapshot:read)(client,true),current=assess(s,a.config,a.bundle,a.state);
   if(current.fingerprint!==proof.fingerprint||at(current.observedAt)<at(proof.observedAt)||
   at(current.observedAt)-at(proof.observedAt)>5000)DENY('CURRENT_FINGERPRINT_REQUIRED');
   if(archivalOnly&&(s.dbJobSha256!==a.dbJobSha256||s.dbFirstTwoEventsSha256!==a.dbFirstTwoEventsSha256))DENY('ARCHIVAL_FINGERPRINT_CHANGED');
@@ -238,7 +281,7 @@ async function commitReconciliation({client,a,proof,live,archivalOnly=false}){
    // Verify the exact proposed delta before commit, as well as with the
    // independent observer afterward. A trigger or unrelated field change
    // must roll back, rather than leave a bad administrative event committed.
-   const post=await read(client,false),last=post.events[2];
+   const post=await readArchivalSnapshot(client,false),last=post.events[2];
    const originalJob={...s.j},updatedJob={...post.j};
    for(const k of ['status','result_summary','updated_at']){delete originalJob[k];delete updatedJob[k]}
    if(!same(originalJob,updatedJob)||post.events.length!==3||
