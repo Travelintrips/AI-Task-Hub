@@ -230,10 +230,9 @@ async function commitReconciliation({client,a,proof,live,archivalOnly=false}){
   const e=one(await client.query('INSERT INTO ai_task_bridge.job_events(id,job_id,event_id,kind,sender,payload,received_at) VALUES($1,$2,$3,$4,$5,$6::jsonb,clock_timestamp()) RETURNING id::text AS id',[id,current.successorId,'b00106-initial-reconciled:'+current.claimReceiptId,RECONCILED_EVENT,SENDER,JSON.stringify(payload)]));
   const row=await client.query("UPDATE ai_task_bridge.jobs SET status='FAILED',result_summary=$2,updated_at=clock_timestamp() WHERE id=$1 AND status='RUNNING' AND lease_token=$3 AND lease_until=$4::timestamptz AND lease_until<clock_timestamp() AND result_summary IS NULL AND callback_id IS NULL AND callback_received_at IS NULL AND result_verified_at IS NULL RETURNING id::text AS id",[current.successorId,JSON.stringify({kind:receipt.kind,receiptId:id,fingerprint:current.fingerprint}),s.j.lease_token,s.j.lease_until]);
   if(e.id!==id||one(row).id!==current.successorId)DENY('ATOMIC_RECONCILIATION_REQUIRED');
-  if(archivalOnly){
-   // Verify the exact proposed delta before commit, as well as with the
-   // independent observer afterward. A trigger or unrelated field change
-   // must roll back, rather than leave a bad administrative event committed.
+  {
+   // Both administrative paths must roll back unexpected changes before
+   // commit. Independent post-commit readback still runs separately.
    const post=await read(client,false),last=post.events[2];
    const originalJob={...s.j},updatedJob={...post.j};
    for(const k of ['status','result_summary','updated_at']){delete originalJob[k];delete updatedJob[k]}
@@ -242,8 +241,10 @@ async function commitReconciliation({client,a,proof,live,archivalOnly=false}){
     last.kind!==RECONCILED_EVENT||last.sender!==SENDER||
     last.event_id!=='b00106-initial-reconciled:'+current.claimReceiptId||
     evidenceHash(last.payload)!==expectedPayloadHash||
+    at(last.received_at)<at(recordedAt)||at(post.j.updated_at)<at(last.received_at)||
+    at(post.j.updated_at)>at(post.observedAt)||
     post.j.status!=='FAILED'||post.j.result_summary!==JSON.stringify({kind:receipt.kind,receiptId:id,fingerprint:current.fingerprint}))
-    DENY('ARCHIVAL_PRECOMMIT_DELTA_CHANGED');
+    DENY(archivalOnly?'ARCHIVAL_PRECOMMIT_DELTA_CHANGED':'RECONCILIATION_PRECOMMIT_DELTA_CHANGED');
    inspectSuccessorParentFacts(post.parent,plan);
    if(post.predecessor.acceptanceSha256!==plan.payload.predecessorAcceptanceSha256)
     DENY('PREDECESSOR_CHANGED');

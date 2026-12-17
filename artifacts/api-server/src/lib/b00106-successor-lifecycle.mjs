@@ -153,6 +153,13 @@ function lease(s,input,report,at,claim){
  stamp(report.release.issuedAt)>stamp(at)+5000)DENY('ACTIVE_EXACT_LEASE_REQUIRED');
 }
 const clock=async c=>one(await c.query('SELECT clock_timestamp() AS at')).at;
+const leaseDeadline=(at,remedial)=>new Date(stamp(at)+(remedial?900000:600000));
+async function observerCoversLease(c,leaseUntil){
+ const observer=await c.query(`SELECT rolcanlogin AND rolvaliduntil IS NOT NULL
+   AND isfinite(rolvaliduntil) AND rolvaliduntil > $1::timestamptz AS covers
+   FROM pg_catalog.pg_roles WHERE rolname='ai_task_b00106_observer_dev'`,[leaseUntil]);
+ return observer.rowCount===1&&observer.rows[0]?.covers===true;
+}
 function phase(s,n){if(s.events.length!==n)DENY('PHASE_ORDER_OR_REPLAY');}
 async function insert(c,s,{id=randomUUID(),eventId,kind,sender,payload,at}){
  const r=one(await c.query('INSERT INTO ai_task_bridge.job_events(id,job_id,event_id,kind,sender,payload,received_at) VALUES($1,$2,$3,$4,$5,$6::jsonb,GREATEST($7::timestamptz,clock_timestamp())) RETURNING id::text AS id',[id,s.j.id,eventId,kind,sender,JSON.stringify(payload),at]));
@@ -275,13 +282,9 @@ function createLifecycle({client,config,consentReadback,authority,allowReconcile
    if(live)await requireConfirmedSuccessorLedgerLive(c,s.plan,consentReadback);
    else await requireConfirmedSuccessorLedgerFixture(c,s.plan,consentReadback);
   }
-  const leaseToken=randomUUID(),leaseUntil=new Date(stamp(at)+(remedial?900000:600000));
-  // A successful snapshot proves access now only. Check the observer's
-  // catalog deadline against this exact DB-derived lease before any write.
-  const observer=await c.query(`SELECT rolcanlogin AND rolvaliduntil IS NOT NULL
-    AND isfinite(rolvaliduntil) AND rolvaliduntil > $1::timestamptz AS covers
-    FROM pg_catalog.pg_roles WHERE rolname='ai_task_b00106_observer_dev'`,[leaseUntil]);
-  if(observer.rowCount!==1||observer.rows[0]?.covers!==true)DENY('OBSERVER_WINDOW_INSUFFICIENT');
+  const leaseToken=randomUUID(),leaseUntil=leaseDeadline(at,remedial);
+  // Preflight is advisory. Recheck this transaction's exact DB-derived lease.
+  if(!await observerCoversLease(c,leaseUntil))DENY('OBSERVER_WINDOW_INSUFFICIENT');
   const task=one(await c.query("UPDATE ai_task_bridge.jobs SET status='RUNNING',owner=$2,lease_token=$3,lease_until=$4,updated_at=$5 WHERE id=$1 RETURNING id,status,owner,lease_token,lease_until",[s.j.id,B006_WORKER,leaseToken,leaseUntil,at]));
   const claimId=await insert(c,s,{eventId:(remedial?'b00106-solution-claimed:':'claimed:')+leaseToken,kind:'JOB_CLAIMED',sender:B006_WORKER,at,
    payload:{candidateSha:config.sourceCommit,reservationSha256:s.plan.reservationSha256,leaseFenceHash:evidenceHash(leaseToken),
@@ -328,9 +331,13 @@ function createLifecycle({client,config,consentReadback,authority,allowReconcile
    return {status:'PASS',successorId:s.j.id,proof,ackReceiptId:ack.id,acceptanceReceiptId,nextJobIntentQueued:false,fixtureOnly:!live};
  }
  return Object.freeze({
-  preflight:()=>write(async(c,s,at)=>({successorId:s.j.id,parentBridgeId:PARENT,bridgeStatus:s.j.status,
-   reservationSha256:s.plan.reservationSha256,proofs:s.proofs,config,leaseExpiresAt:s.j.lease_until,
-   recoveryEligible:s.events.length===3&&stamp(s.j.lease_until)<=stamp(at),eventCount:s.events.length,fixtureOnly:!live}),true),
+  preflight:()=>write(async(c,s,at)=>{
+   const recoveryEligible=s.events.length===3&&stamp(s.j.lease_until)<=stamp(at);
+   const remedialObserverWindowReady=recoveryEligible&&await observerCoversLease(c,leaseDeadline(at,true));
+   return {successorId:s.j.id,parentBridgeId:PARENT,bridgeStatus:s.j.status,
+    reservationSha256:s.plan.reservationSha256,proofs:s.proofs,config,leaseExpiresAt:s.j.lease_until,
+    recoveryEligible,remedialObserverWindowReady,eventCount:s.events.length,fixtureOnly:!live};
+  },true),
   claimInitial:()=>write((c,s,at)=>claim(c,s,at,false)),
   recordFailure:input=>write(async(c,s,at)=>{
    phase(s,2);const parsed=parseInitialFailure(input,s.s,config);

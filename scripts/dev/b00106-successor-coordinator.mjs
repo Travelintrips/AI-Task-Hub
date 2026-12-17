@@ -184,6 +184,8 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
     const p=checkedPreflight(await request('preflight'),s);
     if(p.proofs?.failure?.proofHash!==failure.proofHash)deny('FAILURE_READBACK_CHANGED');
     if(p.recoveryEligible!==true)return {waiting:true,leaseExpiresAt:p.leaseExpiresAt,reason:'B00106_WAIT_FOR_NATURAL_LEASE_EXPIRY'};
+    // A missing or short observer window must not consume the one-shot intent.
+    if(p.remedialObserverWindowReady!==true)return {waiting:true,reason:'B00106_WAIT_FOR_OBSERVER_WINDOW'};
    }
    const r=await once(s,save,'claim-remedial',{...reservation(s),failureProofHash:failure.proofHash},async()=>{
     const r=claim(await request('claim-remedial',{}),s,'solve');
