@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
-import {projectReplacementArchive,readReplacementArchive,ARCHIVED_JOB_SQL,ARCHIVED_EVENTS_SQL}
+import {projectReplacementArchive,readReplacementArchive,readReplacementArchiveWithExpandedScope,
+ readReplacementVisibility,REPLACEMENT_VISIBILITY_SQL,ARCHIVED_JOB_SQL,ARCHIVED_EVENTS_SQL}
  from './b00106-replacement-archive-reader.mjs';
 
 const t='2026-12-17T13:06:40.000Z';
@@ -58,6 +59,29 @@ test('fixed read expressions pin archived identity and detect a fourth event',()
 });
 test('no injection of caller client, target, scope or authority',async()=>{
  await assert.rejects(readReplacementArchive({client:{}}),/NO_CALLER_INPUT/);
+ await assert.rejects(readReplacementArchiveWithExpandedScope({client:{}}),/NO_CALLER_INPUT/);
+ await assert.rejects(readReplacementArchiveWithExpandedScope(),/DEFAULT_OFF/);
+});
+test('fixed visibility query is count-only, collision aware, and rejects invalid values',async()=>{
+ assert.match(REPLACEMENT_VISIBILITY_SQL,/count\(job_id\)::int/);
+ assert.match(REPLACEMENT_VISIBILITY_SQL,/id=\$2::uuid OR/);
+ assert.match(REPLACEMENT_VISIBILITY_SQL,/source='OPENCLAW' AND idempotency_key=\$3/);
+ assert.match(REPLACEMENT_VISIBILITY_SQL,/external_id=\$4/);
+ assert.match(REPLACEMENT_VISIBILITY_SQL,/event_id=\$5/);
+ assert.doesNotMatch(REPLACEMENT_VISIBILITY_SQL,/\b(?:INSERT|UPDATE|DELETE|TRUNCATE|FOR UPDATE)\b/i);
+ const good={archived_sessions:0,replacement_sessions:0,replacement_jobs:0,replacement_reservations:0};
+ const client={async query(sql,params){
+  assert.equal(sql,REPLACEMENT_VISIBILITY_SQL);
+  assert.equal(params.length,5);
+  assert.equal(params[0],'279452c5-0ba9-4ddc-8666-b4bd6aa58819');
+  assert.equal(params[1],'6e65c1b6-1881-4d1d-9804-ad9a188bfe0a');
+  return {rowCount:1,rows:[good]};
+ }};
+ assert.deepEqual(await readReplacementVisibility(client),good);
+ for(const bad of [{...good,archived_sessions:null},{...good,replacement_jobs:'0'},
+  {...good,replacement_reservations:-1},{...good,unexpected:0}]){
+  await assert.rejects(readReplacementVisibility({query:async()=>({rowCount:1,rows:[bad]})}),/VISIBILITY_COUNT_INVALID/);
+ }
 });
 test('real CLI default off, refuses test context and extra arguments before connection',()=>{
  const path=fileURLToPath(new URL('./b00106-replacement-archive-reader.mjs',import.meta.url));

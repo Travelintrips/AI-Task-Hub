@@ -3,7 +3,8 @@ import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {B006_BATCH,B006_JOB,B006_RETIRED_OPERATION,evidenceHash}
  from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
-import {REPLACEMENT_ARCHIVED_ID,inspectReplacementArchiveReadback}
+import {REPLACEMENT_ARCHIVED_ID,REPLACEMENT_ID,REPLACEMENT_KEY,REPLACEMENT_EVENT_ID,
+ inspectReplacementArchive,inspectReplacementArchiveReadback}
  from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
 
 const deny=x=>{throw Error('B00106_REPLACEMENT_READER_'+x)};
@@ -69,18 +70,47 @@ const intentFields=['successorId','candidateSha','reviewEvidenceSha256','parentR
  'oldFenceSha256','predecessorAcceptanceSha256','exclusionSha256','action','consentSha256',
  'issueNonceSha256','issuedAt','confirmedAt','expiresAt'];
 
+// Count only the fixed collision domain; no raw row, key, or session is exported.
+// Meaningful only after the exact replacement RLS fingerprint has been checked
+// in this same transaction. A structural result alone is never authority.
+export const REPLACEMENT_VISIBILITY_SQL=`
+SELECT (SELECT count(job_id)::int FROM ai_task_bridge.sessions WHERE job_id=$1::uuid) AS archived_sessions,
+ (SELECT count(job_id)::int FROM ai_task_bridge.sessions WHERE job_id=$2::uuid) AS replacement_sessions,
+ (SELECT count(*)::int FROM ai_task_bridge.jobs WHERE id=$2::uuid OR
+   (source='OPENCLAW' AND idempotency_key=$3) OR external_id=$4) AS replacement_jobs,
+ (SELECT count(*)::int FROM ai_task_bridge.job_events WHERE event_id=$5) AS replacement_reservations`;
+export async function readReplacementVisibility(client){
+ const row=one(await client.query(REPLACEMENT_VISIBILITY_SQL,[REPLACEMENT_ARCHIVED_ID,
+  REPLACEMENT_ID,REPLACEMENT_KEY,REPLACEMENT_KEY+':'+REPLACEMENT_ID,REPLACEMENT_EVENT_ID]));
+ const keys=['archived_sessions','replacement_sessions','replacement_jobs','replacement_reservations'];
+ if(Object.keys(row).length!==keys.length||keys.some(k=>!Number.isSafeInteger(row[k])||row[k]<0))
+  deny('VISIBILITY_COUNT_INVALID');
+ return Object.freeze({...row});
+}
+
 // No caller-supplied connection, scope, clock or SQL. This wrapper cannot
 // verify absence of rows outside the historical RLS scope or OS exclusion.
 export async function readReplacementArchive(){
  if(arguments.length!==0)deny('NO_CALLER_INPUT');
+ return readArchive(false);
+}
+// New source-only entrypoint, unmounted, no CLI and no caller-provided scope,
+// connection or flags. The old reader cannot silently accept the new catalog.
+export async function readReplacementArchiveWithExpandedScope(){
+ if(arguments.length!==0)deny('NO_CALLER_INPUT');
+ return readArchive(true);
+}
+async function readArchive(expanded){
  if(process.env.APP_ENV!=='development'||process.env.NODE_ENV!=='development'||
   process.env.B00106_REPLACEMENT_ARCHIVE_READ_ENABLED!=='true'||
   process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED!=='true')deny('DEFAULT_OFF');
+ if(expanded&&process.env.B00106_REPLACEMENT_SCOPE_READ_ENABLED!=='true')
+  deny('EXPANDED_SCOPE_DEFAULT_OFF');
  if(process.env.NODE_TEST_CONTEXT!==undefined||
   Object.keys(process.env).some(k=>k.startsWith('B00106_')&&k.includes('FIXTURE')))
   deny('FIXTURE_CONTEXT_FORBIDDEN');
  const {connectAuthenticatedB00106ObserverClient}=await import('./b00106-postnative-direct-reader.mjs');
- const {requireSuccessorObserverScope}=await import('../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs');
+ const {requireSuccessorObserverScope,requireReplacementObserverScope}=await import('../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs');
  const {requireParentDatabaseFence}=await import('../../artifacts/api-server/src/lib/b00106-parent-database-fence.mjs');
  const {SUCCESSOR_KEY,SUCCESSOR_PARENT_FACTS_SQL,inspectSuccessorReservationIntent,
   inspectSuccessorInitialClaimBinding,inspectSuccessorParentFacts}=await import('../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs');
@@ -92,7 +122,7 @@ export async function readReplacementArchive(){
  try{
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;
   await client.query("SET LOCAL TIME ZONE 'UTC'");
-  await requireSuccessorObserverScope(client);
+  await (expanded?requireReplacementObserverScope:requireSuccessorObserverScope)(client);
   await requireParentDatabaseFence(client);
   const j=one(await client.query(ARCHIVED_JOB_SQL,[REPLACEMENT_ARCHIVED_ID,SUCCESSOR_KEY]));
   const e=one(await client.query(ARCHIVED_EVENTS_SQL,[REPLACEMENT_ARCHIVED_ID]));
@@ -101,7 +131,12 @@ export async function readReplacementArchive(){
    [B006_BATCH,'B001-05',B00106_PREDECESSOR_BRIDGE])).snapshot);
   const now=one(await client.query('SELECT clock_timestamp() AS at')).at;
   const archive=projectReplacementArchive(j,e,now);
-  const facts=inspectReplacementArchiveReadback(pinnedScope,archive);
+  if(expanded){
+   const visibility=await readReplacementVisibility(client);
+   if(Object.values(visibility).some(n=>n!==0))deny('REPLACEMENT_COLLISION_OR_SESSION');
+   archive.activeSessions=visibility.archived_sessions;
+  }
+  const facts=expanded?inspectReplacementArchive(pinnedScope,archive):inspectReplacementArchiveReadback(pinnedScope,archive);
   const [reservation,claim]=e.events;
   const plan=inspectSuccessorReservationIntent(Object.fromEntries(intentFields.map(k=>[k,reservation.payload[k]])),iso(reservation.received_at));
   inspectSuccessorInitialClaimBinding(plan,reservation,claim);
@@ -115,7 +150,7 @@ export async function readReplacementArchive(){
   result=Object.freeze({...facts,kind:'B00106_REPLACEMENT_ARCHIVE_READ_ONLY_RESULT',observedAt:archive.observedAt,
    readOnly:true,observerTransportAuthenticated:true,archiveReadbackVerified:true,
    independentDbAuthenticated:true,scopePolicyVerified:true,databaseFenceVerified:true,
-   oldWorkerExclusionVerified:false,replacementAbsenceVerified:false,
+   oldWorkerExclusionVerified:false,archivedSessionsVerified:expanded,replacementAbsenceVerified:expanded,
    authorityAuthenticated:false,releaseDecision:'NO_GO',grantsReservation:false});
  }finally{
   try{if(begun)await client.query('ROLLBACK')}finally{await client.end()}

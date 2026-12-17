@@ -11,7 +11,7 @@ import {mkdtemp,rm,readFile,mkdir,writeFile,copyFile,rename,open,unlink} from 'n
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {observeExpiredInitialFixture,reconcileExpiredInitialFixture,RECONCILED_EVENT} from './b00106-expired-initial-reconcile.fixture.mjs';
-import {ARCHIVED_JOB_SQL,ARCHIVED_EVENTS_SQL,projectReplacementArchive} from './b00106-replacement-archive-reader.mjs';
+import {ARCHIVED_JOB_SQL,ARCHIVED_EVENTS_SQL,projectReplacementArchive,readReplacementVisibility} from './b00106-replacement-archive-reader.mjs';
 import {reconcileArchivedInitialDispositionFixture,readArchivedInitialDispositionFixture,ARCHIVAL_DISPOSITION_KIND} from './b00106-expired-initial-reconcile.mjs';
 import {createSuccessorLifecycleFixture,observeSuccessorResultFixture,readSuccessorResultRegistry} from '../../artifacts/api-server/src/lib/b00106-successor-lifecycle.mjs';
 import {CONFIG,initialFixture,solverFixture,executionFixture,fixtureNative} from './b00106-evidence-fixture.mjs';
@@ -26,7 +26,10 @@ import {B006_RECLAIM_BRIDGE as PARENT,B006_RECLAIM_CALLBACK} from '../../artifac
 import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,inspectB00106SuccessorPredecessor}
  from '../../artifacts/api-server/src/lib/b00106-successor-predecessor.mjs';
 import {predecessorFixture} from '../../artifacts/api-server/src/lib/b00106-successor-predecessor.fixture.mjs';
-import {readSuccessorObserverPolicyFingerprint} from '../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs';
+import {readSuccessorObserverPolicyFingerprint,requireSuccessorObserverScope,requireReplacementObserverScope,
+ REPLACEMENT_OBSERVER_POLICY_SHA} from '../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs';
+import {REPLACEMENT_ID,REPLACEMENT_ARCHIVED_ID,REPLACEMENT_KEY,REPLACEMENT_EVENT_ID}
+ from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
 import {SUCCESSOR_ACTION,SUCCESSOR_KEY,SUCCESSOR_EVENT_KIND,SUCCESSOR_PARENT_FACTS_SQL,
  inspectSuccessorReservationIntent,reserveSuccessorDisposableRegistry,readSuccessorReservation,
  readSuccessorReservationFromScopedObserver,readSuccessorObserverSnapshot,reserveSuccessorFromConfirmedConsentFixture}
@@ -504,6 +507,29 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
    try{await assert.rejects(readArchivedInitialDispositionFixture({client:observer,proof:observed,result}),/ARCHIVAL_UNRELATED_JOB_FIELDS_CHANGED/)}
    finally{await admin.query('UPDATE ai_task_bridge.jobs SET title=$2,updated_at=$3 WHERE id=$1',[child,final.row.title,final.row.updated_at])}
    console.log('ARCHIVAL_DISPOSITION_FIXTURE_PASS; actual isolated PG17 transaction and separate scoped readback, rollback, one concurrent winner, replay denied, old V4/lease/history preserved; no native proof, claim or ACK; policy and live apply NOT authorized');
+   // A separate candidate RLS policy is exercised only after all legacy
+   // archival tests pass; this database is destroyed by the existing runner.
+   await admin.query(migration('scripts/dev/b00106-replacement-observer-scope.fixture.sql'));
+   const expandedFingerprint=await readSuccessorObserverPolicyFingerprint(observer);
+   assert.deepEqual(expandedFingerprint,{count:15,sha256:REPLACEMENT_OBSERVER_POLICY_SHA});
+   const visible=async()=>{
+    await observer.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    try{
+     await assert.rejects(requireSuccessorObserverScope(observer),/EXACT_POLICY_FINGERPRINT_REQUIRED/);
+     await requireReplacementObserverScope(observer);
+     assert.equal(await one(observer,'SELECT count(job_id)::int FROM ai_task_bridge.sessions WHERE job_id=$1',[foreignBridge]),0);
+     return await readReplacementVisibility(observer);
+    }finally{await observer.query('ROLLBACK')}
+   };
+   assert.deepEqual(await visible(),{archived_sessions:0,replacement_sessions:0,replacement_jobs:0,replacement_reservations:0});
+   // Malformed collisions must be visible by each exact unique identifier;
+   // a foreign unrelated session stays hidden.
+   await admin.query("INSERT INTO ai_task_bridge.jobs(id,source,external_id,idempotency_key,title) VALUES($1,'OPENCLAW','fixture-archive-x','fixture-archive-x','archive identity probe'),($2,'OPENCLAW','fixture-replacement-id','fixture-replacement-id','id collision'),($3,'OPENCLAW','fixture-replacement-key',$4,'key collision'),($5,'OPENCLAW',$6,'fixture-replacement-external','external collision')",
+    [REPLACEMENT_ARCHIVED_ID,REPLACEMENT_ID,randomUUID(),REPLACEMENT_KEY,randomUUID(),REPLACEMENT_KEY+':'+REPLACEMENT_ID]);
+   await admin.query("INSERT INTO ai_task_bridge.sessions(source,session_id,state,job_id) VALUES('OPENCLAW','fixture-archive-collision','RUNNING',$1),('OPENCLAW','fixture-replacement-collision','RUNNING',$2)",[REPLACEMENT_ARCHIVED_ID,REPLACEMENT_ID]);
+   await admin.query("INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender) VALUES($1,$2,'JOB_CREATED','fixture')",[foreignBridge,REPLACEMENT_EVENT_ID]);
+   assert.deepEqual(await visible(),{archived_sessions:1,replacement_sessions:1,replacement_jobs:3,replacement_reservations:1});
+   console.log('REPLACEMENT_OBSERVER_SCOPE_FIXTURE_PASS; exact new fingerprint; all collision identifiers and sessions visible; unrelated rows hidden; legacy scope denied; no write grants');
    return;
   }
   await assert.rejects(reconcileArchivedInitialDispositionFixture({client:a,proof}),/ARCHIVAL_DISPOSITION_DEFAULT_OFF/);
