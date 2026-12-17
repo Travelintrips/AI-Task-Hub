@@ -49,7 +49,7 @@ const trueFields=['independentDbAuthenticated','originalConsentVerified','ownerD
 // The projected readback contains digests, not raw lease tokens or OTPs.
 // A future independently authenticated DB adapter must construct it inside
 // the same read-only transaction and repeat the bindings under mutation locks.
-export function inspectReplacementArchive(scope,a){
+function inspectArchive(scope,a,expectedSessions){
  if(!scope||evidenceHash(scope)!==SCOPE_SHA||scope.successorId!==REPLACEMENT_ARCHIVED_ID||
   scope.environment!=='CST-DEV'||scope.projectRef!==B006_PROJECT)deny('EXACT_ARCHIVE_SCOPE');
  const keys=['id','source','idempotencyKey','externalId','status','owner','leaseFenceSha256',
@@ -59,7 +59,7 @@ export function inspectReplacementArchive(scope,a){
   a.idempotencyKey!==oldKey||a.externalId!==oldKey+':'+a.id||a.status!=='FAILED'||
   a.owner!=='gpt02-dev'||a.leaseFenceSha256!==scope.oldLeaseFenceSha256||
   a.leaseUntil!==scope.oldLeaseExpiresAt||a.callbackAbsent!==true||a.resultUnverified!==true||
-  a.eventCount!==3||a.activeSessions!==0||!sha(a.dbJobSha256)||!sha(a.dbHistorySha256)||
+  a.eventCount!==3||a.activeSessions!==expectedSessions||!sha(a.dbJobSha256)||!sha(a.dbHistorySha256)||
   a.dbFirstTwoEventsSha256!==scope.expectedEventsSha256)deny('ARCHIVED_STATE_CHANGED');
  const b=a.reservation,c=a.claim,d=a.disposition;
  if(!exact(b,['id','kind','eventId','sender','payloadSha256','parentRowSha256','historySha256',
@@ -104,6 +104,17 @@ export function inspectReplacementArchive(scope,a){
   parentFenceSha256:b.oldFenceSha256,predecessorAcceptanceSha256:b.predecessorAcceptanceSha256,
   archivedNativeOriginAuthenticated:false,independentDbAuthenticated:false,
   grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false});
+}
+
+// Current scoped observer can see parent sessions only, not archived-child
+// sessions. Its readback is useful history, NOT a complete proposal input.
+// Never normalize an RLS-hidden session count into zero.
+export function inspectReplacementArchiveReadback(scope,a){
+ return Object.freeze({...inspectArchive(scope,a,null),archivedSessionsVerified:false,
+  releaseDecision:'NO_GO',grantsReservation:false});
+}
+export function inspectReplacementArchive(scope,a){
+ return inspectArchive(scope,a,0);
 }
 
 // A proposal is not OTP issuance or consent. Its digest names one future

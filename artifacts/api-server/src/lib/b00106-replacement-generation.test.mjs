@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {evidenceHash,B006_RETIRED_OPERATION} from './b00106-openai-solution.mjs';
-import {replacementIdentity,inspectReplacementArchive,buildReplacementGenerationProposal,
+import {replacementIdentity,inspectReplacementArchive,inspectReplacementArchiveReadback,buildReplacementGenerationProposal,
  REPLACEMENT_ARCHIVED_ID,REPLACEMENT_ID,REPLACEMENT_KEY,REPLACEMENT_ACTION}
  from './b00106-replacement-generation.mjs';
 
@@ -117,4 +117,16 @@ test('proposal digest binds archived history, reviewed candidate, and exclusion 
   const x=input();mutate(x);
   assert.notEqual(buildReplacementGenerationProposal(x).manifestSha256,original);
  }
+});
+
+test('historical observer cannot turn RLS-hidden child sessions into a complete proposal',()=>{
+ const x=input();x.archive.activeSessions=null;
+ const r=inspectReplacementArchiveReadback(x.scope,x.archive);
+ assert.equal(r.archivedSessionsVerified,false);
+ assert.equal(r.independentDbAuthenticated,false);
+ assert.equal(r.grantsReservation,false);
+ assert.equal(r.releaseDecision,'NO_GO');
+ assert.throws(()=>buildReplacementGenerationProposal(x),/ARCHIVED_STATE_CHANGED/);
+ x.archive.activeSessions=0;
+ assert.throws(()=>inspectReplacementArchiveReadback(x.scope,x.archive),/ARCHIVED_STATE_CHANGED/);
 });

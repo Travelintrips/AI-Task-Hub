@@ -54,3 +54,41 @@ node --test artifacts/api-server/src/lib/b00106-replacement-generation.test.mjs
 The fixture deliberately models only projected archive data. Its passing tests
 confirm contract behavior; they are not actual DB readback, CI, native evidence,
 or a live release. Release decision: **NO_GO**.
+
+## Archive reader candidate (PR 466 follow-up)
+
+`scripts/dev/b00106-replacement-archive-reader.mjs` adds an unmounted,
+default-OFF read-only entrypoint using the existing authenticated observer
+connector, exact scoped RLS fingerprint and parent database fence. It reads
+only the historical successor, the parent and the B001-05 predecessor inside
+one REPEATABLE READ READ ONLY transaction. It verifies the original reservation
+and claim, both event-history digests, the terminal administrative receipt,
+and the parent and predecessor bindings. It rolls back and closes the
+connection before returning a digest-only report.
+
+The entrypoint requires explicit DEV-only admission:
+`APP_ENV=development`, `NODE_ENV=development`,
+`B00106_REPLACEMENT_ARCHIVE_READ_ENABLED=true` and the existing
+`B00106_LINUX_FIXED_DB_ADAPTER_ENABLED=true`, plus the existing independently
+provided observer systemd credential and TLS/RLS checks. These are conditions
+for future reviewed operation, not authorization to enable them. Test/fixture
+contexts and caller-supplied input are refused. No changes to the existing
+connector, roles, RLS, credentials or service configuration are included.
+The existing restrictive session policies permit only parent sessions. The
+archived successor's session count is therefore **unknown**, never zero:
+the historical projection uses null, and the report marks archivedSessionsVerified
+false. The full proposal contract still requires an actual zero count; it
+rejects this partial readback. Absence of a new generation outside the current
+RLS scope and OS process exclusion also remain unverified. Obtain separately
+approved evidence for these checks; no policy expansion is part of this PR. Release remains NO_GO.
+
+Source QA (no live DB):
+```sh
+node --test artifacts/api-server/src/lib/b00106-replacement-generation.test.mjs \
+  scripts/dev/b00106-replacement-archive-reader.test.mjs
+```
+
+This verifies the projection and negative/default-OFF behavior, not the live
+authenticated connection or execution of the SQL against CST-DEV. A fresh
+independent review and an authorized read-only verification are required before
+using the entrypoint on the server. Do not re-run archival apply.
