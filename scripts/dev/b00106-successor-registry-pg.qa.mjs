@@ -11,6 +11,7 @@ import {mkdtemp,rm,readFile,mkdir,writeFile,copyFile,rename,open,unlink} from 'n
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {observeExpiredInitialFixture,reconcileExpiredInitialFixture,RECONCILED_EVENT} from './b00106-expired-initial-reconcile.fixture.mjs';
+import {ARCHIVED_JOB_SQL,ARCHIVED_EVENTS_SQL,projectReplacementArchive} from './b00106-replacement-archive-reader.mjs';
 import {reconcileArchivedInitialDispositionFixture,readArchivedInitialDispositionFixture,ARCHIVAL_DISPOSITION_KIND} from './b00106-expired-initial-reconcile.mjs';
 import {createSuccessorLifecycleFixture,observeSuccessorResultFixture,readSuccessorResultRegistry} from '../../artifacts/api-server/src/lib/b00106-successor-lifecycle.mjs';
 import {CONFIG,initialFixture,solverFixture,executionFixture,fixtureNative} from './b00106-evidence-fixture.mjs';
@@ -461,6 +462,30 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
    for(const k of ['parentRowSha256','historySha256','oldFenceSha256','eventCount','claimCount','batchStatus'])assert.equal(after.parent[k],before.parent[k]);
    const verified=await readArchivedInitialDispositionFixture({client:observer,proof:observed,result});
    assert.equal(verified.eventCount,3);assert.equal(verified.hold,true);assert.equal(verified.nativeOriginAuthenticated,false);
+   // Exercise the replacement reader's exact SQL on the already established
+   // disposable PG17 scoped observer. The synthetic child must never become
+   // authenticated historical scope evidence or an executable proposal.
+   await observer.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+   try{
+    await observer.query("SET LOCAL TIME ZONE 'UTC'");
+    const jobs=await observer.query(ARCHIVED_JOB_SQL,[child,SUCCESSOR_KEY]);
+    const events=await observer.query(ARCHIVED_EVENTS_SQL,[child]);
+    assert.equal(jobs.rowCount,1);assert.equal(events.rowCount,1);
+    const projected=projectReplacementArchive(jobs.rows[0],events.rows[0],await one(observer,'SELECT clock_timestamp() AS at'));
+    assert.equal(projected.status,'FAILED');assert.equal(projected.eventCount,3);
+    assert.equal(projected.activeSessions,null);
+    assert.equal(projected.id,child);
+    assert.equal(projected.leaseFenceSha256,evidenceHash(String(after.row.lease_token)));
+    assert.equal(projected.dbFirstTwoEventsSha256,after.events[2].payload.receipt.dbFirstTwoEventsSha256);
+    assert.equal(projected.reservation.payloadSha256,evidenceHash(after.events[0].payload));
+    assert.equal(projected.disposition.id,result.receiptId);
+    assert.equal(projected.callbackAbsent,true);assert.equal(projected.resultUnverified,true);
+    assert.notEqual(projected.dbHistorySha256,projected.dbFirstTwoEventsSha256);
+    assert.equal(Object.hasOwn(projected,'independentDbAuthenticated'),false);
+    assert.equal((await observer.query(ARCHIVED_JOB_SQL,[child,'wrong-key'])).rowCount,0);
+    assert.doesNotMatch(JSON.stringify(projected),new RegExp(String(after.row.lease_token)));
+   }finally{await observer.query('ROLLBACK')}
+   console.log('REPLACEMENT_ARCHIVE_SQL_FIXTURE_PASS; scoped read only; no authority');
    await assert.rejects(readArchivedInitialDispositionFixture({client:observer,proof:{...observed},result}),/ARCHIVAL_READBACK_REQUIRED/);
    await assert.rejects(readArchivedInitialDispositionFixture({client:observer,proof:observed,result:{...result,expectedPayloadHash:h('0')}}),/ARCHIVAL_READBACK_CHANGED/);
    await assert.rejects(reconcileArchivedInitialDispositionFixture({client:a,proof:observed}),/EXPIRED_TWO_EVENT_CLAIM_REQUIRED/);

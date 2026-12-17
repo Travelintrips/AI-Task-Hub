@@ -92,3 +92,36 @@ This verifies the projection and negative/default-OFF behavior, not the live
 authenticated connection or execution of the SQL against CST-DEV. A fresh
 independent review and an authorized read-only verification are required before
 using the entrypoint on the server. Do not re-run archival apply.
+
+## Pre-PR consolidation QA (18 December 2026, CST)
+
+Exact source under test: `4934f53017bc1b78d78f6e7da25deeeea421ba13`.
+SOP 1.1.0, source commit `296a332abe86e60e3e88c3d014c3909a4bfcb257`.
+Two test-only additions were applied to a detached worktree from the exact head
+using patch SHA-256 `78506ac91764d9be96b943a3661deb26c3e61811ade74f40a6f3b8a74504cacc`.
+
+- Local source/regression suite: 274 passing tests (272 combined, plus two
+  isolated reader boundary checks). The new module-mock reader suite covers
+  eight rollback/close denial cases; no actual transport authority is mocked
+  into a successful result. The same eight tests passed again on the VPS.
+- Isolated VPS PostgreSQL 17.12 / Node 24.24.0: one complete archival registry
+  fixture passed, exit code 0. Checkpoints:
+  `DISPOSABLE_PG17_TLS_READY`, `REPLACEMENT_ARCHIVE_SQL_FIXTURE_PASS`,
+  `ARCHIVAL_DISPOSITION_FIXTURE_PASS`, `LOCAL_INTEGRATION_QA=PASS`.
+  The fixture executed the exact archived job/event SQL through the scoped
+  observer and confirmed the projected hashes, callback absence, unknown
+  archived sessions and the terminal administrative receipt. The fixture
+  uses synthetic records, a temporary TLS certificate and an isolated
+  database; no connection to the operational CST-DEV database was made.
+- The earlier source head's DEV Verify run 50106711845 succeeded. New tests
+  are registered in the existing DEV Verify workflow; the consolidation head
+  requires its own CI and independent human review.
+
+The pg driver emitted a deprecation warning for overlapping client queries in
+the existing fixture; the test completed successfully. No dependency or
+runtime behavior was changed to suppress it.
+
+Release remains **NO_GO**. Operational observer credentials, archived-session
+visibility, host-process exclusion, replacement absence outside the current
+scope, new purpose-bound Owner consent, and actual native receipt/ACK are not
+established by these tests. No merge, deployment, or feature activation.
