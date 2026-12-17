@@ -601,6 +601,7 @@ jobs:
         run: >-
           node --test scripts/dev/b00106-expired-initial-admin-authority.test.mjs
           scripts/dev/b00106-archival-admin-authority.test.mjs
+          scripts/dev/b00106-reader-bridge.test.mjs
           artifacts/api-server/src/lib/b00106-recovery-github-review.test.mjs
       - name: Verify expired B001-06 initial reconciliation candidate on disposable PG17
         run: |
