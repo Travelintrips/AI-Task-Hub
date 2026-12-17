@@ -509,6 +509,63 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
    console.log('ARCHIVAL_DISPOSITION_FIXTURE_PASS; actual isolated PG17 transaction and separate scoped readback, rollback, one concurrent winner, replay denied, old V4/lease/history preserved; no native proof, claim or ACK; policy and live apply NOT authorized');
    // A separate candidate RLS policy is exercised only after all legacy
    // archival tests pass; this database is destroyed by the existing runner.
+   const applyScope=migration('scripts/dev/b00106-replacement-scope-cstdev-review-apply.sql');
+   const rollbackScope=migration('scripts/dev/b00106-replacement-scope-cstdev-review-rollback.sql');
+   const originalScope=await readSuccessorObserverPolicyFingerprint(observer);
+   const beforeScope=await getState();
+   const policyDenied=async(sql,pattern)=>{
+    await assert.rejects(admin.query(sql),pattern);
+    await admin.query('ROLLBACK');
+   };
+   const assertScope=async(expected)=>assert.deepEqual(await readSuccessorObserverPolicyFingerprint(observer),expected);
+   const setScopeReview=async value=>admin.query("SELECT set_config('cst.b00106_replacement_scope_review',$1,false)",[value]);
+   // Exact live project marker cannot admit a disposable database, nor can
+   // a missing or wrong action marker change its policies.
+   await policyDenied(applyScope,/B00106_SCOPE_EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED/);
+   await setScopeReview('EXPLICIT_CSTDEV_APPLY_REVIEWED');
+   await admin.query("SET cst.verified_supabase_project_ref='xssrfshdrtdfupgqwfdw'");
+   await policyDenied(applyScope,/B00106_SCOPE_EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED/);
+   await admin.query("RESET cst.verified_supabase_project_ref");
+   await setScopeReview('FIXTURE_ONLY_ROLLBACK');
+   await policyDenied(applyScope,/B00106_SCOPE_EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED/);
+   await policyDenied(rollbackScope,/B00106_SCOPE_BEFORE_FINGERPRINT_MISMATCH/);
+   await assertScope(originalScope);
+   await setScopeReview('FIXTURE_ONLY_APPLY');
+   await admin.query('CREATE POLICY fixture_scope_drift ON ai_task_bridge.jobs FOR SELECT TO ai_task_b00106_observer_dev USING(false)');
+   await policyDenied(applyScope,/B00106_SCOPE_BEFORE_FINGERPRINT_MISMATCH/);
+   await admin.query('DROP POLICY fixture_scope_drift ON ai_task_bridge.jobs');
+   await assertScope(originalScope);
+   // An active transaction holding a read lock must prevent NOWAIT DDL,
+   // rather than wait on the live application traffic.
+   await observer.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+   try{
+    await observer.query('SELECT count(*) FROM ai_task_bridge.jobs');
+    await policyDenied(applyScope,/could not obtain lock/);
+   }finally{await observer.query('ROLLBACK')}
+   await assertScope(originalScope);
+   // Exercise the actual candidate and inverse, not a rewritten SQL body.
+   await admin.query(applyScope);
+   await assertScope({count:15,sha256:REPLACEMENT_OBSERVER_POLICY_SHA});
+   await policyDenied(applyScope,/B00106_SCOPE_BEFORE_FINGERPRINT_MISMATCH/);
+   await observer.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+   try{
+    await requireReplacementObserverScope(observer);
+    await assert.rejects(requireSuccessorObserverScope(observer),/EXACT_POLICY_FINGERPRINT_REQUIRED/);
+   }finally{await observer.query('ROLLBACK')}
+   await setScopeReview('FIXTURE_ONLY_ROLLBACK');
+   await admin.query(rollbackScope);
+   await assertScope(originalScope);
+   await policyDenied(rollbackScope,/B00106_SCOPE_BEFORE_FINGERPRINT_MISMATCH/);
+   await observer.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+   try{
+    await requireSuccessorObserverScope(observer);
+    await assert.rejects(requireReplacementObserverScope(observer),/EXACT_POLICY_FINGERPRINT_REQUIRED/);
+   }finally{await observer.query('ROLLBACK')}
+   await admin.query("RESET cst.b00106_replacement_scope_review");
+   const afterScope=await getState();
+   for(const k of ['row','events','ledger','next'])assert.deepEqual(afterScope[k],beforeScope[k]);
+   for(const k of ['parentRowSha256','historySha256','oldFenceSha256','eventCount','claimCount','batchStatus'])assert.equal(afterScope.parent[k],beforeScope.parent[k]);
+   console.log('REPLACEMENT_SCOPE_CSTDEV_REVIEW_ROUNDTRIP_PASS; fixture only; exact policy pins, denied admission, drift, lock contention, replay, rollback, historical rows unchanged');
    await admin.query(migration('scripts/dev/b00106-replacement-observer-scope.fixture.sql'));
    const expandedFingerprint=await readSuccessorObserverPolicyFingerprint(observer);
    assert.deepEqual(expandedFingerprint,{count:15,sha256:REPLACEMENT_OBSERVER_POLICY_SHA});
