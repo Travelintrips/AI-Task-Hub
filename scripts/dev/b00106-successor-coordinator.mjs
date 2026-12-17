@@ -174,6 +174,13 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
    await once(s,save,'reserve',{successorId,candidateSha:config.sourceCommit},async()=>{
     const r=await request('reserve',{});if(r?.successorId!==successorId||!hex(r.reservationSha256)||!uuid(r.receiptId)||r.grantsClaim!==false||r.grantsExecution!==false||r.grantsAck!==false)deny('RESERVATION_READBACK_REQUIRED');return r;
    });
+   // Do not consume the one-shot claim intent on a known insufficient window.
+   // An existing (possibly uncertain) intent is never retried or discarded.
+   if(!s.steps['claim-initial']?.intent){
+    const p=checkedPreflight(await request('preflight'),s);
+    if(p.eventCount!==1||p.bridgeStatus!=='BLOCKED')deny('INITIAL_PREFLIGHT_STATE_CHANGED');
+    if(p.initialObserverWindowReady!==true)return {waiting:true,reason:'B00106_WAIT_FOR_OBSERVER_WINDOW'};
+   }
    const r=await once(s,save,'claim-initial',reservation(s),async()=>claim(await request('claim-initial',{}),s,'initial'));
    return handoff(s,save,'initial',r.task);
   }),
@@ -184,6 +191,7 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
     const p=checkedPreflight(await request('preflight'),s);
     if(p.proofs?.failure?.proofHash!==failure.proofHash)deny('FAILURE_READBACK_CHANGED');
     if(p.recoveryEligible!==true)return {waiting:true,leaseExpiresAt:p.leaseExpiresAt,reason:'B00106_WAIT_FOR_NATURAL_LEASE_EXPIRY'};
+    if(p.remedialObserverWindowReady!==true)return {waiting:true,reason:'B00106_WAIT_FOR_OBSERVER_WINDOW'};
    }
    const r=await once(s,save,'claim-remedial',{...reservation(s),failureProofHash:failure.proofHash},async()=>{
     const r=claim(await request('claim-remedial',{}),s,'solve');

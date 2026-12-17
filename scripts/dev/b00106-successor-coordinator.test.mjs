@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {successorTransport} from './b00106-successor-coordinator.mjs';
+import {successorTransport,createSuccessorCoordinator} from './b00106-successor-coordinator.mjs';
 import {parseSuccessorCliStage,selectExistingSuccessorTokens,completeSuccessorOnce,runSuccessorCli} from './b00106-successor-cli.mjs';
 import {inspectSuccessorReceiverSocketProof,requireB00106SuccessorReceiverProof} from '../../artifacts/api-server/src/lib/b00106-successor-checkpoint-client.mjs';
+import {sourceManifest,B006_SOURCE_FILES} from './b00106-openai-solution-orchestration.mjs';
+import {canonicalJson,evidenceHash,B006_WORKER} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {REPLACEMENT_ID,REPLACEMENT_ARCHIVED_ID,replacementIdentity} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
 import {B006_RECLAIM_BRIDGE as PARENT} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
 
 test('fixed DEV transport separates producer from receiver and never accepts arbitrary paths',async()=>{
@@ -80,4 +83,53 @@ test('409 stores only fixed denial labels and never retries the initial record',
   await assert.rejects(request('failure',{}),{message:'B00106_SUCCESSOR_COORDINATOR_HTTP_'+status+suffix});
   assert.equal(calls,1);
  }
+});
+
+// A mock transport proves the existing coordinator can emit a correctly
+// scoped worker handoff; it is NOT a reservation or a new consent adapter.
+test('replacement-scoped existing worker handoff waits before consuming a claim, including old API',async()=>{
+ const identity=replacementIdentity(),now=Date.now();
+ const config={sourceCommit:'6'.repeat(40),releaseId:'isolated-replacement',provider:'openai',model:'gpt-6-astra',
+  node:String.raw`C:\fixture\node.exe`};
+ const manifest=sourceManifest(config.sourceCommit,Object.fromEntries(B006_SOURCE_FILES.map(p=>[p,'fixture '+p])));
+ const hash='b'.repeat(64),calls=[];let readiness,state,handoff;
+ const store={async readEntry(){return state?{found:true,value:structuredClone(state)}:{found:false}},
+  async writeState(s){state=structuredClone(s)},async withLock(fn){return fn()}};
+ const options={config,manifest,successorId:identity.operationId,store,now:()=>now,
+  async request(action){
+   calls.push(action);
+   if(action==='reserve')return {successorId:REPLACEMENT_ID,reservationSha256:hash,receiptId:randomUUID(),grantsClaim:false,grantsExecution:false,grantsAck:false};
+   if(action==='preflight')return {successorId:REPLACEMENT_ID,parentBridgeId:PARENT,reservationSha256:hash,
+    config,bridgeStatus:'BLOCKED',eventCount:1,initialObserverWindowReady:readiness};
+   if(action==='claim-initial')return {accepted:true,reservationSha256:hash,task:{id:REPLACEMENT_ID,status:'RUNNING',
+    owner:B006_WORKER,lease_token:randomUUID(),lease_until:new Date(now+600000).toISOString()}};
+   throw Error('UNEXPECTED_FIXTURE_ACTION');
+  },
+  async writeHandoff(phase,ins){assert.equal(phase,'initial');handoff=structuredClone(ins);return {instructionSha256:evidenceHash(canonicalJson(ins)+'\n')}}
+ };
+ for(const value of [undefined,false,'true']){
+  readiness=value;
+  assert.deepEqual(await createSuccessorCoordinator(options).initial(),{waiting:true,reason:'B00106_WAIT_FOR_OBSERVER_WINDOW'});
+  assert.equal(state.steps['claim-initial'],undefined);
+  assert.equal(handoff,undefined);
+ }
+ assert.equal(calls.filter(x=>x==='reserve').length,1);
+ assert.equal(calls.filter(x=>x==='claim-initial').length,0);
+ readiness=true;
+ const result=await createSuccessorCoordinator(options).initial();
+ assert.equal(result.pending,true);
+ assert.equal(handoff.operationId,REPLACEMENT_ID);
+ assert.equal(handoff.callbackId,identity.callbackId);
+ assert.equal(handoff.successorReservation.reservationSha256,hash);
+ assert.notEqual(handoff.operationId,REPLACEMENT_ARCHIVED_ID);
+ assert.equal(calls.filter(x=>x==='claim-initial').length,1);
+ await createSuccessorCoordinator(options).initial();
+ assert.equal(calls.filter(x=>x==='claim-initial').length,1);
+});
+test('replacement callback identity fits the existing final-receiver shape but never authenticates it',()=>{
+ const i=replacementIdentity();
+ const p={...finalFixture(),successorId:i.operationId,callbackId:i.callbackId};
+ assert.equal(inspectSuccessorReceiverSocketProof(p,{terminal:true}).successorId,REPLACEMENT_ID);
+ assert.throws(()=>inspectSuccessorReceiverSocketProof({...p,callbackId:'b00106-owner-'+REPLACEMENT_ARCHIVED_ID},{terminal:true}),/B00106_/);
+ assert.throws(()=>requireB00106SuccessorReceiverProof(p,{}),/AUTHENTICATED_RECEIVER_REQUIRED/);
 });
