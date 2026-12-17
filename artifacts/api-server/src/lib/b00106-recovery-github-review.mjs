@@ -53,7 +53,8 @@ export function inspectB00106RecoveryGithubReview({prNumber,candidateSha,pr,revi
  }
  if([...latest.values()].some(({r})=>r.state==='CHANGES_REQUESTED'))fail('CHANGES_REQUESTED');
  const automated = reviewWindowSha256 !== undefined;
- if(automated && (prNumber!==447 || reviewStatementSha256!==undefined ||
+ if(prNumber===464&&!automated)fail('ARCHIVAL_WINDOW_INVALID');
+ if(automated && (![447,464].includes(prNumber) || reviewStatementSha256!==undefined ||
     typeof reviewWindowSha256!=='string' || !/^[a-f0-9]{64}$/.test(reviewWindowSha256)))
   fail('ARCHIVAL_WINDOW_INVALID');
  if(prNumber===447 && !automated && (typeof reviewStatementSha256!=='string'||!/^[a-f0-9]{64}$/.test(reviewStatementSha256)))
