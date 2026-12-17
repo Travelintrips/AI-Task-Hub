@@ -38,6 +38,9 @@ SELECT current_user::text AS actor,session_user::text AS login,
 // Deparsed, ordered PostgreSQL policy catalog fingerprint from the actual
 // disposable baseline + candidate DDL. Drift must fail closed, not self-enroll.
 const EXPECTED_POLICY_SHA='ad911f71bbba1662825199be156bf3cbc2957eb1cf86de47e708e77dbb7790f4';
+// Source-only candidate pin. The disposable PG17 fixture must confirm the
+// actual deparsed catalog; the original scope remains pinned separately.
+export const REPLACEMENT_OBSERVER_POLICY_SHA='50799eca5c94d6e666ba2f66182da393cfebf996426999b604a04fc7702d9385';
 export async function readSuccessorObserverPolicyFingerprint(client){
  const q=await client.query(SUCCESSOR_OBSERVER_POLICY_SQL,[TABLES,ROLE]);
  if(q.rowCount!==1||q.rows?.length!==1)deny('POLICY_READBACK_REQUIRED');
@@ -46,6 +49,12 @@ export async function readSuccessorObserverPolicyFingerprint(client){
 // Must be called inside the same read-only snapshot as the actual readback.
 // The existing direct TLS connector separately authenticates the transport.
 export async function requireSuccessorObserverScope(client){
+ return requireExactObserverScope(client,EXPECTED_POLICY_SHA);
+}
+export async function requireReplacementObserverScope(client){
+ return requireExactObserverScope(client,REPLACEMENT_OBSERVER_POLICY_SHA);
+}
+async function requireExactObserverScope(client,expectedPolicy){
  if(!client||typeof client.query!=='function')deny('CLIENT_REQUIRED');
  const a=await client.query(PRINCIPAL_SQL),p=a.rows?.[0];
  if(a.rowCount!==1||p?.actor!==ROLE||p.login!==ROLE||p.ro!=='on'||p.isolation!=='repeatable read'||
@@ -66,7 +75,7 @@ export async function requireSuccessorObserverScope(client){
   if(m.rowCount!==1||m.rows[0]?.count!==0)deny('MAINTAIN_PRIVILEGE_DENIED');
  }
  const fingerprint=await readSuccessorObserverPolicyFingerprint(client);
- if(fingerprint.count!==15||fingerprint.sha256!==EXPECTED_POLICY_SHA)deny('EXACT_POLICY_FINGERPRINT_REQUIRED');
+ if(fingerprint.count!==15||fingerprint.sha256!==expectedPolicy)deny('EXACT_POLICY_FINGERPRINT_REQUIRED');
  return Object.freeze({role:ROLE,scopePolicyVerified:true,readOnly:true,grantsExecution:false,
   grantsClaim:false,grantsAck:false,transportAuthenticatedByThisModule:false});
 }
