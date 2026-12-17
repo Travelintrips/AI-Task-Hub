@@ -28,7 +28,7 @@ async function get(path){
  const raw=await res.text();if(raw.length>2000000)fail('RESPONSE_TOO_LARGE');
  return JSON.parse(raw);
 }
-export function inspectB00106RecoveryGithubReview({prNumber,candidateSha,pr,reviews,checks,reviewStatementSha256}={}){
+export function inspectB00106RecoveryGithubReview({prNumber,candidateSha,pr,reviews,checks,reviewStatementSha256,reviewWindowSha256}={}){
  if(!Number.isSafeInteger(prNumber)||prNumber<1||!sha(candidateSha)||
   pr?.number!==prNumber||pr?.head?.sha!==candidateSha||
   pr?.base?.ref!=='develop'||pr?.base?.repo?.full_name!=='Travelintrips/AI-Task-Hub'||
@@ -52,14 +52,21 @@ export function inspectB00106RecoveryGithubReview({prNumber,candidateSha,pr,revi
   if(!old||time>old.time||(time===old.time&&r.id>old.r.id))latest.set(key,{r,time});
  }
  if([...latest.values()].some(({r})=>r.state==='CHANGES_REQUESTED'))fail('CHANGES_REQUESTED');
- if(prNumber===447 && (typeof reviewStatementSha256!=='string'||!/^[a-f0-9]{64}$/.test(reviewStatementSha256)))
+ const automated = reviewWindowSha256 !== undefined;
+ if(automated && (prNumber!==447 || reviewStatementSha256!==undefined ||
+    typeof reviewWindowSha256!=='string' || !/^[a-f0-9]{64}$/.test(reviewWindowSha256)))
+  fail('ARCHIVAL_WINDOW_INVALID');
+ if(prNumber===447 && !automated && (typeof reviewStatementSha256!=='string'||!/^[a-f0-9]{64}$/.test(reviewStatementSha256)))
   fail('ARCHIVAL_DIGEST_REQUIRED');
- const selected=[...latest.values()].map(x=>x.r).filter(r=>r.state==='APPROVED'&&
+ const approvals=[...latest.values()].map(x=>x.r).filter(r=>r.state==='APPROVED'&&
   r.commit_id===candidateSha&&r.user.login.toLowerCase()!==pr.user.login.toLowerCase()&&
-  ['OWNER','MEMBER','COLLABORATOR'].includes(r.author_association)&&r.user.type==='User'&&
-  (prNumber!==447||matchesStatement(r,reviewStatementSha256)))
-  .sort((a,b)=>a.id-b.id)[0];
- if(!selected)fail('DISTINCT_EXACT_APPROVAL_REQUIRED');
+  ['OWNER','MEMBER','COLLABORATOR'].includes(r.author_association)&&r.user.type==='User')
+  .sort((a,b)=>a.id-b.id);
+ if(!approvals.length)fail('DISTINCT_EXACT_APPROVAL_REQUIRED');
+ const selected=prNumber===447 && !automated
+  ? approvals.find(review=>matchesStatement(review,reviewStatementSha256))
+  : approvals[0];
+ if(!selected)fail('ARCHIVAL_EVIDENCE_REVIEW_REQUIRED');
  for(const name of REQUIRED){
   const matches=checks.check_runs.filter(c=>c.name===name&&c.head_sha===candidateSha&&
     c.app?.slug==='github-actions'&&typeof c.details_url==='string'&&
@@ -71,20 +78,20 @@ export function inspectB00106RecoveryGithubReview({prNumber,candidateSha,pr,revi
   reviewer:selected.user.login,reviewId:String(selected.id),state:'APPROVED',
   ciConclusion:'success',reviewedAt:iso(selected.submitted_at)});
 }
-export async function readB00106RecoveryGithubReview({prNumber,candidateSha,expectedMergeSha,reviewStatementSha256}={}){
+export async function readB00106RecoveryGithubReview({prNumber,candidateSha,expectedMergeSha,reviewStatementSha256,reviewWindowSha256}={}){
  if(!Number.isSafeInteger(prNumber)||prNumber<1||!sha(candidateSha))fail('CONFIG_INVALID');
  const [pr,reviews,checks]=await Promise.all([get('/pulls/'+prNumber),
   get('/pulls/'+prNumber+'/reviews?per_page=100'),get('/commits/'+candidateSha+'/check-runs?per_page=100&filter=latest')]);
  if(expectedMergeSha!==undefined&&(!sha(expectedMergeSha)||pr?.merge_commit_sha!==expectedMergeSha))
   fail('MERGE_BINDING_MISMATCH');
- const evidence=inspectB00106RecoveryGithubReview({prNumber,candidateSha,pr,reviews,checks,reviewStatementSha256});
- admitted.set(evidence,{prNumber,reviewStatementSha256,mergeSha:pr.merge_commit_sha,readAt:Date.now()});
+ const evidence=inspectB00106RecoveryGithubReview({prNumber,candidateSha,pr,reviews,checks,reviewStatementSha256,reviewWindowSha256});
+ admitted.set(evidence,{prNumber,reviewStatementSha256,reviewWindowSha256,mergeSha:pr.merge_commit_sha,readAt:Date.now()});
  return evidence;
 }
 
-export function requireB00106RecoveryGithubReview(evidence,{prNumber,candidateSha,expectedMergeSha,reviewStatementSha256,now=Date.now()}={}){
+export function requireB00106RecoveryGithubReview(evidence,{prNumber,candidateSha,expectedMergeSha,reviewStatementSha256,reviewWindowSha256,now=Date.now()}={}){
  const bound=admitted.get(evidence);
- if(!bound||bound.reviewStatementSha256!==reviewStatementSha256||bound.prNumber!==prNumber||bound.mergeSha!==expectedMergeSha||
+ if(!bound||bound.reviewWindowSha256!==reviewWindowSha256||bound.reviewStatementSha256!==reviewStatementSha256||bound.prNumber!==prNumber||bound.mergeSha!==expectedMergeSha||
     evidence.headSha!==candidateSha||Math.abs(now-bound.readAt)>30000)
   fail('AUTHENTICATED_CURRENT_REVIEW_REQUIRED');
  return evidence;

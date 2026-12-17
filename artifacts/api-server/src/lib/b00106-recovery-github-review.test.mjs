@@ -37,6 +37,13 @@ for(const [name,mutate] of [
 }
 
 import {evidenceHash} from './b00106-openai-solution.mjs';
+test('archival code approval alone identifies the missing evidence without requesting another code review',()=>{
+ const x=archival();
+ x.reviews.pop();
+ assert.throws(()=>inspect(x),/GITHUB_ARCHIVAL_EVIDENCE_REVIEW_REQUIRED/);
+ x.reviews=[];
+ assert.throws(()=>inspect(x),/GITHUB_DISTINCT_EXACT_APPROVAL_REQUIRED/);
+});
 function archival(){
  const x=fixture();
  x.pr.number=x.prNumber=447;
@@ -70,4 +77,21 @@ for(const [label,change] of [
  ['failed CI',x=>x.checks.check_runs[0].conclusion='failure']
 ])test('archival selection rejects '+label,()=>{
  const x=archival();change(x);assert.throws(()=>inspect(x),/B00106_RECOVERY_GITHUB_/);
+});
+
+test('automated window requires distinct technical approval, exact commit and CI',()=>{
+ const x=archival();
+ x.reviews.pop();
+ delete x.reviewStatementSha256;
+ x.reviewWindowSha256='c'.repeat(64);
+ assert.equal(inspect(x).reviewId,'42');
+ for(const change of [
+  y=>y.reviewWindowSha256='bad',y=>y.reviewStatementSha256='d'.repeat(64),
+  y=>y.reviews[0].user.login=y.pr.user.login,y=>y.reviews[0].commit_id='b'.repeat(40),
+  y=>y.checks.check_runs[0].conclusion='failure',y=>y.pr.merged=false,
+  y=>y.reviews[0].state='DISMISSED',y=>y.reviews[0].author_association='NONE'
+ ]){
+  const y=structuredClone(x);change(y);
+  assert.throws(()=>inspect(y),/B00106_RECOVERY_GITHUB_/);
+ }
 });

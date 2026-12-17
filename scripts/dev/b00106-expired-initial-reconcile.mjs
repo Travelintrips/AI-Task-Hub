@@ -2,6 +2,7 @@
 // The administrative entrypoint is a separately reviewed one-shot, never an
 // HTTP/worker route. It cannot mint its root-custodied Owner decision or
 // administrative origin receipt, and it never grants execution or ACK.
+import {readAutomaticEvidence} from './b00106-automatic-archival-check.mjs';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
@@ -189,6 +190,8 @@ async function commitReconciliation({client,a,proof,live,archivalOnly=false}){
   const id=randomUUID();
   // The fixture retains its historical receipt shape. The live administrative
   // record is deliberately distinct and is not an ordinary WORKER_FAILED.
+  if(live && archivalOnly && a.authority.approval.version===2 &&
+     at(recordedAt)>=a.evidenceReview.validUntil)DENY('AUTOMATIC_EVIDENCE_EXPIRED');
   const receipt=Object.freeze(archivalOnly?{
    kind:ARCHIVAL_DISPOSITION_KIND,
    policyProposalSha256:archivalPolicy,
@@ -205,6 +208,7 @@ async function commitReconciliation({client,a,proof,live,archivalOnly=false}){
    originalConsentVerified:true,ownerDecisionAuthorized:live,independentPolicyReviewAccepted:live,
    ...(live?{scopeSha256:a.authority.scopeSha256,administrativeApprovalSha256:a.authority.approvalSha256,
     reviewedSourceSha256:a.reviewSha256,independentEvidenceReviewSha256:a.evidenceReview.statementSha256,
+    ...(a.authority.approval.version===2?{evidenceMode:'AUTOMATED_V3'}:{}),
     rootAdministrativeCustodyVerified:true}:{}),
    grantsClaim:false,grantsExecution:false,grantsAck:false,
    grantsResult:false,hold:true
@@ -250,6 +254,13 @@ async function commitReconciliation({client,a,proof,live,archivalOnly=false}){
    if(at(post.observedAt)<at(recordedAt)||at(post.observedAt)-at(proof.observedAt)>5000||
     (live&&at(post.observedAt)>=at(a.authority.approval.expiresAt)))
     DENY('CURRENT_FINGERPRINT_REQUIRED');
+  }
+  if(live && archivalOnly && a.authority.approval.version===2){
+   await a.recheckFiles();
+   a.recheckReview();
+   const finalClock=at(one(await client.query('SELECT clock_timestamp() AS at')).at);
+   if(finalClock>=a.evidenceReview.validUntil || finalClock-at(proof.observedAt)>5000 ||
+      finalClock<at(recordedAt))DENY('AUTOMATIC_EVIDENCE_EXPIRED');
   }
   await client.query('COMMIT');began=false;
   return Object.freeze({receiptId:id,status:'FAILED',...receipt,...((live||archivalOnly)?{expectedPayloadHash}:{})});
@@ -363,20 +374,34 @@ async function readArchivalAdminInputs(){
  const state=parseRoot(files[5]),bundle=parseRoot(files[6]);
  await verifyExpiredInitialReviewedSource({sourceManifest,approval,sourceRoot:resolve(fileURLToPath(new URL('../..',import.meta.url)))});
  const newReviewOptions={prNumber:approval.reviewPr,candidateSha:approval.reviewHead,expectedMergeSha:approval.reviewMerge,
-  reviewStatementSha256:approval.reviewStatementSha256};
+  reviewStatementSha256:approval.reviewStatementSha256,reviewWindowSha256:approval.reviewWindowSha256};
  const [oldReview,newReview]=await Promise.all([readB00106RecoveryGithubReview(original),readB00106RecoveryGithubReview(newReviewOptions)]);
- const evidenceReview=await readArchivalReviewStatement({authority,review:newReview});
+ const automatic = approval.version === 2;
+ const evidenceReview = automatic
+  ? await readAutomaticEvidence(authority)
+  : await readArchivalReviewStatement({authority,review:newReview});
  const recheckReview=()=>{requireB00106RecoveryGithubReview(oldReview,original);requireB00106RecoveryGithubReview(newReview,newReviewOptions)};
  recheckReview();
- const recheckFiles=async()=>{const again=await readFiles();if(again.some((b,i)=>!b.equals(files[i])))DENY('ROOT_AUTHORITY_OR_ARCHIVE_CHANGED')};
+ const recheckFiles=async()=>{
+  const again=await readFiles();
+  if(again.some((b,i)=>!b.equals(files[i])))DENY('ROOT_AUTHORITY_OR_ARCHIVE_CHANGED');
+  if(automatic && (await readAutomaticEvidence(authority)).statementSha256!==evidenceReview.statementSha256)
+   DENY('AUTOMATIC_EVIDENCE_CHANGED');
+ };
  const a={config,bundle,state,authority,oldReviewSha256:evidenceHash(oldReview),reviewSha256:evidenceHash(newReview),evidenceReview,recheckFiles,recheckReview};
- admittedArchivalAdmin.add(a);return a;
+ return a;
 }
 async function observeAdmin(a){
  const c=await connectAuthenticatedB00106ObserverClient();let began=false;
  try{
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');began=true;
   await c.query("SET LOCAL TIME ZONE 'UTC'");await requireSuccessorObserverScope(c);
+  if(admittedArchivalAdmin.has(a) && a.authority.approval.version===2){
+   const role=one(await c.query(`SELECT rolvaliduntil > clock_timestamp()
+    AND rolvaliduntil <= $1::timestamptz AS bounded FROM pg_roles
+    WHERE rolname=current_user AND current_user=session_user`,[a.authority.approval.expiresAt]));
+   if(role.bounded!==true)DENY('AUTOMATIC_OBSERVER_WINDOW_REQUIRED');
+  }
   const s=await read(c,false),assessment=assess(s,a.config,a.bundle,a.state);
   verifyExpiredInitialScopeBinding({authority:a.authority,snapshot:s,assessment});
   if(s.events[0].payload.reviewEvidenceSha256!==a.oldReviewSha256)DENY('ORIGINAL_REVIEW_CHANGED');
@@ -449,9 +474,21 @@ export async function runExpiredInitialAdmin(mode){
 // Explicit separate mode, never selected by the original admin entrypoint.
 // No native failure proof or continuation permission is produced by apply.
 export async function runArchivedInitialAdmin(mode){
- if(!['preflight','apply'].includes(mode))DENY('EXACT_ARCHIVAL_ADMIN_MODE_REQUIRED');
+ if(!['check-authority','preflight','apply'].includes(mode))DENY('EXACT_ARCHIVAL_ADMIN_MODE_REQUIRED');
  requireArchivalAdminGates(process.env,mode==='apply');
  const a=await readArchivalAdminInputs();
+ if(mode==='check-authority'){
+  await a.recheckFiles();
+  a.recheckReview();
+  if(Date.now()>=at(a.authority.approval.expiresAt))DENY('ADMIN_APPROVAL_EXPIRED');
+  return Object.freeze({
+   kind:'B00106_ARCHIVAL_AUTHORITY_CHECK', decision:'HOLD',
+   scopeSha256:a.authority.scopeSha256, policySha256:a.authority.policySha256,
+   databaseChecked:false, independentDbAuthenticated:false, nativeOriginAuthenticated:false,
+   liveApplyAuthorized:false, grantsClaim:false, grantsExecution:false, grantsAck:false, grantsResult:false
+  });
+ }
+ admittedArchivalAdmin.add(a);
  if(mode==='preflight'){
   const proof=await observeAdmin(a);
   return {kind:'B00106_ARCHIVAL_ADMIN_PREFLIGHT',scopeSha256:a.authority.scopeSha256,
@@ -534,7 +571,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
   if(process.argv.length!==3)DENY('EXACT_ADMIN_MODE_REQUIRED');
   const mode=process.argv[2];
-  const result=mode==='automated-review'?await runAutomatedArchivalReview():
+  const result=mode==='archival-check-authority'?await runArchivedInitialAdmin('check-authority'):
+   mode==='automated-review'?await runAutomatedArchivalReview():
    mode==='deterministic-review'?await runDeterministicArchivalReview():mode==='archival-preflight'?await runArchivedInitialAdmin('preflight'):
    mode==='archival-apply'?await runArchivedInitialAdmin('apply'):await runExpiredInitialAdmin(mode);
   console.log(canonicalJson(result));
