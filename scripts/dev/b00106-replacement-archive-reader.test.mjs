@@ -94,3 +94,75 @@ test('real CLI default off, refuses test context and extra arguments before conn
   assert.equal(r.stderr.trim(),'B00106_REPLACEMENT_ARCHIVE_READBACK_NO_GO');
  }
 });
+
+import {UNIT,checkReplacementWindow,requireOneShotEnvironment,requireBoundedObserverRole,
+ BOUNDED_ROLE_SQL,projectOneShotReport} from './b00106-replacement-observer-window.mjs';
+const now=Date.parse('2026-12-18T01:00:00.000Z');
+const manifest={kind:'B00106_EXPIRED_INITIAL_REVIEWED_SOURCE',reviewHead:'a'.repeat(40),reviewMerge:'b'.repeat(40),treeSha:'c'.repeat(40)};
+const w={kind:'B00106_REPLACEMENT_OBSERVER_WINDOW_V1',environment:'CST-DEV',
+ projectRef:'xssrfshdrtdfupgqwfdw',archiveId:'279452c5-0ba9-4ddc-8666-b4bd6aa58819',
+ policySha256:'50799eca5c94d6e666ba2f66182da393cfebf996426999b604a04fc7702d9385',
+ scopeSha256:'0fbad5d3efe7ffdf9f7b20f193b6682271fb6a9fbae33a47ea9101c4fc501aae',unit:UNIT,
+ windowId:'6e65c1b6-1881-4d1d-9804-ad9a188bfe0a',issuedAt:new Date(now-1000).toISOString(),
+ expiresAt:new Date(now+179000).toISOString(),reviewPr:469,sourceManifest:manifest,sourceManifestSha256:evidenceHash(manifest)};
+const on={APP_ENV:'development',NODE_ENV:'development',PUBLIC_APP_BASE_URL:'https://dev-ai-task.cstlogistic.co.id',
+ B00106_REPLACEMENT_ONESHOT_ENABLED:'true',B00106_REPLACEMENT_ARCHIVE_READ_ENABLED:'true',
+ B00106_REPLACEMENT_SCOPE_READ_ENABLED:'true',B00106_LINUX_FIXED_DB_ADAPTER_ENABLED:'true',
+ AI_TASK_DEV_B00106_WORKER_EXECUTE:'false',AI_TASK_DEV_B00106_EXECUTE:'false',
+ AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED:'false',AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED:'false',
+ B00106_SUCCESSOR_COORDINATOR_ENABLED:'false',B00106_SUCCESSOR_RECEIVER_EXECUTE:'false'};
+test('one-shot window is exact, project-bound, non-reusable by arbitrary inputs and at most 180 seconds',()=>{
+ assert.doesNotThrow(()=>checkReplacementWindow(w,now));
+ for(const delta of [{projectRef:'prod'},{archiveId:'other'},{unit:'b00106-recovery-checkpoint.service'},
+  {reviewPr:468},{scopeSha256:'0'.repeat(64)},{policySha256:'0'.repeat(64)},{sourceManifestSha256:'0'.repeat(64)},
+  {windowId:'invalid'},{issuedAt:new Date(now+1000).toISOString()},{expiresAt:new Date(now).toISOString()},
+  {expiresAt:new Date(now+179001).toISOString()},{extra:true}]){
+  assert.throws(()=>checkReplacementWindow({...w,...delta},now),/B00106_REPLACEMENT_ONESHOT_/);
+ }
+});
+test('one-shot requires explicit read-only isolated environment, refuses broad application credentials and execution flags',()=>{
+ assert.doesNotThrow(()=>requireOneShotEnvironment(on));
+ for(const delta of [{B00106_REPLACEMENT_ONESHOT_ENABLED:'false'},{AI_TASK_DEV_B00106_WORKER_EXECUTE:'true'},
+  {B00106_SUCCESSOR_RECEIVER_EXECUTE:'true'},{CI:'true'},{NODE_TEST_CONTEXT:'child-v8'},
+  {B00106_X_FIXTURE:'true'},{DATABASE_URL:'synthetic'},{NODE_OPTIONS:'--require synthetic'},{PGPASSWORD:'synthetic'}])
+  assert.throws(()=>requireOneShotEnvironment({...on,...delta}),/B00106_REPLACEMENT_ONESHOT_/);
+});
+test('one-shot role guard pins authenticated login, bounded expiry, exact connection limit and read-only isolation',async()=>{
+ assert.doesNotMatch(BOUNDED_ROLE_SQL,/\b(?:INSERT|UPDATE|DELETE|ALTER|CREATE|DROP)\b/i);
+ const role={actor:'ai_task_b00106_observer_dev',login:'ai_task_b00106_observer_dev',ro:'on',
+  isolation:'repeatable read',one_connection:true,bounded:true};
+ const client=r=>({query:async(sql,args)=>{assert.equal(sql,BOUNDED_ROLE_SQL);
+  assert.deepEqual(args,[w.expiresAt,w.issuedAt]);return {rowCount:1,rows:[r]}}});
+ await requireBoundedObserverRole(client(role),w);
+ for(const delta of [{actor:'postgres'},{login:'postgres'},{ro:'off'},{isolation:'read committed'},
+  {one_connection:false},{bounded:false},{bounded:null}])
+  await assert.rejects(requireBoundedObserverRole(client({...role,...delta}),w),/EXACT_BOUNDED_OBSERVER_ROLE_REQUIRED/);
+});
+test('one-shot report is passive, fresh, scoped and strips arbitrary result data',()=>{
+ const positives=['readOnly','observerTransportAuthenticated','archiveReadbackVerified','independentDbAuthenticated',
+  'scopePolicyVerified','databaseFenceVerified','archivedSessionsVerified','replacementAbsenceVerified'];
+ const negatives=['archivedNativeOriginAuthenticated','oldWorkerExclusionVerified','authorityAuthenticated',
+  'grantsReservation','grantsClaim','grantsExecution','grantsResult','grantsAck'];
+ const hashes=['archivalReceiptSha256','archivedJobSha256','archivedHistorySha256','originalEventsSha256',
+  'parentRowSha256','parentHistorySha256','parentFenceSha256','predecessorAcceptanceSha256'];
+ const r={kind:'B00106_REPLACEMENT_ARCHIVE_READ_ONLY_RESULT',archivedSuccessorId:w.archiveId,
+  archivalReceiptId:w.windowId,observedAt:w.issuedAt,releaseDecision:'NO_GO',rawSecret:'never-output',
+  ...Object.fromEntries(positives.map(k=>[k,true])),...Object.fromEntries(negatives.map(k=>[k,false])),
+  ...Object.fromEntries(hashes.map(k=>[k,'d'.repeat(64)]))};
+ const p=projectOneShotReport(r,w,now);
+ assert.equal(p.releaseDecision,'NO_GO');assert.equal(p.grantsExecution,false);
+ assert.equal(p.scopePolicySha256,w.policySha256);assert.equal(p.sourceCommit,manifest.reviewHead);
+ assert.equal(JSON.stringify(p).includes('never-output'),false);
+ for(const delta of [{grantsReservation:true},{oldWorkerExclusionVerified:true},{replacementAbsenceVerified:false},
+  {observedAt:new Date(now+1).toISOString()},{releaseDecision:'GO'},{archivalReceiptSha256:'invalid'}])
+  assert.throws(()=>projectOneShotReport({...r,...delta},w,now),/B00106_REPLACEMENT_ONESHOT_/);
+ assert.throws(()=>projectOneShotReport(r,w,now+180000),/WINDOW_CLOSED/);
+});
+test('one-shot CLI default OFF, cannot enter through an arbitrary host/source or synthetic test context',()=>{
+ const path=fileURLToPath(new URL('./b00106-replacement-observer-once.mjs',import.meta.url));
+ for(const [env,args] of [[{},[]],[on,[]],[{...on,NODE_TEST_CONTEXT:'child-v8'},[]],[on,['unexpected']]]){
+  const r=spawnSync(process.execPath,[path,...args],{env,encoding:'utf8',timeout:5000});
+  assert.equal(r.status,2);assert.equal(r.stdout,'');
+  assert.equal(r.stderr.trim(),'B00106_REPLACEMENT_ONESHOT_NO_GO');
+ }
+});

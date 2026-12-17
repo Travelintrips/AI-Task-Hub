@@ -12,6 +12,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {observeExpiredInitialFixture,reconcileExpiredInitialFixture,RECONCILED_EVENT} from './b00106-expired-initial-reconcile.fixture.mjs';
 import {ARCHIVED_JOB_SQL,ARCHIVED_EVENTS_SQL,projectReplacementArchive,readReplacementVisibility} from './b00106-replacement-archive-reader.mjs';
+import {requireBoundedObserverRole} from './b00106-replacement-observer-window.mjs';
 import {reconcileArchivedInitialDispositionFixture,readArchivedInitialDispositionFixture,ARCHIVAL_DISPOSITION_KIND} from './b00106-expired-initial-reconcile.mjs';
 import {createSuccessorLifecycleFixture,observeSuccessorResultFixture,readSuccessorResultRegistry} from '../../artifacts/api-server/src/lib/b00106-successor-lifecycle.mjs';
 import {CONFIG,initialFixture,solverFixture,executionFixture,fixtureNative} from './b00106-evidence-fixture.mjs';
@@ -567,6 +568,29 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
    for(const k of ['parentRowSha256','historySha256','oldFenceSha256','eventCount','claimCount','batchStatus'])assert.equal(afterScope.parent[k],beforeScope.parent[k]);
    console.log('REPLACEMENT_SCOPE_CSTDEV_REVIEW_ROUNDTRIP_PASS; fixture only; exact policy pins, denied admission, drift, lock contention, replay, rollback, historical rows unchanged');
    await admin.query(migration('scripts/dev/b00106-replacement-observer-scope.fixture.sql'));
+   // Actual bounded-role query on the existing disposable observer connection,
+   // never a live credential renewal. Restore the fixture role after testing.
+   const roleBefore=(await admin.query("SELECT rolconnlimit,rolvaliduntil FROM pg_roles WHERE rolname='ai_task_b00106_observer_dev'")).rows[0];
+   const clock=await one(admin,'SELECT clock_timestamp() AS at');
+   const roleWindow={issuedAt:new Date(clock.getTime()-1000).toISOString(),expiresAt:new Date(clock.getTime()+150000).toISOString()};
+   const roleCheck=async expected=>{
+    await observer.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    try{
+     if(expected)await requireBoundedObserverRole(observer,roleWindow);
+     else await assert.rejects(requireBoundedObserverRole(observer,roleWindow),/EXACT_BOUNDED_OBSERVER_ROLE_REQUIRED/);
+    }finally{await observer.query('ROLLBACK')}
+   };
+   try{
+    const alter=async(limit,deadline)=>admin.query("ALTER ROLE ai_task_b00106_observer_dev CONNECTION LIMIT "+limit+" VALID UNTIL '"+deadline+"'");
+    await alter(1,new Date(clock.getTime()+300000).toISOString());await roleCheck(false);
+    await alter(1,new Date(clock.getTime()-1000).toISOString());await roleCheck(false);
+    await alter(-1,new Date(clock.getTime()+90000).toISOString());await roleCheck(false);
+    await alter(1,new Date(clock.getTime()+90000).toISOString());await roleCheck(true);
+   }finally{
+    const deadline=roleBefore.rolvaliduntil instanceof Date?roleBefore.rolvaliduntil.toISOString():'infinity';
+    await admin.query("ALTER ROLE ai_task_b00106_observer_dev CONNECTION LIMIT "+roleBefore.rolconnlimit+" VALID UNTIL '"+deadline+"'");
+   }
+   console.log('REPLACEMENT_ONESHOT_BOUNDED_ROLE_FIXTURE_PASS; actual scoped read-only PG17 query; extended, expired and multi-connection windows denied; fixture role restored');
    const expandedFingerprint=await readSuccessorObserverPolicyFingerprint(observer);
    assert.deepEqual(expandedFingerprint,{count:15,sha256:REPLACEMENT_OBSERVER_POLICY_SHA});
    const visible=async()=>{
