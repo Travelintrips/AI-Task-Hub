@@ -10,13 +10,17 @@ test "$#" = 1
 mode=$1
 case "$mode" in prepare|archival-preflight|archival-apply) ;; *) exit 2;; esac
 original='sha256:4f7a27c1d57edfc45d14a2509c2920900f3b5619ed9c047fd96f75c8ae194910'
-image='sha256:7d5aa688df828aca1823c7d09c9e01c1a37f61384261d93dd024b5b5dd77f425'
+image='sha256:0215f93be3a767e6834806bb04fb55bddede959fde7862a7b9ef4a86cd971e9e'
 stage=/opt/ai-task/review-tools/b00106-447/stage-CRTVbXgK
 source=$stage/source
 root=/etc/ai-task/b00106-successor-activation
 ca=/etc/ai-task/dev-public-ca/supabase-root-ca-2021.crt
 test "$(docker inspect ai-task-development --format '{{.Image}}')" = "$original"
 test "$(docker image inspect b00106-qa-journal:4f7a27c1d57e --format '{{.Id}}')" = "$image"
+# Temporary network-disabled holder prevents ordinary unused-image pruning.
+test "$(docker inspect b00106-archival-image-hold --format '{{.State.Running}}')" = true
+test "$(docker inspect b00106-archival-image-hold --format '{{.Image}}')" = "$image"
+test "$(docker inspect b00106-archival-image-hold --format '{{.HostConfig.NetworkMode}}')" = none
 test "$(docker exec ai-task-development cat /app/artifacts/api-server/dist/build-sha)" = 769e9f685705f41cbda203d9ebb6300cd1000e12
 test "$(git -C "$source" rev-parse HEAD)" = 2dc5985d4939ef5a99bdb4aed60cd41eb4246662
 test "$(systemctl show b00106-automated-review.path -p ActiveState --value)" = inactive
