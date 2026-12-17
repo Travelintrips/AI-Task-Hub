@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # CST-DEV only. Does not create Owner decisions, review windows or renew access.
 set -euo pipefail
+trap 'echo "ARCHIVAL_CONTAINER_FAILED line=$LINENO" >&2' ERR
 umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 test "$(id -u)" = 0
@@ -9,7 +10,7 @@ test "$#" = 1
 mode=$1
 case "$mode" in prepare|archival-preflight|archival-apply) ;; *) exit 2;; esac
 original='sha256:4f7a27c1d57edfc45d14a2509c2920900f3b5619ed9c047fd96f75c8ae194910'
-image='sha256:1b95669935db32a67605036fafef8051bee8c433c9a49be76f29cfee1e4cc538'
+image='sha256:7d5aa688df828aca1823c7d09c9e01c1a37f61384261d93dd024b5b5dd77f425'
 stage=/opt/ai-task/review-tools/b00106-447/stage-CRTVbXgK
 source=$stage/source
 root=/etc/ai-task/b00106-successor-activation
