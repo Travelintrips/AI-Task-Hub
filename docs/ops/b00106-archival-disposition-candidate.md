@@ -134,3 +134,35 @@ A MATCH from #449 alone cannot fill this requirement. Stop on any error.
 Success returns HOLD with databaseChecked=false. This report cannot authorize
 a write or replace the independent readback. The existing preflight and apply
 commands repeat the authority checks and perform their own database checks.
+
+## CST-DEV · Pemeriksaan otomatis V2 untuk #447
+
+Kontrak V1 di atas tetap memakai pernyataan pemeriksa. Untuk V2, approval
+Owner dalam penyimpanan root memakai version 2, mengganti reviewStatementSha256
+dengan reviewWindowSha256 (SHA-256 dari byte window.json kanonis termasuk LF).
+Semua field lain, keputusan administratif, scope, identitas dan manifest sumber
+tetap wajib. Masa berlaku maksimal 15 menit. Jendela #449 harus berada di dalam
+masa berlaku tersebut. Persetujuan V1 tidak dikonversi otomatis.
+
+1. Tinjau dan gabungkan versi #447 yang tepat. Verifikasi CI, konfigurasi
+   dan prosedur penutupan akses. Gunakan layanan pemeriksa independen #449
+   pada head 66683111 dan merge 77a7355e. Pastikan stdout masuk journald
+   lokal dengan identitas unit systemd yang benar. Uji dahulu pada fixture.
+2. Sesudah persetujuan Owner yang sah tersedia dan pemeriksa siap, operator
+   resmi memublikasikan jendela sekali sesuai panduan #449. Aktifkan
+   B00106_ARCHIVAL_AUTOMATIC_EVIDENCE_ENABLED=true hanya pada proses
+   administrasi yang disetujui. Pengaturan bawaan tetap mati.
+3. Jalur V2 memerlukan satu hasil MATCH dari unit tersebut pada boot ini.
+   Sistem mencocokkan waktu, invocation ID, hash jendela, arsip, dua event,
+   pekerjaan dan konfirmasi V4. Hasil hanya berlaku 60 detik sejak pembacaan
+   awal dan berakhir paling lambat saat jendela tutup. Pemeriksaan kode dan
+   CI tetap wajib. Hindari menyalin hasil ke komentar atau file input.
+4. Pemeriksaan otorisasi dan preflight tetap tersedia. Hanya proses apply
+   yang telah diberi izin terpisah dapat menjalankan transaksi administratif.
+   Proses ini memeriksa ulang bukti sebelum commit, memvalidasi data terkunci
+   dan membaca kembali hasil melalui observer. Jika ada kegagalan atau status
+   commit tidak pasti, hentikan dan periksa hasil secara baca-saja. Tutup
+   akses sementara dan pulihkan masa berlaku sesuai prosedur.
+5. Untuk menonaktifkan, matikan opsi otomatis dan apply. Simpan bukti audit.
+   Transaksi administratif tidak dapat membuka worker, membuat klaim, memberi
+   FINAL ACK atau memulai B001-07. Jangan mengulang transaksi yang sudah dicatat.

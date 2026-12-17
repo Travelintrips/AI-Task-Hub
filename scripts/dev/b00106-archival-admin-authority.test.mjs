@@ -80,3 +80,59 @@ test('actual administrative entrypoints refuse test context/default OFF before r
  await assert.rejects(runArchivedInitialAdmin('apply'),/EXPLICIT_ARCHIVAL_DEV_OFF_GATES_REQUIRED|ARCHIVAL_APPLY_DEFAULT_OFF/);
  await assert.rejects(runArchivedInitialAdmin('reset'),/EXACT_ARCHIVAL_ADMIN_MODE_REQUIRED/);
 });
+
+import {canonicalJson} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {inspectJournal} from './b00106-automatic-archival-check.mjs';
+import {comparisonDigest} from './b00106-deterministic-review-report.mjs';
+
+function automaticFixture(){
+ const x=input();
+ const sourceManifest={...x.sourceManifest,reviewHead:'66683111136caf40320198fab2cca640a489f779',
+  reviewMerge:'77a7355e00d8d4e9743cc549428182065f02250c'};
+ const unit='b00106-automated-review.service';
+ const window={kind:'CST_B00106_AUTOMATED_READ_ONLY_WINDOW_V3',environment:'CST-DEV',
+  scopeSha256:ACTUAL_SCOPE_SHA,policySha256:ARCHIVAL_POLICY_SHA,successorId:scope.successorId,
+  unit,issuedAt:x.approval.issuedAt,expiresAt:x.approval.expiresAt,
+  sourceManifest,sourceManifestSha256:evidenceHash(sourceManifest)};
+ const bytes=Buffer.from(canonicalJson(window)+'\n');
+ const windowSha256=evidenceHash(bytes);
+ delete x.approval.reviewStatementSha256;
+ x.approval.version=2;
+ x.approval.reviewWindowSha256=windowSha256;
+ const invocation='a'.repeat(32);
+ const observedAt=new Date(x.now-1000).toISOString();
+ const ledger={observedAt:new Date(x.now-500).toISOString(),confirmationRecordSha256:scope.originalConfirmationRecordSha256};
+ const {reportSha256}=comparisonDigest(scope,sourceManifest.reviewHead,observedAt);
+ const result={kind:'CST_B00106_AUTOMATED_READ_ONLY_RESULT_V3',environment:'CST-DEV',
+  verification:'MATCH',sourceCommit:sourceManifest.reviewHead,scopeSha256:ACTUAL_SCOPE_SHA,
+  observedAt,ledgerObservedAt:ledger.observedAt,comparisonSha256:reportSha256,
+  runSha256:evidenceHash({reportSha256,ledger,windowSha256,invocation}),
+  archiveCount:8,originalEventCount:2,v4LedgerMatched:true,decision:'HOLD',
+  nativeOriginAuthenticated:false,ownerDecisionAuthorized:false,liveApplyAuthorized:false,...no};
+ const entry={_SYSTEMD_UNIT:unit,_SYSTEMD_INVOCATION_ID:invocation,_UID:'0',
+  _TRANSPORT:'stdout',__REALTIME_TIMESTAMP:String(x.now*1000),MESSAGE:canonicalJson(result)};
+ return {x,bytes,entry,result};
+}
+test('V2 requires a bounded Owner decision and one matching independent journal result',()=>{
+ const {x,bytes,entry,result}=automaticFixture();
+ const authority=inspectArchivalAdminInputs(x);
+ assert.equal(inspectJournal(authority,bytes,[entry],x.now).statementSha256,result.runSha256);
+ for(const changes of [{version:1},{expiresAt:'2026-12-14T20:15:01.000Z'},
+  {reviewStatementSha256:'c'.repeat(64)},{reviewWindowSha256:null},{grantsAck:true}]){
+  assert.throws(()=>inspectArchivalAdminInputs({...x,approval:{...x.approval,...changes}}));
+ }
+ for(const entries of [[],[entry,entry],[{...entry,_SYSTEMD_UNIT:'other.service'}],
+  [{...entry,_SYSTEMD_INVOCATION_ID:'b'.repeat(32)}],[{...entry,_UID:'1000'}],
+  [{...entry,_TRANSPORT:'journal'}],[{...entry,MESSAGE:'{}'}]]){
+  assert.throws(()=>inspectJournal(authority,bytes,entries,x.now));
+ }
+ for(const change of [{verification:'FAIL'},{archiveCount:7},{v4LedgerMatched:false},
+  {decision:'PASS'},{grantsAck:true},{grantsExecution:true},{sourceCommit:'c'.repeat(40)},
+  {comparisonSha256:'f'.repeat(64)},{runSha256:'f'.repeat(64)},{unexpected:true}]){
+  const altered={...entry,MESSAGE:canonicalJson({...result,...change})};
+  assert.throws(()=>inspectJournal(authority,bytes,[altered],x.now));
+ }
+ assert.throws(()=>inspectJournal(authority,bytes,[entry],x.now+61000));
+ assert.throws(()=>inspectJournal(authority,bytes,[entry],x.now-1));
+ assert.throws(()=>inspectJournal(authority,Buffer.concat([bytes,Buffer.from(' ')]),[entry],x.now));
+});

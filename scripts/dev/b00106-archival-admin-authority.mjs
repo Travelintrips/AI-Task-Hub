@@ -23,6 +23,7 @@ export function requireArchivalAdminGates(env,apply=false){
 const fields=['kind','version','environment','policySha256','scopeSha256','decision','ownerDecisionRef',
  'issuedAt','expiresAt','reviewPr','reviewHead','reviewMerge','reviewStatementSha256','sourceManifestSha256',
  'nativeOriginAuthenticated','grantsClaim','grantsExecution','grantsAck','grantsResult'];
+const automatedFields = fields.filter(k => k !== 'reviewStatementSha256').concat('reviewWindowSha256');
 export function inspectArchivalAdminInputs({scope,proposal,approval,sourceManifest,rootPlan,planFileSha256,journalFileSha256,archiveFileSha256,now=Date.now()}={}){
  if(evidenceHash(scope??null)!==ACTUAL_SCOPE_SHA||evidenceHash(proposal??null)!==ARCHIVAL_POLICY_SHA||
  scope?.environment!=='CST-DEV'||scope?.projectRef!=='xssrfshdrtdfupgqwfdw'||
@@ -35,17 +36,21 @@ export function inspectArchivalAdminInputs({scope,proposal,approval,sourceManife
  rootPlan.exclusionSha256!==scope.originalExclusionSha256||planFileSha256!==scope.protectedPlanFileSha256||
  journalFileSha256!==scope.coordinatorJournalFileSha256||archiveFileSha256!==scope.initialArchiveFileSha256)
   DENY('PROTECTED_ARCHIVE_OR_PLAN_CHANGED');
- if(!exact(approval,fields)||approval.kind!=='B00106_ARCHIVAL_ADMIN_OWNER_DECISION'||approval.version!==1||
+ const automated = approval?.version === 2;
+ const validEvidence = automated
+  ? exact(approval,automatedFields) && hex(approval.reviewWindowSha256)
+  : approval?.version===1 && exact(approval,fields) && hex(approval.reviewStatementSha256);
+ if(!validEvidence||approval.kind!=='B00106_ARCHIVAL_ADMIN_OWNER_DECISION'||
  approval.environment!=='CST-DEV'||approval.policySha256!==ARCHIVAL_POLICY_SHA||approval.scopeSha256!==ACTUAL_SCOPE_SHA||
  approval.decision!=='RECORD_ARCHIVED_INITIAL_ADMINISTRATIVE_DISPOSITION_ONLY'||
  !/^[a-z0-9_.:-]{12,180}$/i.test(approval.ownerDecisionRef??'')||
  approval.reviewPr!==447||!sha(approval.reviewHead)||!sha(approval.reviewMerge)||
  approval.reviewHead===scope.originalCandidateSha||approval.reviewMerge===scope.originalMergeSha||
- !hex(approval.reviewStatementSha256)||approval.sourceManifestSha256!==evidenceHash(sourceManifest??null)||
+ approval.sourceManifestSha256!==evidenceHash(sourceManifest??null)||
  approval.nativeOriginAuthenticated!==false||!noGrants(approval))
   DENY('SEPARATE_OWNER_DECISION_REQUIRED');
  const issued=stamp(approval.issuedAt),expires=stamp(approval.expiresAt);
- if(!Number.isFinite(now)||issued>now||now>=expires||expires<=issued||expires-issued>1800000)
+ if(!Number.isFinite(now)||issued>now||now>=expires||expires<=issued||expires-issued>(automated ? 900000 : 1800000))
   DENY('FINITE_ARCHIVAL_WINDOW_REQUIRED');
  return Object.freeze({scope:structuredClone(scope),approval:structuredClone(approval),
   scopeSha256:ACTUAL_SCOPE_SHA,policySha256:ARCHIVAL_POLICY_SHA,approvalSha256:evidenceHash(approval),

@@ -22,11 +22,18 @@ export function buildDeterministicComparisonReport({scope,snapshot,assessment,so
  if(!Number.isSafeInteger(now)||!Number.isFinite(observed)||new Date(observed).toISOString()!==assessment.observedAt||
  snapshot.observedAt!==assessment.observedAt||now<observed||now-observed>10000)
   deny('STALE_OBSERVATION');
+ return comparisonDigest(scope,sourceCommit,assessment.observedAt);
+}
+
+// Reconstruct the pinned comparison from the verified incident scope.
+export function comparisonDigest(scope,sourceCommit,observedAt){
+ if(evidenceHash(scope)!==ACTUAL_SCOPE_SHA)deny('SCOPE_CHANGED');
  const report=Object.freeze({kind:'CST_B00106_DETERMINISTIC_COMPARISON_REPORT_V1',environment:'CST-DEV',
  sourceCommit,scopeSha256:ACTUAL_SCOPE_SHA,successorId:scope.successorId,
- planFileSha256,journalFileSha256,archiveFileSha256,archiveFileCount:8,
- jobSha256:snapshot.dbJobSha256,eventsSha256:snapshot.dbFirstTwoEventsSha256,
- confirmationRecordSha256:scope.originalConfirmationRecordSha256,observedAt:assessment.observedAt,
+ planFileSha256:scope.protectedPlanFileSha256,journalFileSha256:scope.coordinatorJournalFileSha256,
+ archiveFileSha256:scope.initialArchiveFileSha256,archiveFileCount:8,
+ jobSha256:scope.expectedJobSha256,eventsSha256:scope.expectedEventsSha256,
+ confirmationRecordSha256:scope.originalConfirmationRecordSha256,observedAt,
  registryStatus:'RUNNING',originalEventCount:2,originalArtifactExit:65,
  evidenceMatches:true,independentExaminerAuthenticated:false,nativeOriginAuthenticated:false,
  ownerDecisionAuthorized:false,liveApplyAuthorized:false,grantsClaim:false,grantsExecution:false,
