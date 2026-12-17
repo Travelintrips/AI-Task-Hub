@@ -1,0 +1,13 @@
+[Unit]
+Description=CST-DEV B001-06 read-only recovery checkpoint socket
+
+[Socket]
+ListenStream=/run/cst-b00106-recovery/read.sock
+SocketUser=root
+SocketGroup=1000
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

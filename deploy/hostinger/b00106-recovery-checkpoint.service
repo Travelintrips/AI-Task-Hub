@@ -1,0 +1,21 @@
+[Unit]
+Description=CST-DEV B001-06 read-only checkpoint (no worker)
+Requires=b00106-recovery-checkpoint.socket
+After=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/cst-b00106-recovery-runtime
+Environment=APP_ENV=development
+Environment=NODE_ENV=development
+Environment=B00106_LINUX_FIXED_DB_ADAPTER_ENABLED=true
+Environment=B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED=true
+LoadCredentialEncrypted=ai-task-b00106-observer-dev-dsn:/etc/credstore.encrypted/ai-task-b00106-observer-dev-dsn
+ExecStart=/opt/cst-b00106-recovery-runtime/node /opt/cst-b00106-recovery-runtime/scripts/dev/b00106-recovery-checkpoint-service.mjs
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+TimeoutStopSec=10

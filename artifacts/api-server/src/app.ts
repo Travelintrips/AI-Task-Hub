@@ -4,6 +4,7 @@ import pinoHttp from "pino-http";
 import path from "path";
 import fs from "fs";
 import router from "./routes";
+import { createIssue1968Hold } from "./lib/issue1968-panel-hold";
 import { logger } from "./lib/logger";
 import { startFollowUpScheduler } from "./lib/follow-up-scheduler";
 import { startOrderSyncScheduler } from "./lib/order-sync-scheduler";
@@ -16,7 +17,7 @@ import { expireOldIntakeSessions } from "./lib/intake-engine";
 import { ensurePaymentProofBucket } from "./lib/supabase";
 import { supabasePool } from "./lib/supabase-db";
 import paymentProofPublicRouter from "./routes/payment-proof-public";
-import { isRootPaymentProofTokenFormat } from "./lib/payment-proof-token";
+import { isReservedCstDevOnboardingToken, isRootPaymentProofTokenFormat } from "./lib/payment-proof-token";
 
 const app: Express = express();
 
@@ -44,6 +45,11 @@ app.use(
     },
   }),
 );
+
+const issue1968Hold = createIssue1968Hold(process.env, () =>
+  fs.readFileSync(path.join(import.meta.dirname, "issue1968-hold.html")),
+);
+if (issue1968Hold) app.use(issue1968Hold);
 
 const allowedOrigins = (() => {
   const configured = (process.env.CORS_ALLOWED_ORIGINS ?? "")
@@ -85,6 +91,17 @@ app.use("/api", paymentProofPublicRouter);
 // outside /api because the URL is sent to WhatsApp as /p/:token. It is placed
 // after application routes so the validated root-token route is last before
 // production static serving/SPA fallback.
+// The exact CST-DEV onboarding entry otherwise matches the 10-character
+// payment-proof root token route. Redirect only this reserved literal before
+// mounting the root resolver. All other token paths keep their existing checks.
+app.get(/^\/onboarding$/, (_req, res, next) => {
+  if (!isReservedCstDevOnboardingToken("onboarding")) {
+    next();
+    return;
+  }
+  res.set("Cache-Control", "no-store");
+  res.redirect(302, "/onboarding/company");
+});
 app.use(paymentProofPublicRouter);
 
 // Serve the built frontend whenever the bundle is available. Production always
@@ -120,8 +137,18 @@ if (process.env.DISABLE_BACKGROUND_SCHEDULERS !== "true") {
   // Start background services
   startFollowUpScheduler();
 
-  // Auto-import transaksi/pesanan dari Supabase logistic_orders → ai_tasks (real-time)
-  startOrderSyncScheduler();
+  // Logistic Orders integration is opt-in outside production. CST-DEV currently
+  // does not use this feed; polling it every 30 seconds wastes database I/O and
+  // repeatedly retries during upstream incidents. Set LOGISTIC_ORDER_SYNC_ENABLED=true
+  // only when the integration is intentionally enabled in a non-production runtime.
+  const logisticOrderSyncEnabled =
+    process.env.LOGISTIC_ORDER_SYNC_ENABLED === "true" ||
+    (process.env.LOGISTIC_ORDER_SYNC_ENABLED !== "false" && process.env.NODE_ENV === "production");
+  if (logisticOrderSyncEnabled) {
+    startOrderSyncScheduler();
+  } else {
+    logger.info("Logistic Order Sync disabled for this runtime");
+  }
 
   // Governance: escalation rules + approval timeout scanner
   startEscalationScheduler();
@@ -129,8 +156,17 @@ if (process.env.DISABLE_BACKGROUND_SCHEDULERS !== "true") {
   // Sprint 5E: Intelligence Readiness Layer — nightly refresh at 00:30
   startIntelScheduler();
 
-  // Sprint 7D: Fleet Scheduler — risk, cost, maintenance, fuel anomaly
-  startFleetScheduler();
+  // Fleet automation in this AI Task runtime is opt-in outside production.
+  // The standalone Fleet service remains separate; avoid duplicate DEV scans
+  // against CST-DEV until Fleet jobs are intentionally enabled here.
+  const fleetSchedulerEnabled =
+    process.env.FLEET_SCHEDULER_ENABLED === "true" ||
+    (process.env.FLEET_SCHEDULER_ENABLED !== "false" && process.env.NODE_ENV === "production");
+  if (fleetSchedulerEnabled) {
+    startFleetScheduler();
+  } else {
+    logger.info("Fleet Scheduler disabled for this runtime");
+  }
 
   // Sprint 10A-5: Executive Daily Briefing — 07:00 WIB
   startExecutiveBriefingScheduler();

@@ -1,0 +1,8 @@
+[Unit]
+Description=CST-DEV B001-06 run one read-only comparison on a new authorized window
+
+[Path]
+PathChanged=/etc/ai-task/b00106-successor-activation/automated-review/window.json
+Unit=b00106-automated-review.service
+TriggerLimitIntervalSec=15min
+TriggerLimitBurst=2

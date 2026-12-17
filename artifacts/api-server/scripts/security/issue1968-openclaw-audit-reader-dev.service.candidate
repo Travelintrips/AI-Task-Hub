@@ -1,0 +1,55 @@
+[Unit]
+Description=CST-DEV Issue #1968 read-only OpenClaw identity and exact-bundle read-coverage reader (candidate, default OFF)
+ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/enable-openclaw-audit-reader
+ConditionPathExists=/var/lib/cst1968-audit-snapshot/openclaw-identity.sqlite
+ConditionPathExists=/var/lib/cst1968-audit-snapshot/openclaw-coverage.sqlite
+Requires=cst1968-openclaw-snapshot-dev.service cst1968-openclaw-coverage-snapshot-dev.service cst1968-audit-dev.socket
+After=cst1968-openclaw-snapshot-dev.service cst1968-openclaw-coverage-snapshot-dev.service cst1968-audit-dev.socket
+
+[Service]
+Type=simple
+User=cst1968-audit
+Group=cst1968-audits
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_ENABLED=false
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_PATH=/var/lib/cst1968-audit-snapshot/openclaw-identity.sqlite
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_UID=0
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_DB_GID=971
+Environment=CST_DEV_ISSUE1968_OPENCLAW_COVERAGE_DB_PATH=/var/lib/cst1968-audit-snapshot/openclaw-coverage.sqlite
+Environment=CST_DEV_ISSUE1968_OPENCLAW_COVERAGE_DB_UID=0
+Environment=CST_DEV_ISSUE1968_OPENCLAW_COVERAGE_DB_GID=971
+Environment=CST_DEV_ISSUE1968_OPENCLAW_COVERAGE_SOURCE_UID=1000
+Environment=CST_DEV_ISSUE1968_OPENCLAW_COVERAGE_SOURCE_GID=1000
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_SOCKET=/run/cst1968-audit/read.sock
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_UID=972
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_READER_GID=971
+Environment=CST_DEV_ISSUE1968_OPENCLAW_AUDIT_SOCKET_GID=971
+Environment=CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_UID=971
+Environment=CST_DEV_ISSUE1968_ALLOWED_EVIDENCE_READER_GID=970
+BindReadOnlyPaths=/var/lib/cst1968-audit-snapshot:/var/lib/cst1968-audit-snapshot
+ExecStart=/usr/bin/python3 -I -B /opt/cst1968-audit/audit_reader.py
+UMask=0077
+Restart=no
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=/var/lib/docker /root /home
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+ProcSubset=pid
+ReadOnlyPaths=/var/lib/cst1968-audit-snapshot
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+StandardOutput=journal
+StandardError=journal

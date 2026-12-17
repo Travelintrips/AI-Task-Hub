@@ -1,0 +1,15 @@
+# Explicit DEV opt-in only; no credentials or worker changes.
+services:
+  app:
+    environment:
+      B00106_RECOVERY_OTP_HTTP_ENABLED: "true"
+      B00106_RECOVERY_REVIEW_PR: ${B00106_RECOVERY_REVIEW_PR:?required}
+      B00106_RECOVERY_REVIEW_HEAD: ${B00106_RECOVERY_REVIEW_HEAD:?required}
+      B00106_RECOVERY_REVIEW_MERGE: ${B00106_RECOVERY_REVIEW_MERGE:?required}
+    volumes:
+      - type: bind
+        source: /run/cst-b00106-recovery
+        target: /run/cst-b00106-recovery
+        read_only: true
+        bind:
+          create_host_path: false

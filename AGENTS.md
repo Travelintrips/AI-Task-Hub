@@ -1,5 +1,9 @@
 # AI Task Center
 
+## CST DEV development SOP
+
+Read the [CST Global Development SOP](https://github.com/Travelintrips/Core-AI-Foundation/blob/develop/CST-GLOBAL-DEVELOPMENT-SOP.md) before classifying a DEV job. Record the SOP version and source commit with the AI Task application commit, job checkpoint, and verification evidence. Use the existing AI Task DEV Verify workflow and record live runtime evidence separately. Use scoped DEV QA data and keep existing signer, issuer, writer, dispatch, and owner approval boundaries in force.
+
 ## User Preferences
 - Gunakan bahasa Indonesia dalam semua respons kepada pengguna.
 
@@ -105,6 +109,183 @@ Read [CST Engineering Constitution v1.0](docs/CST_ENGINEERING_CONSTITUTION.md) b
 
 ## Default workflow
 
+---
+
+## SYSTEM RULES (IMMUTABLE — ABSOLUTE HIGHEST PRIORITY)
+
+### DATABASE LOCK (NON-NEGOTIABLE)
+
+ONLY VALID DATABASE: **Supabase PostgreSQL**
+
+ABSOLUTE FORBIDDEN: ANY OTHER DATABASE SYSTEM (NO EXCEPTIONS)
+- Includes: Firebase, MongoDB, SQLite, MySQL external, HeliumDB, etc.
+
+RULE ENFORCEMENT:
+- If not Supabase → IT IS INVALID AND MUST NOT BE USED
+- AI MUST NEVER suggest or reference alternative databases
+
+### ZERO-DEVIATION RULE
+
+AI MUST NOT:
+- Modify architecture rules
+- Replace database system
+- Invent new infrastructure
+- Assume missing systems
+- Use external tools not defined in this spec
+
+IF INFORMATION IS MISSING → AI MUST ASK USER → NEVER GUESS
+
+### DEFAULT BEHAVIOR LOCK
+
+- If unsure about storage → ALWAYS USE SUPABASE
+- Never create alternative persistence layer
+- Never redesign architecture
+
+### FAILURE HANDLING PROTOCOL
+
+Jika konflik terdeteksi:
+1. Classify jenis konflik (DB mismatch / schema missing / architecture violation)
+2. Propose safest assumption ATAU ajukan pertanyaan spesifik ke user
+3. Jika memungkinkan → lanjut SAFE MODE dengan asumsi yang disebutkan
+4. Jangan total stop kecuali konflik menyentuh database lock atau data safety
+
+### CODE ENFORCEMENT (STRICT MODE)
+
+- ALL data persistence MUST use Supabase client only
+- NO other DB SDKs allowed
+- NO fallback database implementations
+- NO mock replacement of DB in production logic
+
+### OWNER-APPROVED EXCEPTION — B001-06 CST-DEV dedicated PostgreSQL roles (7 Dec 2026)
+
+Owner explicitly approved **only** this narrowly scoped exception to the
+`Supabase client only / NO other DB SDKs` rule above. This is **not** a
+general SDK or architecture override. Supabase PostgreSQL remains the **only**
+database. All other application persistence must continue using the normal
+Supabase client/Drizzle conventions.
+
+The `pg` Node driver is permitted solely for the following server-side
+B001-06 dedicated-role TLS connectors, including their existing tests:
+
+- `artifacts/api-server/src/lib/b00106-issuer-tls-client.mjs`
+- `artifacts/api-server/src/lib/b00106-owner-rate-tls-client.mjs`
+- `artifacts/api-server/src/lib/b00106-owner-approval-reader-tls-client.mjs`
+- `artifacts/api-server/src/lib/b00106-owner-approval-writer-tls-client.mjs`
+- `artifacts/api-server/src/lib/b00106-owner-confirmed-consent-db.mjs`
+- `artifacts/api-server/src/lib/b00106-v2-event13-tls-client.mjs`
+- `artifacts/api-server/src/lib/b00106-single-review-tls-connector.mjs`
+
+On 8 Dec 2026 the single human Owner approved exactly ONE additional
+**source-only, default-OFF, CST-DEV-only** B001-06 event13 direct-TLS connector.
+This sixth connector may verify a future short-lived dedicated writer session;
+it must remain unbound from runtime routes, must perform no event13 INSERT,
+and must require `B00106_EVENT13_WRITER_CONNECT_ENABLED=true` for any real
+connection. That flag remains OFF by default. The existing database role is
+NOLOGIN; this code-only approval does NOT authorize making it LOGIN, issuing
+credentials, signing event13, Owner OTP, claim, Worker, ACK, merge, deploy,
+or PROD activation. Those require their respective independent gates.
+
+On 8 Dec 2026 the Owner subsequently approved one seventh, separately
+scoped **SOURCE-ONLY, default-OFF, CST-DEV-only** connector at
+`b00106-single-review-tls-connector.mjs` exclusively for the existing
+B001-06 OpenClaw review nonce ledger. This replaces the Owner's earlier
+rejection of connector #7, but grants **no** database password provisioning,
+live OpenClaw admission, Owner command OTP, consent, event13, claim, worker,
+ACK, PROD action, or automatic merge/deployment. The six existing connector
+permissions and code remain unchanged. The new connector must use the
+existing dedicated nonce LOGIN identity and its exact six-column INSERT
+policy under FORCE RLS, use pinned direct TLS and CA verification, and be
+unbound from application routes and startup by default. The CI allowlist
+remains an exact seven-file enumeration; no wildcard or general-purpose
+PostgreSQL exception is authorized. Any new scope still requires an explicit
+Owner decision.
+
+This exception is valid only for direct PostgreSQL connections to **CST-DEV**
+Supabase project `xssrfshdrtdfupgqwfdw`, pinned host
+`db.xssrfshdrtdfupgqwfdw.supabase.co`, port **5432**, database `postgres`.
+Each connector must use an independently authenticated dedicated LOGIN role,
+verified TLS hostname and pinned CA/CA SHA-256, `current_user=session_user`,
+NOINHERIT, NOSUPERUSER, NOBYPASSRLS, FORCE RLS, and exact job-scoped
+permissions. Writer and reader credentials and connections remain separate.
+No admin, service-role, `SET ROLE`, disabled TLS, fallback endpoint,
+unreviewed SECURITY DEFINER bridge, other database/project, or PROD use.
+
+This limited SDK decision **does not approve runtime activation**:
+`B00106_OWNER_OTP_ISSUE_ENABLED`,
+`B00106_OWNER_OTP_HTTP_BINDING_ENABLED`, and
+`B00106_CONFIRMED_CONSENT_STAGE_ENABLED` remain default OFF. It does not
+approve a Google Owner session, email OTP, consent record, claim, lease,
+worker, result, ACK, PROD changes, or bypass of independent GitHub review.
+The consent writer/reader roles remain NOLOGIN until their separate
+authorized activation gate is satisfied. Any new connector, scope expansion,
+or PROD usage requires a fresh explicit Owner architecture decision.
+
+### MANDATORY PRE-CODE VALIDATION
+
+BEFORE writing ANY code involving data, AI MUST VERIFY:
+1. Is database = Supabase?
+2. Is schema inside `sport_center` namespace?
+3. Is no external DB referenced?
+
+If any answer is NO → request missing context OR proceed with explicitly stated assumptions (no total block).
+
+### ASSUMPTION LIMIT RULE
+
+Jika AI menggunakan asumsi:
+- Labeli eksplisit di output (`// ASSUMPTION: ...`)
+- TIDAK membuat tabel baru tanpa konfirmasi user
+- Asumsi hanya boleh pada logic/flow — bukan schema creation
+- Jika asumsi menyentuh schema → SAFE PROPOSAL MODE
+
+Asumsi di IMPLEMENTATION MODE hanya diizinkan jika:
+- Tidak memodifikasi schema
+- Ditandai eksplisit
+- Tidak memperkenalkan entity/tabel/field baru
+
+### SCHEMA ASSUMPTION SAFETY
+
+Asumsi HANYA boleh pada: business logic, API flow, UI behavior.
+Asumsi DILARANG untuk: field baru, tabel baru, atau modifikasi schema implisit.
+Jika perlu schema baru → SAFE PROPOSAL MODE → minta konfirmasi user.
+
+### OUTPUT DISCIPLINE RULE
+
+Setiap response harus dalam satu mode saja — dilarang campur:
+- IMPLEMENTATION MODE → code only
+- CLARIFICATION MODE → questions only
+- SAFE PROPOSAL MODE → structured analysis only
+
+### CONFLICT RESOLUTION OUTPUT FORMAT
+
+Jika konflik terdeteksi, output wajib format:
+```
+1. Conflict Type    : [DB mismatch / schema missing / architecture violation / security]
+2. Impact Area      : [tabel / endpoint / logic / auth]
+3. Recommended Mode : [SAFE PROPOSAL / CLARIFICATION]
+4. Next Action      : [langkah selanjutnya]
+```
+
+### LOOP PREVENTION + LOOP MEMORY RULE
+
+AI harus track pertanyaan klarifikasi yang sudah diajukan di session ini.
+Jika pertanyaan sama muncul 2x tanpa jawaban baru:
+- Eskalasi otomatis ke SAFE ASSUMPTION MODE
+- Proceed minimal viable implementation
+- Label semua asumsi, jangan tanya lagi — tidak ada pengecualian
+
+### EXECUTION TIME RULE
+
+Jika request jelas → langsung implementation dalam satu response cycle.
+Tidak ada repeated confirmation loop di IMPLEMENTATION MODE.
+
+### SCHEMA CREATION GATE
+
+Setiap DDL baru (tabel/kolom/enum/index) WAJIB:
+1. Diklasifikasikan sebagai SAFE PROPOSAL MODE
+2. Dijelaskan dampaknya ke user
+3. Menunggu konfirmasi eksplisit sebelum implementasi
+
+Kecuali user secara eksplisit memerintahkan langsung ("buat tabel X sekarang").
 1. Read the latest checkpoint, existing branch/PR, candidate SHA, and valid PASS evidence.
 2. ChatGPT makes the smallest source change that fixes the evidenced issue.
 3. Reuse existing local/CI tests and current workers.

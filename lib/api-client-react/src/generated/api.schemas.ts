@@ -5,6 +5,1187 @@
  * AI Task Center API specification
  * OpenAPI spec version: 0.1.0
  */
+export type Issue1947Phase0PreconsentStatusKind = typeof Issue1947Phase0PreconsentStatusKind[keyof typeof Issue1947Phase0PreconsentStatusKind];
+
+
+export const Issue1947Phase0PreconsentStatusKind = {
+  CST_DEV_PHASE0_PRECONSENT_STATUS_V1: 'CST_DEV_PHASE0_PRECONSENT_STATUS_V1',
+} as const;
+
+export type Issue1947Phase0PreconsentStatusPurpose = typeof Issue1947Phase0PreconsentStatusPurpose[keyof typeof Issue1947Phase0PreconsentStatusPurpose];
+
+
+export const Issue1947Phase0PreconsentStatusPurpose = {
+  CST_DEV_ISSUE1947_PHASE0_RUNTIME_CUTOVER_V1: 'CST_DEV_ISSUE1947_PHASE0_RUNTIME_CUTOVER_V1',
+} as const;
+
+export type Issue1947Phase0PreconsentStatusAction = typeof Issue1947Phase0PreconsentStatusAction[keyof typeof Issue1947Phase0PreconsentStatusAction];
+
+
+export const Issue1947Phase0PreconsentStatusAction = {
+  APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY: 'APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY',
+} as const;
+
+export interface Issue1947Phase0PreconsentStatus {
+  kind: Issue1947Phase0PreconsentStatusKind;
+  purpose: Issue1947Phase0PreconsentStatusPurpose;
+  action: Issue1947Phase0PreconsentStatusAction;
+  /** @pattern ^[a-f0-9]{40}$ */
+  targetSourceSha: string;
+  /** @pattern ^[a-f0-9]{64}$ */
+  csrf: string;
+  requiresFreshGoogleStepUp: true;
+  cutoverIntentRecorded: false;
+  releaseAuthorized: false;
+  devRuntimeActivated: false;
+  prodAuthorized: false;
+}
+
+export type Issue1947Phase0PreconsentIssueRequestExplicitAction = typeof Issue1947Phase0PreconsentIssueRequestExplicitAction[keyof typeof Issue1947Phase0PreconsentIssueRequestExplicitAction];
+
+
+export const Issue1947Phase0PreconsentIssueRequestExplicitAction = {
+  APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY: 'APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY',
+} as const;
+
+export interface Issue1947Phase0PreconsentIssueRequest {
+  explicitAction: Issue1947Phase0PreconsentIssueRequestExplicitAction;
+  /**
+     * @minLength 20
+     * @maxLength 8192
+     */
+  googleAccessToken: string;
+}
+
+export type Issue1947Phase0PreconsentConfirmRequestExplicitAction = typeof Issue1947Phase0PreconsentConfirmRequestExplicitAction[keyof typeof Issue1947Phase0PreconsentConfirmRequestExplicitAction];
+
+
+export const Issue1947Phase0PreconsentConfirmRequestExplicitAction = {
+  APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY: 'APPROVE_DEV_PHASE0_RUNTIME_CUTOVER_ONLY',
+} as const;
+
+export interface Issue1947Phase0PreconsentConfirmRequest {
+  explicitAction: Issue1947Phase0PreconsentConfirmRequestExplicitAction;
+  /**
+     * @minLength 20
+     * @maxLength 8192
+     */
+  googleAccessToken: string;
+  challengeId: string;
+  /** @pattern ^[0-9]{8}$ */
+  otp: string;
+}
+
+export type Issue1947Phase0PreconsentIssuedCode = typeof Issue1947Phase0PreconsentIssuedCode[keyof typeof Issue1947Phase0PreconsentIssuedCode];
+
+
+export const Issue1947Phase0PreconsentIssuedCode = {
+  CUTOVER_OTP_SENT: 'CUTOVER_OTP_SENT',
+} as const;
+
+export interface Issue1947Phase0PreconsentIssued {
+  code: Issue1947Phase0PreconsentIssuedCode;
+  challengeId: string;
+  expiresAt: string;
+  cutoverIntentRecorded: false;
+  releaseAuthorized: false;
+  schemaAuthorized: false;
+  loginRoleAuthorized: false;
+  workerDispatchAuthorized: false;
+  devRuntimeActivated: false;
+  prodAuthorized: false;
+}
+
+export type Issue1947Phase0PreconsentConfirmedCode = typeof Issue1947Phase0PreconsentConfirmedCode[keyof typeof Issue1947Phase0PreconsentConfirmedCode];
+
+
+export const Issue1947Phase0PreconsentConfirmedCode = {
+  CUTOVER_INTENT_RECORDED: 'CUTOVER_INTENT_RECORDED',
+} as const;
+
+export interface Issue1947Phase0PreconsentConfirmed {
+  code: Issue1947Phase0PreconsentConfirmedCode;
+  receiptId: string;
+  /** @pattern ^[a-f0-9]{64}$ */
+  receiptSha256: string;
+  cutoverIntentRecorded: true;
+  releaseAuthorized: false;
+  schemaAuthorized: false;
+  loginRoleAuthorized: false;
+  workerDispatchAuthorized: false;
+  devRuntimeActivated: false;
+  prodAuthorized: false;
+}
+
+export type B00106IdentityOtpStatusKind = typeof B00106IdentityOtpStatusKind[keyof typeof B00106IdentityOtpStatusKind];
+
+
+export const B00106IdentityOtpStatusKind = {
+  B00106_DEV_IDENTITY_OTP_STATUS_V1: 'B00106_DEV_IDENTITY_OTP_STATUS_V1',
+} as const;
+
+export type B00106IdentityOtpStatusReleaseDecision = typeof B00106IdentityOtpStatusReleaseDecision[keyof typeof B00106IdentityOtpStatusReleaseDecision];
+
+
+export const B00106IdentityOtpStatusReleaseDecision = {
+  NO_GO: 'NO_GO',
+} as const;
+
+export interface B00106IdentityOtpStatus {
+  kind: B00106IdentityOtpStatusKind;
+  configured: boolean;
+  requiresFreshGoogleLogin: true;
+  identityOnly: true;
+  /** @nullable */
+  csrf: string | null;
+  ownerApprovalRecorded: false;
+  consentEvidenceStored: false;
+  grantsClaim: false;
+  grantsWorker: false;
+  grantsAck: false;
+  releaseDecision: B00106IdentityOtpStatusReleaseDecision;
+}
+
+export type B00106IdentityOtpIssueRequestPurpose = typeof B00106IdentityOtpIssueRequestPurpose[keyof typeof B00106IdentityOtpIssueRequestPurpose];
+
+
+export const B00106IdentityOtpIssueRequestPurpose = {
+  VERIFY_OWNER_IDENTITY_B00106_DEV_V1: 'VERIFY_OWNER_IDENTITY_B00106_DEV_V1',
+} as const;
+
+export interface B00106IdentityOtpIssueRequest {
+  /**
+     * @minLength 43
+     * @maxLength 43
+     */
+  csrf: string;
+  /**
+     * @minLength 20
+     * @maxLength 8192
+     */
+  googleAccessToken: string;
+  purpose: B00106IdentityOtpIssueRequestPurpose;
+}
+
+export type B00106IdentityOtpConfirmRequestPurpose = typeof B00106IdentityOtpConfirmRequestPurpose[keyof typeof B00106IdentityOtpConfirmRequestPurpose];
+
+
+export const B00106IdentityOtpConfirmRequestPurpose = {
+  VERIFY_OWNER_IDENTITY_B00106_DEV_V1: 'VERIFY_OWNER_IDENTITY_B00106_DEV_V1',
+} as const;
+
+export interface B00106IdentityOtpConfirmRequest {
+  /**
+     * @minLength 43
+     * @maxLength 43
+     */
+  csrf: string;
+  /**
+     * @minLength 20
+     * @maxLength 8192
+     */
+  googleAccessToken: string;
+  purpose: B00106IdentityOtpConfirmRequestPurpose;
+  /**
+     * @minLength 43
+     * @maxLength 43
+     */
+  ticket: string;
+  /** @pattern ^[0-9]{8}$ */
+  otp: string;
+}
+
+export type B00106IdentityOtpIssuedKind = typeof B00106IdentityOtpIssuedKind[keyof typeof B00106IdentityOtpIssuedKind];
+
+
+export const B00106IdentityOtpIssuedKind = {
+  B00106_DEV_IDENTITY_OTP_ISSUED: 'B00106_DEV_IDENTITY_OTP_ISSUED',
+} as const;
+
+export type B00106IdentityOtpIssuedReleaseDecision = typeof B00106IdentityOtpIssuedReleaseDecision[keyof typeof B00106IdentityOtpIssuedReleaseDecision];
+
+
+export const B00106IdentityOtpIssuedReleaseDecision = {
+  NO_GO: 'NO_GO',
+} as const;
+
+export interface B00106IdentityOtpIssued {
+  kind: B00106IdentityOtpIssuedKind;
+  ticket: string;
+  expiresAt: number;
+  identityOnly: true;
+  ownerApprovalRecorded: false;
+  consentEvidenceStored: false;
+  grantsClaim: false;
+  grantsWorker: false;
+  grantsAck: false;
+  releaseDecision: B00106IdentityOtpIssuedReleaseDecision;
+}
+
+export type B00106IdentityOtpConfirmedKind = typeof B00106IdentityOtpConfirmedKind[keyof typeof B00106IdentityOtpConfirmedKind];
+
+
+export const B00106IdentityOtpConfirmedKind = {
+  B00106_DEV_OWNER_IDENTITY_VERIFIED: 'B00106_DEV_OWNER_IDENTITY_VERIFIED',
+} as const;
+
+export type B00106IdentityOtpConfirmedReleaseDecision = typeof B00106IdentityOtpConfirmedReleaseDecision[keyof typeof B00106IdentityOtpConfirmedReleaseDecision];
+
+
+export const B00106IdentityOtpConfirmedReleaseDecision = {
+  NO_GO: 'NO_GO',
+} as const;
+
+export interface B00106IdentityOtpConfirmed {
+  kind: B00106IdentityOtpConfirmedKind;
+  identityVerified: true;
+  identityOnly: true;
+  approvalEvidenceStored: false;
+  ownerApprovalRecorded: false;
+  consentEvidenceStored: false;
+  grantsClaim: false;
+  grantsWorker: false;
+  grantsAck: false;
+  releaseDecision: B00106IdentityOtpConfirmedReleaseDecision;
+}
+
+export type B00106OwnerOtpStatusKind = typeof B00106OwnerOtpStatusKind[keyof typeof B00106OwnerOtpStatusKind];
+
+
+export const B00106OwnerOtpStatusKind = {
+  B00106_DEV_OWNER_OTP_HTTP_STATUS_V1: 'B00106_DEV_OWNER_OTP_HTTP_STATUS_V1',
+} as const;
+
+export type B00106OwnerOtpStatusReleaseDecision = typeof B00106OwnerOtpStatusReleaseDecision[keyof typeof B00106OwnerOtpStatusReleaseDecision];
+
+
+export const B00106OwnerOtpStatusReleaseDecision = {
+  NO_GO: 'NO_GO',
+} as const;
+
+export type B00106OwnerOtpStatusPriorConsentStatus = typeof B00106OwnerOtpStatusPriorConsentStatus[keyof typeof B00106OwnerOtpStatusPriorConsentStatus];
+
+
+export const B00106OwnerOtpStatusPriorConsentStatus = {
+  RECORDED_SAME_REVIEW: 'RECORDED_SAME_REVIEW',
+  RECORDED_DIFFERENT_REVIEW: 'RECORDED_DIFFERENT_REVIEW',
+  RECORDED_DIFFERENT_SOURCE: 'RECORDED_DIFFERENT_SOURCE',
+  RECORDED_REVIEW_UNVERIFIED: 'RECORDED_REVIEW_UNVERIFIED',
+} as const;
+
+export interface B00106OwnerOtpStatus {
+  kind: B00106OwnerOtpStatusKind;
+  configured: boolean;
+  requiresFreshGoogleLogin: boolean;
+  ownerApprovalRecorded: boolean;
+  grantsClaim: boolean;
+  grantsAck: boolean;
+  releaseDecision: B00106OwnerOtpStatusReleaseDecision;
+  priorConsentStatus?: B00106OwnerOtpStatusPriorConsentStatus;
+  priorConsentConfirmedAt?: string;
+}
+
+export interface B00106OwnerIdentityPreflightRequest {
+  /**
+     * @minLength 20
+     * @maxLength 8192
+     */
+  accessToken: string;
+}
+
+export type B00106OwnerIdentityPreflightResponseEnvironment = typeof B00106OwnerIdentityPreflightResponseEnvironment[keyof typeof B00106OwnerIdentityPreflightResponseEnvironment];
+
+
+export const B00106OwnerIdentityPreflightResponseEnvironment = {
+  DEV: 'DEV',
+} as const;
+
+export type B00106OwnerIdentityPreflightResponseB00106SingleOwner = {
+  providerAndActiveOwnerMatched: boolean;
+  /**
+     * @maxLength 43
+     * @nullable
+     */
+  httpCsrfChallenge: string | null;
+  [key: string]: unknown;
+ };
+
+export interface B00106OwnerIdentityPreflightResponse {
+  environment: B00106OwnerIdentityPreflightResponseEnvironment;
+  identityMatched: boolean;
+  b00106SingleOwner: B00106OwnerIdentityPreflightResponseB00106SingleOwner;
+  [key: string]: unknown;
+ }
+
+export type B00106OwnerOtpIssueRequestConsent = typeof B00106OwnerOtpIssueRequestConsent[keyof typeof B00106OwnerOtpIssueRequestConsent];
+
+
+export const B00106OwnerOtpIssueRequestConsent = {
+  APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1: 'APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1',
+} as const;
+
+export interface B00106OwnerOtpIssueRequest {
+  /**
+     * @minLength 43
+     * @maxLength 43
+     */
+  csrf: string;
+  /**
+     * @minLength 20
+     * @maxLength 8192
+     */
+  googleAccessToken: string;
+  consent: B00106OwnerOtpIssueRequestConsent;
+}
+
+export type B00106OwnerOtpConfirmRequestConsent = typeof B00106OwnerOtpConfirmRequestConsent[keyof typeof B00106OwnerOtpConfirmRequestConsent];
+
+
+export const B00106OwnerOtpConfirmRequestConsent = {
+  APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1: 'APPROVE_B00106_CST_DEV_SINGLE_OWNER_V1',
+} as const;
+
+export interface B00106OwnerOtpConfirmRequest {
+  /**
+     * @minLength 43
+     * @maxLength 43
+     */
+  csrf: string;
+  /**
+     * @minLength 20
+     * @maxLength 8192
+     */
+  googleAccessToken: string;
+  consent: B00106OwnerOtpConfirmRequestConsent;
+  /**
+     * @minLength 60
+     * @maxLength 4096
+     */
+  ticket: string;
+  /**
+     * @minLength 8
+     * @maxLength 8
+     * @pattern ^[0-9]{8}$
+     */
+  otp: string;
+}
+
+export type B00106OwnerOtpIssuedResponseKind = typeof B00106OwnerOtpIssuedResponseKind[keyof typeof B00106OwnerOtpIssuedResponseKind];
+
+
+export const B00106OwnerOtpIssuedResponseKind = {
+  B00106_SINGLE_OWNER_OTP_ISSUED: 'B00106_SINGLE_OWNER_OTP_ISSUED',
+} as const;
+
+export type B00106OwnerOtpIssuedResponseReleaseDecision = typeof B00106OwnerOtpIssuedResponseReleaseDecision[keyof typeof B00106OwnerOtpIssuedResponseReleaseDecision];
+
+
+export const B00106OwnerOtpIssuedResponseReleaseDecision = {
+  NO_GO_OWNER_OTP_SOURCE_ONLY: 'NO_GO_OWNER_OTP_SOURCE_ONLY',
+} as const;
+
+export interface B00106OwnerOtpIssuedResponse {
+  kind: B00106OwnerOtpIssuedResponseKind;
+  /**
+     * @minLength 60
+     * @maxLength 4096
+     */
+  ticket: string;
+  /** Milliseconds after Unix epoch */
+  expiresAt: number;
+  ownerApprovalRecorded: boolean;
+  grantsClaim: boolean;
+  grantsAck: boolean;
+  releaseDecision: B00106OwnerOtpIssuedResponseReleaseDecision;
+}
+
+export type B00106OwnerOtpConfirmedResponseKind = typeof B00106OwnerOtpConfirmedResponseKind[keyof typeof B00106OwnerOtpConfirmedResponseKind];
+
+
+export const B00106OwnerOtpConfirmedResponseKind = {
+  B00106_SINGLE_OWNER_OTP_SOURCE_PRECHECK: 'B00106_SINGLE_OWNER_OTP_SOURCE_PRECHECK',
+} as const;
+
+export type B00106OwnerOtpConfirmedResponseReleaseDecision = typeof B00106OwnerOtpConfirmedResponseReleaseDecision[keyof typeof B00106OwnerOtpConfirmedResponseReleaseDecision];
+
+
+export const B00106OwnerOtpConfirmedResponseReleaseDecision = {
+  NO_GO_INDEPENDENT_APPROVAL_EVENT_NOT_RECORDED: 'NO_GO_INDEPENDENT_APPROVAL_EVENT_NOT_RECORDED',
+  NO_GO_RELEASE_SEPARATELY_AUTHORIZED: 'NO_GO_RELEASE_SEPARATELY_AUTHORIZED',
+} as const;
+
+export interface B00106OwnerOtpConfirmedResponse {
+  kind: B00106OwnerOtpConfirmedResponseKind;
+  otpPortReportedConsumed: boolean;
+  otpIndependentlyDbVerified: boolean;
+  approvalEvidenceStored: boolean;
+  consentEvidenceStored: boolean;
+  ownerApprovalRecorded: boolean;
+  grantsClaim: boolean;
+  grantsAck: boolean;
+  releaseDecision: B00106OwnerOtpConfirmedResponseReleaseDecision;
+}
+
+export type AutonomousBatchDetailResponseBatch = {
+  id: string;
+  label: string;
+  company_id: string;
+  created_at: string;
+};
+
+export interface AutonomousBatchJobReadback {
+  job_key: string;
+  title: string;
+  status: string;
+  /** @nullable */
+  assigned_worker: string | null;
+  /** @nullable */
+  checkpoint: string | null;
+  evidence: string[];
+  /** @nullable */
+  bridge_job_id: string | null;
+  /** @nullable */
+  bridge_callback_id: string | null;
+  updated_at: string;
+}
+
+export interface AutonomousBatchDetailResponse {
+  batch: AutonomousBatchDetailResponseBatch;
+  jobs: AutonomousBatchJobReadback[];
+}
+
+export type OwnerBridgeRegistryResponseJobsItem = {
+  id: string;
+  source: string;
+  /** @nullable */
+  external_id: string | null;
+  status: string;
+  /** @nullable */
+  owner: string | null;
+  /** @nullable */
+  callback_received_at: string | null;
+  /** @nullable */
+  result_verified_at: string | null;
+  [key: string]: unknown;
+ };
+
+export interface OwnerBridgeRegistryResponse {
+  /** @maxItems 100 */
+  jobs: OwnerBridgeRegistryResponseJobsItem[];
+  [key: string]: unknown;
+ }
+
+export type B00106ConfigurationProvider = typeof B00106ConfigurationProvider[keyof typeof B00106ConfigurationProvider];
+
+
+export const B00106ConfigurationProvider = {
+  openai: 'openai',
+} as const;
+
+export interface B00106Configuration {
+  /**
+     * @minLength 1
+     * @maxLength 120
+     * @pattern ^[a-zA-Z0-9._:-]+$
+     */
+  releaseId: string;
+  /** @pattern ^[a-f0-9]{40}$ */
+  sourceCommit: string;
+  provider: B00106ConfigurationProvider;
+  /**
+     * @minLength 1
+     * @maxLength 100
+     * @pattern ^[a-zA-Z0-9._:-]+$
+     */
+  model: string;
+  /**
+     * Approved absolute Windows node.exe path
+     * @minLength 1
+     * @maxLength 260
+     */
+  node: string;
+}
+
+export interface B00106AdmissionResponse {
+  enabled: boolean;
+  proposal: boolean;
+  predecessorReady: boolean;
+  config: B00106Configuration | null;
+}
+
+export type B00106FunctionalAcceptanceRequestAcceptanceKind = typeof B00106FunctionalAcceptanceRequestAcceptanceKind[keyof typeof B00106FunctionalAcceptanceRequestAcceptanceKind];
+
+
+export const B00106FunctionalAcceptanceRequestAcceptanceKind = {
+  FUNCTIONAL: 'FUNCTIONAL',
+} as const;
+
+export interface B00106FunctionalAcceptanceRequest {
+  acceptanceKind: B00106FunctionalAcceptanceRequestAcceptanceKind;
+}
+
+export type B00106FunctionalAcceptanceResponseJobKey = typeof B00106FunctionalAcceptanceResponseJobKey[keyof typeof B00106FunctionalAcceptanceResponseJobKey];
+
+
+export const B00106FunctionalAcceptanceResponseJobKey = {
+  'B001-06': 'B001-06',
+} as const;
+
+export type B00106FunctionalAcceptanceResponseStatus = typeof B00106FunctionalAcceptanceResponseStatus[keyof typeof B00106FunctionalAcceptanceResponseStatus];
+
+
+export const B00106FunctionalAcceptanceResponseStatus = {
+  PASS: 'PASS',
+} as const;
+
+export type B00106FunctionalAcceptanceResponseAcceptanceKind = typeof B00106FunctionalAcceptanceResponseAcceptanceKind[keyof typeof B00106FunctionalAcceptanceResponseAcceptanceKind];
+
+
+export const B00106FunctionalAcceptanceResponseAcceptanceKind = {
+  FUNCTIONAL: 'FUNCTIONAL',
+} as const;
+
+export interface B00106FunctionalAcceptanceResponse {
+  accepted: true;
+  alreadyAccepted: boolean;
+  jobKey: B00106FunctionalAcceptanceResponseJobKey;
+  status: B00106FunctionalAcceptanceResponseStatus;
+  acceptanceKind: B00106FunctionalAcceptanceResponseAcceptanceKind;
+  /** @minimum 1 */
+  evidenceCount?: number;
+}
+
+export type B00106NativeModelProvider = typeof B00106NativeModelProvider[keyof typeof B00106NativeModelProvider];
+
+
+export const B00106NativeModelProvider = {
+  openai: 'openai',
+} as const;
+
+export interface B00106NativeModel {
+  provider: B00106NativeModelProvider;
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  model: string;
+  [key: string]: unknown;
+ }
+
+export type B00106NativeEffectiveModel = B00106NativeModel & {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  responseModel: string;
+};
+
+export type B00106NativeWorkerRunStatus = typeof B00106NativeWorkerRunStatus[keyof typeof B00106NativeWorkerRunStatus];
+
+
+export const B00106NativeWorkerRunStatus = {
+  ok: 'ok',
+} as const;
+
+export type B00106NativeWorkerRunResultPayloadsItem = {
+  /**
+     * @minLength 1
+     * @maxLength 16000
+     */
+  text: string;
+  [key: string]: unknown;
+ };
+
+export type B00106NativeWorkerRunResultMetaAgentMetaProvider = typeof B00106NativeWorkerRunResultMetaAgentMetaProvider[keyof typeof B00106NativeWorkerRunResultMetaAgentMetaProvider];
+
+
+export const B00106NativeWorkerRunResultMetaAgentMetaProvider = {
+  openai: 'openai',
+} as const;
+
+export type B00106NativeWorkerRunResultMetaAgentMetaTerminalReceiptTerminalDisposition = typeof B00106NativeWorkerRunResultMetaAgentMetaTerminalReceiptTerminalDisposition[keyof typeof B00106NativeWorkerRunResultMetaAgentMetaTerminalReceiptTerminalDisposition];
+
+
+export const B00106NativeWorkerRunResultMetaAgentMetaTerminalReceiptTerminalDisposition = {
+  visible: 'visible',
+} as const;
+
+export type B00106NativeWorkerRunResultMetaAgentMetaTerminalReceipt = {
+  runId: string;
+  turnId: string;
+  sessionId: string;
+  terminalDisposition: B00106NativeWorkerRunResultMetaAgentMetaTerminalReceiptTerminalDisposition;
+  rerouted: false;
+  /** @maxItems 20 */
+  successfulToolNames: string[];
+  requested: B00106NativeModel;
+  effective: B00106NativeEffectiveModel;
+  [key: string]: unknown;
+ };
+
+export type B00106NativeWorkerRunResultMetaAgentMeta = {
+  provider: B00106NativeWorkerRunResultMetaAgentMetaProvider;
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  model: string;
+  terminalReceipt: B00106NativeWorkerRunResultMetaAgentMetaTerminalReceipt;
+  [key: string]: unknown;
+ };
+
+export type B00106NativeWorkerRunResultMeta = {
+  agentMeta: B00106NativeWorkerRunResultMetaAgentMeta;
+  [key: string]: unknown;
+ };
+
+export type B00106NativeWorkerRunResult = {
+  /**
+     * @minItems 1
+     * @maxItems 1
+     */
+  payloads: B00106NativeWorkerRunResultPayloadsItem[];
+  meta: B00106NativeWorkerRunResultMeta;
+  [key: string]: unknown;
+ };
+
+/**
+ * Actual raw OpenClaw completion. Server binds all native provider/model fields to the admitted existing OpenAI model; execute requires successful native exec. Worker text cannot supply model provenance.
+ */
+export interface B00106NativeWorkerRun {
+  status: B00106NativeWorkerRunStatus;
+  runId: string;
+  result: B00106NativeWorkerRunResult;
+  [key: string]: unknown;
+ }
+
+export type B00106FailureObservationExitCode = typeof B00106FailureObservationExitCode[keyof typeof B00106FailureObservationExitCode];
+
+
+export const B00106FailureObservationExitCode = {
+  NUMBER_65: 65,
+} as const;
+
+export interface B00106FailureObservation {
+  exitCode: B00106FailureObservationExitCode;
+  /**
+     * @minLength 1
+     * @maxLength 32768
+     */
+  artifactBytes: string;
+  /** @pattern ^[a-f0-9]{64}$ */
+  originalSha256: string;
+  outputAbsent: true;
+}
+
+export interface B00106PlanObservation {
+  /**
+     * @minLength 1
+     * @maxLength 32768
+     */
+  solutionBytes: string;
+}
+
+export type B00106ExecutionObservationExitCode = typeof B00106ExecutionObservationExitCode[keyof typeof B00106ExecutionObservationExitCode];
+
+
+export const B00106ExecutionObservationExitCode = {
+  NUMBER_0: 0,
+} as const;
+
+export interface B00106ExecutionObservation {
+  exitCode: B00106ExecutionObservationExitCode;
+  /**
+     * @minLength 1
+     * @maxLength 32768
+     */
+  artifactBytes: string;
+  /** @pattern ^[a-f0-9]{64}$ */
+  originalSha256: string;
+  /** @pattern ^[a-f0-9]{64}$ */
+  outputSha256: string;
+  /**
+     * @minLength 1
+     * @maxLength 32768
+     */
+  solutionBytes: string;
+}
+
+export interface B00106FailureRequest {
+  leaseToken: string;
+  workerRun: B00106NativeWorkerRun;
+  observation: B00106FailureObservation;
+}
+
+export interface B00106PlanRequest {
+  leaseToken: string;
+  workerRun: B00106NativeWorkerRun;
+  observation: B00106PlanObservation;
+}
+
+export interface B00106ResultRequest {
+  leaseToken: string;
+  workerRun: B00106NativeWorkerRun;
+  observation: B00106ExecutionObservation;
+}
+
+export interface B00106ClaimRequest {
+  /**
+     * @minimum 30
+     * @maximum 900
+     */
+  leaseSeconds?: number;
+}
+
+export type B00106ProofKind = typeof B00106ProofKind[keyof typeof B00106ProofKind];
+
+
+export const B00106ProofKind = {
+  B00106_FAILURE_PROOF: 'B00106_FAILURE_PROOF',
+  B00106_SOLUTION_PROOF: 'B00106_SOLUTION_PROOF',
+  B00106_EXECUTION_PROOF: 'B00106_EXECUTION_PROOF',
+} as const;
+
+export type B00106ProofVersion = typeof B00106ProofVersion[keyof typeof B00106ProofVersion];
+
+
+export const B00106ProofVersion = {
+  NUMBER_1: 1,
+} as const;
+
+export type B00106ProofBatchId = typeof B00106ProofBatchId[keyof typeof B00106ProofBatchId];
+
+
+export const B00106ProofBatchId = {
+  'cca69bba-0582-474b-aec8-1c478afbf09e': 'cca69bba-0582-474b-aec8-1c478afbf09e',
+} as const;
+
+export type B00106ProofJobKey = typeof B00106ProofJobKey[keyof typeof B00106ProofJobKey];
+
+
+export const B00106ProofJobKey = {
+  'B001-06': 'B001-06',
+} as const;
+
+/**
+ * Server-sealed phase proof with exact native report and observed bytes. Hash and lifecycle correlations are revalidated by the server.
+ */
+export interface B00106Proof {
+  kind: B00106ProofKind;
+  version: B00106ProofVersion;
+  batchId: B00106ProofBatchId;
+  jobKey: B00106ProofJobKey;
+  bridgeJobId: string;
+  /** @maxLength 180 */
+  callbackId: string;
+  operationId: string;
+  /** @pattern ^[a-f0-9]{40}$ */
+  sourceCommit: string;
+  /**
+     * @minLength 1
+     * @maxLength 120
+     */
+  releaseId: string;
+  recordedAt: string;
+  /** @pattern ^[a-f0-9]{64}$ */
+  proofHash: string;
+  [key: string]: unknown;
+ }
+
+export type B00106PreflightResponseScope = typeof B00106PreflightResponseScope[keyof typeof B00106PreflightResponseScope];
+
+
+export const B00106PreflightResponseScope = {
+  'CST-DEV-B00106-OPENAI-SOLUTION': 'CST-DEV-B00106-OPENAI-SOLUTION',
+} as const;
+
+export type B00106PreflightResponseBatchId = typeof B00106PreflightResponseBatchId[keyof typeof B00106PreflightResponseBatchId];
+
+
+export const B00106PreflightResponseBatchId = {
+  'cca69bba-0582-474b-aec8-1c478afbf09e': 'cca69bba-0582-474b-aec8-1c478afbf09e',
+} as const;
+
+export type B00106PreflightResponseJobKey = typeof B00106PreflightResponseJobKey[keyof typeof B00106PreflightResponseJobKey];
+
+
+export const B00106PreflightResponseJobKey = {
+  'B001-06': 'B001-06',
+} as const;
+
+export type B00106PreflightResponseWorkerId = typeof B00106PreflightResponseWorkerId[keyof typeof B00106PreflightResponseWorkerId];
+
+
+export const B00106PreflightResponseWorkerId = {
+  'gpt02-dev': 'gpt02-dev',
+} as const;
+
+export type B00106PreflightResponseProofs = {
+  failure?: B00106Proof;
+  solution?: B00106Proof;
+  execution?: B00106Proof;
+};
+
+export interface B00106PreflightResponse {
+  scope: B00106PreflightResponseScope;
+  batchId: B00106PreflightResponseBatchId;
+  jobKey: B00106PreflightResponseJobKey;
+  bridgeJobId: string;
+  /** @maxLength 180 */
+  callbackId: string;
+  operationId: string;
+  config: B00106Configuration;
+  workerId: B00106PreflightResponseWorkerId;
+  batchStatus: string;
+  bridgeStatus: string;
+  /** @nullable */
+  leaseExpiresAt: string | null;
+  callbackRecorded: boolean;
+  receiverVerified: boolean;
+  recoveryEligible: boolean;
+  proofs: B00106PreflightResponseProofs;
+}
+
+export type B00106ClaimResponseScope = typeof B00106ClaimResponseScope[keyof typeof B00106ClaimResponseScope];
+
+
+export const B00106ClaimResponseScope = {
+  'CST-DEV-B00106-OPENAI-SOLUTION': 'CST-DEV-B00106-OPENAI-SOLUTION',
+} as const;
+
+export type B00106ClaimResponseTaskStatus = typeof B00106ClaimResponseTaskStatus[keyof typeof B00106ClaimResponseTaskStatus];
+
+
+export const B00106ClaimResponseTaskStatus = {
+  RUNNING: 'RUNNING',
+} as const;
+
+export type B00106ClaimResponseTaskOwner = typeof B00106ClaimResponseTaskOwner[keyof typeof B00106ClaimResponseTaskOwner];
+
+
+export const B00106ClaimResponseTaskOwner = {
+  'gpt02-dev': 'gpt02-dev',
+} as const;
+
+export type B00106ClaimResponseTask = {
+  id: string;
+  status: B00106ClaimResponseTaskStatus;
+  owner: B00106ClaimResponseTaskOwner;
+  /** Private coordinator fence; never passed to the OpenClaw worker or Owner UI */
+  lease_token: string;
+  lease_until: string;
+};
+
+export interface B00106ClaimResponse {
+  accepted: true;
+  scope: B00106ClaimResponseScope;
+  task: B00106ClaimResponseTask;
+  failureProof: B00106Proof;
+  config: B00106Configuration;
+}
+
+export type B00106FailureResponseStatus = typeof B00106FailureResponseStatus[keyof typeof B00106FailureResponseStatus];
+
+
+export const B00106FailureResponseStatus = {
+  FAILED: 'FAILED',
+  PASS: 'PASS',
+} as const;
+
+export interface B00106FailureResponse {
+  recorded: true;
+  duplicate: boolean;
+  status: B00106FailureResponseStatus;
+  failureReceiptId: string;
+  proof: B00106Proof;
+}
+
+export interface B00106PlanResponse {
+  recorded: true;
+  duplicate: boolean;
+  proof: B00106Proof;
+}
+
+export type B00106ResultResponseStatus = typeof B00106ResultResponseStatus[keyof typeof B00106ResultResponseStatus];
+
+
+export const B00106ResultResponseStatus = {
+  WAITING_FOR_ACK: 'WAITING_FOR_ACK',
+  COMPLETED: 'COMPLETED',
+} as const;
+
+export interface B00106ResultResponse {
+  recorded: true;
+  duplicate: boolean;
+  status: B00106ResultResponseStatus;
+  receiptId: string;
+  proof: B00106Proof;
+}
+
+export interface B00105AdmissionResponse {
+  enabled: boolean;
+  proposal: boolean;
+  /** @nullable */
+  admissionId: string | null;
+}
+
+export type AutonomousBatchNativeWorkerRunStatus = typeof AutonomousBatchNativeWorkerRunStatus[keyof typeof AutonomousBatchNativeWorkerRunStatus];
+
+
+export const AutonomousBatchNativeWorkerRunStatus = {
+  ok: 'ok',
+} as const;
+
+export type AutonomousBatchNativeTerminalReceiptTerminalDisposition = typeof AutonomousBatchNativeTerminalReceiptTerminalDisposition[keyof typeof AutonomousBatchNativeTerminalReceiptTerminalDisposition];
+
+
+export const AutonomousBatchNativeTerminalReceiptTerminalDisposition = {
+  visible: 'visible',
+} as const;
+
+export interface AutonomousBatchNativeTerminalReceipt {
+  runId: string;
+  sessionId: string;
+  /** Must equal the actual top-level runId and receipt runId */
+  turnId: string;
+  terminalDisposition: AutonomousBatchNativeTerminalReceiptTerminalDisposition;
+  rerouted: false;
+  /**
+     * @minItems 1
+     * @maxItems 20
+     */
+  successfulToolNames: string[];
+}
+
+export type AutonomousBatchNativeWorkerRunResultPayloadsItem = {
+  /**
+     * Unchanged actual B00104_CONTROLLED_CHECKPOINT JSON. PARTIAL; exact batch/job/bridge/callback; actual sourceCommit 40hex; completedStep and remainingStep 1..500 chars; DELL b00104-evidence JSON file path and actual SHA256; 1..5 evidence references of 1..240 chars.
+     * @minLength 1
+     * @maxLength 6000
+     */
+  text: string;
+};
+
+export type AutonomousBatchNativeWorkerRunResultMetaAgentMeta = {
+  terminalReceipt: AutonomousBatchNativeTerminalReceipt;
+};
+
+export type AutonomousBatchNativeWorkerRunResultMeta = {
+  agentMeta: AutonomousBatchNativeWorkerRunResultMetaAgentMeta;
+};
+
+export type AutonomousBatchNativeWorkerRunResult = {
+  /**
+     * @minItems 1
+     * @maxItems 1
+     */
+  payloads: AutonomousBatchNativeWorkerRunResultPayloadsItem[];
+  meta: AutonomousBatchNativeWorkerRunResultMeta;
+};
+
+export interface AutonomousBatchNativeWorkerRun {
+  status: AutonomousBatchNativeWorkerRunStatus;
+  runId: string;
+  result: AutonomousBatchNativeWorkerRunResult;
+}
+
+export interface B00105FailureCheckpointRequest {
+  bridgeJobId: string;
+  /**
+     * @minLength 1
+     * @maxLength 180
+     */
+  callbackId: string;
+  expectedUpdatedAt: string;
+  failureReceiptId: string;
+  workerRun: AutonomousBatchNativeWorkerRun;
+}
+
+export type B00105FailureCheckpointResponseJobKey = typeof B00105FailureCheckpointResponseJobKey[keyof typeof B00105FailureCheckpointResponseJobKey];
+
+
+export const B00105FailureCheckpointResponseJobKey = {
+  'B001-05': 'B001-05',
+} as const;
+
+export type B00105FailureCheckpointResponseStatus = typeof B00105FailureCheckpointResponseStatus[keyof typeof B00105FailureCheckpointResponseStatus];
+
+
+export const B00105FailureCheckpointResponseStatus = {
+  FAILED: 'FAILED',
+} as const;
+
+export interface B00105FailureCheckpointResponse {
+  recorded: true;
+  duplicate: boolean;
+  jobKey: B00105FailureCheckpointResponseJobKey;
+  status: B00105FailureCheckpointResponseStatus;
+  runId: string;
+  /** @pattern ^[a-f0-9]{64}$ */
+  failureProofHash: string;
+  /** @minimum 1 */
+  evidenceCount: number;
+  updatedAt: string;
+  /**
+     * @minLength 3
+     * @maxLength 120
+     */
+  admissionId: string;
+}
+
+export type B00105FunctionalAcceptanceRequestAcceptanceKind = typeof B00105FunctionalAcceptanceRequestAcceptanceKind[keyof typeof B00105FunctionalAcceptanceRequestAcceptanceKind];
+
+
+export const B00105FunctionalAcceptanceRequestAcceptanceKind = {
+  FUNCTIONAL: 'FUNCTIONAL',
+} as const;
+
+export interface B00105FunctionalAcceptanceRequest {
+  acceptanceKind: B00105FunctionalAcceptanceRequestAcceptanceKind;
+}
+
+export type B00105FunctionalAcceptanceResponseJobKey = typeof B00105FunctionalAcceptanceResponseJobKey[keyof typeof B00105FunctionalAcceptanceResponseJobKey];
+
+
+export const B00105FunctionalAcceptanceResponseJobKey = {
+  'B001-05': 'B001-05',
+} as const;
+
+export type B00105FunctionalAcceptanceResponseStatus = typeof B00105FunctionalAcceptanceResponseStatus[keyof typeof B00105FunctionalAcceptanceResponseStatus];
+
+
+export const B00105FunctionalAcceptanceResponseStatus = {
+  PASS: 'PASS',
+} as const;
+
+export type B00105FunctionalAcceptanceResponseAcceptanceKind = typeof B00105FunctionalAcceptanceResponseAcceptanceKind[keyof typeof B00105FunctionalAcceptanceResponseAcceptanceKind];
+
+
+export const B00105FunctionalAcceptanceResponseAcceptanceKind = {
+  FUNCTIONAL: 'FUNCTIONAL',
+} as const;
+
+export interface B00105FunctionalAcceptanceResponse {
+  accepted: true;
+  alreadyAccepted: boolean;
+  jobKey: B00105FunctionalAcceptanceResponseJobKey;
+  status: B00105FunctionalAcceptanceResponseStatus;
+  acceptanceKind: B00105FunctionalAcceptanceResponseAcceptanceKind;
+  /** @minimum 1 */
+  evidenceCount?: number;
+  updatedAt?: string;
+}
+
+export interface B00105ClaimRequest {
+  /**
+     * @minimum 30
+     * @maximum 900
+     */
+  leaseSeconds?: number;
+}
+
+export interface B00105ResultRequest {
+  /**
+     * @minLength 1
+     * @maxLength 180
+     */
+  eventId: string;
+  leaseToken: string;
+  /**
+     * @minLength 1
+     * @maxLength 180
+     */
+  callbackId: string;
+  /**
+     * @minLength 1
+     * @maxLength 2000
+     */
+  resultSummary: string;
+}
+
+/**
+ * Exact B005 admission scope; preflight includes recoveryEligible; claim includes the existing bridge task with lease_token and expected_callback_id; result includes receiptId and WAITING_FOR_ACK or COMPLETED.
+ */
+export interface B00105WorkerResponse { [key: string]: unknown }
+
+export interface AutonomousBatchWorkerCheckpointRequest {
+  bridgeJobId: string;
+  /**
+     * @minLength 1
+     * @maxLength 180
+     */
+  callbackId: string;
+  expectedUpdatedAt: string;
+  workerRun: AutonomousBatchNativeWorkerRun;
+}
+
+export type AutonomousBatchWorkerCheckpointResponseJobKey = typeof AutonomousBatchWorkerCheckpointResponseJobKey[keyof typeof AutonomousBatchWorkerCheckpointResponseJobKey];
+
+
+export const AutonomousBatchWorkerCheckpointResponseJobKey = {
+  'B001-04': 'B001-04',
+} as const;
+
+export type AutonomousBatchWorkerCheckpointResponseStatus = typeof AutonomousBatchWorkerCheckpointResponseStatus[keyof typeof AutonomousBatchWorkerCheckpointResponseStatus];
+
+
+export const AutonomousBatchWorkerCheckpointResponseStatus = {
+  PARTIAL: 'PARTIAL',
+} as const;
+
+export interface AutonomousBatchWorkerCheckpointResponse {
+  recorded: true;
+  duplicate: boolean;
+  jobKey: AutonomousBatchWorkerCheckpointResponseJobKey;
+  status: AutonomousBatchWorkerCheckpointResponseStatus;
+  runId: string;
+  /** @pattern ^[a-f0-9]{64}$ */
+  checkpointProofHash: string;
+  /** @minimum 1 */
+  evidenceCount: number;
+  updatedAt: string;
+}
+
+export interface AutonomousBatchBridgeLinkRequest {
+  bridgeJobId: string;
+  /**
+     * @minLength 1
+     * @maxLength 180
+     */
+  callbackId: string;
+}
+
+export type AutonomousBatchBridgeLinkResponseJob = {
+  job_key: string;
+  bridge_job_id: string;
+};
+
+export interface AutonomousBatchBridgeLinkResponse {
+  linked: true;
+  job: AutonomousBatchBridgeLinkResponseJob;
+}
+
+export interface VpsStorageItem {
+  id: string;
+  name: string;
+  sizeDisplay: string;
+  created: string;
+  protected: boolean;
+  reason: string;
+}
+
+export interface VpsStorageCategory {
+  id: string;
+  title: string;
+  items: VpsStorageItem[];
+}
+
+export interface VpsStorageInventory {
+  generatedAt: string;
+  readOnly: boolean;
+  categories: VpsStorageCategory[];
+}
+
 export interface HealthStatus {
   status: string;
 }
@@ -448,4 +1629,96 @@ export type ListNotificationsParams = {
 unreadOnly?: boolean;
 limit?: number;
 };
+
+export type LinkAutonomousBatchJobBridgeParams = {
+companyId: LinkAutonomousBatchJobBridgeCompanyId;
+};
+
+export type LinkAutonomousBatchJobBridgeCompanyId = typeof LinkAutonomousBatchJobBridgeCompanyId[keyof typeof LinkAutonomousBatchJobBridgeCompanyId];
+
+
+export const LinkAutonomousBatchJobBridgeCompanyId = {
+  default: 'default',
+} as const;
+
+export type RecordAutonomousBatchWorkerCheckpointParams = {
+companyId: RecordAutonomousBatchWorkerCheckpointCompanyId;
+};
+
+export type RecordAutonomousBatchWorkerCheckpointCompanyId = typeof RecordAutonomousBatchWorkerCheckpointCompanyId[keyof typeof RecordAutonomousBatchWorkerCheckpointCompanyId];
+
+
+export const RecordAutonomousBatchWorkerCheckpointCompanyId = {
+  default: 'default',
+} as const;
+
+export type GetB00105FailedRecoveryAdmissionParams = {
+companyId: GetB00105FailedRecoveryAdmissionCompanyId;
+};
+
+export type GetB00105FailedRecoveryAdmissionCompanyId = typeof GetB00105FailedRecoveryAdmissionCompanyId[keyof typeof GetB00105FailedRecoveryAdmissionCompanyId];
+
+
+export const GetB00105FailedRecoveryAdmissionCompanyId = {
+  default: 'default',
+} as const;
+
+export type RecordB00105FailureCheckpointParams = {
+companyId: RecordB00105FailureCheckpointCompanyId;
+};
+
+export type RecordB00105FailureCheckpointCompanyId = typeof RecordB00105FailureCheckpointCompanyId[keyof typeof RecordB00105FailureCheckpointCompanyId];
+
+
+export const RecordB00105FailureCheckpointCompanyId = {
+  default: 'default',
+} as const;
+
+export type AcceptB00105FunctionalRecoveryParams = {
+companyId: AcceptB00105FunctionalRecoveryCompanyId;
+};
+
+export type AcceptB00105FunctionalRecoveryCompanyId = typeof AcceptB00105FunctionalRecoveryCompanyId[keyof typeof AcceptB00105FunctionalRecoveryCompanyId];
+
+
+export const AcceptB00105FunctionalRecoveryCompanyId = {
+  default: 'default',
+} as const;
+
+export type GetAutonomousBatchDetailParams = {
+companyId: GetAutonomousBatchDetailCompanyId;
+};
+
+export type GetAutonomousBatchDetailCompanyId = typeof GetAutonomousBatchDetailCompanyId[keyof typeof GetAutonomousBatchDetailCompanyId];
+
+
+export const GetAutonomousBatchDetailCompanyId = {
+  default: 'default',
+} as const;
+
+export type GetOwnerBridgeRegistryParams = {
+includeArchived?: boolean;
+};
+
+export type GetB00106OpenaiSolutionAdmissionParams = {
+companyId: GetB00106OpenaiSolutionAdmissionCompanyId;
+};
+
+export type GetB00106OpenaiSolutionAdmissionCompanyId = typeof GetB00106OpenaiSolutionAdmissionCompanyId[keyof typeof GetB00106OpenaiSolutionAdmissionCompanyId];
+
+
+export const GetB00106OpenaiSolutionAdmissionCompanyId = {
+  default: 'default',
+} as const;
+
+export type AcceptB00106FunctionalSolutionParams = {
+companyId: AcceptB00106FunctionalSolutionCompanyId;
+};
+
+export type AcceptB00106FunctionalSolutionCompanyId = typeof AcceptB00106FunctionalSolutionCompanyId[keyof typeof AcceptB00106FunctionalSolutionCompanyId];
+
+
+export const AcceptB00106FunctionalSolutionCompanyId = {
+  default: 'default',
+} as const;
 

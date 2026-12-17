@@ -1,0 +1,13 @@
+# DEV-ONLY B001-06 trusted advisory review manifest.
+# This is deliberately separate from GPT02 PUBLIC trust (never mix a signed
+# Owner-review receipt with public trust mounts).
+# Must be explicitly activated only after a root-owned 0750 directory with
+# a root-owned 0640, HMAC-authenticated review.json is provisioned.
+# Bind is read-only and does NOT enable OTP, worker, claim, ACK or PROD.
+services:
+  app:
+    volumes:
+      - type: bind
+        source: /etc/ai-task/b00106-owner-otp
+        target: /etc/ai-task/b00106-owner-otp
+        read_only: true

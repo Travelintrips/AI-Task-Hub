@@ -1,0 +1,66 @@
+--- gpt02-1782-failclosed-boot-precheck.installed.py
++++ gpt02-1782-failclosed-boot-precheck.candidate.py
+@@ -5,2 +5,2 @@
+-except the four verified upstream transitions or two exact reviewed closed
+-PR252 frontend snapshots. Unknown edits remain denied.
++except the four verified upstream transitions, reviewed PR252/PR254 closed
++snapshots, or one exact reviewed B001-04 vhost/include hash pair. Unknown edits remain denied.
+@@ -80,2 +80,41 @@
+-def canonical_closed(data: bytes) -> bool:
+-    """True only for reviewed full-file closed baselines plus exact PR254 additions."""
++# Exact reviewed PR280 B001-04 closed vhost: only a blank line and the
++# fixed include below differ from the trusted PR254 baseline. The include's
++# bytes and root-owned regular-file metadata are part of this admission.
++B00104_CLOSED_SHA256 = "bdefed9bf4f35c6dc12a5c1bcb0d51dc7960c22fa02f843603fef6396a97ba60"
++B00104_SNIPPET_SHA256 = "dbdd62263288ad8e7738924a7f8097cf43910ed1e9e7657de70a9fc88c9fd6e7"
++B00104_SNIPPET_SIZE = 3268
++B00104_SNIPPET = Path("/etc/nginx/snippets/ai-task-dev-batch001-recovery.conf")
++B00104_INCLUDE = b"    include /etc/nginx/snippets/ai-task-dev-batch001-recovery.conf;"
++
++
++def pinned_b00104_snippet(path):
++    """Read one exact root-owned include without following a symlink or blocking on a FIFO."""
++    try:
++        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
++    except OSError:
++        return False
++    try:
++        before = os.fstat(fd)
++        if (not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or
++            before.st_gid != 0 or stat.S_IMODE(before.st_mode) not in (0o600, 0o644) or
++            before.st_nlink != 1 or before.st_size != B00104_SNIPPET_SIZE):
++            return False
++        data = os.read(fd, B00104_SNIPPET_SIZE + 1)
++        after = os.fstat(fd)
++        current = os.stat(path, follow_symlinks=False)
++        fields = ("st_dev", "st_ino", "st_mode", "st_uid", "st_gid", "st_nlink",
++                  "st_size", "st_mtime_ns", "st_ctime_ns")
++        identity = tuple(getattr(before, field) for field in fields)
++        if (tuple(getattr(after, field) for field in fields) != identity or
++            tuple(getattr(current, field) for field in fields) != identity):
++            return False
++        return (len(data) == B00104_SNIPPET_SIZE and
++                hashlib.sha256(data).hexdigest() == B00104_SNIPPET_SHA256)
++    except (OSError, ValueError):
++        return False
++    finally:
++        os.close(fd)
++
++
++def canonical_closed(data: bytes, snippet=B00104_SNIPPET) -> bool:
++    """True only for reviewed closed snapshots, with B001-04 include bytes pinned."""
+@@ -87,0 +127,5 @@
++    if digest == B00104_CLOSED_SHA256:
++        return (data.count(B00104_INCLUDE) == 1 and
++                data.count(PR254_PASSIVE_SYNC_BLOCK) == 1 and
++                data.count(PR254_SOURCE_EVENT_BLOCK) == 1 and
++                pinned_b00104_snippet(snippet))
+@@ -114 +158 @@
+-def guarded(active=ACTIVE, backup=BACKUP):
++def guarded(active=ACTIVE, backup=BACKUP, snippet=B00104_SNIPPET):
+@@ -120 +164 @@
+-    if canonical_closed(data):
++    if canonical_closed(data, snippet):
+@@ -130 +174 @@
+-    if not canonical_closed(original):
++    if not canonical_closed(original, snippet):
