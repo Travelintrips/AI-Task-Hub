@@ -94,8 +94,8 @@ export async function readReplacementArchive(){
  if(arguments.length!==0)deny('NO_CALLER_INPUT');
  return readArchive(false);
 }
-// New source-only entrypoint, unmounted, no CLI and no caller-provided scope,
-// connection or flags. The old reader cannot silently accept the new catalog.
+// Expanded reader only runs through the separately admitted one-shot window.
+// The old reader cannot silently accept the new catalog.
 export async function readReplacementArchiveWithExpandedScope(){
  if(arguments.length!==0)deny('NO_CALLER_INPUT');
  return readArchive(true);
@@ -109,6 +109,7 @@ async function readArchive(expanded){
  if(process.env.NODE_TEST_CONTEXT!==undefined||
   Object.keys(process.env).some(k=>k.startsWith('B00106_')&&k.includes('FIXTURE')))
   deny('FIXTURE_CONTEXT_FORBIDDEN');
+ const window=expanded?await (await import('./b00106-replacement-observer-window.mjs')).openReplacementObserverWindow():null;
  const {connectAuthenticatedB00106ObserverClient}=await import('./b00106-postnative-direct-reader.mjs');
  const {requireSuccessorObserverScope,requireReplacementObserverScope}=await import('../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs');
  const {requireParentDatabaseFence}=await import('../../artifacts/api-server/src/lib/b00106-parent-database-fence.mjs');
@@ -123,6 +124,7 @@ async function readArchive(expanded){
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;
   await client.query("SET LOCAL TIME ZONE 'UTC'");
   await (expanded?requireReplacementObserverScope:requireSuccessorObserverScope)(client);
+  if(window)await window.beginRead(client);
   await requireParentDatabaseFence(client);
   const j=one(await client.query(ARCHIVED_JOB_SQL,[REPLACEMENT_ARCHIVED_ID,SUCCESSOR_KEY]));
   const e=one(await client.query(ARCHIVED_EVENTS_SQL,[REPLACEMENT_ARCHIVED_ID]));
@@ -146,6 +148,7 @@ async function readArchive(expanded){
    plan.payload.exclusionSha256!==pinnedScope.originalExclusionSha256||
    plan.payload.candidateSha!==pinnedScope.originalCandidateSha||
    predecessor.acceptanceSha256!==facts.predecessorAcceptanceSha256)deny('HISTORICAL_BINDING_CHANGED');
+  if(window)await window.endRead(client);
   await client.query('ROLLBACK');begun=false;
   result=Object.freeze({...facts,kind:'B00106_REPLACEMENT_ARCHIVE_READ_ONLY_RESULT',observedAt:archive.observedAt,
    readOnly:true,observerTransportAuthenticated:true,archiveReadbackVerified:true,
@@ -156,7 +159,7 @@ async function readArchive(expanded){
   try{if(begun)await client.query('ROLLBACK')}finally{await client.end()}
  }
  if(failed)deny('OBSERVER_CONNECTION_FAILED');
- return result;
+ return window?await window.finish(result):result;
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
