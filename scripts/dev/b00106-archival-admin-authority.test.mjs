@@ -75,6 +75,7 @@ test('generic setuju/code approval or copied/altered review cannot stand in for 
  }
 });
 test('actual administrative entrypoints refuse test context/default OFF before reading files or DB',async()=>{
+ await assert.rejects(runArchivedInitialAdmin('check-authority'),/EXPLICIT_ARCHIVAL_DEV_OFF_GATES_REQUIRED/);
  await assert.rejects(runArchivedInitialAdmin('preflight'),/EXPLICIT_ARCHIVAL_DEV_OFF_GATES_REQUIRED/);
  await assert.rejects(runArchivedInitialAdmin('apply'),/EXPLICIT_ARCHIVAL_DEV_OFF_GATES_REQUIRED|ARCHIVAL_APPLY_DEFAULT_OFF/);
  await assert.rejects(runArchivedInitialAdmin('reset'),/EXACT_ARCHIVAL_ADMIN_MODE_REQUIRED/);

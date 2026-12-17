@@ -7,7 +7,8 @@ import {execFileSync} from 'node:child_process';
 import {evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {ACTUAL_SCOPE_SHA,inspectExpiredInitialAdminAuthority,verifyExpiredInitialScopeBinding,requireExpiredInitialAdminOffGates} from './b00106-expired-initial-admin-authority.mjs';
 import {verifyExpiredInitialReviewedSource} from './b00106-expired-initial-reviewed-source.mjs';
-import {runExpiredInitialAdmin,requireExactAdminAppend} from './b00106-expired-initial-reconcile.mjs';
+import {runExpiredInitialAdmin,requireExactAdminAppend,runDeterministicArchivalReview} from './b00106-expired-initial-reconcile.mjs';
+import {requireDeterministicReviewGates,buildDeterministicComparisonReport} from './b00106-deterministic-review-report.mjs';
 
 const scope=JSON.parse(await readFile(new URL('../../docs/ops/b00106-expired-initial-reconciliation-scope.json',import.meta.url),'utf8'));
 const now=Date.parse('2026-12-14T16:12:00.000Z');
@@ -124,4 +125,32 @@ test('administrative readback requires exactly three events and the full committ
   assert.throws(()=>requireExactAdminAppend(changed,result),/ADMIN_APPEND_READBACK_CHANGED/);
  }
  assert.throws(()=>requireExactAdminAppend(rows,{receiptId:'third'}),/ADMIN_APPEND_READBACK_CHANGED/);
+});
+
+test('deterministic factual comparison preserves legacy gate and produces no execution authority',()=>{
+ const a=inspectExpiredInitialAdminAuthority(input()),b=binding(a);
+ const value={scope:a.scope,snapshot:{...b.snapshot,observedAt:b.assessment.observedAt},assessment:b.assessment,
+ sourceCommit:'f'.repeat(40),planFileSha256:scope.protectedPlanFileSha256,journalFileSha256:scope.coordinatorJournalFileSha256,
+ archiveFileSha256:scope.initialArchiveFileSha256,now};
+ const result=buildDeterministicComparisonReport(value);
+ assert.equal(result.report.evidenceMatches,true);assert.equal(result.report.decision,'HOLD');
+ assert.equal(result.reportSha256,evidenceHash(result.report));
+ assert.deepEqual(result,buildDeterministicComparisonReport(value));
+ for(const k of ['independentExaminerAuthenticated','nativeOriginAuthenticated','ownerDecisionAuthorized','liveApplyAuthorized','grantsClaim','grantsExecution','grantsResult','grantsAck'])assert.equal(result.report[k],false);
+ for(const mutate of [
+  x=>x.snapshot.dbJobSha256='0'.repeat(64),x=>x.snapshot.events.push({}),x=>x.assessment.intentHash='0'.repeat(64),
+  x=>x.snapshot.events[1].payload.confirmationRecordSha256='0'.repeat(64),x=>x.sourceCommit='wrong',
+  x=>x.archiveFileSha256='0'.repeat(64),x=>x.planFileSha256='0'.repeat(64),x=>x.journalFileSha256='0'.repeat(64),
+  x=>x.now+=10001,x=>x.now-=1,x=>x.snapshot.observedAt='2026-12-14T16:00:00.000Z'
+ ]){const x=structuredClone(value);mutate(x);assert.throws(()=>buildDeterministicComparisonReport(x),/B00106_/)}
+});
+test('deterministic review is default OFF, all execution and admin flags OFF, no fixture context',async()=>{
+ const env={NODE_ENV:'development',APP_ENV:'development',B00106_DETERMINISTIC_REVIEW_ENABLED:'true',
+ B00106_SUCCESSOR_CHECKPOINT_SERVICE_ENABLED:'true',B00106_LINUX_FIXED_DB_ADAPTER_ENABLED:'true',
+ AI_TASK_DEV_B00106_WORKER_EXECUTE:'false',AI_TASK_DEV_B00106_EXECUTE:'false',AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED:'false',
+ B00106_SUCCESSOR_COORDINATOR_ENABLED:'false',B00106_SUCCESSOR_RECEIVER_EXECUTE:'false',AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED:'false'};
+ assert.doesNotThrow(()=>requireDeterministicReviewGates(env));
+ for(const [k,v] of Object.entries(env))assert.throws(()=>requireDeterministicReviewGates({...env,[k]:v==='false'?'true':'wrong'}),/EXPLICIT_READ_ONLY_DEV_GATES_REQUIRED/);
+ for(const k of ['B00106_ARCHIVAL_ADMIN_ENABLED','B00106_ARCHIVAL_ADMIN_APPLY_ENABLED','B00106_EXPIRED_INITIAL_ADMIN_ENABLED','B00106_EXPIRED_INITIAL_ADMIN_APPLY_ENABLED','NODE_TEST_CONTEXT','B00106_INITIAL_RECONCILE_FIXTURE','B00106_SUCCESSOR_DISPOSABLE_REGISTRY','B00106_ARCHIVAL_DISPOSITION_FIXTURE','B00106_LINUX_FIXED_DB_FIXTURE_ENABLED','B00106_LINUX_OS_FIXTURE_ENABLED'])assert.throws(()=>requireDeterministicReviewGates({...env,[k]:'true'}),/EXPLICIT_READ_ONLY_DEV_GATES_REQUIRED/);
+ await assert.rejects(runDeterministicArchivalReview(),/EXPLICIT_READ_ONLY_DEV_GATES_REQUIRED/);
 });

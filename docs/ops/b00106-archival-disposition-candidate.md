@@ -121,3 +121,16 @@ on the exact reviewed commit, match the canonical statement digest bound
 by the Owner decision. Earlier approvals with empty bodies cannot select
 the reviewer. The selected record must still pass the full evidence checks.
 Never reuse an old approval after changing the commit.
+
+## Check authority before opening the observer window
+
+On the reviewed CST-DEV host, with the existing protected inputs and archival
+admin gates, run `node scripts/dev/b00106-expired-initial-reconcile.mjs archival-check-authority`.
+Keep apply disabled. This checks local evidence, Owner decision, reviewed source,
+GitHub reviews and CI without connecting to the database. A missing independent
+statement after code approval reports ARCHIVAL_EVIDENCE_REVIEW_REQUIRED.
+A MATCH from #449 alone cannot fill this requirement. Stop on any error.
+
+Success returns HOLD with databaseChecked=false. This report cannot authorize
+a write or replace the independent readback. The existing preflight and apply
+commands repeat the authority checks and perform their own database checks.

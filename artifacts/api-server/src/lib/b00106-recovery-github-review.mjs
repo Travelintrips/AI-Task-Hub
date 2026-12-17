@@ -54,12 +54,15 @@ export function inspectB00106RecoveryGithubReview({prNumber,candidateSha,pr,revi
  if([...latest.values()].some(({r})=>r.state==='CHANGES_REQUESTED'))fail('CHANGES_REQUESTED');
  if(prNumber===447 && (typeof reviewStatementSha256!=='string'||!/^[a-f0-9]{64}$/.test(reviewStatementSha256)))
   fail('ARCHIVAL_DIGEST_REQUIRED');
- const selected=[...latest.values()].map(x=>x.r).filter(r=>r.state==='APPROVED'&&
+ const approvals=[...latest.values()].map(x=>x.r).filter(r=>r.state==='APPROVED'&&
   r.commit_id===candidateSha&&r.user.login.toLowerCase()!==pr.user.login.toLowerCase()&&
-  ['OWNER','MEMBER','COLLABORATOR'].includes(r.author_association)&&r.user.type==='User'&&
-  (prNumber!==447||matchesStatement(r,reviewStatementSha256)))
-  .sort((a,b)=>a.id-b.id)[0];
- if(!selected)fail('DISTINCT_EXACT_APPROVAL_REQUIRED');
+  ['OWNER','MEMBER','COLLABORATOR'].includes(r.author_association)&&r.user.type==='User')
+  .sort((a,b)=>a.id-b.id);
+ if(!approvals.length)fail('DISTINCT_EXACT_APPROVAL_REQUIRED');
+ const selected=prNumber===447
+  ? approvals.find(review=>matchesStatement(review,reviewStatementSha256))
+  : approvals[0];
+ if(!selected)fail('ARCHIVAL_EVIDENCE_REVIEW_REQUIRED');
  for(const name of REQUIRED){
   const matches=checks.check_runs.filter(c=>c.name===name&&c.head_sha===candidateSha&&
     c.app?.slug==='github-actions'&&typeof c.details_url==='string'&&

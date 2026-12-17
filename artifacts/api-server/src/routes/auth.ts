@@ -1,3 +1,5 @@
+import { attachRecoveryPlanRoutes } from "./b00106-recovery-plan";
+import { planConfigured } from "../lib/b00106-recovery-plan";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { eq, asc, getTableColumns, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
@@ -539,13 +541,14 @@ router.post("/auth/gpt02/operator-identity-preflight", requireAuth,
 // NOT a browser-supplied Owner identity or permission to issue OTP.
 async function verifyB00106HttpOwner({ req, googleAccessToken, identityScope }: {
   req: Request; googleAccessToken: string;
-  identityScope?: "ISSUE1947_PHASE0_PRECONSENT" | "B00106_RECOVERY" | "B00106_SUCCESSOR";
+  identityScope?: "ISSUE1947_PHASE0_PRECONSENT" | "B00106_RECOVERY" | "B00106_SUCCESSOR" | "B00106_RECOVERY_PLAN";
 }): Promise<{ user: AuthUser; sessionToken: string; verifiedGoogleOwner: true;
   verifiedOwnerEmail: string;
   googleIdentityProof: { verifiedGoogleOwner: true; googleSubjectId: string;
     googleVerifiedAtMs: number } }> {
   const identityEnabled = identityScope === "ISSUE1947_PHASE0_PRECONSENT"
     ? process.env.ISSUE1947_PHASE0_PRECONSENT_ENABLED === "true"
+    : identityScope === "B00106_RECOVERY_PLAN" ? planConfigured(process.env)
     : identityScope === "B00106_RECOVERY" ? isB00106RecoveryLiveEnabled()
     : identityScope === "B00106_SUCCESSOR" ? isB00106SuccessorLiveEnabled()
     : (process.env.B00106_OWNER_IDENTITY_OTP_ENABLED === "true" ||
@@ -616,6 +619,16 @@ async function verifyB00106HttpOwner({ req, googleAccessToken, identityScope }: 
     googleIdentityProof: { verifiedGoogleOwner: true,
       googleSubjectId: googleUser.id, googleVerifiedAtMs: verifiedGoogleAt } };
 }
+
+// Plan-only, distinct from all OTP decisions. No provider fields in the response.
+export function registerRecoveryPlan(router: IRouter): void {
+  attachRecoveryPlanRoutes(router, async (req, googleAccessToken) => {
+    const identity = await verifyB00106HttpOwner({req, googleAccessToken,
+      identityScope: "B00106_RECOVERY_PLAN"});
+    return identity.user;
+  });
+}
+registerRecoveryPlan(router);
 
 // ISSUE1947 Phase-0 PRE-ACTIVATION consent: this route belongs to the
 // already-live Hub DEV, not the Phase-0 candidate. Its own purpose-scoped

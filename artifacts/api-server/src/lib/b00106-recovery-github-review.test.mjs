@@ -37,6 +37,13 @@ for(const [name,mutate] of [
 }
 
 import {evidenceHash} from './b00106-openai-solution.mjs';
+test('archival code approval alone identifies the missing evidence without requesting another code review',()=>{
+ const x=archival();
+ x.reviews.pop();
+ assert.throws(()=>inspect(x),/GITHUB_ARCHIVAL_EVIDENCE_REVIEW_REQUIRED/);
+ x.reviews=[];
+ assert.throws(()=>inspect(x),/GITHUB_DISTINCT_EXACT_APPROVAL_REQUIRED/);
+});
 function archival(){
  const x=fixture();
  x.pr.number=x.prNumber=447;
