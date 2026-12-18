@@ -501,15 +501,37 @@ export async function runReplacementOtpRegistryFixture({admin,Client,dsn,fixture
    env:{NODE_ENV:'development',APP_ENV:'development',SESSION_SECRET:'fixture-only-replacement-session-secret'}};
   let otp,issueRecord,attemptRecord,deliveries=0;
   const refresh=async()=>{const now=await current();return {...base,nowMs:Date.parse(now),dbObservedAt:now,archive:{...base.archive,observedAt:now}}};
-  const issuePort=async record=>{
-   const saved=await withRole(ISSUER,client=>replacementWriteIssue({client,record}));
+  const issueWithClient=async(client,record)=>{
+   const saved=await replacementWriteIssue({client,record});
    if(saved.accepted){issueRecord=record;assert.equal((await withRole(READER,client=>replacementReadIssue({client,record}))).exactMatch,true)}
    return saved;
   };
+  const issuePort=record=>withRole(ISSUER,client=>issueWithClient(client,record));
   const delivery=async message=>{deliveries++;otp=message.text.match(/\b\d{8}\b/)?.[0];return {ok:true}};
-  const concurrent=await Promise.allSettled([1,2].map(async()=>replacementIssue({...await refresh(),reserveIssuePermit:issuePort,deliverOtp:delivery})));
-  assert.equal(concurrent.filter(x=>x.status==='fulfilled').length,1);
-  const ticket=concurrent.find(x=>x.status==='fulfilled').value;
+  // The real issuer has CONNECTION LIMIT 1. Simultaneous authentication
+  // can reject both contenders before either runs SQL. Admit one TLS
+  // session first and keep it open through both competing requests. The
+  // second uses a separate session and must be denied by the connection
+  // limit; after release a fresh duplicate must be denied by the ledger.
+  const first=await refresh(),second=await refresh();
+  let contenderSqlState,contenderEntered=false;
+  const competingPort=async record=>{
+   try{return await withRole(ISSUER,client=>{contenderEntered=true;return issueWithClient(client,record)})}
+   catch(e){contenderSqlState=e.code;throw e}
+  };
+  const concurrent=await withRole(ISSUER,client=>Promise.allSettled([
+   replacementIssue({...first,reserveIssuePermit:record=>issueWithClient(client,record),deliverOtp:delivery}),
+   replacementIssue({...second,reserveIssuePermit:competingPort,deliverOtp:delivery})
+  ]));
+  // Keep strict one winner plus an exact reason for the loser. Never
+  // retry a failed/uncertain issue, relax CONNECTION LIMIT, or hide errors.
+  assert.equal(concurrent[0].status,'fulfilled',concurrent[0].status==='rejected'?String(concurrent[0].reason?.message):undefined);
+  assert.equal(concurrent[1].status,'rejected');
+  assert.equal(contenderEntered,false);
+  assert.equal(contenderSqlState,'53300');
+  assert.match(String(concurrent[1].reason?.message),/ISSUE_RESERVATION_UNAVAILABLE/);
+  const ticket=concurrent[0].value;
+  console.log('REPLACEMENT_ISSUER_CONNECTION_LIMIT_CONTENDER_DENIED_PASS');
   console.log(reissue?'REPLACEMENT_REISSUE_CONCURRENT_ONE_WINNER_PASS':'REPLACEMENT_LEGACY_PG16_CONCURRENT_ONE_WINNER_PASS');
   const currentState=await status();assert.equal(currentState.total_issues,reissue?2:1);assert.equal(replacementOtpPolicy(currentState).mayIssue,false);assert.equal(replacementOtpPolicy(currentState).mayConfirm,true);
   assert.equal(ticket.action,REPLACEMENT_ACTION);assert.ok(otp);assert.equal(deliveries,1);
