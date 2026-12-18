@@ -13,6 +13,7 @@ import {B006_BATCH,evidenceHash} from '../../artifacts/api-server/src/lib/b00106
 import {B00106_PREDECESSOR_BRIDGE,B00106_PREDECESSOR_SQL,inspectB00106SuccessorPredecessor}
  from '../../artifacts/api-server/src/lib/b00106-successor-predecessor.mjs';
 import {B006_RECLAIM_BRIDGE as PARENT} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
+import {REPLACEMENT_ACTION} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
 import {SUCCESSOR_ACTION,SUCCESSOR_PARENT_FACTS_SQL} from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
 import {issueB00106SuccessorOwnerOtpFixture as issueOtp,confirmB00106SuccessorOwnerOtpFixtureOnce as confirmOtp}
  from '../../artifacts/api-server/src/lib/b00106-v2-owner-command-otp.mjs';
@@ -312,6 +313,47 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
  const oldAttempt="INSERT INTO ai_task_bridge.b00106_recovery_otp_attempts(job_id,action,historical_receipt_sha256,snapshot_sha256,candidate_sha,review_evidence_sha256,ticket_sha256,issue_nonce_sha256,consent_sha256,otp_attempt_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)";
  await assert.rejects(withRole(ISSUER,c=>c.query(oldAttempt,[PARENT,v1,h('1'),h('2'),'c'.repeat(40),h('3'),h('4'),h('5'),h('7'),h('8')])),e=>['42501','23514'].includes(e.code));
  await assert.rejects(withRole(ISSUER,c=>c.query(oldAttempt,[...oldCommon,h('d'),h('e')])),e=>['42501','23514'].includes(e.code));
+ // The schema experiment is rolled back before returning to the V4 lifecycle.
+ // No hosted project, new roles, permissions, or actual OTP issuance involved.
+ const replacementSql=file('b00106-replacement-otp-ledger-fixture.sql');
+ await assert.rejects(admin.query(replacementSql),/REPLACEMENT_OTP_DISPOSABLE_ONLY/);
+ const ledgerDigest=async()=>{
+  const digests=[];
+  for(const t of ['issues','attempts','confirmations'])digests.push(one(await admin.query(
+   "SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(x) ORDER BY to_jsonb(x)::text),'[]'::jsonb)::text,'UTF8')),'hex') AS h FROM ai_task_bridge.b00106_recovery_otp_"+t+" x")).h);
+  return digests;
+ };
+ const beforeReplacement=await ledgerDigest();
+ await admin.query('BEGIN');
+ try{
+  await admin.query("SET LOCAL cst.b00106_replacement_otp_fixture='DISPOSABLE_ONLY'");
+  await admin.query(replacementSql);
+  assert.deepEqual(await ledgerDigest(),beforeReplacement);
+  const replacementDigest=label=>evidenceHash('fixture:replacement-otp:'+label);
+  const common=[PARENT,REPLACEMENT_ACTION,replacementDigest('receipt'),replacementDigest('manifest'),
+   'f'.repeat(40),replacementDigest('review'),replacementDigest('ticket'),replacementDigest('nonce')];
+  const session=replacementDigest('session'),consentDigest=replacementDigest('consent'),attemptDigest=replacementDigest('attempt');
+  const insertIssue="INSERT INTO ai_task_bridge.b00106_recovery_otp_issues(job_id,action,historical_receipt_sha256,snapshot_sha256,candidate_sha,review_evidence_sha256,ticket_sha256,issue_nonce_sha256,owner_session_sha256,issued_at,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,statement_timestamp()-interval '1 second',statement_timestamp()+interval '299 seconds')";
+  await admin.query('SET LOCAL ROLE '+ISSUER);
+  await admin.query('SAVEPOINT wrong_parent');
+  await assert.rejects(admin.query(insertIssue,[successorId,...common.slice(1),session]),e=>e.code==='42501');
+  await admin.query('ROLLBACK TO SAVEPOINT wrong_parent');
+  await admin.query(insertIssue,[...common,session]);
+  await admin.query('SAVEPOINT duplicate_issue');
+  await assert.rejects(admin.query(insertIssue,[...common.slice(0,6),replacementDigest('duplicate-ticket'),replacementDigest('duplicate-nonce'),session]),e=>e.code==='23505'&&e.constraint==='b00106_otp_historical_issue_once');
+  await admin.query('ROLLBACK TO SAVEPOINT duplicate_issue');
+  await admin.query('SAVEPOINT wrong_nonce');
+  await assert.rejects(admin.query(oldAttempt,[...common.slice(0,7),replacementDigest('wrong-nonce'),consentDigest,attemptDigest]),e=>e.code==='23514');
+  await admin.query('ROLLBACK TO SAVEPOINT wrong_nonce');
+  await admin.query(oldAttempt,[...common,consentDigest,attemptDigest]);
+  await admin.query('RESET ROLE');await admin.query('SET LOCAL ROLE '+WRITER);
+  await admin.query('INSERT INTO ai_task_bridge.b00106_recovery_otp_confirmations'+oldCols+oldValues,[...common,consentDigest,attemptDigest]);
+  await admin.query('RESET ROLE');await admin.query('SET LOCAL ROLE '+READER);
+  for(const t of ['issues','attempts','confirmations'])assert.equal((await admin.query('SELECT action FROM ai_task_bridge.b00106_recovery_otp_'+t+' WHERE action=$1',[REPLACEMENT_ACTION])).rowCount,1);
+  await admin.query('RESET ROLE');
+ }finally{await admin.query('ROLLBACK')}
+ assert.deepEqual(await ledgerDigest(),beforeReplacement);
+ console.log('B00106_REPLACEMENT_OTP_LEDGER_ROLLBACK_FIXTURE=PASS');
  console.log('V1_V2_V3_PRESERVED_V4_RECOVERABLE_GENERATIONS_AUTO_RESERVE=PASS; actual SMTP adapter, synthetic failures, no historical overwrite');
  console.log('SUCCESSOR_REAL_HTTP_TLS_OTP_LEDGER=PASS; loopback HTTP, three separate principals; V1/V2/V3 preserved; V4 5 issues, 2 attempts, 1 confirmation and automatic reservation; real SMTP adapter with mock transport and identity; no hosted data');
  return readback;

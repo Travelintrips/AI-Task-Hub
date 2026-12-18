@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {inspectB00106ReplacementConsent} from './b00106-recovery-consent-readback.mjs';
+import {inspectSuccessorReservationIntent} from './b00106-successor-reservation.mjs';
 import {evidenceHash,B006_RETIRED_OPERATION} from './b00106-openai-solution.mjs';
 import {replacementIdentity,inspectReplacementArchive,inspectReplacementArchiveReadback,buildReplacementGenerationProposal,
  REPLACEMENT_ARCHIVED_ID,REPLACEMENT_ID,REPLACEMENT_KEY,REPLACEMENT_ACTION}
@@ -129,4 +131,60 @@ test('historical observer cannot turn RLS-hidden child sessions into a complete 
  assert.throws(()=>buildReplacementGenerationProposal(x),/ARCHIVED_STATE_CHANGED/);
  x.archive.activeSessions=0;
  assert.throws(()=>inspectReplacementArchiveReadback(x.scope,x.archive),/ARCHIVED_STATE_CHANGED/);
+});
+
+
+// Same existing three ledger rows; deliberately synthetic review and consent.
+function replacementConsentFixture(){
+ const x=input();
+ const reviewEvidence={headSha:x.review.candidateSha,ciHeadSha:x.review.candidateSha,
+  author:'fixture-author',reviewer:'fixture-reviewer',reviewId:'1',state:'APPROVED',
+  ciConclusion:'success',reviewedAt:'2026-12-17T13:08:00.000Z'};
+ x.review.reviewEvidenceSha256=evidenceHash(reviewEvidence);
+ x.archive.observedAt='2026-12-17T13:10:02.000Z';
+ const p=buildReplacementGenerationProposal(x);
+ const common={job_id:B006_RETIRED_OPERATION,action:REPLACEMENT_ACTION,
+  historical_receipt_sha256:p.manifest.archivedReceiptSha256,snapshot_sha256:p.manifestSha256,
+  candidate_sha:p.manifest.candidateSha,review_evidence_sha256:p.manifest.reviewEvidenceSha256,
+  ticket_sha256:h('a'),issue_nonce_sha256:h('b')};
+ const a={...common,consent_sha256:h('c'),otp_attempt_sha256:h('d')};
+ return {scope:x.scope,archive:x.archive,reviewEvidence,exclusionSha256:x.review.exclusionSha256,
+  dbObservedAt:x.archive.observedAt,
+  issue:{...common,owner_session_sha256:h('e'),issued_at:'2026-12-17T13:09:00.000Z',
+   created_at:'2026-12-17T13:09:00.100Z',expires_at:'2026-12-17T13:14:00.000Z'},
+  attempt:{...a,attempted_at:'2026-12-17T13:10:00.000Z'},
+  confirmation:{...a,confirmed_at:'2026-12-17T13:10:01.000Z'}};
+}
+test('replacement consent reuses exact three-row lineage, but grants no live authority',()=>{
+ const f=replacementConsentFixture(),before=structuredClone(f),proof=inspectB00106ReplacementConsent(f);
+ assert.deepEqual(f,before);assert.equal(proof.operationId,REPLACEMENT_ID);
+ assert.equal(proof.callbackId,'b00106-owner-'+REPLACEMENT_ID);
+ assert.equal(proof.manifestSha256,f.issue.snapshot_sha256);
+ assert.equal(proof.exactLedgerBinding,true);assert.equal(proof.releaseDecision,'NO_GO');
+ for(const k of ['independentDbAuthenticated','reviewAuthenticated','authorityAuthenticated','grantsReservation',
+  'grantsClaim','grantsExecution','grantsResult','grantsAck'])assert.equal(proof[k],false);
+ assert.equal(Object.hasOwn(proof,'intent'),false);
+ assert.throws(()=>inspectSuccessorReservationIntent(proof,f.dbObservedAt),/B00106_SUCCESSOR_RESERVATION_/);
+});
+for(const [label,mutate] of [
+ ['V4 replay',f=>{for(const row of [f.issue,f.attempt,f.confirmation])row.action='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V4'}],
+ ['wrong job',f=>{for(const row of [f.issue,f.attempt,f.confirmation])row.job_id=REPLACEMENT_ID}],
+ ['wrong manifest',f=>{for(const row of [f.issue,f.attempt,f.confirmation])row.snapshot_sha256=h('0')}],
+ ['wrong historical receipt',f=>{for(const row of [f.issue,f.attempt,f.confirmation])row.historical_receipt_sha256=h('0')}],
+ ['nonce mismatch',f=>f.attempt.issue_nonce_sha256=h('0')],
+ ['ticket mismatch',f=>f.confirmation.ticket_sha256=h('0')],
+ ['consent mismatch',f=>f.confirmation.consent_sha256=h('0')],
+ ['no confirmation',f=>delete f.confirmation],
+ ['expired OTP',f=>f.confirmation.confirmed_at=f.issue.expires_at],
+ ['old issue before archive disposition',f=>{f.issue.issued_at='2026-12-17T13:05:00.000Z'}],
+ ['archive read stale',f=>f.archive.observedAt='2026-12-17T13:09:00.000Z'],
+ ['archive read future',f=>f.archive.observedAt='2026-12-17T13:11:00.000Z'],
+ ['archive sessions hidden',f=>f.archive.activeSessions=null],
+ ['archive history changed',f=>f.archive.dbHistorySha256=h('0')],
+ ['exclusion changed',f=>f.exclusionSha256=h('0')],
+ ['self-review',f=>f.reviewEvidence.reviewer=f.reviewEvidence.author],
+ ['review CI changed',f=>f.reviewEvidence.ciConclusion='failure'],
+ ['review head changed',f=>f.reviewEvidence.headSha='8'.repeat(40)],
+ ])test('replacement consent rejects '+label,()=>{
+ const f=replacementConsentFixture();mutate(f);assert.throws(()=>inspectB00106ReplacementConsent(f),/B00106_/);
 });
