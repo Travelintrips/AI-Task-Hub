@@ -24,6 +24,9 @@ import {inspectB00106SuccessorPredecessor} from './b00106-successor-predecessor.
 import {isB00106SuccessorLiveEnabled} from './b00106-successor-runtime-gate.mjs';
 import {requireCurrentSuccessorAuthorization} from './b00106-successor-checkpoint-client.mjs';
 
+import {REPLACEMENT_ACTION,buildReplacementGenerationProposal} from './b00106-replacement-generation.mjs';
+import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
+
 export const B00106_V2_OWNER_OTP_ACTION=
  'APPROVE_EXACT_CST_DEV_B00106_V2_CUSTODIAN_RECEIPT';
 const DOMAIN='CST_DEV_B00106_V2_OWNER_COMMAND_OTP_V1\n';
@@ -457,6 +460,33 @@ function successorContext(input,at,mac){
   ownerAuthSupabaseId:owner.ownerAuthSupabaseId,ownerAuthVerifiedAt:owner.ownerAuthVerifiedAt,
   ownerEmailHmac:owner.ownerEmailHmac,ownerSessionHmac:owner.ownerSessionHmac}};
 }
+// Replacement has its own cryptographic domain and never selects a live profile.
+function replacementContext(input,at,mac){
+ if(!recordedSourceOnly()||process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED!=='true')
+  deny('REPLACEMENT_RUNTIME_UNMOUNTED');
+ const r=input.reviewEvidence;
+ if(input.explicitAction!==REPLACEMENT_ACTION||!iso(input.dbObservedAt)||
+    Math.abs(Date.parse(input.dbObservedAt)-at)>5000||
+    !iso(input.archive?.observedAt)||Math.abs(Date.parse(input.archive.observedAt)-at)>5000||
+    !exact(r,['headSha','ciHeadSha','author','reviewer','reviewId','state','ciConclusion','reviewedAt'])||
+    r.headSha!==r.ciHeadSha||r.state!=='APPROVED'||r.ciConclusion!=='success'||
+    !/^[A-Za-z0-9_-]{1,100}$/.test(r.author??'')||! /^[A-Za-z0-9_-]{1,100}$/.test(r.reviewer??'')||
+    r.author.toLowerCase()===r.reviewer.toLowerCase()||! /^[1-9][0-9]{0,19}$/.test(r.reviewId??'')||
+    !iso(r.reviewedAt)||Date.parse(r.reviewedAt)>at)
+  deny('REPLACEMENT_EXACT_ACTION_REVIEW_AND_CLOCK_REQUIRED');
+ const p=buildReplacementGenerationProposal({scope:input.scope,archive:input.archive,review:{
+  candidateSha:r.headSha,reviewEvidenceSha256:sha(canonicalJson(r)),exclusionSha256:input.exclusionSha256}});
+ if(Date.parse(input.archive.disposition.receivedAt)>at)deny('REPLACEMENT_ARCHIVE_IN_FUTURE');
+ const owner=actor({user:input.user,sessionToken:input.sessionToken,env:input.env,nowMs:at,mac});
+ return {owner,bindings:{sourceCommit:POSTNATIVE_SOURCE,candidateSha:p.manifest.candidateSha,
+  snapshotSha256:p.manifestSha256,historicalReceiptSha256:p.manifest.archivedReceiptSha256,
+  reviewEvidenceSha256:p.manifest.reviewEvidenceSha256,ownerId:owner.ownerId,
+  ownerAuthSupabaseId:owner.ownerAuthSupabaseId,ownerAuthVerifiedAt:owner.ownerAuthVerifiedAt,
+  ownerEmailHmac:owner.ownerEmailHmac,ownerSessionHmac:owner.ownerSessionHmac}};
+}
+const replacementProfile=Object.freeze({action:REPLACEMENT_ACTION,
+ kind:'B00106_REPLACEMENT_OWNER_OTP_TICKET',prefix:'b00106-replacement-v1',
+ domain:'REPLACEMENT',context:replacementContext,label:'pengganti'});
 const recoveryProfile=Object.freeze({action:B00106_RECOVERY_OWNER_OTP_ACTION,
  kind:'B00106_RECOVERY_OWNER_OTP_TICKET',prefix:'b00106-recovery-v1',
  domain:'RECOVERY',context:recoveryContext,label:'pemulihan'});
@@ -504,7 +534,7 @@ async function confirmGenerationOwnerOtpOnce(input,profile){
  if(typeof input.reserveAttemptOnce!=='function')deny('RECOVERY_ATOMIC_ATTEMPT_REQUIRED');
  const ticket=input.ticket;
  if(typeof ticket!=='string'||ticket.length>4096||
-    !ticket.startsWith(profile.prefix+'.')||!/^b00106-(?:recovery-v1|successor-v4)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(ticket))
+    !ticket.startsWith(profile.prefix+'.')||!/^b00106-(?:recovery-v1|successor-v4|replacement-v1)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(ticket))
   deny('RECOVERY_TICKET_INVALID');
  const [,encoded,signature]=ticket.split('.');
  const bytes=Buffer.from(encoded,'base64url'),actual=Buffer.from(signature,'base64url');
@@ -551,3 +581,6 @@ export const confirmB00106SuccessorOwnerOtpFixtureOnce=async(input={})=>{
  if(!recordedSourceOnly())deny('SUCCESSOR_RUNTIME_UNMOUNTED');
  return confirmB00106SuccessorOwnerOtpOnce(input);
 };
+// Isolated tests only; no HTTP mount or live admission.
+export const issueB00106ReplacementOwnerOtpFixture=(input={})=>issueGenerationOwnerOtp(input,replacementProfile);
+export const confirmB00106ReplacementOwnerOtpFixtureOnce=(input={})=>confirmGenerationOwnerOtpOnce(input,replacementProfile);

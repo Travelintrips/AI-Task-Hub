@@ -316,6 +316,7 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
  // The schema experiment is rolled back before returning to the V4 lifecycle.
  // No hosted project, new roles, permissions, or actual OTP issuance involved.
  const replacementSql=file('b00106-replacement-otp-ledger-fixture.sql');
+ const replacementRollback=file('b00106-replacement-otp-ledger-rollback.fixture.sql');
  await assert.rejects(admin.query(replacementSql),/REPLACEMENT_OTP_DISPOSABLE_ONLY/);
  const ledgerDigest=async()=>{
   const digests=[];
@@ -328,6 +329,8 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
  try{
   await admin.query("SET LOCAL cst.b00106_replacement_otp_fixture='DISPOSABLE_ONLY'");
   await admin.query(replacementSql);
+  await admin.query(replacementRollback);
+  await admin.query(replacementSql); // proves exact inverse catalog pins
   assert.deepEqual(await ledgerDigest(),beforeReplacement);
   const replacementDigest=label=>evidenceHash('fixture:replacement-otp:'+label);
   const common=[PARENT,REPLACEMENT_ACTION,replacementDigest('receipt'),replacementDigest('manifest'),
@@ -351,6 +354,9 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
   await admin.query('RESET ROLE');await admin.query('SET LOCAL ROLE '+READER);
   for(const t of ['issues','attempts','confirmations'])assert.equal((await admin.query('SELECT action FROM ai_task_bridge.b00106_recovery_otp_'+t+' WHERE action=$1',[REPLACEMENT_ACTION])).rowCount,1);
   await admin.query('RESET ROLE');
+  await admin.query('SAVEPOINT rollback_history');
+  await assert.rejects(admin.query(replacementRollback),/REPLACEMENT_OTP_ROLLBACK_HISTORY_EXISTS/);
+  await admin.query('ROLLBACK TO SAVEPOINT rollback_history');
  }finally{await admin.query('ROLLBACK')}
  assert.deepEqual(await ledgerDigest(),beforeReplacement);
  console.log('B00106_REPLACEMENT_OTP_LEDGER_ROLLBACK_FIXTURE=PASS');
