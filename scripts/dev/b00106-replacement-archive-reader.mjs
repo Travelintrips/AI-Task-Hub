@@ -1,10 +1,10 @@
 // Existing CST-DEV observer only. No new connector, role, writer or authority.
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-import {B006_BATCH,B006_JOB,B006_RETIRED_OPERATION,evidenceHash}
+import {B006_BATCH,B006_JOB,B006_RETIRED_OPERATION,canonicalJson,evidenceHash}
  from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {REPLACEMENT_ARCHIVED_ID,REPLACEMENT_ID,REPLACEMENT_KEY,REPLACEMENT_EVENT_ID,
- inspectReplacementArchive,inspectReplacementArchiveReadback}
+ inspectReplacementArchive,inspectReplacementArchiveReadback,buildReplacementGenerationProposal}
  from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
 
 const deny=x=>{throw Error('B00106_REPLACEMENT_READER_'+x)};
@@ -116,6 +116,38 @@ export function inspectReplacementRootPlanBinding(plan,pinnedScope){
  return Object.freeze({successorId:REPLACEMENT_ID,candidateSha:plan.candidateSha,mergeSha:plan.mergeSha,
   exclusionSha256:plan.exclusionSha256,configSha256:plan.configSha256});
 }
+// The existing legacy exclusion receipt covers the original managed execution,
+// not the later archived V4 successor. Only the same root administrative custody
+// boundary may supply its separate observation. A shaped object is not custody,
+// and a zero OS process listing or an old inventory alone is not revocation.
+const exclusionFields=['kind','version','environment','host','archivedSuccessorId','replacementId',
+ 'candidateSha','mergeSha','configSha256','legacyExclusionSha256','archivalReceiptSha256',
+ 'archivedJobSha256','archivedHistorySha256','observedAt','observationId','scope',
+ 'managedOldProcessCount','managedOldServiceCount','managedOldExecutionTaskCount','oldAdmissionRevoked',
+ 'protectedArchiveAclVerified','independentAdministratorReadback','grantsClaim','grantsExecution','grantsAck'];
+export function inspectReplacementAdministrativeExclusion({receipt,rootPlan,archiveFacts,now=Date.now()}={}){
+ const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const at=Date.parse(receipt?.observedAt);
+ if(!receipt||typeof receipt!=='object'||Array.isArray(receipt)||
+  Object.keys(receipt).length!==exclusionFields.length||exclusionFields.some(k=>!Object.hasOwn(receipt,k))||
+  receipt.kind!=='B00106_REPLACEMENT_ADMINISTRATIVE_EXCLUSION_V1'||receipt.version!==1||
+  receipt.environment!=='CST-DEV'||receipt.host!=='DELL'||receipt.scope!=='MANAGED_ARCHIVED_SUCCESSOR_ONLY'||
+  receipt.archivedSuccessorId!==REPLACEMENT_ARCHIVED_ID||receipt.replacementId!==REPLACEMENT_ID||
+  rootPlan?.successorId!==REPLACEMENT_ID||archiveFacts?.archivedSuccessorId!==REPLACEMENT_ARCHIVED_ID||
+  !/^[a-f0-9]{40}$/.test(rootPlan.candidateSha??'')||!/^[a-f0-9]{40}$/.test(rootPlan.mergeSha??'')||
+  !digest(rootPlan.configSha256)||!digest(rootPlan.exclusionSha256)||
+  receipt.candidateSha!==rootPlan.candidateSha||receipt.mergeSha!==rootPlan.mergeSha||
+  receipt.configSha256!==rootPlan.configSha256||receipt.legacyExclusionSha256!==rootPlan.exclusionSha256||
+  ['archivalReceiptSha256','archivedJobSha256','archivedHistorySha256'].some(k=>!digest(receipt[k])||receipt[k]!==archiveFacts[k])||
+  !Number.isFinite(now)||!Number.isFinite(at)||new Date(at).toISOString()!==receipt.observedAt||
+  at>now+5000||now-at>3600000||!/^[a-z0-9_.:-]{12,180}$/i.test(receipt.observationId??'')||
+  ['managedOldProcessCount','managedOldServiceCount','managedOldExecutionTaskCount'].some(k=>receipt[k]!==0)||
+  ['oldAdmissionRevoked','protectedArchiveAclVerified','independentAdministratorReadback'].some(k=>receipt[k]!==true)||
+  ['grantsClaim','grantsExecution','grantsAck'].some(k=>receipt[k]!==false))
+  deny('ARCHIVED_SUCCESSOR_EXCLUSION_REQUIRED');
+ return Object.freeze({exclusionSha256:evidenceHash(canonicalJson(receipt)+'\n'),
+  observedAt:receipt.observedAt,managedScopeOnly:true,grantsClaim:false,grantsExecution:false,grantsAck:false});
+}
 // Existing root plan / exact authenticated TLS observer, current ACK catalog.
 // This CLI is strictly read-only, before OTP or reservation; fixture input
 // cannot reach it. Never creates an activation plan or evidence receipt.
@@ -128,9 +160,21 @@ export async function readReplacementOperationalPreflight(){
   process.env.NODE_TEST_CONTEXT!==undefined||
   Object.keys(process.env).some(k=>k.startsWith('B00106_')&&k.includes('FIXTURE')))
   deny('OPERATIONAL_PREFLIGHT_DEFAULT_OFF');
- const {loadSuccessorRootPlan}=await import('./b00106-successor-host-checkpoint.mjs');
+ const {loadSuccessorRootPlan,readSuccessorRootProtectedFile,SUCCESSOR_ACTIVATION_ROOT}=await import('./b00106-successor-host-checkpoint.mjs');
  const root=inspectReplacementRootPlanBinding(await loadSuccessorRootPlan(),scope());
- return readArchive(true,root);
+ // Use the existing review settings and exact independent review adapter.
+ // The operator must provision the fixed root file; nothing here creates it.
+ const bytes=await readSuccessorRootProtectedFile(SUCCESSOR_ACTIVATION_ROOT+'/replacement-exclusion.json',32768);
+ let receipt;try{receipt=JSON.parse(bytes.toString('utf8'))}catch{deny('EXCLUSION_CANONICAL_JSON_REQUIRED')}
+ if(bytes.toString('utf8')!==canonicalJson(receipt)+'\n')deny('EXCLUSION_CANONICAL_JSON_REQUIRED');
+ const e=process.env;
+ if(!/^[1-9][0-9]{0,8}$/.test(e.B00106_SUCCESSOR_REVIEW_PR??'')||
+  e.B00106_SUCCESSOR_REVIEW_HEAD!==root.candidateSha||e.B00106_SUCCESSOR_REVIEW_MERGE!==root.mergeSha)
+  deny('EXACT_REPLACEMENT_REVIEW_REQUIRED');
+ const settings={prNumber:Number(e.B00106_SUCCESSOR_REVIEW_PR),candidateSha:root.candidateSha,expectedMergeSha:root.mergeSha};
+ const {readB00106RecoveryGithubReview}=await import('../../artifacts/api-server/src/lib/b00106-recovery-github-review.mjs');
+ const review=await readB00106RecoveryGithubReview(settings);
+ return readArchive(true,{...root,receipt,review,settings});
 }
 async function readArchive(expanded,operationalRoot=null){
  if(process.env.APP_ENV!=='development'||process.env.NODE_ENV!=='development'||
@@ -183,11 +227,25 @@ async function readArchive(expanded,operationalRoot=null){
    plan.payload.exclusionSha256!==pinnedScope.originalExclusionSha256||
    plan.payload.candidateSha!==pinnedScope.originalCandidateSha||
    predecessor.acceptanceSha256!==facts.predecessorAcceptanceSha256)deny('HISTORICAL_BINDING_CHANGED');
+  let operational;
+  if(operationalRoot){
+   const {receipt,review,settings,...rootPlan}=operationalRoot;
+   const exclusion=inspectReplacementAdministrativeExclusion({receipt,rootPlan,archiveFacts:facts,now:Date.parse(archive.observedAt)});
+   const {requireB00106RecoveryGithubReview}=await import('../../artifacts/api-server/src/lib/b00106-recovery-github-review.mjs');
+   requireB00106RecoveryGithubReview(review,settings);
+   const proposal=buildReplacementGenerationProposal({scope:pinnedScope,archive,review:{
+    candidateSha:rootPlan.candidateSha,reviewEvidenceSha256:evidenceHash(review),exclusionSha256:exclusion.exclusionSha256}});
+   // The proposal binds the exact new managed exclusion; it remains NO_GO.
+   // No review object, receipt payload, or root-only bytes escape this path.
+   operational={rootPlan,rootPlanCustodyVerified:true,ackEventScopeVerified:true,
+    archivedSuccessorManagedExclusionVerified:true,reviewEvidenceVerified:true,
+    proposalManifestSha256:proposal.manifestSha256};
+  }
   await client.query('ROLLBACK');begun=false;
   // Deliberately export only a pinned, redacted preflight projection. The
   // root plan supplies custody, not Owner consent or runtime admission.
   result=Object.freeze({...facts,kind:operationalRoot?'B00106_REPLACEMENT_OPERATIONAL_PREFLIGHT':'B00106_REPLACEMENT_ARCHIVE_READ_ONLY_RESULT',observedAt:archive.observedAt,
-   ...(operationalRoot?{rootPlan:operationalRoot,rootPlanCustodyVerified:true,ackEventScopeVerified:true}:{}),
+   ...operational,
    readOnly:true,observerTransportAuthenticated:true,archiveReadbackVerified:true,
    independentDbAuthenticated:true,scopePolicyVerified:true,databaseFenceVerified:true,
    oldWorkerExclusionVerified:false,archivedSessionsVerified:expanded,replacementAbsenceVerified:expanded,

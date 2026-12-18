@@ -324,3 +324,39 @@ test('operational preflight accepts only fixed fresh root plan binding; no calle
  await assert.rejects(readReplacementOperationalPreflight(plan),/NO_CALLER_INPUT/);
  await assert.rejects(readReplacementOperationalPreflight(),/OPERATIONAL_PREFLIGHT_DEFAULT_OFF/);
 });
+
+test('archived successor exclusion binds exact plan and current archive, never standalone authority',async()=>{
+ const {inspectReplacementAdministrativeExclusion:inspect}=await import('../../../../scripts/dev/b00106-replacement-archive-reader.mjs');
+ const {scope:s,archive}=input();
+ const facts=inspectReplacementArchive(s,archive);
+ const now=Date.parse(archive.observedAt);
+ const rootPlan={successorId:REPLACEMENT_ID,candidateSha:'9'.repeat(40),mergeSha:'8'.repeat(40),
+  configSha256:h('7'),exclusionSha256:h('6')};
+ const receipt={kind:'B00106_REPLACEMENT_ADMINISTRATIVE_EXCLUSION_V1',version:1,
+  environment:'CST-DEV',host:'DELL',archivedSuccessorId:REPLACEMENT_ARCHIVED_ID,replacementId:REPLACEMENT_ID,
+  candidateSha:rootPlan.candidateSha,mergeSha:rootPlan.mergeSha,configSha256:rootPlan.configSha256,
+  legacyExclusionSha256:rootPlan.exclusionSha256,archivalReceiptSha256:facts.archivalReceiptSha256,
+  archivedJobSha256:facts.archivedJobSha256,archivedHistorySha256:facts.archivedHistorySha256,
+  observedAt:new Date(now-1000).toISOString(),observationId:'synthetic-test-only',
+  scope:'MANAGED_ARCHIVED_SUCCESSOR_ONLY',managedOldProcessCount:0,managedOldServiceCount:0,
+  managedOldExecutionTaskCount:0,oldAdmissionRevoked:true,protectedArchiveAclVerified:true,
+  independentAdministratorReadback:true,grantsClaim:false,grantsExecution:false,grantsAck:false};
+ const args={receipt,rootPlan,archiveFacts:facts,now};
+ const result=inspect(args);
+ assert.equal(result.managedScopeOnly,true);
+ assert.notEqual(result.exclusionSha256,rootPlan.exclusionSha256);
+ assert.equal(result.grantsClaim,false);assert.equal(result.grantsExecution,false);assert.equal(result.grantsAck,false);
+ assert.deepEqual(inspect(args),result);
+ for(const changes of [{archivedSuccessorId:REPLACEMENT_ID},{replacementId:REPLACEMENT_ARCHIVED_ID},
+  {candidateSha:'3'.repeat(40)},{mergeSha:'4'.repeat(40)},{legacyExclusionSha256:h('0')},
+  {archivalReceiptSha256:h('0')},{archivedJobSha256:h('0')},{archivedHistorySha256:h('0')},
+  {observedAt:new Date(now-3600001).toISOString()},{observedAt:new Date(now+5001).toISOString()},
+  {managedOldProcessCount:1},{managedOldServiceCount:1},{managedOldExecutionTaskCount:1},
+  {oldAdmissionRevoked:false},{protectedArchiveAclVerified:false},{independentAdministratorReadback:false},
+  {scope:'ARBITRARY_OS_EXECUTION'},{grantsAck:true},{extra:'not-allowed'}]){
+  assert.throws(()=>inspect({...args,receipt:{...receipt,...changes}}),/ARCHIVED_SUCCESSOR_EXCLUSION_REQUIRED/);
+ }
+ assert.throws(()=>inspect({...args,receipt:undefined}),/ARCHIVED_SUCCESSOR_EXCLUSION_REQUIRED/);
+ assert.throws(()=>inspect({...args,archiveFacts:{...facts,archivedHistorySha256:h('0')}}),/ARCHIVED_SUCCESSOR_EXCLUSION_REQUIRED/);
+ assert.throws(()=>inspect({...args,rootPlan:{...rootPlan,configSha256:h('0')}}),/ARCHIVED_SUCCESSOR_EXCLUSION_REQUIRED/);
+});

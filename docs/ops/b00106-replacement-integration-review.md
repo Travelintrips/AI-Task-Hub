@@ -172,3 +172,41 @@ Fresh actual host custody and independently verified exclusion of that
 operation are still required before permitting an operational OTP, reservation
 or lifecycle. The hosted write/OTP/ACK paths remain disabled for replacement.
 No merge, deployment, active database change, role renewal or worker activation.
+
+## Follow-up operational admission: bind reviewed replacement custody to OTP manifest (NO GO)
+
+The previous operational preflight had verified the original managed legacy
+exclusion, not the later archived V4 successor. It now reuses the same fixed
+root-owned activation directory and protected-file loader to require
+`replacement-exclusion.json`, with canonical bytes and root-only permissions.
+This is a separately collected **administrative observation**, not a new signer
+or an automatic receipt generator. It must be bound to the exact archived
+successor and new fixed replacement, reviewed candidate/merge, runtime config,
+legacy exclusion receipt and the three archived DB digests observed in the
+independent read-only transaction. It must record fresh observation (maximum
+one hour, future tolerance five seconds), zero managed old execution processes,
+services and scheduled execution tasks, revoked old admission, protected
+archive ACL verification and independent administrator readback. A read-only
+audit task is not an execution task. Absence of a matching process or a chat
+transcript alone does not establish revocation/custody; do not manufacture this
+file from assertions or test examples. It proves only managed exclusion, not
+arbitrary OS execution security.
+
+The same preflight reuses the existing GitHub read-only review adapter and
+existing successor review settings. Exact PR head and merge must match the
+root plan; independently approved merged DEV PR and both exact CI checks are
+required, with a fresh authenticated review at use. The existing generation
+proposal now binds the verified review digest and the new exclusion receipt
+digest to the exact archive, parent and predecessor. Only the proposal digest
+is returned; the CLI prints only PASS/NO_GO, never root receipt bytes or DB
+record payloads. The proposal remains explicitly NO_GO and has no OTP,
+reservation, claim, execution or ACK authority.
+
+This is a source-only preflight integration, not a cutover. No receipt is
+created, no path is mounted, no DB ledger or policy is changed. Existing V4
+runtime and fixture-only replacement writer/lifecycle/receiver authorization
+remain unchanged. An actual independently authenticated observer and separately
+authorized operator custody are required before an operational run. The
+remaining actual OTP, reservation and ACK route composition must not import
+fixture authority or weaken the existing exact TLS/transaction/receiver guards.
+If the preflight fails, no mutation occurs; no rollback of data is needed.
