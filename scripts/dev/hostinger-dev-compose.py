@@ -20,6 +20,17 @@ VERSION_KEYS = {SOURCE, REVIEW + "PR", REVIEW + "HEAD", REVIEW + "MERGE",
                 "AI_TASK_DEV_B00106_RELEASE_ID"}
 OVERLAY = re.compile(r"staged-[a-f0-9]{8}/compose-(?:successor-staged|preserve-core-network|successor-owner-ready|hotfix)\.yml")
 SHA = re.compile("[0-9a-f]{40}")
+# Reviewed CST-DEV installation only; these identifiers are not secrets.
+AUTH_ENV = {"B00106_GITHUB_APP_REVIEW_AUTH_ENABLED": "true",
+            "B00106_GITHUB_APP_ID": "6283799",
+            "B00106_GITHUB_APP_INSTALLATION_ID": "194490953"}
+AUTH_SOURCE = "/etc/ai-task/b00106-github-review-app/runtime/b00106-github-review-app-key"
+AUTH_ROOT_DIR = "/run/credentials/b00106-github-review-root"
+AUTH_TARGET = "/run/credentials/b00106-github-review-app-key"
+AUTH_MOUNT = {"type": "bind", "source": AUTH_SOURCE, "target": AUTH_TARGET,
+              "read_only": True, "bind": {}}  # Compose 2.40 normalizes explicit false to an empty bind mapping.
+AUTH_BIND = (AUTH_TARGET, AUTH_SOURCE, "bind", True)
+
 
 
 class Hold(Exception):
@@ -81,14 +92,14 @@ def env(lines):
     return dict(line.split("=", 1) for line in lines)
 
 
-def check_shape(live, cfg, app):
+def check_shape(live, cfg, app, add_auth=False):
     mounts = {(v["Destination"], v["Source"], v["Type"], not v["RW"]) for v in live["Mounts"]}
     binds = {(v["target"], v["source"], v["type"], bool(v.get("read_only"))) for v in app["volumes"]}
     nets = {cfg["networks"][key]["name"] for key in app["networks"]}
     ports = {(key, p["HostIp"], p["HostPort"]) for key, items in live["HostConfig"]["PortBindings"].items()
              for p in items}
     wanted = {(str(p["target"])+"/"+p["protocol"], p["host_ip"], str(p["published"])) for p in app["ports"]}
-    require(binds == mounts and len(binds) == len(app["volumes"]), "MOUNTS")
+    require(binds == (mounts | {AUTH_BIND} if add_auth else mounts) and len(binds) == len(app["volumes"]), "MOUNTS")
     require(nets == set(live["NetworkSettings"]["Networks"]), "NETWORKS")
     require(ports == wanted, "PORTS")
     require(app["restart"] == live["HostConfig"]["RestartPolicy"]["Name"]
@@ -98,14 +109,60 @@ def check_shape(live, cfg, app):
             and not any(app.get(k) for k in ("pid", "ipc", "network_mode", "user", "security_opt")), "SERVICE_POLICY")
 
 
-def validate_env(before, after, expected):
+def auth_state(settings, app):
+    present = {k:v for k,v in settings.items() if k.startswith("B00106_GITHUB_APP_")}
+    enabled = present == AUTH_ENV
+    require(enabled or present in ({}, {"B00106_GITHUB_APP_REVIEW_AUTH_ENABLED": "false"}), "AUTH_SCOPE")
+    related = [v for v in app["volumes"] if
+               Path(AUTH_TARGET).is_relative_to(Path(v["target"])) or
+               Path(v["target"]).is_relative_to(Path(AUTH_TARGET)) or
+               v["source"] in (AUTH_SOURCE, AUTH_ROOT_DIR + "/" + Path(AUTH_TARGET).name)]
+    require(related == ([AUTH_MOUNT] if enabled else []), "AUTH_MOUNT")
+    if enabled:
+        require(settings.get("CREDENTIALS_DIRECTORY", "/run/credentials") == "/run/credentials", "AUTH_DIRECTORY")
+    return enabled
+
+
+def key_identity(path, uid):
+    p = Path(path)
+    for parent in p.parents:
+        st = parent.lstat()
+        require(stat.S_ISDIR(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022, "AUTH_KEY_PARENT")
+    require(stat.S_IMODE(p.parent.lstat().st_mode) == 0o700, "AUTH_KEY_PARENT")
+    fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        st = os.fstat(fd)
+        require(stat.S_ISREG(st.st_mode) and st.st_uid == uid and st.st_nlink == 1 and
+                stat.S_IMODE(st.st_mode) == 0o400 and 256 <= st.st_size <= 32768, "AUTH_KEY_CUSTODY")
+        raw = os.read(fd, 32769)
+        end = p.lstat()
+        stamp = lambda x: (x.st_dev, x.st_ino, x.st_uid, x.st_mode, x.st_size, x.st_mtime_ns, x.st_ctime_ns)
+        require(len(raw) == st.st_size and stamp(st) == stamp(os.fstat(fd)) == stamp(end), "AUTH_KEY_CHANGED")
+        return stamp(st), digest(raw)
+    finally:
+        os.close(fd)
+
+
+def auth_custody():
+    # Host reader and container node user have separate owner-only copies.
+    # Neither credential nor its standalone digest is printed.
+    runtime = key_identity(AUTH_SOURCE, 1000)
+    host = key_identity(AUTH_ROOT_DIR + "/" + Path(AUTH_TARGET).name, 0)
+    require(runtime[0][:2] != host[0][:2] and runtime[1] == host[1], "AUTH_KEY_MISMATCH")
+    return runtime, host
+
+
+def validate_env(before, after, expected, add_auth=False):
     require(after["APP_ENV"] == after["NODE_ENV"] == "development" and
             after["PUBLIC_APP_BASE_URL"] == "https://dev-ai-task.cstlogistic.co.id", "DEV_ONLY")
     require(after.get("RUN_STARTUP_MIGRATIONS") == "false" and
-            all(after.get(k) != "true" for k in ("AI_TASK_DEV_B00106_EXECUTE",
+            all(after.get(k) != "true" for k in ("AI_TASK_DEV_B00106_EXECUTE", "B00106_SUCCESSOR_RECEIVER_EXECUTE",
                 "B00106_SUCCESSOR_COORDINATOR_ENABLED", "ISSUE1968_PANEL_HOLD_ENABLED",
                 "AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED")), "ACTIVATION")
-    require(before.keys() == after.keys() and all(before[k] == after[k] for k in before.keys()-VERSION_KEYS),
+    allowed = set(AUTH_ENV) if add_auth else set()
+    prior = {k:v for k,v in before.items() if k not in allowed}
+    proposed = {k:v for k,v in after.items() if k not in allowed}
+    require(prior.keys() == proposed.keys() and all(prior[k] == proposed[k] for k in prior.keys()-VERSION_KEYS),
             "ENV_DRIFT")
     require(after.get("B00106_SUCCESSOR_RELEASE_ENABLED") == "true", "SUCCESSOR_DISABLED")
     require(after.get(REVIEW+"MERGE") == expected and
@@ -149,8 +206,15 @@ def verify_review(target, expected):
             const [number, candidateSha, expectedMergeSha] = process.argv.slice(1);
             await readB00106RecoveryGithubReview({prNumber:Number(number),candidateSha,expectedMergeSha});"""
     try:
-        output("node", "--input-type=module", "-e", js,
-               target[REVIEW+"PR"], target[SOURCE], expected)
+        # Do not inherit caller-selected GitHub credentials or credential paths.
+        clean = {k:v for k,v in os.environ.items() if not k.startswith("B00106_GITHUB_APP_")
+                 and k != "CREDENTIALS_DIRECTORY"}
+        clean.update(APP_ENV="development", NODE_ENV="development")
+        if target.get("B00106_GITHUB_APP_REVIEW_AUTH_ENABLED") == "true":
+            clean.update(AUTH_ENV, CREDENTIALS_DIRECTORY=AUTH_ROOT_DIR)
+        subprocess.check_output(("node", "--input-type=module", "-e", js,
+            target[REVIEW+"PR"], target[SOURCE], expected), env=clean,
+            stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=35)
     except (OSError, subprocess.SubprocessError):
         raise Hold("REVIEW_UNAVAILABLE_OR_INVALID") from None
 
@@ -186,9 +250,16 @@ def plan(expected, env_file, base, built=False):
             before.get(REVIEW+"HEAD") == before.get(SOURCE), "ACTIVE_BINDING")
     require(SHA.fullmatch(before.get(SOURCE, "")) and before["NODE_ENV"] == "development"
             and before["APP_ENV"] == "development", "ACTIVE_SOURCE")
+    old_auth = auth_state(before, old)
+    if old_auth:
+        require(current["Config"].get("User") == "node" and live["Config"].get("User") == "node", "AUTH_RUNTIME_USER")
     if running == expected:
         validate_env(before, before, expected)
         check_authority(before, expected)
+        if old_auth:
+            prior_keys = auth_custody()
+            verify_review(before, expected)
+            require(prior_keys == auth_custody(), "AUTH_KEY_CHANGED")
         return ["CURRENT"]
 
     # Only an independently provisioned, version-specific final overlay can
@@ -204,11 +275,18 @@ def plan(expected, env_file, base, built=False):
     require(str(nxt) not in extra, "STAGE_REUSE")
     extra.append(str(nxt))
     cfg, new = compose(base + extra)
-    check_shape(live, cfg, new)
-    # An overlay must not introduce new runtime directives or change the
-    # build context. Bind the running tag to its original image for rollback.
-    require({k:v for k,v in new.items() if k not in ("environment","image")} ==
-            {k:v for k,v in old.items() if k not in ("environment","image")}, "SERVICE_DRIFT")
+    new_auth = auth_state({**defaults, **new["environment"]}, new)
+    require(not old_auth or new_auth, "AUTH_DOWNGRADE")
+    add_auth = new_auth and not old_auth
+    check_shape(live, cfg, new, add_auth)
+    # Permit exactly the reviewed, read-only credential bind on initial enable.
+    # No other service, volume, network, port or environment change is admitted.
+    ignore = {"environment", "image"} | ({"volumes"} if add_auth else set())
+    require({k:v for k,v in new.items() if k not in ignore} ==
+            {k:v for k,v in old.items() if k not in ignore}, "SERVICE_DRIFT")
+    if add_auth:
+        require([v for v in new["volumes"] if v != AUTH_MOUNT] == old["volumes"], "SERVICE_DRIFT")
+    key_stamps = auth_custody() if new_auth else None
     require(new["image"] != old["image"] and
             re.fullmatch(r"ai-task-hub:dev-[a-z0-9._-]+", new["image"]) and
             expected[:8] in new["image"], "DISTINCT_IMAGE_REQUIRED")
@@ -218,14 +296,19 @@ def plan(expected, env_file, base, built=False):
         image, = docker("image", "inspect", new["image"])
         require(image["Id"] != live["Image"], "IMAGE_NOT_REPLACED")
         defaults = env(image["Config"]["Env"])
+        if new_auth:
+            require(image["Config"].get("User") == "node", "AUTH_RUNTIME_USER")
     target = {**defaults, **new["environment"]}
-    validate_env(before, target, expected)
+    require(auth_state(target, new) == new_auth, "AUTH_IMAGE_CONFIG")
+    validate_env(before, target, expected, add_auth)
     check_authority(target, expected)
     verify_review(target, expected)
+    if new_auth:
+        require(key_stamps == auth_custody(), "AUTH_KEY_CHANGED")
     # Compare identities a second time after the build. No rendered secrets
     # or approval documents are returned to the shell.
     identities = [protected(Path(p)) for p in [*extra, plan_path, ROOT / "exclusion.json"]]
-    fingerprint = digest(json.dumps(identities).encode())
+    fingerprint = digest(json.dumps([identities, key_stamps]).encode())
     return ["PRESERVE "+live["Id"]+" "+new["image"]+" "+fingerprint, *extra]
 
 

@@ -1,5 +1,7 @@
 """Offline fixtures. Never invoke a real deployment, Docker daemon or GitHub."""
 import contextlib
+import copy
+import os
 from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
 import json
@@ -71,7 +73,7 @@ class Planner(unittest.TestCase):
                        m.CONFIG+"project.config_files":",".join(LOCAL+EXTRA)}
         self.ct = {"Name":"/"+m.NAME, "Id":"test-id", "Image":"original",
                    "State":{"Health":{"Status":"healthy"}},
-                   "Config":{"Labels":self.labels, "Env":["=".join(t) for t in environment(HEAD, PRIOR,438).items()],
+                   "Config":{"User":"node","Labels":self.labels, "Env":["=".join(t) for t in environment(HEAD, PRIOR,438).items()],
                              "Image":self.old["services"]["app"]["image"],"Healthcheck":{"Test":["CMD","test"]}},
                    "Mounts":[{"Type":"bind", "Source":"/qa", "Destination":"/inside","RW":False}],
                    "NetworkSettings":{"Networks":{"private":{}}},
@@ -81,6 +83,7 @@ class Planner(unittest.TestCase):
         self.mock(m, "protected", return_value=(1,2,3,4,5))
         self.mock(m.Path, "read_bytes", autospec=True,side_effect=lambda p:self.files[p.name])
         self.review = self.mock(m, "verify_review")
+        self.custody = self.mock(m, "auth_custody", return_value=((1,2,"same"),(3,4,"same")))
         self.proc = self.mock(m,"output",side_effect=lambda *a: b"test-id" if a[1]=="ps" else PRIOR.encode())
         self.docker = self.mock(m,"docker",side_effect=self.command)
         self.rollback_id = "original"
@@ -91,7 +94,7 @@ class Planner(unittest.TestCase):
         if a[0]=="image":
             tag = a[-1]
             ident = "original" if tag=="original" else ("new" if tag==self.app["image"] else self.rollback_id)
-            return [{"Id":ident,"Config":{"Env":[]}}]
+            return [{"Id":ident,"Config":{"User":"node","Env":[]}}]
         self.assertEqual(a[0], "compose")
         self.assertEqual(a[-3:], ("config","--format","json"))
         requested = list(a[4:-3:2])
@@ -218,6 +221,115 @@ class Planner(unittest.TestCase):
     def test_active_drift(self):
         self.old["services"]["app"]["environment"]["QA_VARIABLE"]="changed"
         with self.assertRaisesRegex(m.Hold,"ACTIVE_DRIFT"): self.run_plan()
+
+    def enable_auth(self):
+        self.app["environment"].update(m.AUTH_ENV)
+        self.app["volumes"].append(copy.deepcopy(m.AUTH_MOUNT))
+
+    def test_exact_auth_transition_passes_and_rechecks(self):
+        self.enable_auth()
+        self.assertEqual(self.run_plan(), self.run_plan(built=True))
+        self.assertEqual(self.custody.call_count, 4)
+        self.assertEqual(self.review.call_args.args[0]["B00106_GITHUB_APP_ID"], "6283799")
+
+    def test_auth_cannot_reuse_old_authority(self):
+        self.enable_auth()
+        self.files=documents(HEAD,PRIOR)
+        with self.assertRaisesRegex(m.Hold,"TRANSITION_REQUIRED"): self.run_plan()
+        self.custody.assert_not_called()
+
+    def test_auth_scope_rejects_partial_wrong_installation_or_extra(self):
+        for edits in ({"B00106_GITHUB_APP_REVIEW_AUTH_ENABLED":"false"},
+                      {"B00106_GITHUB_APP_ID":"1"}, {"B00106_GITHUB_APP_INSTALLATION_ID":"2"},
+                      {"B00106_GITHUB_APP_EXTRA":"true"}):
+            with self.subTest(edits=edits):
+                self.app["environment"].update(m.AUTH_ENV)
+                with patch.dict(self.app["environment"], edits),self.assertRaisesRegex(m.Hold,"AUTH_SCOPE"):
+                    if not self.app["volumes"][-1] == m.AUTH_MOUNT:
+                        self.app["volumes"].append(copy.deepcopy(m.AUTH_MOUNT))
+                    self.run_plan()
+        with patch.dict(self.app["environment"]):
+            del self.app["environment"]["B00106_GITHUB_APP_ID"]
+            with self.assertRaisesRegex(m.Hold,"AUTH_SCOPE"): self.run_plan()
+
+    def test_auth_mount_must_be_single_exact_readonly_file(self):
+        self.enable_auth()
+        for change in ({"read_only":False},{"source":"/tmp/untrusted"},{"target":"/run/credentials"},
+                       {"bind":{"create_host_path":True}},{"type":"volume"}):
+            with self.subTest(change=change),patch.dict(self.app["volumes"][-1],change),self.assertRaises(m.Hold):
+                self.run_plan()
+        with patch.dict(self.app,{"volumes":self.app["volumes"]+[copy.deepcopy(m.AUTH_MOUNT)]}),self.assertRaises(m.Hold):
+            self.run_plan()
+
+    def test_auth_rejects_unrelated_drift_and_receiver_execution(self):
+        self.enable_auth()
+        for flag in ("QA_VARIABLE","B00106_SUCCESSOR_RECEIVER_EXECUTE","CREDENTIALS_DIRECTORY"):
+            with self.subTest(flag=flag),patch.dict(self.app["environment"],{flag:"true"}),self.assertRaises(m.Hold):
+                self.run_plan()
+        with patch.dict(self.app["volumes"][0],{"read_only":False}),self.assertRaises(m.Hold):
+            self.run_plan()
+
+    def test_auth_key_change_holds_or_changes_fingerprint(self):
+        self.enable_auth()
+        self.custody.side_effect=[("one",),("two",)]
+        with self.assertRaisesRegex(m.Hold,"AUTH_KEY_CHANGED"): self.run_plan()
+        self.custody.side_effect=None
+        self.custody.return_value=("one",)
+        first=self.run_plan()
+        self.custody.return_value=("two",)
+        self.assertNotEqual(first,self.run_plan(built=True))
+
+    def test_auth_custody_denial(self):
+        self.enable_auth()
+        self.custody.side_effect=m.Hold("AUTH_KEY_CUSTODY")
+        with self.assertRaisesRegex(m.Hold,"AUTH_KEY_CUSTODY"): self.run_plan()
+        self.review.assert_not_called()
+
+    def test_auth_already_enabled_cannot_downgrade(self):
+        self.old["services"]["app"]["environment"].update(m.AUTH_ENV)
+        self.old["services"]["app"]["volumes"].append(copy.deepcopy(m.AUTH_MOUNT))
+        self.ct["Config"]["Env"] += ["=".join(kv) for kv in m.AUTH_ENV.items()]
+        self.ct["Mounts"].append({"Type":"bind","Source":m.AUTH_SOURCE,"Destination":m.AUTH_TARGET,"RW":False})
+        with self.assertRaisesRegex(m.Hold,"AUTH_DOWNGRADE"): self.run_plan()
+        self.enable_auth()
+        self.assertEqual(self.run_plan(), self.run_plan(built=True))
+
+    def test_auth_new_runtime_image_user_must_be_node(self):
+        self.enable_auth()
+        original=self.command
+        def wrong(*args):
+            result=original(*args)
+            if args[0]=="image" and args[-1]==self.app["image"]:
+                result[0]["Config"]["User"]="root"
+            return result
+        self.docker.side_effect=wrong
+        with self.assertRaisesRegex(m.Hold,"AUTH_RUNTIME_USER"): self.run_plan(built=True)
+
+
+class AuthCustody(unittest.TestCase):
+    def test_host_and_runtime_key_must_match_and_not_alias(self):
+        for values in [(((1,2),"a"),((1,2),"a")),(((1,2),"a"),((3,4),"b"))]:
+            with patch.object(m,"key_identity",side_effect=values),self.assertRaisesRegex(m.Hold,"AUTH_KEY_MISMATCH"):
+                m.auth_custody()
+        with patch.object(m,"key_identity",side_effect=[((1,2),"a"),((3,4),"a")]) as read:
+            m.auth_custody()
+            self.assertEqual(read.call_args_list[0].args,(m.AUTH_SOURCE,1000))
+            self.assertEqual(read.call_args_list[1].args,(m.AUTH_ROOT_DIR+"/"+Path(m.AUTH_TARGET).name,0))
+
+    def test_review_subprocess_uses_fixed_credential_path_never_inherited(self):
+        settings=environment(NEW,TARGET,555)
+        with patch.dict(os.environ,{"B00106_GITHUB_APP_ID":"wrong","CREDENTIALS_DIRECTORY":"/tmp/bad"}),patch.object(m.subprocess,"check_output") as call:
+            m.verify_review(settings,TARGET)
+            clean=call.call_args.kwargs["env"]
+            self.assertNotIn("B00106_GITHUB_APP_ID",clean)
+            self.assertNotIn("CREDENTIALS_DIRECTORY",clean)
+            settings.update(m.AUTH_ENV)
+            m.verify_review(settings,TARGET)
+            clean=call.call_args.kwargs["env"]
+            self.assertEqual(clean["CREDENTIALS_DIRECTORY"],m.AUTH_ROOT_DIR)
+            for k,v in m.AUTH_ENV.items(): self.assertEqual(clean[k],v)
+            self.assertEqual(clean["APP_ENV"],"development")
+            self.assertEqual(clean["NODE_ENV"],"development")
 
 
 
