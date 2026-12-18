@@ -423,21 +423,41 @@ export async function runReplacementOtpRegistryFixture({admin,Client,dsn,fixture
  try{
   // Seed an expired, unattempted historical replacement under the old
   // schema before applying the NEW disposable-only DDL. Never delete it.
-  const reissueSql=file('b00106-replacement-reissue-review-fixture.sql');
-  await assert.rejects(admin.query(reissueSql),/REPLACEMENT_REISSUE_DISPOSABLE_ONLY/);
+  const reissueSql=file('b00106-replacement-reissue-cstdev-review-apply.sql');
+  const inverse=file('b00106-replacement-reissue-cstdev-review-rollback.sql');
+  await assert.rejects(admin.query(reissueSql),/EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED/);
+  await assert.rejects(admin.query(inverse),/EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED/);
   const prior=label=>evidenceHash('expired-reissue:'+label);
   await admin.query(`INSERT INTO ai_task_bridge.b00106_recovery_otp_issues
    (job_id,action,historical_receipt_sha256,snapshot_sha256,candidate_sha,review_evidence_sha256,ticket_sha256,issue_nonce_sha256,owner_session_sha256,issued_at,expires_at,created_at)
    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,statement_timestamp()-interval '6 minutes',statement_timestamp()-interval '1 minute',statement_timestamp()-interval '5 minutes 59 seconds')`,
    [PARENT,REPLACEMENT_ACTION,prior('receipt'),prior('manifest'),'f'.repeat(40),prior('review'),prior('ticket'),prior('nonce'),prior('session')]);
   const oldRow=one(await admin.query("SELECT to_jsonb(i) AS row FROM ai_task_bridge.b00106_recovery_otp_issues i WHERE issue_nonce_sha256=$1",[prior('nonce')])).row;
-  await admin.query('BEGIN');
-  try{
-   await admin.query("SET LOCAL cst.b00106_replacement_reissue_fixture='DISPOSABLE_ONLY'");
-   await admin.query(reissueSql);await admin.query('COMMIT');
-  }catch(e){await admin.query('ROLLBACK');throw e}
+  const reviewSql=async(sql,marker)=>{
+   await admin.query('BEGIN');
+   try{
+    await admin.query("SELECT set_config('cst.b00106_replacement_reissue_fixture',$1,true)",[marker]);
+    await admin.query(sql);await admin.query('COMMIT');
+   }catch(e){await admin.query('ROLLBACK');throw e}
+  };
+  const apply=()=>reviewSql(reissueSql,'DISPOSABLE_ONLY'),rollback=()=>reviewSql(inverse,'DISPOSABLE_ROLLBACK');
+  await withRole(READER,async c=>{
+   await c.query('BEGIN READ ONLY');
+   try{await c.query('SELECT count(*) FROM ai_task_bridge.b00106_recovery_otp_issues');
+    await assert.rejects(apply(),e=>e.code==='55P03');
+   }finally{await c.query('ROLLBACK')}
+  });
+  await apply();
   const checkLayout=()=>withRole(READER,async c=>{await c.query('BEGIN READ ONLY');try{return await requireReplacementReissueLayout(c)}finally{await c.query('ROLLBACK')}});
   assert.equal(await checkLayout(),true);
+  await assert.rejects(apply(),/BASELINE_REQUIRED/);
+  await rollback();
+  await assert.rejects(checkLayout(),/LAYOUT_NOT_APPLIED/);
+  await assert.rejects(rollback(),/NEW_LAYOUT_MISMATCH/);
+  assert.deepEqual(one(await admin.query("SELECT to_jsonb(i) AS row FROM ai_task_bridge.b00106_recovery_otp_issues i WHERE issue_nonce_sha256=$1",[prior('nonce')])).row,oldRow);
+  await apply();
+  assert.equal(await checkLayout(),true);
+  console.log('REPLACEMENT_REISSUE_REVIEW_APPLY_ROLLBACK_ROUNDTRIP_PASS');
   await admin.query('ALTER TABLE ai_task_bridge.b00106_recovery_otp_issues DISABLE TRIGGER b00106_otp_replacement_issue_guard');
   try{await assert.rejects(checkLayout(),/LAYOUT_NOT_APPLIED/)}finally{await admin.query('ALTER TABLE ai_task_bridge.b00106_recovery_otp_issues ENABLE TRIGGER b00106_otp_replacement_issue_guard')}
   assert.equal(await checkLayout(),true);
@@ -489,6 +509,9 @@ export async function runReplacementOtpRegistryFixture({admin,Client,dsn,fixture
   await assert.rejects(replacementConfirm({...await refresh(),...confirmInput()}),/ATTEMPT_RESERVATION_UNAVAILABLE|ATTEMPT_NOT_UNIQUELY_RESERVED/);
   assert.deepEqual(one(await admin.query("SELECT to_jsonb(i) AS row FROM ai_task_bridge.b00106_recovery_otp_issues i WHERE issue_nonce_sha256=$1",[prior('nonce')])).row,oldRow);
   assert.equal(one(await admin.query('SELECT count(*)::int AS n FROM ai_task_bridge.b00106_recovery_otp_issues WHERE action=$1',[REPLACEMENT_ACTION])).n,2);
+  await assert.rejects(rollback(),/OR_ROLLBACK_HISTORY_REQUIRED/);
+  assert.equal(await checkLayout(),true);
+  console.log('REPLACEMENT_REISSUE_ROLLBACK_AFTER_NEW_HISTORY_DENIED_PASS');
   console.log('REPLACEMENT_EXPIRED_REISSUE_HISTORY_PRESERVED_PASS');
   const updated=await refresh();
   const proof=await withRole(READER,client=>readB00106ReplacementConsentFixture({client,...updated}));
