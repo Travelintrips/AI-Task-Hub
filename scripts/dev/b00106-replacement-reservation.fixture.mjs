@@ -24,11 +24,12 @@ const predecessorLock=`SELECT b.id::text AS id FROM public.autonomous_batch_jobs
 const common='job_id,action,historical_receipt_sha256,snapshot_sha256,candidate_sha,review_evidence_sha256,ticket_sha256,issue_nonce_sha256';
 async function ledger(client){
  const records={};
- for(const [key,table,fields] of [['issue','issues',common+',owner_session_sha256,issued_at,expires_at,created_at'],
-  ['attempt','attempts',common+',consent_sha256,otp_attempt_sha256,attempted_at'],
-  ['confirmation','confirmations',common+',consent_sha256,otp_attempt_sha256,confirmed_at']]){
+ for(const [key,table,fields] of [['confirmation','confirmations',common+',consent_sha256,otp_attempt_sha256,confirmed_at'],
+  ['issue','issues',common+',owner_session_sha256,issued_at,expires_at,created_at'],
+  ['attempt','attempts',common+',consent_sha256,otp_attempt_sha256,attempted_at']]){
   records[key]=one(await client.query('SELECT '+fields+' FROM ai_task_bridge.b00106_recovery_otp_'+table+
-   ' WHERE job_id=$1::uuid AND action=$2 LIMIT 2',[PARENT,REPLACEMENT_ACTION]));
+   ' WHERE job_id=$1::uuid AND action=$2'+(key==='confirmation'?'':' AND issue_nonce_sha256=$3')+' LIMIT 2',
+   [PARENT,REPLACEMENT_ACTION,...(key==='confirmation'?[]:[records.confirmation.issue_nonce_sha256])]));
  }
  return records;
 }
