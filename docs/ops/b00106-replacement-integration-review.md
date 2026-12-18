@@ -87,3 +87,16 @@ Local Node: 58/58 PASS, syntax checks passed. The harness mode is prepared but
 not automatically invoked by DEV Verify: workflow update was blocked by a
 credential safety check on existing workflow contents. E2E remains unverified. No merge,
 deployment, hosted database change, observer renewal or worker activation.
+
+## Workflow credential correction (authorized separately)
+
+The Issue1968 disposable service's literal password and static connection
+URI have been removed from DEV Verify. A local PostgreSQL 17 container now
+uses a per-run cryptographically random password, binds only loopback port
+5432 (the existing schema test's fixed guard), masks the password and URI,
+and is destroyed by an always-run cleanup. The ephemeral connection URI is
+available only to the scratch GitHub Actions job. No repository secret, hosted
+database credential, or active database is used. The existing tests keep their
+connection environment variable and the new PG17 replacement ACK harness is
+added to the existing isolated verification job. Latest E2E result remains
+pending until that job completes.
