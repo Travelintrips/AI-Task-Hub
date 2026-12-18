@@ -32,3 +32,21 @@ test('atomic SQL checks both fixed columns and rejects arbitrary aliases',()=>{
  }
  assert.throws(()=>sql('evil; drop table x'),/ALIAS_INVALID/);
 });
+
+
+const replacementPrefix='b00106-successor-replacement-v1:279452c5-0ba9-4ddc-8666-b4bd6aa58819';
+const replacementId='6e65c1b6-1881-4d1d-9804-ad9a188bfe0a';
+test('replacement is protected by the same generic-write guard, not an unreserved bridge',()=>{
+ for(const id of [replacementPrefix,replacementPrefix+':'+replacementId,replacementId,
+  replacementPrefix.toUpperCase(),'  '+replacementPrefix+'  ','b00106-successor-replacement-v1']){
+  assert.equal(reserved(id),true);
+  assert.equal(bridge({idempotency_key:id,external_id:'normal'}),true);
+  assert.equal(bridge({external_id:id,idempotency_key:'normal'}),true);
+ }
+ for(const a of ['', 'b']){
+  const predicate=sql(a);
+  assert.ok(predicate.includes("'b00106-successor-replacement-v1:%'"));
+  assert.ok(predicate.includes("'"+replacementId+"'"));
+ }
+ assert.equal(reserved('b00106-successor-replacement-v1-other'),false);
+});

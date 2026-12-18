@@ -271,10 +271,11 @@ export async function confirmB00106IdentityOnlyOtpFromFreshGoogle({
 const RECOVERY_ACTION = "APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1";
 const RECOVERY_API = "/api/auth/gpt02/b00106-recovery-otp";
 const SUCCESSOR_ACTION = "APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V4";
+const REPLACEMENT_ACTION = "APPROVE_EXACT_CST_DEV_B00106_REPLACEMENT_RESERVATION_V1";
 const SUCCESSOR_API = "/api/auth/gpt02/b00106-successor-otp";
 type GenerationPurpose="recovery"|"successor";
-const generation=(purpose:GenerationPurpose)=>purpose==="successor"?{api:SUCCESSOR_API,action:SUCCESSOR_ACTION,kind:"B00106_SUCCESSOR",csrf:"x-b00106-successor-csrf",prefix:"b00106-successor-v4"}:{api:RECOVERY_API,action:RECOVERY_ACTION,kind:"B00106_RECOVERY",csrf:"x-b00106-recovery-csrf",prefix:"b00106-recovery-v1"};
-type RecoveryStatus = {configured:boolean;csrf?:string;issueAlreadyReserved?:boolean;
+const generation=(purpose:GenerationPurpose,replacement=false)=>purpose==="successor"?{api:SUCCESSOR_API,action:replacement?REPLACEMENT_ACTION:SUCCESSOR_ACTION,kind:replacement?"B00106_REPLACEMENT":"B00106_SUCCESSOR",csrf:"x-b00106-successor-csrf",prefix:replacement?"b00106-replacement-v1":"b00106-successor-v4"}:{api:RECOVERY_API,action:RECOVERY_ACTION,kind:"B00106_RECOVERY",csrf:"x-b00106-recovery-csrf",prefix:"b00106-recovery-v1"};
+type RecoveryStatus = {configured:boolean;action?:string;csrf?:string;issueAlreadyReserved?:boolean;
   confirmationRecorded?:boolean;attemptConsumed?:boolean;successorReserved?:boolean;reservationPending?:boolean;activeExpiresAt?:string;retryAfterExpiry?:boolean;previousGenerations?:number};
 function recoverySafety(v:Record<string,unknown>):boolean {
   return v.sourceOnly === false && v.grantsClaim === false && v.grantsWorker === false &&
@@ -301,8 +302,8 @@ async function recoveryRequest(appToken:string,phase:"status"|"issue"|"confirm",
   return v;
 }
 async function getGenerationStatus(appToken:string,signal:AbortSignal|undefined,purpose:GenerationPurpose):Promise<RecoveryStatus>{
-  const g=generation(purpose);
   const v=await recoveryRequest(appToken,"status",undefined,undefined,signal,purpose);
+  const g=generation(purpose,purpose==="successor"&&v.action===REPLACEMENT_ACTION);
   if(v.kind!==g.kind+"_OTP_STATUS"||v.action!==g.action||
     typeof v.configured!=="boolean"||v.ownerApprovalRecorded!==false||
     ["issueAlreadyReserved","confirmationRecorded","attemptConsumed","successorReserved","reservationPending","retryAfterExpiry"].some(k=>v[k]!==undefined&&typeof v[k]!=="boolean")||
@@ -314,13 +315,12 @@ async function getGenerationStatus(appToken:string,signal:AbortSignal|undefined,
     (purpose==="successor"&&((v.successorReserved===true&&(v.confirmationRecorded!==true||v.reservationPending!==false))||
      (v.reservationPending===true&&(v.confirmationRecorded!==true||v.successorReserved!==false)))))
     throw new Error("Status pemulihan DEV tidak valid.");
-  return {configured:v.configured,csrf:typeof v.csrf==="string"?v.csrf:undefined,
+  return {configured:v.configured,...(v.action===REPLACEMENT_ACTION?{action:REPLACEMENT_ACTION}:{}),csrf:typeof v.csrf==="string"?v.csrf:undefined,
     issueAlreadyReserved:v.issueAlreadyReserved===true,confirmationRecorded:v.confirmationRecorded===true,
     attemptConsumed:v.attemptConsumed===true,successorReserved:v.successorReserved===true,reservationPending:v.reservationPending===true,
     activeExpiresAt:typeof v.activeExpiresAt==="string"?v.activeExpiresAt:undefined,retryAfterExpiry:v.retryAfterExpiry===true,previousGenerations:typeof v.previousGenerations==="number"?v.previousGenerations:undefined};
 }
 async function issueGenerationOtp(appToken:string,purpose:GenerationPurpose):Promise<number>{
-  const g=generation(purpose);
   if(inFlight)throw new Error("Permintaan OTP sedang diproses.");
   const proof=activeProof(appToken,Date.now(),100000);
   if(proof.ticket)throw new Error("Tiket OTP sebelumnya masih aktif.");
@@ -329,13 +329,14 @@ async function issueGenerationOtp(appToken:string,purpose:GenerationPurpose):Pro
     const status=await getGenerationStatus(appToken,undefined,purpose);
     if(!status.configured||!status.csrf||status.issueAlreadyReserved||status.attemptConsumed||status.confirmationRecorded)
       throw new Error(purpose==="successor"?"OTP belum siap atau masih aktif. Periksa status server setelah masa berlaku berakhir; jangan ulangi tiket aktif.":"OTP pemulihan sudah diminta atau belum siap. Jangan mengulang.");
+    const g=generation(purpose,status.action===REPLACEMENT_ACTION);
     proof.csrf=status.csrf;
     const v=await recoveryRequest(appToken,"issue",{csrf:proof.csrf,googleAccessToken:proof.googleToken,
       explicitAction:g.action},proof.csrf,undefined,purpose);
     const expires=typeof v.expiresAt==="string"?Date.parse(v.expiresAt):NaN;
     if(v.kind!==g.kind+"_OWNER_OTP_ISSUED_SOURCE_ONLY"||v.action!==g.action||
       v.ownerApprovalRecorded!==false||typeof v.ticket!=="string"||
-      !v.ticket.startsWith(g.prefix+".")||!/^b00106-(?:recovery-v1|successor-v4)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(v.ticket)||
+      !v.ticket.startsWith(g.prefix+".")||!/^b00106-(?:recovery-v1|successor-v4|replacement-v1)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(v.ticket)||
       v.ticket.length>4096||!Number.isFinite(expires)||expires<=Date.now()||expires>Date.now()+305000)
       throw new Error("Tiket pemulihan tidak valid. Jangan mengulang.");
     proof.ticket=v.ticket;
@@ -345,11 +346,11 @@ async function issueGenerationOtp(appToken:string,purpose:GenerationPurpose):Pro
   }catch(e){clearB00106OwnerOtpMemory();throw e}finally{inFlight=false}
 }
 async function confirmGenerationOtp(appToken:string,otp:string,purpose:GenerationPurpose):Promise<void>{
-  const g=generation(purpose);
   if(inFlight)throw new Error("Konfirmasi sedang diproses.");
   const proof=activeProof(appToken,Date.now());
   if(proof.ticketPurpose!==purpose||!proof.ticket||!proof.csrf||!proof.ticketExpiresAtMs||Date.now()>=proof.ticketExpiresAtMs||
     !/^[0-9]{8}$/.test(otp))throw new Error("Masukkan OTP pemulihan yang masih berlaku.");
+  const g=generation(purpose,purpose==="successor"&&proof.ticket.startsWith("b00106-replacement-v1."));
   inFlight=true;
   try{
     const v=await recoveryRequest(appToken,"confirm",{csrf:proof.csrf,googleAccessToken:proof.googleToken,
@@ -398,3 +399,4 @@ export async function approveRecoveryPlanFromFreshGoogle(appToken: string, reque
     planPending = false;
   }
 }
+

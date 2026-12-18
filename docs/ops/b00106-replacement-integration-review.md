@@ -202,11 +202,36 @@ is returned; the CLI prints only PASS/NO_GO, never root receipt bytes or DB
 record payloads. The proposal remains explicitly NO_GO and has no OTP,
 reservation, claim, execution or ACK authority.
 
-This is a source-only preflight integration, not a cutover. No receipt is
-created, no path is mounted, no DB ledger or policy is changed. Existing V4
-runtime and fixture-only replacement writer/lifecycle/receiver authorization
-remain unchanged. An actual independently authenticated observer and separately
-authorized operator custody are required before an operational run. The
-remaining actual OTP, reservation and ACK route composition must not import
-fixture authority or weaken the existing exact TLS/transaction/receiver guards.
-If the preflight fails, no mutation occurs; no rollback of data is needed.
+## Operational source composition (default off)
+
+This candidate uses the existing Owner OTP HTTP route, delivery provider,
+ledger writer and independent reader; it does not create a second OTP
+service. The server chooses the fixed replacement action; a replacement
+ticket cannot be confirmed as V4. After confirmation the authenticated
+consent readback binds the issue, attempt and confirmation records to the
+exact replacement manifest, independently reviewed source and current root
+checkpoint. Replacement is one-shot: an uncertain or consumed attempt must
+not be blindly retried.
+
+The existing successor reservation writer verifies fresh consent and archive
+fences inside a bounded serializable transaction. The root observer must
+read the exact persisted reservation and event history independently; local
+insert success cannot grant claim authority. Existing root checkpoint and
+receiver services use generation-specific coordinator and receiver journal
+directories. Existing lifecycle and final acceptance transactions require the
+authentic replacement checkpoint, exact registry readback and independent
+native evidence. The final ACK/acceptance transaction remains the only path
+to logical PASS. Generic bridge intake denies the reserved replacement
+namespace.
+
+The new B00106_REPLACEMENT_RUNTIME_ENABLED flag defaults off and is in
+addition to the existing reviewed runtime controls. OTP/reservation requires
+execution and receiver execution explicitly disabled. Actual execution
+and ACK remain separately gated. The distinct root-protected exclusion
+receipt, plan and journals must be independently provisioned; no test or
+source command produces operational custody evidence. The exact ledger DDL,
+RLS permissions, authenticated observer, review, runtime configuration and
+operator custody must be verified before operational use. No deployment,
+database mutation, observer renewal, worker activation, or receipt creation
+is performed by this PR. The fixture remains isolated; fixture results,
+a successful build or an HTTP response are not actual ACK evidence.

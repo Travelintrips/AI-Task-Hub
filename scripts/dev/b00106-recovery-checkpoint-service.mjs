@@ -5,6 +5,7 @@ import {connectAuthenticatedB00106ObserverClient} from './b00106-postnative-dire
 import {readB00106RecoveryCurrentCheckpoint} from './b00106-recovery-current-checkpoint.mjs';
 import {readSuccessorHostCheckpoint} from './b00106-successor-host-checkpoint.mjs';
 import {readSuccessorRootReceiver} from './b00106-successor-root-receiver.mjs';
+import {readReplacementOperationalPreflight,readReplacementOperationalState} from './b00106-replacement-archive-reader.mjs';
 const SOCKET='/run/cst-b00106-recovery/read.sock';
 if(process.platform!=='linux'||process.geteuid?.()!==0||
  process.env.NODE_ENV!=='development'||process.env.APP_ENV!=='development'||
@@ -16,17 +17,32 @@ const server=createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  res.setHeader('Content-Type','application/json');
  const enabled=process.env.B00106_SUCCESSOR_CHECKPOINT_SERVICE_ENABLED==='true';
- const successor=req.url==='/v1/successor-checkpoint'&&enabled;
- const receiver=enabled&&['/v1/successor-receiver','/v1/successor-final-readback'].includes(req.url);
- if(req.method!=='GET'||(!successor&&!receiver&&req.url!=='/v1/checkpoint')||req.headers['content-length']||req.headers['transfer-encoding']){
+ const replacementMode=process.env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true';
+ const replacement=enabled&&replacementMode&&['/v1/replacement-otp-checkpoint','/v1/replacement-state-checkpoint'].includes(req.url);
+ const replacementReceiver=enabled&&replacementMode&&['/v1/replacement-receiver','/v1/replacement-final-readback'].includes(req.url);
+ const successor=req.url==='/v1/successor-checkpoint'&&enabled&&!replacementMode;
+ const receiver=enabled&&!replacementMode&&['/v1/successor-receiver','/v1/successor-final-readback'].includes(req.url);
+ if(req.method!=='GET'||(!successor&&!receiver&&!replacement&&!replacementReceiver&&req.url!=='/v1/checkpoint')||req.headers['content-length']||req.headers['transfer-encoding']){
   res.writeHead(404);res.end('{"error":"NOT_FOUND"}');return
  }
  if(busy){res.writeHead(503);res.end('{"error":"BUSY"}');return}
  busy=true;let c;
  try{
   let proof;
-  if(successor)proof=await readSuccessorHostCheckpoint();
-  else if(receiver)proof=await readSuccessorRootReceiver({terminal:req.url==='/v1/successor-final-readback'});
+  if(replacement){
+   const reserved=req.url==='/v1/replacement-state-checkpoint';
+   const p=await (reserved?readReplacementOperationalState():readReplacementOperationalPreflight());
+   proof={kind:reserved?'B00106_REPLACEMENT_STATE_HOST_CHECKPOINT_V1':'B00106_REPLACEMENT_OTP_HOST_CHECKPOINT_V1',version:1,environment:'CST-DEV',
+    successorId:p.rootPlan.successorId,candidateSha:p.rootPlan.candidateSha,mergeSha:p.rootPlan.mergeSha,
+    configSha256:p.rootPlan.configSha256,manifest:p.proposalManifest,manifestSha256:p.proposalManifestSha256,
+    dbObservedAt:p.observedAt,archivedDispositionAt:p.archivedDispositionAt,rootCustodyVerified:p.rootPlanCustodyVerified,
+    managedExclusionVerified:p.archivedSuccessorManagedExclusionVerified,reviewVerified:p.reviewEvidenceVerified,
+    independentDbAuthenticated:p.independentDbAuthenticated,scopePolicyVerified:p.ackEventScopeVerified,
+    databaseFenceVerified:p.databaseFenceVerified,replacementAbsenceVerified:p.replacementAbsenceVerified,
+    ...(reserved?{replacementStatus:p.replacementStatus,reservation:p.replacementReservation}:{}),
+    grantsClaim:false,grantsExecution:false,grantsAck:false};
+  }else if(successor)proof=await readSuccessorHostCheckpoint();
+  else if(receiver||replacementReceiver)proof=await readSuccessorRootReceiver({terminal:['/v1/successor-final-readback','/v1/replacement-final-readback'].includes(req.url),replacement:replacementReceiver});
   else{c=await connectAuthenticatedB00106ObserverClient();proof=await readB00106RecoveryCurrentCheckpoint({client:c})}
   res.writeHead(200);res.end(JSON.stringify(proof));
  }catch{res.writeHead(503);res.end('{"error":"CHECKPOINT_UNAVAILABLE"}')}
@@ -37,3 +53,4 @@ server.requestTimeout=10000;server.headersTimeout=5000;server.keepAliveTimeout=1
 if(process.env.LISTEN_FDS!=='1'||Number(process.env.LISTEN_PID)!==process.pid)
  throw Error('B00106_RECOVERY_CHECKPOINT_SOCKET_ACTIVATION_REQUIRED');
 server.listen({fd:3});
+

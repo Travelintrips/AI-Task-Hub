@@ -7,6 +7,7 @@ import {pathToFileURL} from 'node:url';
 import {B006_EVIDENCE,B006_WORKER,B006_INPUT,B006_JSON,canonicalJson,evidenceHash,
  scopeFor,validateRelease,b006Command,projectB006Native,parseInitialFailure,parseSolver,parseExecution}
  from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {REPLACEMENT_ID,replacementIdentity} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
 import {successorIdentity} from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
 import {sourcePlan} from './b00106-openai-solution-orchestration.mjs';
 import {pinnedWorkerSessionKey} from './b00106-openai-solution-worker.mjs';
@@ -33,7 +34,7 @@ function bytesMap(bundle,phase){
 }
 export function inspectSuccessorNativePhase({bundle,phase,config,reservation,failure,solution}={}){
  if(!phases.includes(phase)||!exact(reservation,['parentBridgeId','successorId','reservationSha256'])||!hex(reservation.reservationSha256))deny('RESERVATION_REQUIRED');
- const ident=successorIdentity(reservation.successorId),scope=scopeFor(ident.bridgeJobId);
+ const ident=(reservation.successorId===REPLACEMENT_ID?replacementIdentity():successorIdentity(reservation.successorId)),scope=scopeFor(ident.bridgeJobId);
  if(ident.parentBridgeId!==reservation.parentBridgeId||
   !exact(bundle,['kind','version','phase','successorId','sourceCommit','reservationSha256','capturedAt','initialOutputAbsent','files','filesSha256'])||
   bundle.kind!=='B00106_SUCCESSOR_PHASE_BYTES_V1'||bundle.version!==1||bundle.phase!==phase||
@@ -96,7 +97,7 @@ async function bounded(path){
 }
 export async function readSuccessorDellPhase({phase,successorId,root=B006_EVIDENCE}={}){
  if(!phases.includes(phase))deny('PHASE_REQUIRED');
- const identity=successorIdentity(successorId);
+ const identity=(successorId===REPLACEMENT_ID?replacementIdentity():successorIdentity(successorId));
  if(process.platform!=='win32'&&process.env.NODE_ENV!=='test')deny('DELL_ONLY');
  if(root!==B006_EVIDENCE&&!(process.env.NODE_ENV==='test'&&process.env.NODE_TEST_CONTEXT==='child-v8'))deny('FIXED_ROOT_REQUIRED');
  const dir=resolve(root,identity.operationId),st=await lstat(dir);

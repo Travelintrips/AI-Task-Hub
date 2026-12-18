@@ -6,9 +6,9 @@ import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
 import {isB00106SuccessorLiveEnabled} from './b00106-successor-runtime-gate.mjs';
 import {requireSuccessorDirectTls} from './b00106-successor-db-client.mjs';
-import {requireCurrentSuccessorAuthorization} from './b00106-successor-checkpoint-client.mjs';
+import {requireCurrentSuccessorAuthorization,requireCurrentReplacementOtpAuthorization,requireCurrentReplacementStateAuthorization} from './b00106-successor-checkpoint-client.mjs';
 import {SUCCESSOR_ACTION,successorAuthorizationManifest,inspectSuccessorReservationIntent} from './b00106-successor-reservation.mjs';
-import {REPLACEMENT_ACTION,buildReplacementGenerationProposal} from './b00106-replacement-generation.mjs';
+import {REPLACEMENT_ACTION,REPLACEMENT_ID,buildReplacementGenerationProposal} from './b00106-replacement-generation.mjs';
 
 const ACTION='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1';
 const ROLE='ai_task_b00106_owner_approval_reader_dev';
@@ -120,8 +120,13 @@ export function inspectB00106ReplacementConsent({scope,archive,reviewEvidence,ex
 }
 
 /** Reuse the existing dedicated approval reader; never call a write port. */
-async function readGenerationConsent({client,checkpoint,reviewEvidence,authorizationManifest,historicalReceiptSha256,scope,archive,exclusionSha256}={},action=ACTION){
- if(action===REPLACEMENT_ACTION&&!(process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'&&
+async function readGenerationConsent({client,checkpoint,reviewEvidence,authorizationManifest,historicalReceiptSha256,scope,archive,exclusionSha256,liveReplacement=false,forClaim=false}={},action=ACTION){
+ const auth=forClaim?requireCurrentReplacementStateAuthorization:requireCurrentReplacementOtpAuthorization;
+ const current=liveReplacement?auth({checkpoint,reviewEvidence}):null;
+ if(forClaim&&(!liveReplacement||checkpoint.replacementStatus!=='BLOCKED'))fail('REPLACEMENT_CLAIM_STATE_REQUIRED');
+ if(liveReplacement&&(action!==REPLACEMENT_ACTION||!current))fail('REPLACEMENT_RUNTIME_UNMOUNTED');
+ if(liveReplacement)requireSuccessorDirectTls(client,ROLE);
+ if(action===REPLACEMENT_ACTION&&!liveReplacement&&!(process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'&&
   process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.B00106_SUCCESSOR_OTP_FIXTURE_ENABLED==='true'&&
   process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED==='true'&&process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY==='true'))
   fail('REPLACEMENT_RUNTIME_UNMOUNTED');
@@ -136,7 +141,7 @@ async function readGenerationConsent({client,checkpoint,reviewEvidence,authoriza
   if(principal?.rowCount!==1||p?.actor!==ROLE||p.login!==ROLE||p.readonly!=='on'||p.tls!==true||p.scoped!==true)
    fail('EXACT_READ_ONLY_PRINCIPAL_REQUIRED');
   // Replacement fixture must never read hosted postgres, even with flags.
-  if(action===REPLACEMENT_ACTION){
+  if(action===REPLACEMENT_ACTION&&!liveReplacement){
    const q=await client.query(`SELECT current_database() AS db,
     current_setting('cst.b00106_successor_fixture',true) AS marker,
     (inet_server_addr() IN ('127.0.0.1'::inet,'::1'::inet) OR inet_server_addr() <<= '172.16.0.0/12'::inet) AS local,
@@ -155,15 +160,33 @@ async function readGenerationConsent({client,checkpoint,reviewEvidence,authoriza
   for(const [key,table,fields] of [['confirmation','confirmations',[...attemptFields,'confirmed_at']],
    ['issue','issues',issueFields],['attempt','attempts',[...attemptFields,'attempted_at']]]){
    const q=await client.query('SELECT '+fields.join(',')+' FROM ai_task_bridge.b00106_recovery_otp_'+table+
-     ' WHERE job_id=$1::uuid AND action=$2::text'+(action===SUCCESSOR_ACTION&&key!=='confirmation'?' AND issue_nonce_sha256=$3::text':'')+' LIMIT 2',
-     [B006_RECLAIM_BRIDGE,action,...(action===SUCCESSOR_ACTION&&key!=='confirmation'?[records.confirmation.issue_nonce_sha256]:[])]);
+     ' WHERE job_id=$1::uuid AND action=$2::text'+((action===SUCCESSOR_ACTION||action===REPLACEMENT_ACTION)&&key!=='confirmation'?' AND issue_nonce_sha256=$3::text':'')+' LIMIT 2',
+     [B006_RECLAIM_BRIDGE,action,...((action===SUCCESSOR_ACTION||action===REPLACEMENT_ACTION)&&key!=='confirmation'?[records.confirmation.issue_nonce_sha256]:[])]);
    if(q.rowCount!==1||q.rows.length!==1)fail('EXACT_'+key.toUpperCase()+'_REQUIRED');
    records[key]=q.rows[0];
   }
   const clock=await client.query('SELECT clock_timestamp() AS observed_at');
   if(clock.rowCount!==1)fail('DB_CLOCK_REQUIRED');
   const dbObservedAt=clock.rows[0].observed_at;
-  const result=action===REPLACEMENT_ACTION?inspectB00106ReplacementConsent({...records,scope,archive,reviewEvidence,exclusionSha256,dbObservedAt}):action===SUCCESSOR_ACTION?inspectB00106SuccessorConsent({...records,authorizationManifest,
+  let result;
+  if(liveReplacement){
+   const m=current.manifest;
+   if(time(records.issue.issued_at)<time(checkpoint.archivedDispositionAt))fail('REPLACEMENT_ARCHIVE_NOT_CURRENT');
+   const lineage=inspectGenerationConsent({...records,reviewEvidence,dbObservedAt,checkpoint:{
+    sourceCommit:POSTNATIVE_SOURCE,snapshotSha256:current.manifestSha256,
+    historicalCustodianReceiptSha256:m.archivedReceiptSha256,dbObservedAt:checkpoint.dbObservedAt}},REPLACEMENT_ACTION);
+   if(lineage.candidateSha!==m.candidateSha||lineage.reviewEvidenceSha256!==m.reviewEvidenceSha256)
+    fail('REPLACEMENT_MANIFEST_REVIEW_MISMATCH');
+   auth({checkpoint,reviewEvidence});
+   if(forClaim&&lineage.confirmationRecordSha256!==current.reservation.payload.confirmationRecordSha256)fail('REPLACEMENT_RESERVED_LEDGER_CHANGED');
+   result=Object.freeze({kind:'B00106_REPLACEMENT_CONSENT_READBACK_SOURCE_ONLY',
+    action:REPLACEMENT_ACTION,operationId:REPLACEMENT_ID,manifestSha256:current.manifestSha256,
+    confirmationRecordSha256:lineage.confirmationRecordSha256,
+    consentSha256:lineage.consentSha256,issueNonceSha256:lineage.issueNonceSha256,
+    issuedAt:new Date(time(records.issue.issued_at)).toISOString(),expiresAt:new Date(time(records.issue.expires_at)).toISOString(),
+    confirmedAt:lineage.confirmedAt,exactLedgerBinding:true,independentDbAuthenticated:true,reviewAuthenticated:true,
+    grantsClaim:false,grantsExecution:false,grantsAck:false});
+  }else result=action===REPLACEMENT_ACTION?inspectB00106ReplacementConsent({...records,scope,archive,reviewEvidence,exclusionSha256,dbObservedAt}):action===SUCCESSOR_ACTION?inspectB00106SuccessorConsent({...records,authorizationManifest,
    historicalReceiptSha256,reviewEvidence,dbObservedAt}):inspectB00106RecoveryConsent({...records,checkpoint,reviewEvidence,dbObservedAt});
   await client.query('ROLLBACK');began=false;
   return Object.freeze({...result,readerPrincipalAndLedgerGrantsChecked:true});
@@ -195,3 +218,19 @@ export const readB00106SuccessorConsentFixture=async input=>{
 // Reads the actual committed three-row snapshot, but only in the marked
 // disposable database. Synthetic review/archive input remains unauthenticated.
 export const readB00106ReplacementConsentFixture=input=>readGenerationConsent(input,REPLACEMENT_ACTION);
+
+// Only an authenticated current root checkpoint and exact independent TLS
+// three-row read can populate this admission capability. No fixture fallback.
+const authenticatedReplacementConsent=new WeakMap();
+export async function readB00106AuthenticatedReplacementConsent({client,checkpoint,reviewEvidence,forClaim=false}={}){
+ const result=await readGenerationConsent({client,checkpoint,reviewEvidence,liveReplacement:true,forClaim},REPLACEMENT_ACTION);
+ authenticatedReplacementConsent.set(result,{checkpoint,reviewEvidence,forClaim});
+ return result;
+}
+export function requireAuthenticatedReplacementConsent(proof,{forClaim=false}={}){
+ const authority=authenticatedReplacementConsent.get(proof);
+ if(!authority||authority.forClaim!==forClaim)fail('AUTHENTICATED_REPLACEMENT_CONSENT_REQUIRED');
+ const current=(forClaim?requireCurrentReplacementStateAuthorization:requireCurrentReplacementOtpAuthorization)(authority);
+ if(proof.manifestSha256!==current.manifestSha256)fail('REPLACEMENT_CONSENT_MANIFEST_CHANGED');
+ return current;
+}

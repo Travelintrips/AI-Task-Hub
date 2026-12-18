@@ -2,6 +2,7 @@ import {REPLACEMENT_ACTION} from './b00106-replacement-generation.mjs';
 import {isB00106RecoveryLiveEnabled} from './b00106-recovery-runtime-gate.mjs';
 import {SUCCESSOR_ACTION} from './b00106-successor-reservation.mjs';
 import {isB00106SuccessorLiveEnabled} from './b00106-successor-runtime-gate.mjs';
+import {requireCurrentReplacementOtpAuthorization} from './b00106-successor-checkpoint-client.mjs';
 import {requireSuccessorDirectTls} from './b00106-successor-db-client.mjs';
 const successorFixture=()=>process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.NODE_ENV==='test'&&
  process.env.APP_ENV==='development'&&process.env.B00106_SUCCESSOR_OTP_FIXTURE_ENABLED==='true';
@@ -54,7 +55,7 @@ const identitySql=`SELECT current_user::text AS current_role,session_user::text 
 // Only the existing explicitly gated successor test adapters may use the
 // marked disposable registry database. Even there TLS remains mandatory.
 const replacementFixture=()=>successorFixture()&&process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED==='true'&&process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY==='true';
-const allowedDb=(a,successor,replacement=false)=>(!replacement&&a?.db==='postgres')||successor&&successorFixture()&&
+const allowedDb=(a,successor,replacement=false,liveReplacement=false)=>((!replacement||liveReplacement)&&a?.db==='postgres'&&(!liveReplacement||a.fixture==null))||!liveReplacement&&successor&&successorFixture()&&
  process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY==='true'&&a?.db==='b00106_successor_registry_qa'&&
  a.fixture==='DISPOSABLE_REGISTRY_ONLY'&&a.local_fixture===true;
 export const B00106_V2_ACTION_ISSUE_INSERT=`INSERT INTO ${ISSUE}
@@ -91,8 +92,16 @@ function valid(record,kind,recovery,successor=false,replacement=false){
  }
  return fields.map(k=>record[k]);
 }
-async function writeOnce({client,record,kind,recovery=false}={},successor=false,replacement=false){
- if(replacement&&!replacementFixture())fail('REPLACEMENT_RUNTIME_UNMOUNTED');
+function requireReplacementRecord(authority,record){
+ const current=requireCurrentReplacementOtpAuthorization({checkpoint:authority?.checkpoint,reviewEvidence:authority?.reviewEvidence});
+ const m=current.manifest;
+ if(record?.action!==REPLACEMENT_ACTION||record.snapshotSha256!==current.manifestSha256||
+  record.historicalReceiptSha256!==m.archivedReceiptSha256||record.candidateSha!==m.candidateSha||
+  record.reviewEvidenceSha256!==m.reviewEvidenceSha256)fail('REPLACEMENT_AUTHENTICATED_MANIFEST_MISMATCH');
+}
+async function writeOnce({client,record,kind,recovery=false,authority}={},successor=false,replacement=false,liveReplacement=false){
+ if(liveReplacement)requireReplacementRecord(authority,record);
+ if(replacement&&!liveReplacement&&!replacementFixture())fail('REPLACEMENT_RUNTIME_UNMOUNTED');
  if(successor&&!successorFixture()&&!isB00106SuccessorLiveEnabled())fail('SUCCESSOR_RUNTIME_UNMOUNTED');
  // Recovery and successor have separate reviewed-image gates.
  if(recovery&&!(successor?isB00106SuccessorLiveEnabled():isB00106RecoveryLiveEnabled())&&!(process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'))
@@ -107,7 +116,7 @@ async function writeOnce({client,record,kind,recovery=false}={},successor=false,
   const expectedRole=recovery&&kind==='confirm'?RECOVERY_CONFIRM_WRITER:ISSUER;
   if(successor&&!successorFixture())requireSuccessorDirectTls(client,expectedRole);
   if(auth?.rowCount!==1||a?.current_role!==expectedRole||a.login_role!==expectedRole||
-     !allowedDb(a,successor,replacement)||a.isolation!=='serializable'||a.readonly!=='off'||
+     !allowedDb(a,successor,replacement,liveReplacement)||a.isolation!=='serializable'||a.readonly!=='off'||
      a.tls!==true||a.rolcanlogin!==true||a.rolconnlimit!==(recovery&&kind==='confirm'?2:1)||
      a.rolsuper!==false||a.rolbypassrls!==false||a.rolinherit!==false)
    fail('EXACT_DIRECT_TLS_ISSUER_REQUIRED');
@@ -147,8 +156,9 @@ export const consumeB00106RecoveryAttemptOnce=input=>writeOnce({...input,kind:'c
 // proves persistence, NOT that an OTP was correct or Owner approved.
 const RECOVERY_READER='ai_task_b00106_owner_approval_reader_dev';
 const snake=k=>k.replace(/[A-Z]/g,c=>'_'+c.toLowerCase());
-async function readRecoveryRecord({client,record,kind}={},successor=false,replacement=false){
- if(replacement&&!replacementFixture())fail('REPLACEMENT_RUNTIME_UNMOUNTED');
+async function readRecoveryRecord({client,record,kind,authority}={},successor=false,replacement=false,liveReplacement=false){
+ if(liveReplacement)requireReplacementRecord(authority,record);
+ if(replacement&&!liveReplacement&&!replacementFixture())fail('REPLACEMENT_RUNTIME_UNMOUNTED');
  if(successor&&!successorFixture()&&!isB00106SuccessorLiveEnabled())fail('SUCCESSOR_RUNTIME_UNMOUNTED');
  if(!(successor?isB00106SuccessorLiveEnabled():isB00106RecoveryLiveEnabled())&&!(process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'))
   fail('RECOVERY_RUNTIME_NOT_ENABLED');
@@ -162,7 +172,7 @@ async function readRecoveryRecord({client,record,kind}={},successor=false,replac
   const auth=await client.query(identitySql),a=auth?.rows?.[0];
   if(successor&&!successorFixture())requireSuccessorDirectTls(client,RECOVERY_READER);
   if(auth?.rowCount!==1||a?.current_role!==RECOVERY_READER||a.login_role!==RECOVERY_READER||
-    !allowedDb(a,successor,replacement)||a.isolation!=='repeatable read'||a.readonly!=='on'||
+    !allowedDb(a,successor,replacement,liveReplacement)||a.isolation!=='repeatable read'||a.readonly!=='on'||
     a.tls!==true||a.rolcanlogin!==true||a.rolconnlimit!==1||
     a.rolsuper!==false||a.rolbypassrls!==false||a.rolinherit!==false)
    fail('EXACT_DIRECT_TLS_READER_REQUIRED');
@@ -220,3 +230,13 @@ export const recordB00106ReplacementConfirmationFixture=input=>writeOnce({...inp
 export const readB00106ReplacementIssueFixture=input=>readRecoveryRecord({...input,kind:'issue'},true,true);
 export const readB00106ReplacementAttemptFixture=input=>readRecoveryRecord({...input,kind:'consume'},true,true);
 export const readB00106ReplacementConfirmationFixture=input=>readRecoveryRecord({...input,kind:'confirm'},true,true);
+
+// Operational replacement ledger adapters reuse the three existing roles and
+// serializable INSERT/read-only exact-readback transactions. They cannot be
+// admitted by fixture flags or a caller-authored authority shape.
+export const reserveB00106ReplacementIssueOnce=input=>writeOnce({...input,kind:'issue',recovery:true},true,true,true);
+export const consumeB00106ReplacementAttemptOnce=input=>writeOnce({...input,kind:'consume',recovery:true},true,true,true);
+export const recordB00106ReplacementConfirmation=input=>writeOnce({...input,kind:'confirm',recovery:true},true,true,true);
+export const readB00106ReplacementIssue=input=>readRecoveryRecord({...input,kind:'issue'},true,true,true);
+export const readB00106ReplacementAttempt=input=>readRecoveryRecord({...input,kind:'consume'},true,true,true);
+export const readB00106ReplacementConfirmation=input=>readRecoveryRecord({...input,kind:'confirm'},true,true,true);

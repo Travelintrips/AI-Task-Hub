@@ -360,3 +360,59 @@ test('archived successor exclusion binds exact plan and current archive, never s
  assert.throws(()=>inspect({...args,archiveFacts:{...facts,archivedHistorySha256:h('0')}}),/ARCHIVED_SUCCESSOR_EXCLUSION_REQUIRED/);
  assert.throws(()=>inspect({...args,rootPlan:{...rootPlan,configSha256:h('0')}}),/ARCHIVED_SUCCESSOR_EXCLUSION_REQUIRED/);
 });
+
+test('operational IPC and persisted reservation share the exact replacement manifest; shape never grants live authority',async()=>{
+ const f=replacementConsentFixture(),now=Date.parse(f.dbObservedAt);
+ const proposal=buildReplacementGenerationProposal({scope:f.scope,archive:f.archive,review:{
+  candidateSha:f.reviewEvidence.headSha,reviewEvidenceSha256:evidenceHash(f.reviewEvidence),exclusionSha256:f.exclusionSha256}});
+ const checkpoint={kind:'B00106_REPLACEMENT_OTP_HOST_CHECKPOINT_V1',version:1,environment:'CST-DEV',
+  successorId:REPLACEMENT_ID,candidateSha:f.reviewEvidence.headSha,mergeSha:'9'.repeat(40),configSha256:h('3'),
+  manifest:proposal.manifest,manifestSha256:proposal.manifestSha256,dbObservedAt:f.dbObservedAt,
+  archivedDispositionAt:f.archive.disposition.receivedAt,rootCustodyVerified:true,managedExclusionVerified:true,
+  reviewVerified:true,independentDbAuthenticated:true,scopePolicyVerified:true,databaseFenceVerified:true,
+  replacementAbsenceVerified:true,grantsClaim:false,grantsExecution:false,grantsAck:false};
+ const api=await import('./b00106-successor-checkpoint-client.mjs');
+ const c=api.inspectReplacementOtpHostCheckpoint(checkpoint,now);
+ assert.deepEqual(c,checkpoint);
+ assert.throws(()=>api.requireCurrentReplacementOtpAuthorization({checkpoint:c,reviewEvidence:f.reviewEvidence,now}),/AUTHENTICATED_CURRENT_REPLACEMENT_OTP_REQUIRED/);
+ await assert.rejects(api.readB00106ReplacementOtpHostCheckpoint(checkpoint),/REPLACEMENT_OTP_DEFAULT_OFF/);
+ for(const change of [{successorId:REPLACEMENT_ARCHIVED_ID},{manifestSha256:h('0')},{managedExclusionVerified:false},
+  {independentDbAuthenticated:false},{replacementAbsenceVerified:false},{grantsAck:true},
+  {dbObservedAt:new Date(now-5001).toISOString()}]){
+  assert.throws(()=>api.inspectReplacementOtpHostCheckpoint({...checkpoint,...change},now),/EXACT_REPLACEMENT_OTP_CHECKPOINT_REQUIRED/);
+ }
+ const {inspectPersistedReplacementReservation}=await import('./b00106-replacement-reservation.mjs');
+ const identity=replacementIdentity(),m=proposal.manifest;
+ const payload={...m,...identity,kind:'B00106_SUCCESSOR_RESERVED',version:1,scope:'CST-DEV-B00106-REPLACEMENT',
+  authorizationManifestSha256:proposal.manifestSha256,confirmationRecordSha256:inspectB00106ReplacementConsent(f).confirmationRecordSha256,
+  consentSha256:f.confirmation.consent_sha256,issueNonceSha256:f.issue.issue_nonce_sha256,
+  issuedAt:f.issue.issued_at,confirmedAt:f.confirmation.confirmed_at,expiresAt:f.issue.expires_at,
+  historySha256:m.parentHistorySha256,oldFenceSha256:m.parentFenceSha256,grantsClaim:false,grantsExecution:false,grantsAck:false};
+ const event={id:'10000000-0000-4000-8000-000000000001',eventId:identity.reservationEventId,kind:'B00106_SUCCESSOR_RESERVED',
+  sender:'cst-dev-successor-producer',payload,receivedAt:f.dbObservedAt};
+ const reservation=inspectPersistedReplacementReservation({manifest:m,manifestSha256:proposal.manifestSha256,event});
+ const state={...checkpoint,kind:'B00106_REPLACEMENT_STATE_HOST_CHECKPOINT_V1',
+  replacementAbsenceVerified:false,replacementStatus:'BLOCKED',reservation};
+ const checked=api.inspectReplacementStateHostCheckpoint(state,now);
+ assert.deepEqual(checked,state);
+ assert.ok(Buffer.byteLength(JSON.stringify(state))<8192);
+ assert.throws(()=>api.requireCurrentReplacementStateAuthorization({checkpoint:checked,reviewEvidence:f.reviewEvidence,now}),/AUTHENTICATED_CURRENT_REPLACEMENT_STATE_REQUIRED/);
+ for(const change of [{eventId:'other'},{sender:'other'},{payload:{...payload,consentSha256:'changed'}},
+  {payload:{...payload,authorizationManifestSha256:h('0')}},{payload:{...payload,grantsAck:true}}]){
+  assert.throws(()=>inspectPersistedReplacementReservation({manifest:m,manifestSha256:proposal.manifestSha256,event:{...event,...change}}),/B00106_REPLACEMENT_RESERVATION_/);
+ }
+ const ledger=await import('./b00106-v2-action-ledger-port.mjs');
+ const client={query(){throw Error('must reject before DB I/O')}};
+ for(const fn of [ledger.reserveB00106ReplacementIssueOnce,ledger.consumeB00106ReplacementAttemptOnce,
+  ledger.recordB00106ReplacementConfirmation,ledger.readB00106ReplacementIssue,ledger.readB00106ReplacementAttempt,ledger.readB00106ReplacementConfirmation]){
+  await assert.rejects(fn({client,authority:{checkpoint:c,reviewEvidence:f.reviewEvidence}}),/AUTHENTICATED_CURRENT_REPLACEMENT_OTP_REQUIRED/);
+ }
+ const {reserveReplacementFromAuthenticatedConsent,successorIdentity}=await import('./b00106-successor-reservation.mjs');
+ assert.throws(()=>successorIdentity(REPLACEMENT_ID),/DISTINCT_IDENTITY_REQUIRED/);
+ await assert.rejects(reserveReplacementFromAuthenticatedConsent({client,readback:{manifestSha256:proposal.manifestSha256}}),/AUTHENTICATED_RUNTIME_WRITER_REQUIRED/);
+ const {readB00106AuthenticatedReplacementConsent}=await import('./b00106-recovery-consent-readback.mjs');
+ await assert.rejects(readB00106AuthenticatedReplacementConsent({client,checkpoint:c,reviewEvidence:f.reviewEvidence}),/AUTHENTICATED_CURRENT_REPLACEMENT_OTP_REQUIRED/);
+ const {createReplacementLifecycleRuntime,readSuccessorResultRegistry}=await import('./b00106-successor-lifecycle.mjs');
+ assert.throws(()=>createReplacementLifecycleRuntime({client,authority:{checkpoint:checked,reviewEvidence:f.reviewEvidence}}),/REPLACEMENT_RUNTIME_DEFAULT_OFF/);
+ await assert.rejects(readSuccessorResultRegistry({client,rootReplacementPlan:reservation}),/REPLACEMENT_ROOT_READ_DEFAULT_OFF/);
+});

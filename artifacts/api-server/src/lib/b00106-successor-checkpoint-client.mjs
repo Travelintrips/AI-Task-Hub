@@ -9,8 +9,9 @@ import {SUCCESSOR_ACTION,successorAuthorizationManifest,inspectSuccessorParentFa
  from './b00106-successor-reservation.mjs';
 import {PARENT_GUARD_SOURCE_SHA} from './b00106-parent-database-fence.mjs';
 import {evidenceHash,b006Admission} from './b00106-openai-solution.mjs';
-import {successorReviewSettings,isB00106SuccessorLiveEnabled} from './b00106-successor-runtime-gate.mjs';
+import {successorReviewSettings,isB00106SuccessorLiveEnabled,isB00106ReplacementOtpLiveEnabled,isB00106ReplacementLiveEnabled} from './b00106-successor-runtime-gate.mjs';
 import {requireB00106RecoveryGithubReview} from './b00106-recovery-github-review.mjs';
+import {REPLACEMENT_ID,REPLACEMENT_ACTION,REPLACEMENT_SCOPE_SHA256,replacementIdentity} from './b00106-replacement-generation.mjs';
 const SOCKET='/run/cst-b00106-recovery/read.sock';
 const deny=x=>{throw Error('B00106_SUCCESSOR_CHECKPOINT_'+x)};
 const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -55,7 +56,7 @@ async function secureSocket(){
  if(!s.isSocket()||s.uid!==0||(s.mode&0o002)!==0||await realpath(SOCKET)!==SOCKET)deny('UNTRUSTED_SOCKET');
 }
 function read(path='/v1/successor-checkpoint'){
- if(!['/v1/successor-checkpoint','/v1/successor-receiver','/v1/successor-final-readback'].includes(path))deny('FIXED_SOCKET_PATH_REQUIRED');
+ if(!['/v1/successor-checkpoint','/v1/successor-receiver','/v1/successor-final-readback','/v1/replacement-otp-checkpoint','/v1/replacement-state-checkpoint','/v1/replacement-receiver','/v1/replacement-final-readback'].includes(path))deny('FIXED_SOCKET_PATH_REQUIRED');
  return new Promise((resolve,reject)=>{
   let size=0;const parts=[];
   const req=request({socketPath:SOCKET,path,method:'GET',
@@ -70,7 +71,7 @@ function read(path='/v1/successor-checkpoint'){
  });
 }
 export async function readB00106SuccessorHostCheckpoint(){
- if(!isB00106SuccessorLiveEnabled())deny('DEFAULT_OFF');
+ if(!isB00106SuccessorLiveEnabled()||process.env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true')deny('DEFAULT_OFF');
  await secureSocket();const p=inspectSuccessorHostCheckpoint(await read());
  const r=successorReviewSettings();
  if(p.candidateSha!==r.candidateSha||p.mergeSha!==r.expectedMergeSha)deny('REVIEWED_IMAGE_MISMATCH');
@@ -107,7 +108,7 @@ const receiverFields=['kind','version','environment','successorId','parentBridge
  'observedAt','independentDbAuthenticated','rootCustodyVerified','nativeAndQaCrossMatched','syntheticNativeAllowed',
  'grantsClaim','grantsExecution','grantsAck'];
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v);
-export function inspectSuccessorReceiverSocketProof(p,{terminal=false,now=Date.now()}={}){
+export function inspectSuccessorReceiverSocketProof(p,{terminal=false,now=Date.now(),replacement=false}={}){
  const fields=terminal?[...receiverFields,'ackReceiptId','acceptanceReceiptId','acceptanceProofHash','bridgeStatus','logicalStatus','eventCount']:receiverFields;
  if(!exact(p,fields)||p.kind!==(terminal?'B00106_SUCCESSOR_FINAL_READBACK_V1':'B00106_SUCCESSOR_RECEIVER_READBACK_V1')||
   p.version!==1||p.environment!=='CST-DEV'||!commit(p.candidateSha)||!commit(p.mergeSha)||p.parentBridgeId!==PARENT||
@@ -117,14 +118,14 @@ export function inspectSuccessorReceiverSocketProof(p,{terminal=false,now=Date.n
   p.independentDbAuthenticated!==true||p.rootCustodyVerified!==true||p.nativeAndQaCrossMatched!==true||
   p.syntheticNativeAllowed!==false||p.grantsClaim!==false||p.grantsExecution!==false||p.grantsAck!==false)
   deny('INDEPENDENT_RECEIVER_PROOF_REQUIRED');
- const s=successorIdentity(p.successorId);
- if(p.callbackId!==s.callbackId||new Set([p.failureProofHash,p.solutionProofHash,p.executionProofHash]).size!==3)deny('RECEIVER_IDENTITY_CHANGED');
+ const s=replacement?replacementIdentity():successorIdentity(p.successorId);
+ if(p.successorId!==s.bridgeJobId||p.callbackId!==s.callbackId||new Set([p.failureProofHash,p.solutionProofHash,p.executionProofHash]).size!==3)deny('RECEIVER_IDENTITY_CHANGED');
  if(terminal&&(!uuid(p.ackReceiptId)||!uuid(p.acceptanceReceiptId)||new Set([p.resultReceiptId,p.ackReceiptId,p.acceptanceReceiptId]).size!==3||
   p.bridgeStatus!=='COMPLETED'||p.logicalStatus!=='PASS'||p.eventCount!==8))deny('FINAL_READBACK_REQUIRED');
  return deepFreeze(structuredClone(p));
 }
 export async function readB00106SuccessorReceiverProof({terminal=false}={}){
- if(!isB00106SuccessorLiveEnabled())deny('DEFAULT_OFF');
+ if(!isB00106SuccessorLiveEnabled()||process.env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true')deny('DEFAULT_OFF');
  await secureSocket();
  const p=inspectSuccessorReceiverSocketProof(await read(terminal?'/v1/successor-final-readback':'/v1/successor-receiver'),{terminal});
  const r=successorReviewSettings(),config=b006Admission(process.env);
@@ -140,5 +141,113 @@ export function requireB00106SuccessorReceiverProof(p,authority,now=Date.now()){
   p.candidateSha!==a.checkpoint.candidateSha||p.mergeSha!==a.checkpoint.mergeSha||
   p.configSha256!==a.checkpoint.configSha256||p.exclusionSha256!==a.checkpoint.exclusionSha256)
   deny('RECEIVER_CHECKPOINT_CHANGED');
+ return p;
+}
+
+// The existing root-owned socket is the only admission point. The pure
+// validator never populates this WeakSet, including in disposable test code.
+const replacementOtpAdmitted=new WeakSet(),replacementStateAdmitted=new WeakSet();
+function inspectReplacementCheckpoint(p,now,reserved){
+ const fields=['kind','version','environment','successorId','candidateSha','mergeSha','configSha256',
+  'manifest','manifestSha256','dbObservedAt','archivedDispositionAt','rootCustodyVerified','managedExclusionVerified','reviewVerified',
+  'independentDbAuthenticated','scopePolicyVerified','databaseFenceVerified','replacementAbsenceVerified',
+  'grantsClaim','grantsExecution','grantsAck'];
+ if(reserved)fields.push('replacementStatus','reservation');
+ const id=replacementIdentity(),m=p?.manifest;
+ const digestFields=['archiveScopeSha256','archivedReceiptSha256','archivedJobSha256','archivedHistorySha256',
+  'originalEventsSha256','parentRowSha256','parentHistorySha256','parentFenceSha256','predecessorAcceptanceSha256',
+  'reviewEvidenceSha256','exclusionSha256'];
+ if(!exact(p,fields)||p.kind!==(reserved?'B00106_REPLACEMENT_STATE_HOST_CHECKPOINT_V1':'B00106_REPLACEMENT_OTP_HOST_CHECKPOINT_V1')||p.version!==1||
+  p.environment!=='CST-DEV'||p.successorId!==REPLACEMENT_ID||!commit(p.candidateSha)||!commit(p.mergeSha)||
+  !hex(p.configSha256)||!hex(p.manifestSha256)||!Number.isFinite(Date.parse(p.dbObservedAt))||
+  new Date(p.dbObservedAt).toISOString()!==p.dbObservedAt||Math.abs(now-Date.parse(p.dbObservedAt))>5000||
+  !Number.isFinite(Date.parse(p.archivedDispositionAt))||new Date(p.archivedDispositionAt).toISOString()!==p.archivedDispositionAt||
+  Date.parse(p.archivedDispositionAt)>Date.parse(p.dbObservedAt)||
+  fields.slice(11,17).some(k=>p[k]!==true)||p.replacementAbsenceVerified!==!reserved||fields.slice(18,21).some(k=>p[k]!==false)||
+  !exact(m,['kind','version',...Object.keys(id),'action','archivedReceiptId','candidateSha',...digestFields])||
+  m.kind!=='B00106_REPLACEMENT_AUTHORIZATION_MANIFEST'||m.version!==1||m.action!==REPLACEMENT_ACTION||
+  m.archiveScopeSha256!==REPLACEMENT_SCOPE_SHA256||
+  Object.entries(id).some(([k,v])=>m[k]!==v)||m.candidateSha!==p.candidateSha||
+  !uuid(m.archivedReceiptId)||digestFields.some(k=>!hex(m[k]))||
+  evidenceHash(m)!==p.manifestSha256)deny('EXACT_REPLACEMENT_OTP_CHECKPOINT_REQUIRED');
+ if(reserved){
+  const r=p.reservation,body=r?.payload;
+  if(!['BLOCKED','RUNNING','FAILED','WAITING_FOR_ACK','COMPLETED'].includes(p.replacementStatus)||
+   !exact(r,['identity','payload','reservationSha256','receiptId','grantsReservation','grantsClaim','grantsExecution','grantsAck'])||
+   evidenceHash(r.identity)!==evidenceHash(id)||!uuid(r.receiptId)||!body||
+   body.action!==REPLACEMENT_ACTION||body.authorizationManifestSha256!==p.manifestSha256||
+   body.kind!=='B00106_SUCCESSOR_RESERVED'||body.scope!=='CST-DEV-B00106-REPLACEMENT'||
+   !hex(body.confirmationRecordSha256)||!hex(body.consentSha256)||!hex(body.issueNonceSha256)||
+   ['grantsReservation','grantsClaim','grantsExecution','grantsAck'].some(k=>r[k]!==false)||
+   evidenceHash(body)!==r.reservationSha256)deny('EXACT_REPLACEMENT_RESERVATION_REQUIRED');
+  const expected={...m,...id,kind:'B00106_SUCCESSOR_RESERVED',version:1,scope:'CST-DEV-B00106-REPLACEMENT',
+   authorizationManifestSha256:p.manifestSha256,confirmationRecordSha256:body.confirmationRecordSha256,
+   consentSha256:body.consentSha256,issueNonceSha256:body.issueNonceSha256,issuedAt:body.issuedAt,
+   confirmedAt:body.confirmedAt,expiresAt:body.expiresAt,historySha256:m.parentHistorySha256,
+   oldFenceSha256:m.parentFenceSha256,grantsClaim:false,grantsExecution:false,grantsAck:false};
+  if(evidenceHash(expected)!==r.reservationSha256)deny('REPLACEMENT_RESERVATION_MANIFEST_CHANGED');
+ }
+ return deepFreeze(structuredClone(p));
+}
+export function inspectReplacementOtpHostCheckpoint(p,now=Date.now()){return inspectReplacementCheckpoint(p,now,false)}
+export function inspectReplacementStateHostCheckpoint(p,now=Date.now()){return inspectReplacementCheckpoint(p,now,true)}
+export async function readB00106ReplacementOtpHostCheckpoint(){
+ if(arguments.length!==0||!isB00106ReplacementOtpLiveEnabled())deny('REPLACEMENT_OTP_DEFAULT_OFF');
+ await secureSocket();
+ const p=inspectReplacementOtpHostCheckpoint(await read('/v1/replacement-otp-checkpoint'));
+ const settings=successorReviewSettings(),config=b006Admission(process.env);
+ if(p.candidateSha!==settings.candidateSha||p.mergeSha!==settings.expectedMergeSha||
+  config?.sourceCommit!==p.candidateSha||evidenceHash(config)!==p.configSha256)deny('REPLACEMENT_OTP_REVIEWED_IMAGE_MISMATCH');
+ replacementOtpAdmitted.add(p);
+ return p;
+}
+export function requireCurrentReplacementOtpAuthorization({checkpoint,reviewEvidence,now=Date.now()}={}){
+ if(!isB00106ReplacementOtpLiveEnabled()||!replacementOtpAdmitted.has(checkpoint)||
+  Math.abs(now-Date.parse(checkpoint.dbObservedAt))>5000)deny('AUTHENTICATED_CURRENT_REPLACEMENT_OTP_REQUIRED');
+ const settings=successorReviewSettings(),review=requireB00106RecoveryGithubReview(reviewEvidence,{...settings,now});
+ const config=b006Admission(process.env);
+ if(checkpoint.candidateSha!==settings.candidateSha||checkpoint.mergeSha!==settings.expectedMergeSha||
+  config?.sourceCommit!==checkpoint.candidateSha||evidenceHash(config)!==checkpoint.configSha256||
+  evidenceHash(review)!==checkpoint.manifest.reviewEvidenceSha256)deny('REPLACEMENT_OTP_REVIEW_CHANGED');
+ return Object.freeze({checkpoint,reviewEvidence:review,manifest:checkpoint.manifest,manifestSha256:checkpoint.manifestSha256});
+}
+
+export async function readB00106ReplacementStateHostCheckpoint(){
+ if(arguments.length!==0||!isB00106ReplacementLiveEnabled())deny('REPLACEMENT_STATE_DEFAULT_OFF');
+ await secureSocket();
+ const p=inspectReplacementStateHostCheckpoint(await read('/v1/replacement-state-checkpoint'));
+ const settings=successorReviewSettings(),config=b006Admission(process.env);
+ if(p.candidateSha!==settings.candidateSha||p.mergeSha!==settings.expectedMergeSha||
+  config?.sourceCommit!==p.candidateSha||evidenceHash(config)!==p.configSha256)deny('REPLACEMENT_STATE_REVIEWED_IMAGE_MISMATCH');
+ replacementStateAdmitted.add(p);return p;
+}
+export function requireCurrentReplacementStateAuthorization({checkpoint,reviewEvidence,now=Date.now()}={}){
+ if(!isB00106ReplacementLiveEnabled()||!replacementStateAdmitted.has(checkpoint)||
+  Math.abs(now-Date.parse(checkpoint.dbObservedAt))>5000)deny('AUTHENTICATED_CURRENT_REPLACEMENT_STATE_REQUIRED');
+ const settings=successorReviewSettings(),review=requireB00106RecoveryGithubReview(reviewEvidence,{...settings,now});
+ const config=b006Admission(process.env);
+ if(checkpoint.candidateSha!==settings.candidateSha||checkpoint.mergeSha!==settings.expectedMergeSha||
+  config?.sourceCommit!==checkpoint.candidateSha||evidenceHash(config)!==checkpoint.configSha256||
+  evidenceHash(review)!==checkpoint.manifest.reviewEvidenceSha256)deny('REPLACEMENT_STATE_REVIEW_CHANGED');
+ return Object.freeze({checkpoint,reviewEvidence:review,manifest:checkpoint.manifest,manifestSha256:checkpoint.manifestSha256,
+  reservation:checkpoint.reservation});
+}
+export async function readB00106ReplacementReceiverProof({terminal=false}={}){
+ if(!isB00106ReplacementLiveEnabled())deny('REPLACEMENT_RECEIVER_DEFAULT_OFF');
+ await secureSocket();
+ const p=inspectSuccessorReceiverSocketProof(await read(terminal?'/v1/replacement-final-readback':'/v1/replacement-receiver'),{terminal,replacement:true});
+ const r=successorReviewSettings(),config=b006Admission(process.env);
+ if(p.candidateSha!==r.candidateSha||p.mergeSha!==r.expectedMergeSha||!config||evidenceHash(config)!==p.configSha256)
+  deny('REPLACEMENT_RECEIVER_REVIEWED_IMAGE_CHANGED');
+ receiverAdmitted.add(p);return p;
+}
+export function requireB00106ReplacementReceiverProof(p,authority,now=Date.now()){
+ if(!receiverAdmitted.has(p)||p.kind!=='B00106_SUCCESSOR_RECEIVER_READBACK_V1'||
+  Math.abs(now-Date.parse(p.observedAt))>120000)deny('AUTHENTICATED_REPLACEMENT_RECEIVER_REQUIRED');
+ const a=requireCurrentReplacementStateAuthorization({...authority,now});
+ if(a.checkpoint.replacementStatus!=='WAITING_FOR_ACK'||p.successorId!==REPLACEMENT_ID||
+  p.reservationSha256!==a.reservation.reservationSha256||p.candidateSha!==a.checkpoint.candidateSha||
+  p.mergeSha!==a.checkpoint.mergeSha||p.configSha256!==a.checkpoint.configSha256||
+  p.exclusionSha256!==a.manifest.exclusionSha256)deny('REPLACEMENT_RECEIVER_CHECKPOINT_CHANGED');
  return p;
 }

@@ -37,3 +37,15 @@ export function successorReviewSettings(){
  return Object.freeze({prNumber:Number(process.env.B00106_SUCCESSOR_REVIEW_PR),
   candidateSha:process.env.B00106_SUCCESSOR_REVIEW_HEAD,expectedMergeSha:process.env.B00106_SUCCESSOR_REVIEW_MERGE});
 }
+
+
+// Replacement admission is deliberately distinct from V4. The existing
+// reviewed-image gate and fixed TLS roles remain mandatory. This source
+// candidate does NOT enable execution or a receipt writer.
+export function isB00106ReplacementLiveEnabled(env=process.env){
+ return isB00106SuccessorLiveEnabled(env)&&env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true';
+}
+export function isB00106ReplacementOtpLiveEnabled(env=process.env){
+ return isB00106ReplacementLiveEnabled(env)&&
+  env.AI_TASK_DEV_B00106_EXECUTE==='false'&&env.B00106_SUCCESSOR_RECEIVER_EXECUTE==='false';
+}

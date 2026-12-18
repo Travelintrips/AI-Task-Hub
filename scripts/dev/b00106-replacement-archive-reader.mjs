@@ -153,6 +153,13 @@ export function inspectReplacementAdministrativeExclusion({receipt,rootPlan,arch
 // cannot reach it. Never creates an activation plan or evidence receipt.
 export async function readReplacementOperationalPreflight(){
  if(arguments.length!==0)deny('NO_CALLER_INPUT');
+ return readOperationalReplacement(false);
+}
+export async function readReplacementOperationalState(){
+ if(arguments.length!==0)deny('NO_CALLER_INPUT');
+ return readOperationalReplacement(true);
+}
+async function readOperationalReplacement(reserved){
  if(process.env.APP_ENV!=='development'||process.env.NODE_ENV!=='development'||
   process.env.B00106_REPLACEMENT_ARCHIVE_READ_ENABLED!=='true'||
   process.env.B00106_REPLACEMENT_SCOPE_READ_ENABLED!=='true'||
@@ -174,7 +181,7 @@ export async function readReplacementOperationalPreflight(){
  const settings={prNumber:Number(e.B00106_SUCCESSOR_REVIEW_PR),candidateSha:root.candidateSha,expectedMergeSha:root.mergeSha};
  const {readB00106RecoveryGithubReview}=await import('../../artifacts/api-server/src/lib/b00106-recovery-github-review.mjs');
  const review=await readB00106RecoveryGithubReview(settings);
- return readArchive(true,{...root,receipt,review,settings});
+ return readArchive(true,{...root,receipt,review,settings,reserved});
 }
 async function readArchive(expanded,operationalRoot=null){
  if(process.env.APP_ENV!=='development'||process.env.NODE_ENV!=='development'||
@@ -212,16 +219,35 @@ async function readArchive(expanded,operationalRoot=null){
     Math.abs(Date.parse(parent.dbObservedAt)-Date.parse(archive.observedAt))>5000||
     Math.abs(Date.parse(predecessor.dbObservedAt)-Date.parse(archive.observedAt))>5000||
     Math.abs(Date.now()-Date.parse(archive.observedAt))>5000))deny('OPERATIONAL_FRESH_READBACK_REQUIRED');
+  let persisted=null;
   if(expanded){
    const visibility=await readReplacementVisibility(client);
-   if(Object.values(visibility).some(n=>n!==0))deny('REPLACEMENT_COLLISION_OR_SESSION');
+   if(operationalRoot?.reserved){
+    if(visibility.archived_sessions!==0||visibility.replacement_sessions!==0||
+     visibility.replacement_jobs!==1||visibility.replacement_reservations!==1)deny('REPLACEMENT_COLLISION_OR_SESSION');
+    const child=one(await client.query(`SELECT id::text AS id,status,owner IS NOT NULL AS has_owner,
+     lease_token IS NOT NULL OR lease_until IS NOT NULL AS has_lease,
+     callback_id IS NOT NULL OR callback_received_at IS NOT NULL AS has_callback,
+     result_summary IS NOT NULL OR result_verified_at IS NOT NULL AS has_result,
+     (SELECT count(*)::int FROM ai_task_bridge.job_events e WHERE e.job_id=$1::uuid) AS event_count
+     FROM ai_task_bridge.jobs WHERE id=$1::uuid AND source='OPENCLAW' AND idempotency_key=$2 AND external_id=$3`,
+     [REPLACEMENT_ID,REPLACEMENT_KEY,REPLACEMENT_KEY+':'+REPLACEMENT_ID]));
+    const allowedCounts={BLOCKED:[1],RUNNING:[2,4,5],FAILED:[3],WAITING_FOR_ACK:[6],COMPLETED:[8]};
+    if(!allowedCounts[child.status]?.includes(child.event_count)||
+     (child.status==='BLOCKED'&&[child.has_owner,child.has_lease,child.has_callback,child.has_result].some(Boolean))||
+     parent.batchStatus!==(child.status==='COMPLETED'?'PASS':'PENDING'))deny('REPLACEMENT_STATE_CHANGED');
+    const event=one(await client.query(`SELECT id::text AS id,event_id AS "eventId",kind,sender,payload,received_at AS "receivedAt"
+     FROM ai_task_bridge.job_events WHERE job_id=$1::uuid AND event_id=$2`,[REPLACEMENT_ID,REPLACEMENT_EVENT_ID]));
+    if(Date.parse(iso(event.receivedAt))>Date.parse(archive.observedAt))deny('REPLACEMENT_STATE_CLOCK'); 
+    persisted={child,event:{...event,receivedAt:iso(event.receivedAt)}};
+   }else if(Object.values(visibility).some(n=>n!==0))deny('REPLACEMENT_COLLISION_OR_SESSION');
    archive.activeSessions=visibility.archived_sessions;
   }
   const facts=expanded?inspectReplacementArchive(pinnedScope,archive):inspectReplacementArchiveReadback(pinnedScope,archive);
   const [reservation,claim]=e.events;
   const plan=inspectSuccessorReservationIntent(Object.fromEntries(intentFields.map(k=>[k,reservation.payload[k]])),iso(reservation.received_at));
   inspectSuccessorInitialClaimBinding(plan,reservation,claim);
-  inspectSuccessorParentFacts(parent,plan);
+  inspectSuccessorParentFacts(persisted?.child.status==='COMPLETED'?{...parent,batchStatus:'PENDING'}:parent,plan);
   if(plan.identity.bridgeJobId!==j.id||plan.identity.externalId!==j.external_id||
    plan.payload.authorizationManifestSha256!==pinnedScope.originalAuthorizationManifestSha256||
    plan.payload.exclusionSha256!==pinnedScope.originalExclusionSha256||
@@ -229,7 +255,7 @@ async function readArchive(expanded,operationalRoot=null){
    predecessor.acceptanceSha256!==facts.predecessorAcceptanceSha256)deny('HISTORICAL_BINDING_CHANGED');
   let operational;
   if(operationalRoot){
-   const {receipt,review,settings,...rootPlan}=operationalRoot;
+   const {receipt,review,settings,reserved,...rootPlan}=operationalRoot;
    const exclusion=inspectReplacementAdministrativeExclusion({receipt,rootPlan,archiveFacts:facts,now:Date.parse(archive.observedAt)});
    const {requireB00106RecoveryGithubReview}=await import('../../artifacts/api-server/src/lib/b00106-recovery-github-review.mjs');
    requireB00106RecoveryGithubReview(review,settings);
@@ -237,18 +263,26 @@ async function readArchive(expanded,operationalRoot=null){
     candidateSha:rootPlan.candidateSha,reviewEvidenceSha256:evidenceHash(review),exclusionSha256:exclusion.exclusionSha256}});
    // The proposal binds the exact new managed exclusion; it remains NO_GO.
    // No review object, receipt payload, or root-only bytes escape this path.
+   let replacementReservation;
+   if(persisted){
+    const {inspectPersistedReplacementReservation}=await import('../../artifacts/api-server/src/lib/b00106-replacement-reservation.mjs');
+    replacementReservation=inspectPersistedReplacementReservation({manifest:proposal.manifest,
+     manifestSha256:proposal.manifestSha256,event:persisted.event});
+   }
    operational={rootPlan,rootPlanCustodyVerified:true,ackEventScopeVerified:true,
     archivedSuccessorManagedExclusionVerified:true,reviewEvidenceVerified:true,
-    proposalManifestSha256:proposal.manifestSha256};
+    proposalManifestSha256:proposal.manifestSha256,proposalManifest:proposal.manifest,
+    archivedDispositionAt:archive.disposition.receivedAt,
+    ...(persisted?{replacementStatus:persisted.child.status,replacementReservation}: {})};
   }
   await client.query('ROLLBACK');begun=false;
   // Deliberately export only a pinned, redacted preflight projection. The
   // root plan supplies custody, not Owner consent or runtime admission.
-  result=Object.freeze({...facts,kind:operationalRoot?'B00106_REPLACEMENT_OPERATIONAL_PREFLIGHT':'B00106_REPLACEMENT_ARCHIVE_READ_ONLY_RESULT',observedAt:archive.observedAt,
+  result=Object.freeze({...facts,kind:operationalRoot?(persisted?'B00106_REPLACEMENT_OPERATIONAL_STATE':'B00106_REPLACEMENT_OPERATIONAL_PREFLIGHT'):'B00106_REPLACEMENT_ARCHIVE_READ_ONLY_RESULT',observedAt:archive.observedAt,
    ...operational,
    readOnly:true,observerTransportAuthenticated:true,archiveReadbackVerified:true,
    independentDbAuthenticated:true,scopePolicyVerified:true,databaseFenceVerified:true,
-   oldWorkerExclusionVerified:false,archivedSessionsVerified:expanded,replacementAbsenceVerified:expanded,
+   oldWorkerExclusionVerified:false,archivedSessionsVerified:expanded,replacementAbsenceVerified:expanded&&!persisted,
    authorityAuthenticated:false,releaseDecision:'NO_GO',grantsReservation:false});
  }finally{
   try{if(begun)await client.query('ROLLBACK')}finally{await client.end()}

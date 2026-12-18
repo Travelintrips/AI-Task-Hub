@@ -97,6 +97,8 @@ export function isReservedB00106SuccessorIdentifier(value: unknown): boolean {
   if (typeof value !== "string") return false;
   const normalized = value.trim().toLowerCase();
   return normalized === "b00106-successor" || normalized.startsWith("b00106-successor:") ||
+    normalized === "b00106-successor-replacement-v1" || normalized.startsWith("b00106-successor-replacement-v1:") ||
+    normalized === "6e65c1b6-1881-4d1d-9804-ad9a188bfe0a" ||
     (normalized.startsWith("batch:") && normalized.endsWith(":job:b001-06") &&
       value !== b00106CanonicalExternalId);
 }
@@ -112,7 +114,9 @@ export function b00106SuccessorGenericWriteDeniedSql(alias: "" | "b" = ""): stri
   return ["external_id", "idempotency_key"].map(name => {
     const column = prefix + name;
     const norm = "lower(regexp_replace(" + column + ", '^[[:space:]]+|[[:space:]]+$', '', 'g'))";
-    return "(" + norm + " = 'b00106-successor' OR " + norm + " LIKE 'b00106-successor:%' OR (" +
-      norm + " LIKE 'batch:%:job:b001-06' AND " + column + " <> '" + b00106CanonicalExternalId + "'))";
+    return "(" + norm + " = 'b00106-successor' OR " + norm + " LIKE 'b00106-successor:%' OR " +
+      norm + " = 'b00106-successor-replacement-v1' OR " + norm + " LIKE 'b00106-successor-replacement-v1:%' OR " +
+      norm + " = '6e65c1b6-1881-4d1d-9804-ad9a188bfe0a' OR (" + norm + " LIKE 'batch:%:job:b001-06' AND " + column + " <> '" + b00106CanonicalExternalId + "'))";
   }).join(" OR ");
 }
+
