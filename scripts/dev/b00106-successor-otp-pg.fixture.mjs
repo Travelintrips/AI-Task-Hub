@@ -13,7 +13,7 @@ import {B006_BATCH,evidenceHash} from '../../artifacts/api-server/src/lib/b00106
 import {B00106_PREDECESSOR_BRIDGE,B00106_PREDECESSOR_SQL,inspectB00106SuccessorPredecessor}
  from '../../artifacts/api-server/src/lib/b00106-successor-predecessor.mjs';
 import {B006_RECLAIM_BRIDGE as PARENT} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
-import {REPLACEMENT_ACTION} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
+import {REPLACEMENT_ACTION,REPLACEMENT_ID} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
 import {SUCCESSOR_ACTION,SUCCESSOR_PARENT_FACTS_SQL} from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
 import {issueB00106SuccessorOwnerOtpFixture as issueOtp,confirmB00106SuccessorOwnerOtpFixtureOnce as confirmOtp}
  from '../../artifacts/api-server/src/lib/b00106-v2-owner-command-otp.mjs';
@@ -22,6 +22,15 @@ import {reserveB00106SuccessorIssueFixture as writeIssue,consumeB00106SuccessorA
  readB00106SuccessorAttemptFixture as readAttempt,readB00106SuccessorConfirmationFixture as readConfirm}
  from '../../artifacts/api-server/src/lib/b00106-v2-action-ledger-port.mjs';
 import {readB00106SuccessorConsentFixture as readConsent} from '../../artifacts/api-server/src/lib/b00106-recovery-consent-readback.mjs';
+import {reserveReplacementDisposableFixture} from './b00106-replacement-reservation.fixture.mjs';
+import {replacementArchiveFixture} from '../../artifacts/api-server/src/lib/b00106-replacement-test-fixture.mjs';
+import {issueB00106ReplacementOwnerOtpFixture as replacementIssue,confirmB00106ReplacementOwnerOtpFixtureOnce as replacementConfirm}
+ from '../../artifacts/api-server/src/lib/b00106-v2-owner-command-otp.mjs';
+import {reserveB00106ReplacementIssueFixture as replacementWriteIssue,consumeB00106ReplacementAttemptFixture as replacementWriteAttempt,
+ recordB00106ReplacementConfirmationFixture as replacementWriteConfirm,readB00106ReplacementIssueFixture as replacementReadIssue,
+ readB00106ReplacementAttemptFixture as replacementReadAttempt,readB00106ReplacementConfirmationFixture as replacementReadConfirm}
+ from '../../artifacts/api-server/src/lib/b00106-v2-action-ledger-port.mjs';
+import {readB00106ReplacementConsentFixture} from '../../artifacts/api-server/src/lib/b00106-recovery-consent-readback.mjs';
 const DB='b00106_successor_registry_qa',ISSUER='ai_task_b00106_v2_owner_issuer_dev',
  READER='ai_task_b00106_owner_approval_reader_dev',WRITER='ai_task_b00106_consent_writer_dev';
 const one=q=>{assert.equal(q.rowCount,1);return q.rows[0]};
@@ -318,10 +327,10 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
  const replacementSql=file('b00106-replacement-otp-ledger-fixture.sql');
  const replacementRollback=file('b00106-replacement-otp-ledger-rollback.fixture.sql');
  await assert.rejects(admin.query(replacementSql),/REPLACEMENT_OTP_DISPOSABLE_ONLY/);
- const ledgerDigest=async()=>{
+ const ledgerDigest=async(excludeReplacement=false)=>{
   const digests=[];
   for(const t of ['issues','attempts','confirmations'])digests.push(one(await admin.query(
-   "SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(x) ORDER BY to_jsonb(x)::text),'[]'::jsonb)::text,'UTF8')),'hex') AS h FROM ai_task_bridge.b00106_recovery_otp_"+t+" x")).h);
+   "SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(x) ORDER BY to_jsonb(x)::text),'[]'::jsonb)::text,'UTF8')),'hex') AS h FROM ai_task_bridge.b00106_recovery_otp_"+t+" x"+(excludeReplacement?" WHERE action <> $1":""),excludeReplacement?[REPLACEMENT_ACTION]:[])).h);
   return digests;
  };
  const beforeReplacement=await ledgerDigest();
@@ -360,6 +369,73 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
  }finally{await admin.query('ROLLBACK')}
  assert.deepEqual(await ledgerDigest(),beforeReplacement);
  console.log('B00106_REPLACEMENT_OTP_LEDGER_ROLLBACK_FIXTURE=PASS');
+ // Now commit the reviewed fixture DDL in the disposable DB only. The real
+ // ports below open their own transactions, so an outer rollback cannot be
+ // used to clean up committed records. The CI database is destroyed afterward.
+ await admin.query('BEGIN');
+ try{
+  await admin.query("SET LOCAL cst.b00106_replacement_otp_fixture='DISPOSABLE_ONLY'");
+  await admin.query(replacementSql);await admin.query('COMMIT');
+ }catch(e){await admin.query('ROLLBACK');throw e}
+ const previousReplacementFlag=process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED;
+ process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED='true';
+ try{
+  const f=replacementArchiveFixture();
+  const current=async()=>one(await admin.query('SELECT clock_timestamp() AS at')).at.toISOString();
+  const at=await current(),nowMs=Date.parse(at);
+  const reviewEvidence={headSha:f.review.candidateSha,ciHeadSha:f.review.candidateSha,
+   author:'fixture-author',reviewer:'fixture-reviewer',reviewId:'1',state:'APPROVED',ciConclusion:'success',
+   reviewedAt:new Date(nowMs-1000).toISOString()};
+  const base={scope:f.scope,archive:{...f.archive,observedAt:at},reviewEvidence,
+   exclusionSha256:f.review.exclusionSha256,dbObservedAt:at,nowMs,explicitAction:REPLACEMENT_ACTION,
+   secretBase64url:randomBytes(32).toString('base64url'),
+   user:{id:1,role:'super_admin',companyId:'default',email:'fixture-owner@example.invalid',authSource:'supabase_google_identity',
+    authSupabaseId:randomUUID(),authVerifiedAt:nowMs-1000},sessionToken:'fixture'.repeat(20),
+   env:{NODE_ENV:'development',APP_ENV:'development',SESSION_SECRET:'fixture-only-replacement-session-secret'}};
+  let otp,issueRecord,attemptRecord,deliveries=0;
+  const refresh=async()=>{const now=await current();return {...base,nowMs:Date.parse(now),dbObservedAt:now,archive:{...base.archive,observedAt:now}}};
+  const issuePort=async record=>{
+   const saved=await withRole(ISSUER,client=>replacementWriteIssue({client,record}));
+   if(saved.accepted){issueRecord=record;assert.equal((await withRole(READER,client=>replacementReadIssue({client,record}))).exactMatch,true)}
+   return saved;
+  };
+  const delivery=async message=>{deliveries++;otp=message.text.match(/\b\d{8}\b/)?.[0];return {ok:true}};
+  const ticket=await replacementIssue({...await refresh(),reserveIssuePermit:issuePort,deliverOtp:delivery});
+  assert.equal(ticket.action,REPLACEMENT_ACTION);assert.ok(otp);assert.equal(deliveries,1);
+  await assert.rejects(replacementIssue({...await refresh(),reserveIssuePermit:issuePort,deliverOtp:delivery}),/ISSUE_NOT_UNIQUELY_RESERVED/);
+  assert.equal(deliveries,1);
+  const attemptPort=async record=>{
+   const saved=await withRole(ISSUER,client=>replacementWriteAttempt({client,record}));
+   if(saved.accepted){attemptRecord=record;assert.equal((await withRole(READER,client=>replacementReadAttempt({client,record}))).exactMatch,true)}
+   return saved;
+  };
+  const confirmInput=()=>({ticket:ticket.ticket,otp,reserveAttemptOnce:attemptPort});
+  await assert.rejects(replacementConfirm({...await refresh(),...confirmInput(),exclusionSha256:h('0')}),/TICKET_BINDING_CHANGED/);
+  const matched=await replacementConfirm({...await refresh(),...confirmInput()});
+  assert.equal(matched.ownerOtpCodeMatched,true);assert.equal(matched.grantsAck,false);
+  assert.equal(matched.consentSha256,attemptRecord.consentSha256);
+  assert.equal((await withRole(WRITER,client=>replacementWriteConfirm({client,record:attemptRecord}))).accepted,true);
+  assert.equal((await withRole(READER,client=>replacementReadConfirm({client,record:attemptRecord}))).exactMatch,true);
+  await assert.rejects(replacementConfirm({...await refresh(),...confirmInput()}),/ATTEMPT_NOT_UNIQUELY_RESERVED/);
+  const updated=await refresh();
+  const proof=await withRole(READER,client=>readB00106ReplacementConsentFixture({client,...updated}));
+  assert.equal(proof.manifestSha256,issueRecord.snapshotSha256);assert.equal(proof.operationId,REPLACEMENT_ID);
+  assert.equal(proof.exactLedgerBinding,true);assert.equal(proof.readerPrincipalAndLedgerGrantsChecked,true);
+  assert.equal(proof.authorityAuthenticated,false);assert.equal(proof.grantsReservation,false);assert.equal(proof.grantsAck,false);
+  assert.deepEqual(await ledgerDigest(true),beforeReplacement);
+  // Registry in this older V4 QA has a random child, not the pinned archived
+  // successor. Do not fabricate an archive or bypass the exact historical pins.
+  await assert.rejects(reserveReplacementDisposableFixture({client:admin,reviewEvidence,
+   exclusionSha256:base.exclusionSha256,readback:proof}),/EXACT_ROW_REQUIRED/);
+  assert.equal(one(await admin.query('SELECT count(*)::int AS n FROM ai_task_bridge.jobs WHERE id=$1',[REPLACEMENT_ID])).n,0);
+  assert.deepEqual(await ledgerDigest(true),beforeReplacement);
+  console.log('B00106_REPLACEMENT_ATOMIC_RESERVATION_MISSING_ARCHIVE_DENIED=PASS');
+  console.log('B00106_REPLACEMENT_REAL_TLS_OTP_LEDGER=PASS; actual committed three-role ledger; synthetic archive, identity, review and delivery; no reservation or ACK');
+ }finally{
+  if(previousReplacementFlag===undefined)delete process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED;
+  else process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED=previousReplacementFlag;
+ }
+
  console.log('V1_V2_V3_PRESERVED_V4_RECOVERABLE_GENERATIONS_AUTO_RESERVE=PASS; actual SMTP adapter, synthetic failures, no historical overwrite');
  console.log('SUCCESSOR_REAL_HTTP_TLS_OTP_LEDGER=PASS; loopback HTTP, three separate principals; V1/V2/V3 preserved; V4 5 issues, 2 attempts, 1 confirmation and automatic reservation; real SMTP adapter with mock transport and identity; no hosted data');
  return readback;

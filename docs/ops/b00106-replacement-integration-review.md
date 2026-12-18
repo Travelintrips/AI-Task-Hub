@@ -18,16 +18,26 @@ Implemented in this slice:
 * Local Node tests exercise real OTP crypto with synthetic delivery and ledger
   ports, exact three-row projection, cross-generation rejection, replay denial,
   and rejection of the ordinary postgres database even with fixture flags.
+* Added a CI PostgreSQL fixture that commits replacement-only DDL in the
+  disposable registry, uses real OTP HMAC and three existing TLS roles to
+  issue/attempt/confirm, and independently reads the three persisted rows
+  in one read-only snapshot. Archive projection, identity, review and delivery
+  are synthetic. Historic ledger digest is checked unchanged.
+* Added a source-only reservation binding and rollback-only atomic transaction
+  candidate reusing the V4 parent fence, predecessor probe, archive SQL,
+  collision probe, exact ledger rows and existing INSERT statement. It does
+  not commit. CI tests rejection when the exact pinned archive is absent.
+  The fixed scope, manifest, confirmation digest and replacement key are not
+  substituted by the random V4 fixture child.
 
 Still required in this same draft before READY FOR REVIEW:
-* Actual durable OTP issue/attempt/confirmation through the three distinct TLS
-  roles in the isolated registry, rather than only synthetic port records.
-* Atomic replacement-only reservation: lock predecessor and original parent;
-  re-read the archived successor, events, session exclusion, parent fence, and
-  committed exact replacement consent in the same transaction. The existing
-  V4 producer/registry are action/key-pinned, and must not be tricked by a
-  replacement consent readback. Reuse existing insert/lease/event primitives
-  with fixed replacement identity, not a parallel live worker.
+* Verify the newly added real TLS ledger test in CI (local environment has no
+  PostgreSQL/Docker).
+* Positive atomic replacement reservation test with a valid isolated archived
+  successor snapshot; current archive pins are real incident digests and cannot
+  be replaced by a synthetic archive without a separately scoped fixture
+  contract. The rollback-only candidate must not be treated as a live writer.
+  Existing V4 producer/registry remain action/key-pinned.
 * Reuse existing executor and independent root receiver with the replacement
   reservation hash, operation and callback; test the actual registry transition
   WAITING_FOR_ACK -> atomic CALLBACK_ACK + acceptance -> COMPLETED/PASS in the

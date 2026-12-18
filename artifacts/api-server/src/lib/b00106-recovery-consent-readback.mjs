@@ -120,7 +120,11 @@ export function inspectB00106ReplacementConsent({scope,archive,reviewEvidence,ex
 }
 
 /** Reuse the existing dedicated approval reader; never call a write port. */
-async function readGenerationConsent({client,checkpoint,reviewEvidence,authorizationManifest,historicalReceiptSha256}={},action=ACTION){
+async function readGenerationConsent({client,checkpoint,reviewEvidence,authorizationManifest,historicalReceiptSha256,scope,archive,exclusionSha256}={},action=ACTION){
+ if(action===REPLACEMENT_ACTION&&!(process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'&&
+  process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.B00106_SUCCESSOR_OTP_FIXTURE_ENABLED==='true'&&
+  process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED==='true'&&process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY==='true'))
+  fail('REPLACEMENT_RUNTIME_UNMOUNTED');
  if(action===SUCCESSOR_ACTION&&!isB00106SuccessorLiveEnabled()&&!(process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'&&
  process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.B00106_SUCCESSOR_OTP_FIXTURE_ENABLED==='true'))fail('SUCCESSOR_RUNTIME_UNMOUNTED');
  if(!client||typeof client.query!=='function')fail('DEDICATED_READER_REQUIRED');
@@ -131,6 +135,16 @@ async function readGenerationConsent({client,checkpoint,reviewEvidence,authoriza
   const p=principal?.rows?.[0];
   if(principal?.rowCount!==1||p?.actor!==ROLE||p.login!==ROLE||p.readonly!=='on'||p.tls!==true||p.scoped!==true)
    fail('EXACT_READ_ONLY_PRINCIPAL_REQUIRED');
+  // Replacement fixture must never read hosted postgres, even with flags.
+  if(action===REPLACEMENT_ACTION){
+   const q=await client.query(`SELECT current_database() AS db,
+    current_setting('cst.b00106_successor_fixture',true) AS marker,
+    (inet_server_addr() IN ('127.0.0.1'::inet,'::1'::inet) OR inet_server_addr() <<= '172.16.0.0/12'::inet) AS local,
+    current_setting('transaction_isolation') AS isolation`);
+   const d=q.rows?.[0];
+   if(q.rowCount!==1||d?.db!=='b00106_successor_registry_qa'||d.marker!=='DISPOSABLE_REGISTRY_ONLY'||
+    d.local!==true||d.isolation!=='repeatable read')fail('REPLACEMENT_DISPOSABLE_READER_REQUIRED');
+  }
   const matrix=await client.query("SELECT c.relrowsecurity AND c.relforcerowsecurity AS rls,has_any_column_privilege(current_user,c.oid,'SELECT') AS sel,has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE,TRIGGER') OR CASE WHEN current_setting('server_version_num')::int>=170000 THEN has_table_privilege(current_user,c.oid,'MAINTAIN') ELSE false END AS extra FROM pg_class c WHERE c.oid IN ('ai_task_bridge.b00106_recovery_otp_issues'::regclass,'ai_task_bridge.b00106_recovery_otp_attempts'::regclass,'ai_task_bridge.b00106_recovery_otp_confirmations'::regclass)");
   if(matrix.rowCount!==3||matrix.rows.some(x=>x.rls!==true||x.sel!==true||x.extra!==false))
    fail('READ_ONLY_LEDGER_GRANTS_REQUIRED');
@@ -149,7 +163,7 @@ async function readGenerationConsent({client,checkpoint,reviewEvidence,authoriza
   const clock=await client.query('SELECT clock_timestamp() AS observed_at');
   if(clock.rowCount!==1)fail('DB_CLOCK_REQUIRED');
   const dbObservedAt=clock.rows[0].observed_at;
-  const result=action===SUCCESSOR_ACTION?inspectB00106SuccessorConsent({...records,authorizationManifest,
+  const result=action===REPLACEMENT_ACTION?inspectB00106ReplacementConsent({...records,scope,archive,reviewEvidence,exclusionSha256,dbObservedAt}):action===SUCCESSOR_ACTION?inspectB00106SuccessorConsent({...records,authorizationManifest,
    historicalReceiptSha256,reviewEvidence,dbObservedAt}):inspectB00106RecoveryConsent({...records,checkpoint,reviewEvidence,dbObservedAt});
   await client.query('ROLLBACK');began=false;
   return Object.freeze({...result,readerPrincipalAndLedgerGrantsChecked:true});
@@ -178,3 +192,6 @@ export const readB00106SuccessorConsentFixture=async input=>{
    process.env.B00106_SUCCESSOR_OTP_FIXTURE_ENABLED==='true'))fail('SUCCESSOR_RUNTIME_UNMOUNTED');
  return readGenerationConsent(input,SUCCESSOR_ACTION);
 };
+// Reads the actual committed three-row snapshot, but only in the marked
+// disposable database. Synthetic review/archive input remains unauthenticated.
+export const readB00106ReplacementConsentFixture=input=>readGenerationConsent(input,REPLACEMENT_ACTION);

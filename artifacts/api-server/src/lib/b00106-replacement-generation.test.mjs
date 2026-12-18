@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {inspectB00106ReplacementConsent} from './b00106-recovery-consent-readback.mjs';
 import {inspectSuccessorReservationIntent} from './b00106-successor-reservation.mjs';
 import {evidenceHash,B006_RETIRED_OPERATION} from './b00106-openai-solution.mjs';
@@ -8,48 +7,11 @@ import {replacementIdentity,inspectReplacementArchive,inspectReplacementArchiveR
  REPLACEMENT_ARCHIVED_ID,REPLACEMENT_ID,REPLACEMENT_KEY,REPLACEMENT_ACTION}
  from './b00106-replacement-generation.mjs';
 
-// Synthetic projection, not VPS readback. Incident constants are from the
-// exact reviewed scope file; non-pinned digests and receipt ID are fixtures.
-const scope=JSON.parse(readFileSync(new URL('../../../../docs/ops/b00106-expired-initial-reconciliation-scope.json',import.meta.url),'utf8'));
+// Shared synthetic projection; never an authenticated archive read.
+import {replacementArchiveFixture as input} from './b00106-replacement-test-fixture.mjs';
+const scope=input().scope;
 const h=n=>n.repeat(64);
 const base='b00106-successor:'+B006_RETIRED_OPERATION;
-function input(){
- const r={
-  kind:'B00106_ARCHIVED_INITIAL_ADMIN_DISPOSITION',
-  policyProposalSha256:'50f9fe1e1d07bd4e6cb2b600b6a9382e8d2fda8f07d71af3694f9b9a1c4d3162',
-  classification:'ADMINISTRATIVE_DISPOSITION_NOT_NATIVE_WORKER_RESULT',
-  fingerprint:h('a'),successorId:scope.successorId,claimReceiptId:scope.originalClaimId,
-  reservationReceiptId:scope.reservationId,reservationSha256:scope.originalReservationSha256,
-  originalLeaseExpiresAt:scope.oldLeaseExpiresAt,leaseFenceHash:scope.oldLeaseFenceSha256,
-  bundleSha256:scope.initialBundleSha256,intentHash:scope.failureIntentSha256,
-  archivedArtifactExit:scope.originalFailureExitCode,dbFirstTwoEventsSha256:scope.expectedEventsSha256,
-  dbOriginalJobSha256:scope.expectedJobSha256,observedAt:'2026-12-17T13:06:24.000Z',
-  recordedAt:'2026-12-17T13:06:40.000Z',fixtureOnly:false,nativeOriginAuthenticated:false,
-  independentOriginAuthenticated:false,independentDbAuthenticated:true,scopedFixtureObserverReadback:false,
-  originalConsentVerified:true,ownerDecisionAuthorized:true,independentPolicyReviewAccepted:true,
-  scopeSha256:evidenceHash(scope),administrativeApprovalSha256:h('b'),reviewedSourceSha256:h('c'),
-  independentEvidenceReviewSha256:h('d'),evidenceMode:'AUTOMATED_V3',rootAdministrativeCustodyVerified:true,
-  grantsClaim:false,grantsExecution:false,grantsAck:false,grantsResult:false,hold:true};
- const disposition={id:'7610be43-c351-4214-9ccc-fa439bf748c4',kind:'B00106_INITIAL_FAILURE_RECONCILED',
-  eventId:'b00106-initial-reconciled:'+scope.originalClaimId,sender:'cst-dev-successor-reconciler',
-  payload:{receipt:r},receivedAt:'2026-12-17T13:06:41.000Z'};
- return {scope:structuredClone(scope),
-  archive:{id:scope.successorId,source:'OPENCLAW',idempotencyKey:base,externalId:base+':'+scope.successorId,
-   status:'FAILED',owner:'gpt02-dev',leaseFenceSha256:scope.oldLeaseFenceSha256,leaseUntil:scope.oldLeaseExpiresAt,
-   callbackAbsent:true,resultUnverified:true,eventCount:3,activeSessions:0,
-   resultSummary:JSON.stringify({kind:r.kind,receiptId:disposition.id,fingerprint:r.fingerprint}),
-   dbJobSha256:h('e'),dbFirstTwoEventsSha256:scope.expectedEventsSha256,dbHistorySha256:h('f'),
-   reservation:{id:scope.reservationId,kind:'B00106_SUCCESSOR_RESERVED',
-    eventId:'b00106-successor-reserved:'+B006_RETIRED_OPERATION,sender:'cst-dev-successor-producer',
-    payloadSha256:scope.originalReservationSha256,parentRowSha256:h('1'),historySha256:h('2'),
-    oldFenceSha256:h('3'),predecessorAcceptanceSha256:h('4'),receivedAt:'2026-12-14T08:47:00.000Z'},
-   claim:{id:scope.originalClaimId,kind:'JOB_CLAIMED',sender:'gpt02-dev',
-    reservationReceiptId:scope.reservationId,reservationSha256:scope.originalReservationSha256,
-    confirmationRecordSha256:scope.originalConfirmationRecordSha256,candidateSha:scope.originalCandidateSha,
-    leaseFenceHash:scope.oldLeaseFenceSha256,initial:true,receivedAt:'2026-12-14T08:48:29.751Z'},
-   disposition,observedAt:'2026-12-17T13:07:00.000Z'},
-  review:{candidateSha:'9'.repeat(40),reviewEvidenceSha256:h('5'),exclusionSha256:h('6')}};
-}
 test('one fixed replacement identity, never the parent or archived successor',()=>{
  const i=replacementIdentity();
  assert.equal(i.bridgeJobId,REPLACEMENT_ID);
@@ -253,4 +215,51 @@ test('replacement ledger adapter rejects ordinary postgres even with all fixture
   await assert.rejects(fn({client,record}),/EXACT_DIRECT_TLS_/);
   assert.equal(queries.length,3);assert.equal(queries.at(-1),'ROLLBACK');
  }
+});
+
+test('replacement reservation candidate binds ledger, archive, fresh parent, fixed identity and zero collisions',async()=>{
+ const {inspectReplacementReservationCandidate:inspect}=await import('./b00106-replacement-reservation.mjs');
+ const {B006_BATCH,B006_JOB}=await import('./b00106-openai-solution.mjs');
+ const {B006_RECLAIM_CALLBACK}=await import('./b00106-noeffect-reclaim.mjs');
+ const f=replacementConsentFixture(),a=f.archive.reservation;
+ const readback={...inspectB00106ReplacementConsent(f),readerPrincipalAndLedgerGrantsChecked:true};
+ const args={...f,readback,parentFacts:{id:B006_RETIRED_OPERATION,batchStatus:'PENDING',bridgeStatus:'BLOCKED',
+  source:'OPENCLAW',externalId:'batch:'+B006_BATCH+':job:'+B006_JOB,owner:'gpt02-dev',expectedCallbackId:B006_RECLAIM_CALLBACK,
+  hasCallback:false,hasResult:false,leaseExpired:true,eventCount:13,claimCount:3,terminalCount:0,activeSessions:0,outboxStatus:'DELIVERED',
+  parentRowSha256:a.parentRowSha256,historySha256:a.historySha256,oldFenceSha256:a.oldFenceSha256,dbObservedAt:f.dbObservedAt},
+  predecessorAcceptanceSha256:a.predecessorAcceptanceSha256,visibility:{archived_sessions:0,replacement_sessions:0,replacement_jobs:0,replacement_reservations:0}};
+ const plan=inspect(args);
+ assert.equal(plan.identity.bridgeJobId,REPLACEMENT_ID);assert.equal(plan.payload.action,REPLACEMENT_ACTION);
+ assert.equal(plan.payload.authorizationManifestSha256,readback.manifestSha256);
+ assert.equal(plan.payload.confirmationRecordSha256,readback.confirmationRecordSha256);
+ assert.equal(plan.reservationSha256,evidenceHash(plan.payload));
+ assert.equal(plan.grantsReservation,false);assert.equal(plan.grantsAck,false);
+ assert.deepEqual(plan,inspect(args));
+ assert.throws(()=>inspectSuccessorReservationIntent(plan.payload,f.dbObservedAt),/B00106_SUCCESSOR_RESERVATION_/);
+ for(const [key,value] of [['readback',{...readback,confirmationRecordSha256:h('0')}],
+  ['parentFacts',{...args.parentFacts,historySha256:h('0')}],
+  ['predecessorAcceptanceSha256',h('0')],
+  ['visibility',{...args.visibility,replacement_jobs:1}],
+  ['visibility',{...args.visibility,archived_sessions:1}]]){
+  assert.throws(()=>inspect({...args,[key]:value}),/B00106_/);
+ }
+});
+
+test('replacement three-row reader denies ordinary postgres before reading ledger',async t=>{
+ const {readB00106ReplacementConsentFixture:read}=await import('./b00106-recovery-consent-readback.mjs');
+ const keys=['NODE_ENV','APP_ENV','B00106_REPLACEMENT_OTP_FIXTURE_ENABLED','B00106_SUCCESSOR_OTP_FIXTURE_ENABLED','B00106_SUCCESSOR_DISPOSABLE_REGISTRY'];
+ const previous=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+ t.after(()=>{for(const k of keys)if(previous[k]===undefined)delete process.env[k];else process.env[k]=previous[k]});
+ Object.assign(process.env,{NODE_ENV:'test',APP_ENV:'development',B00106_REPLACEMENT_OTP_FIXTURE_ENABLED:'true',
+  B00106_SUCCESSOR_OTP_FIXTURE_ENABLED:'true',B00106_SUCCESSOR_DISPOSABLE_REGISTRY:'true'});
+ const queries=[];
+ const role='ai_task_b00106_owner_approval_reader_dev';
+ const client={query:async sql=>{
+  queries.push(sql);
+  if(sql.startsWith('SELECT current_user'))return {rowCount:1,rows:[{actor:role,login:role,readonly:'on',tls:true,scoped:true}]};
+  if(sql.startsWith('SELECT current_database'))return {rowCount:1,rows:[{db:'postgres',marker:'DISPOSABLE_REGISTRY_ONLY',local:true,isolation:'repeatable read'}]};
+  return {};
+ }};
+ await assert.rejects(read({client,...replacementConsentFixture()}),/REPLACEMENT_DISPOSABLE_READER_REQUIRED/);
+ assert.equal(queries.length,4);assert.equal(queries.at(-1),'ROLLBACK');
 });
