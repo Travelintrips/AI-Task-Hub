@@ -298,6 +298,10 @@ test('ledger candidate changes only the existing action constraints and policies
  for(const op of ['apply','rollback']){
   const s=await readFile(new URL('b00106-replacement-otp-ledger-cstdev-review-'+op+'.sql',dir),'utf8');
   assert.match(s,/EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED/);
+  // PostgreSQL 16 is supported ONLY by the exact disposable fixture branch;
+  // hosted admission remains exact PG17 after project/approval validation.
+  assert.match(s,/fixture:=current_database\(\)='b00106_successor_registry_qa'\s+AND current_setting\('server_version_num'\)::int BETWEEN 160000 AND 179999/);
+  assert.match(s,/EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED'; END IF;\s+IF current_setting\('server_version_num'\)::int NOT BETWEEN 170000 AND 179999/);
   assert.match(s,/IN ACCESS EXCLUSIVE MODE NOWAIT/);
   assert.match(s,/REPLACEMENT_OTP_PROTECTED_STATE_CHANGED/);
   assert.match(s,new RegExp('REPLACEMENT_OTP_'+op.toUpperCase()+'_HISTORY_EXISTS'));

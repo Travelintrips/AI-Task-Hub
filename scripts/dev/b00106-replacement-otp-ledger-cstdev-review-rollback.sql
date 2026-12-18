@@ -20,10 +20,10 @@ DECLARE
  has_replacement boolean;
 BEGIN
  PERFORM set_config('search_path','pg_catalog,public',true);
- IF current_user<>'postgres' OR session_user<>'postgres'
- OR current_setting('server_version_num')::int NOT BETWEEN 170000 AND 179999 THEN
-  RAISE EXCEPTION 'B00106_REPLACEMENT_LEDGER_EXACT_ADMIN_PG17_REQUIRED'; END IF;
+ IF current_user<>'postgres' OR session_user<>'postgres' THEN
+  RAISE EXCEPTION 'B00106_REPLACEMENT_LEDGER_EXACT_ADMIN_REQUIRED'; END IF;
  fixture:=current_database()='b00106_successor_registry_qa'
+  AND current_setting('server_version_num')::int BETWEEN 160000 AND 179999
   AND current_setting('cst.b00106_successor_fixture',true) IS NOT DISTINCT FROM 'DISPOSABLE_REGISTRY_ONLY'
   AND coalesce(inet_server_addr()='127.0.0.1'::inet OR inet_server_addr() <<= '172.16.0.0/12'::inet,false)
   AND coalesce(current_setting('cst.verified_supabase_project_ref',true),'')='';
@@ -34,6 +34,8 @@ BEGIN
  OR current_setting('cst.verified_supabase_project_ref',true) IS DISTINCT FROM 'xssrfshdrtdfupgqwfdw'
  OR current_setting('cst.b00106_replacement_ledger_review',true) IS DISTINCT FROM 'EXPLICIT_CSTDEV_ROLLBACK_REVIEWED'
  THEN RAISE EXCEPTION 'B00106_REPLACEMENT_LEDGER_EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED'; END IF;
+ IF current_setting('server_version_num')::int NOT BETWEEN 170000 AND 179999
+ THEN RAISE EXCEPTION 'B00106_REPLACEMENT_LEDGER_EXACT_ADMIN_PG17_REQUIRED'; END IF;
  IF to_regclass('supabase_migrations.schema_migrations') IS NULL THEN
   RAISE EXCEPTION 'B00106_REPLACEMENT_LEDGER_MIGRATION_LINEAGE_REQUIRED'; END IF;
  SELECT count(*) INTO n FROM supabase_migrations.schema_migrations
