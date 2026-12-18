@@ -8,6 +8,7 @@ import {isB00106SuccessorLiveEnabled} from './b00106-successor-runtime-gate.mjs'
 import {requireSuccessorDirectTls} from './b00106-successor-db-client.mjs';
 import {requireCurrentSuccessorAuthorization} from './b00106-successor-checkpoint-client.mjs';
 import {SUCCESSOR_ACTION,successorAuthorizationManifest,inspectSuccessorReservationIntent} from './b00106-successor-reservation.mjs';
+import {REPLACEMENT_ACTION,buildReplacementGenerationProposal} from './b00106-replacement-generation.mjs';
 
 const ACTION='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1';
 const ROLE='ai_task_b00106_owner_approval_reader_dev';
@@ -90,6 +91,32 @@ export function inspectB00106SuccessorConsent({authorizationManifest,historicalR
   manifestSha256:m.manifestSha256,confirmationRecordSha256:lineage.confirmationRecordSha256,
   successorId:m.manifest.successorId,exactLedgerBinding:true,independentDbAuthenticated:false,
   reviewAuthenticated:false,grantsClaim:false,grantsExecution:false,grantsAck:false});
+}
+
+// Replacement deliberately stays a structural, source-only consent binding.
+// Rebuild the proposal from the exact archive, not a caller-supplied digest.
+// The existing OTP chronology and three-row validation are reused unchanged.
+// This does not authenticate review, archive, DB or Owner origin and must not
+// be accepted by the existing V4 writer, claim, or receiver as authority.
+export function inspectB00106ReplacementConsent({scope,archive,reviewEvidence,exclusionSha256,
+ dbObservedAt,issue,attempt,confirmation}={}){
+ const proposal=buildReplacementGenerationProposal({scope,archive,review:{
+  candidateSha:reviewEvidence?.headSha,reviewEvidenceSha256:sha(reviewEvidence??null),exclusionSha256}});
+ const m=proposal.manifest;
+ if(Math.abs(time(archive.observedAt)-time(dbObservedAt))>5000||
+  time(issue?.issued_at)<time(archive.disposition.receivedAt))fail('REPLACEMENT_ARCHIVE_NOT_CURRENT');
+ const lineage=inspectGenerationConsent({issue,attempt,confirmation,reviewEvidence,dbObservedAt,
+  checkpoint:{sourceCommit:POSTNATIVE_SOURCE,snapshotSha256:proposal.manifestSha256,
+   historicalCustodianReceiptSha256:m.archivedReceiptSha256,dbObservedAt:archive.observedAt}},REPLACEMENT_ACTION);
+ if(lineage.candidateSha!==m.candidateSha||lineage.reviewEvidenceSha256!==m.reviewEvidenceSha256)
+  fail('REPLACEMENT_MANIFEST_REVIEW_MISMATCH');
+ return Object.freeze({kind:'B00106_REPLACEMENT_CONSENT_READBACK_SOURCE_ONLY',
+  action:REPLACEMENT_ACTION,operationId:m.operationId,callbackId:m.callbackId,
+  parentBridgeId:m.parentBridgeId,archivedSuccessorId:m.archivedSuccessorId,
+  manifestSha256:proposal.manifestSha256,confirmationRecordSha256:lineage.confirmationRecordSha256,
+  exactLedgerBinding:true,sourceOnly:true,independentDbAuthenticated:false,reviewAuthenticated:false,
+  authorityAuthenticated:false,grantsReservation:false,grantsClaim:false,grantsExecution:false,
+  grantsResult:false,grantsAck:false,releaseDecision:'NO_GO'});
 }
 
 /** Reuse the existing dedicated approval reader; never call a write port. */
