@@ -9,6 +9,7 @@ import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,
  inspectB00106SuccessorPredecessor} from './b00106-successor-predecessor.mjs';
 import {requireSuccessorObserverScope} from './b00106-successor-observer-scope.mjs';
 import {requireParentDatabaseFence} from './b00106-parent-database-fence.mjs';
+import {REPLACEMENT_ACTION,REPLACEMENT_ID,REPLACEMENT_EVENT_ID} from './b00106-replacement-generation.mjs';
 import {requireSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
 export const SUCCESSOR_ACTION='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V4';
 export const SUCCESSOR_KEY='b00106-successor:'+PARENT;
@@ -180,11 +181,11 @@ function fixtureContext(){
 // Recheck the durable, exact-action consent ledger inside the same locked
 // registry transaction, not just a hash received from a caller. The
 // independent consent reader supplies the confirmation-record digest.
-async function verifyConfirmedLedger(c,plan,expected){
+async function verifyConfirmedLedger(c,plan,expected,replacement=false){
  const p=plan.payload;
- if(!expected||expected.kind!=='B00106_SUCCESSOR_CONSENT_READBACK_SOURCE_ONLY'||
+ if(!expected||expected.kind!==(replacement?'B00106_REPLACEMENT_CONSENT_READBACK_SOURCE_ONLY':'B00106_SUCCESSOR_CONSENT_READBACK_SOURCE_ONLY')||
   expected.manifestSha256!==p.authorizationManifestSha256||
-  expected.successorId!==plan.identity.bridgeJobId||expected.exactLedgerBinding!==true||
+  (replacement?expected.operationId:expected.successorId)!==plan.identity.bridgeJobId||expected.exactLedgerBinding!==true||
   !sha(expected.confirmationRecordSha256))deny('EXACT_LEDGER_READBACK_REQUIRED');
  const q=await c.query(`SELECT to_jsonb(k) AS confirmation,i.issued_at,i.expires_at
   FROM ai_task_bridge.b00106_recovery_otp_issues i
@@ -201,7 +202,7 @@ async function verifyConfirmedLedger(c,plan,expected){
    AND i.created_at>=i.issued_at AND i.created_at<i.expires_at
    AND a.attempted_at>=i.created_at AND a.attempted_at<=k.confirmed_at
    AND k.confirmed_at<i.expires_at AND k.confirmed_at<=clock_timestamp()`,
-  [PARENT,SUCCESSOR_ACTION,p.authorizationManifestSha256,p.candidateSha,p.reviewEvidenceSha256,p.issueNonceSha256,p.consentSha256]);
+  [PARENT,replacement?REPLACEMENT_ACTION:SUCCESSOR_ACTION,p.authorizationManifestSha256,p.candidateSha,p.reviewEvidenceSha256,p.issueNonceSha256,p.consentSha256]);
  const result=row(q,'confirmation'),record={...result,confirmed_at:iso(result.confirmed_at)};
  if(evidenceHash(record)!==expected.confirmationRecordSha256||
   record.confirmed_at!==p.confirmedAt||iso(q.rows[0].issued_at)!==p.issuedAt||
@@ -210,6 +211,15 @@ async function verifyConfirmedLedger(c,plan,expected){
 export async function requireConfirmedSuccessorLedgerFixture(client,plan,readback){
  fixtureContext();
  await verifyConfirmedLedger(client,plan,readback);
+}
+export async function requireConfirmedReplacementLedgerFixture(client,plan,readback){
+ fixtureContext();
+ if(process.env.B00106_REPLACEMENT_E2E_FIXTURE!=='true'||plan?.identity?.bridgeJobId!==REPLACEMENT_ID||
+  plan?.payload?.action!==REPLACEMENT_ACTION||plan.payload.confirmationRecordSha256!==readback?.confirmationRecordSha256)
+  deny('REPLACEMENT_FIXTURE_ONLY');
+ const admitted=row(await client.query("SELECT current_database()='b00106_successor_registry_qa' AND current_user='postgres' AND session_user='postgres' AND current_setting('cst.b00106_successor_fixture',true)='DISPOSABLE_REGISTRY_ONLY' AS admitted"),'admitted');
+ if(admitted!==true)deny('REPLACEMENT_FIXTURE_ONLY');
+ await verifyConfirmedLedger(client,plan,readback,true);
 }
 async function reserveWithAdmission({client,intent}={},confirmedLedger=null,live=false){
  if(live){requireSuccessorRuntimeWriter(client);(await import('./b00106-recovery-consent-readback.mjs')).requireAuthenticatedSuccessorConsent(confirmedLedger)}
@@ -263,14 +273,23 @@ export async function requireConfirmedSuccessorLedgerLive(client,plan,readback){
 // reservation. Bind it to the actual persisted reservation event, not an
 // expiring code. V1/V2/V3 actions never enter the V4 parser.
 export function inspectSuccessorInitialClaimBinding(plan,reservation,initialClaim){
+ return inspectInitialClaimBinding(plan,reservation,initialClaim,false);
+}
+export function inspectReplacementInitialClaimBindingFixture(plan,reservation,initialClaim){
+ fixtureContext();
+ if(process.env.B00106_REPLACEMENT_E2E_FIXTURE!=='true'||plan?.identity?.bridgeJobId!==REPLACEMENT_ID)
+  deny('REPLACEMENT_FIXTURE_ONLY');
+ return inspectInitialClaimBinding(plan,reservation,initialClaim,true);
+}
+function inspectInitialClaimBinding(plan,reservation,initialClaim,replacement){
  const p=plan.payload,at=clock(initialClaim?.received_at),reservedAt=clock(reservation?.received_at);
- if(p.action!==SUCCESSOR_ACTION||reservation?.kind!==SUCCESSOR_EVENT_KIND||
- reservation.event_id!==SUCCESSOR_EVENT_ID||reservation.sender!==PRODUCER||!uuid(reservation.id)||
+ if(p.action!==(replacement?REPLACEMENT_ACTION:SUCCESSOR_ACTION)||reservation?.kind!==SUCCESSOR_EVENT_KIND||
+ reservation.event_id!==(replacement?REPLACEMENT_EVENT_ID:SUCCESSOR_EVENT_ID)||reservation.sender!==PRODUCER||!uuid(reservation.id)||
  !equal(reservation.payload,p)||reservedAt<clock(p.confirmedAt)||
  initialClaim?.kind!=='JOB_CLAIMED'||initialClaim.sender!=='gpt02-dev'||initialClaim.payload?.initial!==true||
  initialClaim.payload?.reservationSha256!==plan.reservationSha256||
  initialClaim.payload?.reservationReceiptId!==reservation.id||!sha(initialClaim.payload?.confirmationRecordSha256)||
- at<reservedAt)deny('ORIGINAL_CONSENT_CLAIM_MISMATCH');
+ (replacement&&initialClaim.payload.confirmationRecordSha256!==p.confirmationRecordSha256)||at<reservedAt)deny('ORIGINAL_CONSENT_CLAIM_MISMATCH');
  return true;
 }
 export async function requireDurableSuccessorConsentLive(client,plan,reservation,initialClaim){
@@ -358,3 +377,4 @@ export async function readSuccessorObserverSnapshot({client}={}){
    independentDbAuthenticated:false,grantsClaim:false,grantsExecution:false,grantsAck:false,releaseDecision:'NO_GO'});
  }finally{if(begun)await client.query('ROLLBACK').catch(()=>{})}
 }
+

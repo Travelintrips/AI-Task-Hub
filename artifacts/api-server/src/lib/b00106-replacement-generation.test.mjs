@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {inspectB00106ReplacementConsent} from './b00106-recovery-consent-readback.mjs';
 import {inspectSuccessorReservationIntent} from './b00106-successor-reservation.mjs';
 import {evidenceHash,B006_RETIRED_OPERATION} from './b00106-openai-solution.mjs';
@@ -8,48 +7,11 @@ import {replacementIdentity,inspectReplacementArchive,inspectReplacementArchiveR
  REPLACEMENT_ARCHIVED_ID,REPLACEMENT_ID,REPLACEMENT_KEY,REPLACEMENT_ACTION}
  from './b00106-replacement-generation.mjs';
 
-// Synthetic projection, not VPS readback. Incident constants are from the
-// exact reviewed scope file; non-pinned digests and receipt ID are fixtures.
-const scope=JSON.parse(readFileSync(new URL('../../../../docs/ops/b00106-expired-initial-reconciliation-scope.json',import.meta.url),'utf8'));
+// Shared synthetic projection; never an authenticated archive read.
+import {replacementArchiveFixture as input} from './b00106-replacement-test-fixture.mjs';
+const scope=input().scope;
 const h=n=>n.repeat(64);
 const base='b00106-successor:'+B006_RETIRED_OPERATION;
-function input(){
- const r={
-  kind:'B00106_ARCHIVED_INITIAL_ADMIN_DISPOSITION',
-  policyProposalSha256:'50f9fe1e1d07bd4e6cb2b600b6a9382e8d2fda8f07d71af3694f9b9a1c4d3162',
-  classification:'ADMINISTRATIVE_DISPOSITION_NOT_NATIVE_WORKER_RESULT',
-  fingerprint:h('a'),successorId:scope.successorId,claimReceiptId:scope.originalClaimId,
-  reservationReceiptId:scope.reservationId,reservationSha256:scope.originalReservationSha256,
-  originalLeaseExpiresAt:scope.oldLeaseExpiresAt,leaseFenceHash:scope.oldLeaseFenceSha256,
-  bundleSha256:scope.initialBundleSha256,intentHash:scope.failureIntentSha256,
-  archivedArtifactExit:scope.originalFailureExitCode,dbFirstTwoEventsSha256:scope.expectedEventsSha256,
-  dbOriginalJobSha256:scope.expectedJobSha256,observedAt:'2026-12-17T13:06:24.000Z',
-  recordedAt:'2026-12-17T13:06:40.000Z',fixtureOnly:false,nativeOriginAuthenticated:false,
-  independentOriginAuthenticated:false,independentDbAuthenticated:true,scopedFixtureObserverReadback:false,
-  originalConsentVerified:true,ownerDecisionAuthorized:true,independentPolicyReviewAccepted:true,
-  scopeSha256:evidenceHash(scope),administrativeApprovalSha256:h('b'),reviewedSourceSha256:h('c'),
-  independentEvidenceReviewSha256:h('d'),evidenceMode:'AUTOMATED_V3',rootAdministrativeCustodyVerified:true,
-  grantsClaim:false,grantsExecution:false,grantsAck:false,grantsResult:false,hold:true};
- const disposition={id:'7610be43-c351-4214-9ccc-fa439bf748c4',kind:'B00106_INITIAL_FAILURE_RECONCILED',
-  eventId:'b00106-initial-reconciled:'+scope.originalClaimId,sender:'cst-dev-successor-reconciler',
-  payload:{receipt:r},receivedAt:'2026-12-17T13:06:41.000Z'};
- return {scope:structuredClone(scope),
-  archive:{id:scope.successorId,source:'OPENCLAW',idempotencyKey:base,externalId:base+':'+scope.successorId,
-   status:'FAILED',owner:'gpt02-dev',leaseFenceSha256:scope.oldLeaseFenceSha256,leaseUntil:scope.oldLeaseExpiresAt,
-   callbackAbsent:true,resultUnverified:true,eventCount:3,activeSessions:0,
-   resultSummary:JSON.stringify({kind:r.kind,receiptId:disposition.id,fingerprint:r.fingerprint}),
-   dbJobSha256:h('e'),dbFirstTwoEventsSha256:scope.expectedEventsSha256,dbHistorySha256:h('f'),
-   reservation:{id:scope.reservationId,kind:'B00106_SUCCESSOR_RESERVED',
-    eventId:'b00106-successor-reserved:'+B006_RETIRED_OPERATION,sender:'cst-dev-successor-producer',
-    payloadSha256:scope.originalReservationSha256,parentRowSha256:h('1'),historySha256:h('2'),
-    oldFenceSha256:h('3'),predecessorAcceptanceSha256:h('4'),receivedAt:'2026-12-14T08:47:00.000Z'},
-   claim:{id:scope.originalClaimId,kind:'JOB_CLAIMED',sender:'gpt02-dev',
-    reservationReceiptId:scope.reservationId,reservationSha256:scope.originalReservationSha256,
-    confirmationRecordSha256:scope.originalConfirmationRecordSha256,candidateSha:scope.originalCandidateSha,
-    leaseFenceHash:scope.oldLeaseFenceSha256,initial:true,receivedAt:'2026-12-14T08:48:29.751Z'},
-   disposition,observedAt:'2026-12-17T13:07:00.000Z'},
-  review:{candidateSha:'9'.repeat(40),reviewEvidenceSha256:h('5'),exclusionSha256:h('6')}};
-}
 test('one fixed replacement identity, never the parent or archived successor',()=>{
  const i=replacementIdentity();
  assert.equal(i.bridgeJobId,REPLACEMENT_ID);
@@ -187,4 +149,178 @@ for(const [label,mutate] of [
  ['review head changed',f=>f.reviewEvidence.headSha='8'.repeat(40)],
  ])test('replacement consent rejects '+label,()=>{
  const f=replacementConsentFixture();mutate(f);assert.throws(()=>inspectB00106ReplacementConsent(f),/B00106_/);
+});
+
+
+test('replacement real OTP crypto -> synthetic ledger -> exact replacement consent (no reservation authority)',async t=>{
+ const {issueB00106ReplacementOwnerOtpFixture:issue,confirmB00106ReplacementOwnerOtpFixtureOnce:confirm,
+  confirmB00106SuccessorOwnerOtpFixtureOnce:oldConfirm}=await import('./b00106-v2-owner-command-otp.mjs');
+ const {randomBytes,randomUUID}=await import('node:crypto');
+ const f=replacementConsentFixture(),nowMs=Date.parse(f.dbObservedAt);
+ const base={...f,nowMs,explicitAction:REPLACEMENT_ACTION,secretBase64url:randomBytes(32).toString('base64url'),
+  user:{id:1,role:'super_admin',companyId:'default',email:'fixture-owner@example.invalid',authSource:'supabase_google_identity',
+   authSupabaseId:randomUUID(),authVerifiedAt:nowMs-1000},sessionToken:'fixture'.repeat(20),
+  env:{NODE_ENV:'development',APP_ENV:'development',SESSION_SECRET:'fixture-secret-never-hosted-xxxxxxxx'}};
+ const keys=['NODE_ENV','APP_ENV','B00106_REPLACEMENT_OTP_FIXTURE_ENABLED'];
+ const previous=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+ t.after(()=>{for(const k of keys)if(previous[k]===undefined)delete process.env[k];else process.env[k]=previous[k]});
+ process.env.NODE_ENV='test';process.env.APP_ENV='development';
+ delete process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED;
+ await assert.rejects(issue(base),/REPLACEMENT_RUNTIME_UNMOUNTED/);
+ process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED='true';
+ let code,issued,attempt,deliveries=0;
+ const issueInput={...base,reserveIssuePermit:async r=>{
+  if(issued)return {accepted:false,rowCount:0};issued=r;return {accepted:true,rowCount:1};
+ },deliverOtp:async message=>{deliveries++;code=message.text.match(/\b\d{8}\b/)?.[0];return {ok:true}}};
+ const ticket=await issue(issueInput);
+ assert.equal(ticket.action,REPLACEMENT_ACTION);assert.ok(code);assert.equal(deliveries,1);
+ await assert.rejects(issue(issueInput),/ISSUE_NOT_UNIQUELY_RESERVED/);assert.equal(deliveries,1);
+ const ci={...base,ticket:ticket.ticket,otp:code,reserveAttemptOnce:async r=>{
+  if(attempt)return {accepted:false,rowCount:0};attempt=r;return {accepted:true,rowCount:1};
+ }};
+ await assert.rejects(confirm({...ci,exclusionSha256:h('0')}),/TICKET_BINDING_CHANGED/);
+ await assert.rejects(oldConfirm(ci),/SUCCESSOR_/);
+ const result=await confirm(ci);
+ assert.equal(result.ownerOtpCodeMatched,true);
+ assert.equal(result.grantsAck,false);
+ await assert.rejects(confirm(ci),/ATTEMPT_NOT_UNIQUELY_RESERVED/);
+ const snake=r=>Object.fromEntries(Object.entries(r).map(([k,v])=>[k.replace(/[A-Z]/g,c=>'_'+c.toLowerCase()),v]));
+ const proof=inspectB00106ReplacementConsent({...f,issue:{...snake(issued),created_at:f.dbObservedAt},
+  attempt:{...snake(attempt),attempted_at:f.dbObservedAt},confirmation:{...snake(attempt),confirmed_at:f.dbObservedAt}});
+ assert.equal(proof.operationId,REPLACEMENT_ID);
+ assert.equal(proof.releaseDecision,'NO_GO');
+ assert.equal(proof.grantsReservation,false);
+ assert.throws(()=>inspectSuccessorReservationIntent(proof,f.dbObservedAt),/B00106_SUCCESSOR_RESERVATION_/);
+});
+
+test('replacement ledger adapter rejects ordinary postgres even with all fixture flags enabled',async t=>{
+ const {reserveB00106ReplacementIssueFixture:reserve,readB00106ReplacementIssueFixture:read}=await import('./b00106-v2-action-ledger-port.mjs');
+ const keys=['NODE_ENV','APP_ENV','B00106_REPLACEMENT_OTP_FIXTURE_ENABLED','B00106_SUCCESSOR_OTP_FIXTURE_ENABLED','B00106_SUCCESSOR_DISPOSABLE_REGISTRY'];
+ const previous=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+ t.after(()=>{for(const k of keys)if(previous[k]===undefined)delete process.env[k];else process.env[k]=previous[k]});
+ Object.assign(process.env,{NODE_ENV:'test',APP_ENV:'development',B00106_REPLACEMENT_OTP_FIXTURE_ENABLED:'true',
+  B00106_SUCCESSOR_OTP_FIXTURE_ENABLED:'true',B00106_SUCCESSOR_DISPOSABLE_REGISTRY:'true'});
+ const {created_at,...raw}=replacementConsentFixture().issue;
+ const record=Object.fromEntries(Object.entries(raw).map(([k,v])=>[k.replace(/_([a-z])/g,(_,c)=>c.toUpperCase()),v]));
+ for(const [fn,role,readonly,isolation] of [[reserve,'ai_task_b00106_v2_owner_issuer_dev','off','serializable'],
+  [read,'ai_task_b00106_owner_approval_reader_dev','on','repeatable read']]){
+  const queries=[];
+  const client={query:async sql=>{
+   queries.push(sql);
+   if(sql.startsWith('SELECT current_user'))return {rowCount:1,rows:[{current_role:role,login_role:role,db:'postgres',
+    readonly,isolation,tls:true,rolcanlogin:true,rolconnlimit:1,rolsuper:false,rolbypassrls:false,rolinherit:false,
+    local_fixture:true,fixture:'DISPOSABLE_REGISTRY_ONLY'}]};
+   return {};
+  }};
+  await assert.rejects(fn({client,record}),/EXACT_DIRECT_TLS_/);
+  assert.equal(queries.length,3);assert.equal(queries.at(-1),'ROLLBACK');
+ }
+});
+
+test('replacement reservation candidate binds ledger, archive, fresh parent, fixed identity and zero collisions',async()=>{
+ const {inspectReplacementReservationCandidate:inspect}=await import('./b00106-replacement-reservation.mjs');
+ const {B006_BATCH,B006_JOB}=await import('./b00106-openai-solution.mjs');
+ const {B006_RECLAIM_CALLBACK}=await import('./b00106-noeffect-reclaim.mjs');
+ const f=replacementConsentFixture(),a=f.archive.reservation;
+ const readback={...inspectB00106ReplacementConsent(f),readerPrincipalAndLedgerGrantsChecked:true};
+ const args={...f,readback,parentFacts:{id:B006_RETIRED_OPERATION,batchStatus:'PENDING',bridgeStatus:'BLOCKED',
+  source:'OPENCLAW',externalId:'batch:'+B006_BATCH+':job:'+B006_JOB,owner:'gpt02-dev',expectedCallbackId:B006_RECLAIM_CALLBACK,
+  hasCallback:false,hasResult:false,leaseExpired:true,eventCount:13,claimCount:3,terminalCount:0,activeSessions:0,outboxStatus:'DELIVERED',
+  parentRowSha256:a.parentRowSha256,historySha256:a.historySha256,oldFenceSha256:a.oldFenceSha256,dbObservedAt:f.dbObservedAt},
+  predecessorAcceptanceSha256:a.predecessorAcceptanceSha256,visibility:{archived_sessions:0,replacement_sessions:0,replacement_jobs:0,replacement_reservations:0}};
+ const plan=inspect(args);
+ assert.equal(plan.identity.bridgeJobId,REPLACEMENT_ID);assert.equal(plan.payload.action,REPLACEMENT_ACTION);
+ assert.equal(plan.payload.authorizationManifestSha256,readback.manifestSha256);
+ assert.equal(plan.payload.confirmationRecordSha256,readback.confirmationRecordSha256);
+ assert.equal(plan.reservationSha256,evidenceHash(plan.payload));
+ assert.equal(plan.grantsReservation,false);assert.equal(plan.grantsAck,false);
+ assert.deepEqual(plan,inspect(args));
+ assert.throws(()=>inspectSuccessorReservationIntent(plan.payload,f.dbObservedAt),/B00106_SUCCESSOR_RESERVATION_/);
+ for(const [key,value] of [['readback',{...readback,confirmationRecordSha256:h('0')}],
+  ['parentFacts',{...args.parentFacts,historySha256:h('0')}],
+  ['predecessorAcceptanceSha256',h('0')],
+  ['visibility',{...args.visibility,replacement_jobs:1}],
+  ['visibility',{...args.visibility,archived_sessions:1}]]){
+  assert.throws(()=>inspect({...args,[key]:value}),/B00106_/);
+ }
+});
+
+test('replacement three-row reader denies ordinary postgres before reading ledger',async t=>{
+ const {readB00106ReplacementConsentFixture:read}=await import('./b00106-recovery-consent-readback.mjs');
+ const keys=['NODE_ENV','APP_ENV','B00106_REPLACEMENT_OTP_FIXTURE_ENABLED','B00106_SUCCESSOR_OTP_FIXTURE_ENABLED','B00106_SUCCESSOR_DISPOSABLE_REGISTRY'];
+ const previous=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+ t.after(()=>{for(const k of keys)if(previous[k]===undefined)delete process.env[k];else process.env[k]=previous[k]});
+ Object.assign(process.env,{NODE_ENV:'test',APP_ENV:'development',B00106_REPLACEMENT_OTP_FIXTURE_ENABLED:'true',
+  B00106_SUCCESSOR_OTP_FIXTURE_ENABLED:'true',B00106_SUCCESSOR_DISPOSABLE_REGISTRY:'true'});
+ const queries=[];
+ const role='ai_task_b00106_owner_approval_reader_dev';
+ const client={query:async sql=>{
+  queries.push(sql);
+  if(sql.startsWith('SELECT current_user'))return {rowCount:1,rows:[{actor:role,login:role,readonly:'on',tls:true,scoped:true}]};
+  if(sql.startsWith('SELECT current_database'))return {rowCount:1,rows:[{db:'postgres',marker:'DISPOSABLE_REGISTRY_ONLY',local:true,isolation:'repeatable read'}]};
+  return {};
+ }};
+ await assert.rejects(read({client,...replacementConsentFixture()}),/REPLACEMENT_DISPOSABLE_READER_REQUIRED/);
+ assert.equal(queries.length,4);assert.equal(queries.at(-1),'ROLLBACK');
+});
+
+test('replacement lifecycle profile cannot be used outside explicit disposable E2E mode',async()=>{
+ const {createSuccessorLifecycleFixture,readSuccessorResultRegistry}=await import('./b00106-successor-lifecycle.mjs');
+ const plan={identity:replacementIdentity(),payload:{action:REPLACEMENT_ACTION}};
+ assert.throws(()=>createSuccessorLifecycleFixture({replacementPlan:plan}),/UNMOUNTED_TEST_ONLY|REPLACEMENT_FIXTURE_DEFAULT_OFF/);
+ await assert.rejects(readSuccessorResultRegistry({replacementPlan:plan}),/UNMOUNTED_TEST_ONLY|REPLACEMENT_FIXTURE_DEFAULT_OFF/);
+});
+
+test('review-only ACK scope SQL is fixed to two SELECT policy predicates with exact rollback',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const dir=new URL('../../../../scripts/dev/',import.meta.url);
+ const a=await readFile(new URL('b00106-replacement-ack-scope-cstdev-review-apply.sql',dir),'utf8');
+ const r=await readFile(new URL('b00106-replacement-ack-scope-cstdev-review-rollback.sql',dir),'utf8');
+ const baseline='50799eca5c94d6e666ba2f66182da393cfebf996426999b604a04fc7702d9385';
+ const alterations=s=>[...s.matchAll(/^ALTER POLICY (\w+) ON ai_task_bridge\.job_events\n USING \((.*?)\);/gms)].map(m=>[m[1],m[2]]);
+ const aa=alterations(a),rr=alterations(r);
+ assert.deepEqual(aa.map(x=>x[0]),['b00106_successor_events_guard','b00106_successor_events_read']);
+ assert.deepEqual(rr.slice(0,2),aa);
+ assert.deepEqual(rr.slice(2).map(x=>x[0]),aa.map(x=>x[0]));
+ for(const [,q] of aa){assert.ok(q.includes(REPLACEMENT_ID));assert.ok(q.includes(REPLACEMENT_KEY));assert.ok(q.includes(REPLACEMENT_KEY+':'+REPLACEMENT_ID))}
+ for(const [,q] of rr.slice(2))assert.ok(!q.includes(REPLACEMENT_ID));
+ for(const s of [a,r]){
+  assert.ok(s.includes(baseline));assert.match(s,/IN ACCESS EXCLUSIVE MODE NOWAIT/);
+  assert.match(s,/EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED/);assert.match(s,/OBSERVER_MUST_REMAIN_EXPIRED_AND_DISCONNECTED/);
+  assert.match(s,/^COMMIT;$/m);assert.ok(!/^\s*(GRANT|REVOKE|ALTER ROLE|CREATE ROLE|INSERT INTO|UPDATE\s|DELETE FROM|TRUNCATE\s)/mi.test(s));
+ }
+ assert.match(r,/INVERSE_FINGERPRINT_MISMATCH/);
+});
+
+test('ledger candidate changes only the existing action constraints and policies; inverse refuses replacement history',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const dir=new URL('../../../../scripts/dev/',import.meta.url);
+ for(const op of ['apply','rollback']){
+  const s=await readFile(new URL('b00106-replacement-otp-ledger-cstdev-review-'+op+'.sql',dir),'utf8');
+  assert.match(s,/EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED/);
+  // PostgreSQL 16 is supported ONLY by the exact disposable fixture branch;
+  // hosted admission remains exact PG17 after project/approval validation.
+  assert.match(s,/fixture:=current_database\(\)='b00106_successor_registry_qa'\s+AND current_setting\('server_version_num'\)::int BETWEEN 160000 AND 179999/);
+  assert.match(s,/EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED'; END IF;\s+IF current_setting\('server_version_num'\)::int NOT BETWEEN 170000 AND 179999/);
+  assert.match(s,/IN ACCESS EXCLUSIVE MODE NOWAIT/);
+  assert.match(s,/REPLACEMENT_OTP_PROTECTED_STATE_CHANGED/);
+  assert.match(s,new RegExp('REPLACEMENT_OTP_'+op.toUpperCase()+'_HISTORY_EXISTS'));
+  assert.equal((s.match(/EXECUTE format\('ALTER TABLE/g)||[]).length,1);
+  assert.equal((s.match(/EXECUTE format\('ALTER POLICY/g)||[]).length,2);
+  assert.ok(!/^\s*(GRANT|REVOKE|ALTER ROLE|CREATE ROLE|INSERT INTO|UPDATE\s|DELETE FROM|TRUNCATE\s)/mi.test(s));
+ }
+});
+
+test('operational preflight accepts only fixed fresh root plan binding; no caller authority',async()=>{
+ const {inspectReplacementRootPlanBinding,readReplacementOperationalPreflight}=await import('../../../../scripts/dev/b00106-replacement-archive-reader.mjs');
+ const config={sourceCommit:'9'.repeat(40),releaseId:'fixture',provider:'openai',model:'fixture',node:'C:\\node.exe'};
+ const plan={successorId:REPLACEMENT_ID,candidateSha:config.sourceCommit,mergeSha:'8'.repeat(40),
+  config,configSha256:evidenceHash(config),exclusionSha256:'6'.repeat(64),administrativeCustodyRequired:true};
+ assert.equal(inspectReplacementRootPlanBinding(plan,scope).successorId,REPLACEMENT_ID);
+ for(const changes of [{successorId:REPLACEMENT_ARCHIVED_ID},{candidateSha:scope.originalCandidateSha},
+  {mergeSha:scope.originalMergeSha},{exclusionSha256:scope.originalExclusionSha256},{configSha256:h('0')},
+  {administrativeCustodyRequired:false}])
+  assert.throws(()=>inspectReplacementRootPlanBinding({...plan,...changes},scope),/REPLACEMENT_ROOT_PLAN_BINDING_REQUIRED/);
+ await assert.rejects(readReplacementOperationalPreflight(plan),/NO_CALLER_INPUT/);
+ await assert.rejects(readReplacementOperationalPreflight(),/OPERATIONAL_PREFLIGHT_DEFAULT_OFF/);
 });

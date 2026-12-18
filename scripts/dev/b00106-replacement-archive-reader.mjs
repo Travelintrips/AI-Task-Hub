@@ -100,7 +100,39 @@ export async function readReplacementArchiveWithExpandedScope(){
  if(arguments.length!==0)deny('NO_CALLER_INPUT');
  return readArchive(true);
 }
-async function readArchive(expanded){
+// Pure sanity check on a plan already validated by the existing root loader.
+// Never use a shaped object as proof of root custody.
+export function inspectReplacementRootPlanBinding(plan,pinnedScope){
+ const commit=x=>typeof x==='string'&&/^[a-f0-9]{40}$/.test(x);
+ const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(plan?.successorId!==REPLACEMENT_ID||pinnedScope?.successorId!==REPLACEMENT_ARCHIVED_ID||
+  !commit(plan.candidateSha)||!commit(plan.mergeSha)||
+  [pinnedScope.originalCandidateSha,pinnedScope.originalMergeSha,'65ffdc029a5f9f4b84eca7759408108943b9f371'].includes(plan.candidateSha)||
+  [pinnedScope.originalCandidateSha,pinnedScope.originalMergeSha].includes(plan.mergeSha)||
+  !sha(plan.exclusionSha256)||plan.exclusionSha256===pinnedScope.originalExclusionSha256||
+  !sha(plan.configSha256)||plan.config?.sourceCommit!==plan.candidateSha||
+  evidenceHash(plan.config)!==plan.configSha256||plan.administrativeCustodyRequired!==true)
+  deny('REPLACEMENT_ROOT_PLAN_BINDING_REQUIRED');
+ return Object.freeze({successorId:REPLACEMENT_ID,candidateSha:plan.candidateSha,mergeSha:plan.mergeSha,
+  exclusionSha256:plan.exclusionSha256,configSha256:plan.configSha256});
+}
+// Existing root plan / exact authenticated TLS observer, current ACK catalog.
+// This CLI is strictly read-only, before OTP or reservation; fixture input
+// cannot reach it. Never creates an activation plan or evidence receipt.
+export async function readReplacementOperationalPreflight(){
+ if(arguments.length!==0)deny('NO_CALLER_INPUT');
+ if(process.env.APP_ENV!=='development'||process.env.NODE_ENV!=='development'||
+  process.env.B00106_REPLACEMENT_ARCHIVE_READ_ENABLED!=='true'||
+  process.env.B00106_REPLACEMENT_SCOPE_READ_ENABLED!=='true'||
+  process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED!=='true'||
+  process.env.NODE_TEST_CONTEXT!==undefined||
+  Object.keys(process.env).some(k=>k.startsWith('B00106_')&&k.includes('FIXTURE')))
+  deny('OPERATIONAL_PREFLIGHT_DEFAULT_OFF');
+ const {loadSuccessorRootPlan}=await import('./b00106-successor-host-checkpoint.mjs');
+ const root=inspectReplacementRootPlanBinding(await loadSuccessorRootPlan(),scope());
+ return readArchive(true,root);
+}
+async function readArchive(expanded,operationalRoot=null){
  if(process.env.APP_ENV!=='development'||process.env.NODE_ENV!=='development'||
   process.env.B00106_REPLACEMENT_ARCHIVE_READ_ENABLED!=='true'||
   process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED!=='true')deny('DEFAULT_OFF');
@@ -110,7 +142,7 @@ async function readArchive(expanded){
   Object.keys(process.env).some(k=>k.startsWith('B00106_')&&k.includes('FIXTURE')))
   deny('FIXTURE_CONTEXT_FORBIDDEN');
  const {connectAuthenticatedB00106ObserverClient}=await import('./b00106-postnative-direct-reader.mjs');
- const {requireSuccessorObserverScope,requireReplacementObserverScope}=await import('../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs');
+ const {requireSuccessorObserverScope,requireReplacementObserverScope,requireReplacementAckObserverScope}=await import('../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs');
  const {requireParentDatabaseFence}=await import('../../artifacts/api-server/src/lib/b00106-parent-database-fence.mjs');
  const {SUCCESSOR_KEY,SUCCESSOR_PARENT_FACTS_SQL,inspectSuccessorReservationIntent,
   inspectSuccessorInitialClaimBinding,inspectSuccessorParentFacts}=await import('../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs');
@@ -122,7 +154,7 @@ async function readArchive(expanded){
  try{
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;
   await client.query("SET LOCAL TIME ZONE 'UTC'");
-  await (expanded?requireReplacementObserverScope:requireSuccessorObserverScope)(client);
+  await (operationalRoot?requireReplacementAckObserverScope:expanded?requireReplacementObserverScope:requireSuccessorObserverScope)(client);
   await requireParentDatabaseFence(client);
   const j=one(await client.query(ARCHIVED_JOB_SQL,[REPLACEMENT_ARCHIVED_ID,SUCCESSOR_KEY]));
   const e=one(await client.query(ARCHIVED_EVENTS_SQL,[REPLACEMENT_ARCHIVED_ID]));
@@ -131,6 +163,11 @@ async function readArchive(expanded){
    [B006_BATCH,'B001-05',B00106_PREDECESSOR_BRIDGE])).snapshot);
   const now=one(await client.query('SELECT clock_timestamp() AS at')).at;
   const archive=projectReplacementArchive(j,e,now);
+  if(operationalRoot&&(!Number.isFinite(Date.parse(parent.dbObservedAt))||
+    !Number.isFinite(Date.parse(predecessor.dbObservedAt))||
+    Math.abs(Date.parse(parent.dbObservedAt)-Date.parse(archive.observedAt))>5000||
+    Math.abs(Date.parse(predecessor.dbObservedAt)-Date.parse(archive.observedAt))>5000||
+    Math.abs(Date.now()-Date.parse(archive.observedAt))>5000))deny('OPERATIONAL_FRESH_READBACK_REQUIRED');
   if(expanded){
    const visibility=await readReplacementVisibility(client);
    if(Object.values(visibility).some(n=>n!==0))deny('REPLACEMENT_COLLISION_OR_SESSION');
@@ -147,7 +184,10 @@ async function readArchive(expanded){
    plan.payload.candidateSha!==pinnedScope.originalCandidateSha||
    predecessor.acceptanceSha256!==facts.predecessorAcceptanceSha256)deny('HISTORICAL_BINDING_CHANGED');
   await client.query('ROLLBACK');begun=false;
-  result=Object.freeze({...facts,kind:'B00106_REPLACEMENT_ARCHIVE_READ_ONLY_RESULT',observedAt:archive.observedAt,
+  // Deliberately export only a pinned, redacted preflight projection. The
+  // root plan supplies custody, not Owner consent or runtime admission.
+  result=Object.freeze({...facts,kind:operationalRoot?'B00106_REPLACEMENT_OPERATIONAL_PREFLIGHT':'B00106_REPLACEMENT_ARCHIVE_READ_ONLY_RESULT',observedAt:archive.observedAt,
+   ...(operationalRoot?{rootPlan:operationalRoot,rootPlanCustodyVerified:true,ackEventScopeVerified:true}:{}),
    readOnly:true,observerTransportAuthenticated:true,archiveReadbackVerified:true,
    independentDbAuthenticated:true,scopePolicyVerified:true,databaseFenceVerified:true,
    oldWorkerExclusionVerified:false,archivedSessionsVerified:expanded,replacementAbsenceVerified:expanded,
@@ -161,10 +201,15 @@ async function readArchive(expanded){
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
-  if(process.argv.length!==2)deny('NO_CALLER_INPUT');
-  console.log(JSON.stringify(await readReplacementArchive()));
+  if(process.argv.length===2)console.log(JSON.stringify(await readReplacementArchive()));
+  else if(process.argv.length===3&&process.argv[2]==='--operational-preflight'){
+   await readReplacementOperationalPreflight();
+   // Host output contains no database digests, credentials or archive bytes.
+   console.log('B00106_REPLACEMENT_OPERATIONAL_PREFLIGHT=PASS; read-only; NO_GO for execution');
+  }else deny('NO_CALLER_INPUT');
  }catch{
   // Do not emit driver errors, credentials, raw rows or event payloads.
   console.error('B00106_REPLACEMENT_ARCHIVE_READBACK_NO_GO');process.exitCode=2;
  }
 }
+

@@ -20,6 +20,7 @@ import {readSuccessorDellPhase,inspectSuccessorNativePhase} from './b00106-succe
 import {inspectSuccessorReceiverArchive} from './b00106-successor-root-receiver.mjs';
 import {createSuccessorCoordinator} from './b00106-successor-coordinator.mjs';
 import {runB006Qa,stageB006Solution} from './b00106-qa-operation.mjs';
+import {runReplacementEndToEndFixture} from './b00106-replacement-e2e.fixture.mjs';
 import {prepareSuccessorOtpRegistryFixture} from './b00106-successor-otp-pg.fixture.mjs';
 import {B006_BATCH,B006_JOB,scopeFor,evidenceHash,canonicalJson,projectB006Native} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE as PARENT,B006_RECLAIM_CALLBACK} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
@@ -45,7 +46,7 @@ const requireApi=createRequire(new URL('../../artifacts/api-server/package.json'
 const {Client}=requireApi('pg');
 const fresh=async()=>{const c=new Client({connectionString:raw,connectionTimeoutMillis:5000,query_timeout:15000});await c.connect();return c};
 const migration=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
-const oldLease=randomUUID(),b5Lease=randomUUID(),child=randomUUID(),h=x=>x.repeat(64);
+const oldLease=randomUUID(),b5Lease=randomUUID(),child=process.env.B00106_REPLACEMENT_E2E_FIXTURE==='true'?REPLACEMENT_ARCHIVED_ID:randomUUID(),h=x=>x.repeat(64);
 const facts=async c=>(await c.query(SUCCESSOR_PARENT_FACTS_SQL,[B006_BATCH,B006_JOB,PARENT])).rows[0].facts;
 const one=async(c,sql,params=[])=>Object.values((await c.query(sql,params)).rows[0])[0];
 async function seed(c){
@@ -585,6 +586,10 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
     }finally{await observer.query('ROLLBACK')}
    };
    assert.deepEqual(await visible(),{archived_sessions:0,replacement_sessions:0,replacement_jobs:0,replacement_reservations:0});
+   if(process.env.B00106_REPLACEMENT_E2E_FIXTURE==='true'){
+    await runReplacementEndToEndFixture({admin,writer:a,concurrent:b,observer,Client,dsn:raw});
+    return;
+   }
    // Malformed collisions must be visible by each exact unique identifier;
    // a foreign unrelated session stays hidden.
    await admin.query("INSERT INTO ai_task_bridge.jobs(id,source,external_id,idempotency_key,title) VALUES($1,'OPENCLAW','fixture-archive-x','fixture-archive-x','archive identity probe'),($2,'OPENCLAW','fixture-replacement-id','fixture-replacement-id','id collision'),($3,'OPENCLAW','fixture-replacement-key',$4,'key collision'),($5,'OPENCLAW',$6,'fixture-replacement-external','external collision')",
@@ -760,3 +765,4 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  }
  console.log('SUCCESSOR_FULL_LOCAL_LIFECYCLE=PASS; real QA exit65->exit0, one repair, atomic claims and separate receiver/ACK, parent preserved; SYNTHETIC_NATIVE_AND_CONSENT_ONLY');
 });
+

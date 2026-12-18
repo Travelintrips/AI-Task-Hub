@@ -18,24 +18,9 @@ jobs:
     name: AI Task DEV test, typecheck, build
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    services:
-      issue1968-postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: issue1968-disposable-qa-only
-          POSTGRES_DB: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
     env:
       NODE_ENV: test
       APP_ENV: development
-      ISSUE1968_PG17_QA_URL: postgres://postgres:issue1968-disposable-qa-only@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -47,6 +32,35 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Start disposable Issue1968 PostgreSQL with per-run credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+          printf '::add-mask::%s\n' "$POSTGRES_PASSWORD"
+          db_url="postgres://postgres:${POSTGRES_PASSWORD}@127.0.0.1:5432/postgres"
+          printf '::add-mask::%s\n' "$db_url"
+          cidfile="$RUNNER_TEMP/issue1968-pg-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.cid"
+          docker run --rm -d --cidfile "$cidfile" \
+            --publish 127.0.0.1:5432:5432 \
+            --tmpfs /var/lib/postgresql/data:rw \
+            --env POSTGRES_PASSWORD --env POSTGRES_USER=postgres --env POSTGRES_DB=postgres \
+            postgres:17 >/dev/null
+          container="$(cat "$cidfile")"
+          export PGPASSWORD="$POSTGRES_PASSWORD"
+          ready=false
+          for attempt in {1..40}; do
+            if docker exec --env PGPASSWORD "$container" psql -XAtq -v ON_ERROR_STOP=1 \
+              -h 127.0.0.1 -U postgres -d postgres -c 'SELECT 1' >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = true
+          printf 'ISSUE1968_PG17_QA_URL=%s\n' "$db_url" >> "$GITHUB_ENV"
+          unset POSTGRES_PASSWORD PGPASSWORD db_url
       - name: Prepare Issue1968 Python security test environment
         timeout-minutes: 6
         run: |
@@ -579,6 +593,18 @@ jobs:
         run: node --test scripts/dev/ai-task-pr196-synthetic-runtime-smoke.test.mjs
       - name: Verify Pino worker image portability
         run: pnpm --filter @workspace/api-server run test:build-portability
+      - name: Destroy disposable Issue1968 PostgreSQL
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cidfile="$RUNNER_TEMP/issue1968-pg-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.cid"
+          if [[ -f "$cidfile" ]]; then
+            container="$(cat "$cidfile")"
+            [[ "$container" =~ ^[0-9a-f]{64}$ ]]
+            docker rm -f "$container" >/dev/null 2>&1 || true
+            rm -f "$cidfile"
+          fi
 
   b00106-linux-os-pg17:
     name: B00106 actual Linux OS and PostgreSQL 17 composition
@@ -614,6 +640,8 @@ jobs:
           timeout --kill-after=10s 180s bash scripts/dev/test-b00106-expired-initial-pg17.sh
       - name: Verify archival-only B001-06 administrative disposition without execution authority
         run: timeout --kill-after=10s 180s bash scripts/dev/test-b00106-expired-initial-pg17.sh --archival-only
+      - name: Verify fixed B001-06 replacement OTP through atomic ACK on disposable PG17
+        run: timeout --kill-after=10s 180s bash scripts/dev/test-b00106-expired-initial-pg17.sh --replacement-ack
       - name: Verify automated archival review candidate with synthetic keys (no authority)
         run: node --test scripts/dev/b00106-archival-openclaw-review-candidate.test.mjs
       - name: Verify provider-neutral archival evidence V3 candidate (synthetic only)
@@ -656,3 +684,4 @@ jobs:
               str(source / "scripts/dev/b00106-linux-nonce-preparation-pg17-local.py")],
               env=migration_env, check=True)
           PY
+
