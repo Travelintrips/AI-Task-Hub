@@ -133,3 +133,20 @@ drift rejection, rollback/reapply and the end-to-end replacement readback.
 No live lifecycle observer fingerprint is enrolled by these scripts or tests.
 New CI is required for this revision; no merge, deployment, active database
 change, observer renewal, or worker activation is authorized.
+
+## Minimal replacement ledger review candidate
+
+The existing fixture SQL is reused as an atomic review-only pair:
+`scripts/dev/b00106-replacement-otp-ledger-cstdev-review-apply.sql` and
+`scripts/dev/b00106-replacement-otp-ledger-cstdev-review-rollback.sql`.
+Only the three action CHECK constraints and the six existing SELECT/INSERT
+policy predicates change. The distinct roles, old action scopes, index,
+foreign key, trigger and row history are retained; unchanged state and the
+exact inverse predicates are verified inside the same statement. The candidate
+refuses any replacement ledger history (including rollback), uses NOWAIT
+locks, requires the exact authenticated project and incident lineage for live
+use, and is not a migration or runtime activation. The existing disposable
+OTP/E2E test uses these candidate files, including replay and inverse checks.
+The actual OTP, reservation and receiver remain disabled on hosted runtime;
+the candidate is not authority to issue or consume an OTP, or reserve/execute.
+No merge, deployment or live application authorized. New CI required.

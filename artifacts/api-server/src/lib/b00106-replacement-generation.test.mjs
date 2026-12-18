@@ -291,3 +291,18 @@ test('review-only ACK scope SQL is fixed to two SELECT policy predicates with ex
  }
  assert.match(r,/INVERSE_FINGERPRINT_MISMATCH/);
 });
+
+test('ledger candidate changes only the existing action constraints and policies; inverse refuses replacement history',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const dir=new URL('../../../../scripts/dev/',import.meta.url);
+ for(const op of ['apply','rollback']){
+  const s=await readFile(new URL('b00106-replacement-otp-ledger-cstdev-review-'+op+'.sql',dir),'utf8');
+  assert.match(s,/EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED/);
+  assert.match(s,/IN ACCESS EXCLUSIVE MODE NOWAIT/);
+  assert.match(s,/REPLACEMENT_OTP_PROTECTED_STATE_CHANGED/);
+  assert.match(s,new RegExp('REPLACEMENT_OTP_'+op.toUpperCase()+'_HISTORY_EXISTS'));
+  assert.equal((s.match(/EXECUTE format\('ALTER TABLE/g)||[]).length,1);
+  assert.equal((s.match(/EXECUTE format\('ALTER POLICY/g)||[]).length,2);
+  assert.ok(!/^\s*(GRANT|REVOKE|ALTER ROLE|CREATE ROLE|INSERT INTO|UPDATE\s|DELETE FROM|TRUNCATE\s)/mi.test(s));
+ }
+});

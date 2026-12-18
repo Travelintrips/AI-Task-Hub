@@ -324,9 +324,9 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
  await assert.rejects(withRole(ISSUER,c=>c.query(oldAttempt,[...oldCommon,h('d'),h('e')])),e=>['42501','23514'].includes(e.code));
  // The schema experiment is rolled back before returning to the V4 lifecycle.
  // No hosted project, new roles, permissions, or actual OTP issuance involved.
- const replacementSql=file('b00106-replacement-otp-ledger-fixture.sql');
- const replacementRollback=file('b00106-replacement-otp-ledger-rollback.fixture.sql');
- await assert.rejects(admin.query(replacementSql),/REPLACEMENT_OTP_DISPOSABLE_ONLY/);
+ const replacementSql=file('b00106-replacement-otp-ledger-cstdev-review-apply.sql');
+ const replacementRollback=file('b00106-replacement-otp-ledger-cstdev-review-rollback.sql');
+ await assert.rejects(admin.query(replacementSql),/EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED/);
  const ledgerDigest=async(excludeReplacement=false)=>{
   const digests=[];
   for(const t of ['issues','attempts','confirmations'])digests.push(one(await admin.query(
@@ -337,8 +337,23 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
  await admin.query('BEGIN');
  try{
   await admin.query("SET LOCAL cst.b00106_replacement_otp_fixture='DISPOSABLE_ONLY'");
+  await withRole(READER,async c=>{
+   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+   try{
+    await c.query('SELECT count(*) FROM ai_task_bridge.b00106_recovery_otp_issues');
+    await admin.query('SAVEPOINT ledger_lock');
+    await assert.rejects(admin.query(replacementSql),e=>e.code==='55P03');
+    await admin.query('ROLLBACK TO SAVEPOINT ledger_lock');
+   }finally{await c.query('ROLLBACK')}
+  });
   await admin.query(replacementSql);
+  await admin.query('SAVEPOINT apply_replay');
+  await assert.rejects(admin.query(replacementSql),/REPLACEMENT_OTP_LEDGER_LAYOUT_CHANGED/);
+  await admin.query('ROLLBACK TO SAVEPOINT apply_replay');
   await admin.query(replacementRollback);
+  await admin.query('SAVEPOINT rollback_replay');
+  await assert.rejects(admin.query(replacementRollback),/REPLACEMENT_OTP_LEDGER_LAYOUT_CHANGED/);
+  await admin.query('ROLLBACK TO SAVEPOINT rollback_replay');
   await admin.query(replacementSql); // proves exact inverse catalog pins
   assert.deepEqual(await ledgerDigest(),beforeReplacement);
   const replacementDigest=label=>evidenceHash('fixture:replacement-otp:'+label);
