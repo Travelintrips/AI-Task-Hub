@@ -150,3 +150,25 @@ OTP/E2E test uses these candidate files, including replay and inverse checks.
 The actual OTP, reservation and receiver remain disabled on hosted runtime;
 the candidate is not authority to issue or consume an OTP, or reserve/execute.
 No merge, deployment or live application authorized. New CI required.
+
+## Operational read path: first real host admission prerequisite
+
+The preflight entrypoint reuses the existing root-protected activation plan
+loader and authenticated direct observer connector. It is explicitly gated,
+fixed to the replacement operation, rejects fixture contexts and stale/old
+plan bindings, and checks the reviewed ACK catalog fingerprint produced by
+the PG17 isolated apply candidate. The historical #468 admission remains
+separate and cannot silently self-enroll the newer scope. The same independent
+read-only transaction verifies the parent fence, archived operation, exact
+predecessor and zero replacement collisions/sessions, with fresh database
+clock. Invoke the existing archive-reader CLI with `--operational-preflight`
+only from an authorized, correctly configured CST-DEV root host; it prints
+only PASS/NO_GO, no record payloads. No root plan or evidence is created.
+
+This is the first real admission prerequisite, not an execution enablement.
+The existing root loader verifies managed legacy exclusion; it does not by
+itself authenticate the later archived successor's execution exclusion.
+Fresh actual host custody and independently verified exclusion of that
+operation are still required before permitting an operational OTP, reservation
+or lifecycle. The hosted write/OTP/ACK paths remain disabled for replacement.
+No merge, deployment, active database change, role renewal or worker activation.

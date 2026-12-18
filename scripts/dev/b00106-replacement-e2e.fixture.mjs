@@ -10,7 +10,7 @@ import {B006_RECLAIM_BRIDGE as PARENT} from '../../artifacts/api-server/src/lib/
 import {SUCCESSOR_KEY,SUCCESSOR_PARENT_FACTS_SQL} from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
 import {B00106_PREDECESSOR_BRIDGE,B00106_PREDECESSOR_SQL,inspectB00106SuccessorPredecessor} from '../../artifacts/api-server/src/lib/b00106-successor-predecessor.mjs';
 import {createSuccessorLifecycleFixture,observeSuccessorResultFixture,readSuccessorResultRegistry} from '../../artifacts/api-server/src/lib/b00106-successor-lifecycle.mjs';
-import {requireReplacementObserverScope,readSuccessorObserverPolicyFingerprint,requireReplacementLifecycleObserverScopeFixture,REPLACEMENT_OBSERVER_POLICY_SHA} from '../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs';
+import {requireReplacementObserverScope,requireReplacementAckObserverScope,REPLACEMENT_ACK_OBSERVER_POLICY_SHA,readSuccessorObserverPolicyFingerprint,requireReplacementLifecycleObserverScopeFixture,REPLACEMENT_OBSERVER_POLICY_SHA} from '../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs';
 import {replacementArchivedRegistryFixture} from '../../artifacts/api-server/src/lib/b00106-replacement-test-fixture.mjs';
 import {ARCHIVED_JOB_SQL,ARCHIVED_EVENTS_SQL,projectReplacementArchive,readReplacementVisibility} from './b00106-replacement-archive-reader.mjs';
 import {runReplacementOtpRegistryFixture} from './b00106-successor-otp-pg.fixture.mjs';
@@ -29,6 +29,7 @@ async function enableFixtureEventReadback(admin,observer){
  const deny=async(sql,pattern)=>{try{await assert.rejects(admin.query(sql),pattern)}finally{await admin.query('ROLLBACK')}};
  const verify=async fn=>{await observer.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');try{return await fn()}finally{await observer.query('ROLLBACK')}};
  await verify(()=>requireReplacementObserverScope(observer));
+ await assert.rejects(verify(()=>requireReplacementAckObserverScope(observer)),/EXACT_POLICY_FINGERPRINT_REQUIRED/);
  const before=await rows();
  await marker('');
  await deny(apply,/EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED/);
@@ -47,6 +48,9 @@ async function enableFixtureEventReadback(admin,observer){
  assert.deepEqual(unchanged(after),unchanged(before));assert.equal(after.length,before.length);
  const fingerprint=await readSuccessorObserverPolicyFingerprint(observer);
  assert.equal(fingerprint.count,15);assert.notEqual(fingerprint.sha256,REPLACEMENT_OBSERVER_POLICY_SHA);
+ assert.equal(fingerprint.sha256,REPLACEMENT_ACK_OBSERVER_POLICY_SHA);
+ await verify(()=>requireReplacementAckObserverScope(observer));
+ await assert.rejects(verify(()=>requireReplacementObserverScope(observer)),/EXACT_POLICY_FINGERPRINT_REQUIRED/);
  await verify(()=>requireReplacementLifecycleObserverScopeFixture(observer,fingerprint.sha256));
  await deny(apply,/BEFORE_FINGERPRINT_MISMATCH/);
  await marker('FIXTURE_ONLY_ROLLBACK');
@@ -67,6 +71,7 @@ async function enableFixtureEventReadback(admin,observer){
  await admin.query(apply);
  assert.deepEqual(await rows(),after);
  assert.equal((await readSuccessorObserverPolicyFingerprint(observer)).sha256,fingerprint.sha256);
+ await verify(()=>requireReplacementAckObserverScope(observer));
  await marker('');
  console.log('B00106_ACK_SCOPE_REVIEW_POST_FINGERPRINT='+fingerprint.sha256);
  console.log('B00106_ACK_SCOPE_REVIEW_ROUNDTRIP=PASS');

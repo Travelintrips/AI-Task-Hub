@@ -310,3 +310,17 @@ test('ledger candidate changes only the existing action constraints and policies
   assert.ok(!/^\s*(GRANT|REVOKE|ALTER ROLE|CREATE ROLE|INSERT INTO|UPDATE\s|DELETE FROM|TRUNCATE\s)/mi.test(s));
  }
 });
+
+test('operational preflight accepts only fixed fresh root plan binding; no caller authority',async()=>{
+ const {inspectReplacementRootPlanBinding,readReplacementOperationalPreflight}=await import('../../../../scripts/dev/b00106-replacement-archive-reader.mjs');
+ const config={sourceCommit:'9'.repeat(40),releaseId:'fixture',provider:'openai',model:'fixture',node:'C:\\node.exe'};
+ const plan={successorId:REPLACEMENT_ID,candidateSha:config.sourceCommit,mergeSha:'8'.repeat(40),
+  config,configSha256:evidenceHash(config),exclusionSha256:'6'.repeat(64),administrativeCustodyRequired:true};
+ assert.equal(inspectReplacementRootPlanBinding(plan,scope).successorId,REPLACEMENT_ID);
+ for(const changes of [{successorId:REPLACEMENT_ARCHIVED_ID},{candidateSha:scope.originalCandidateSha},
+  {mergeSha:scope.originalMergeSha},{exclusionSha256:scope.originalExclusionSha256},{configSha256:h('0')},
+  {administrativeCustodyRequired:false}])
+  assert.throws(()=>inspectReplacementRootPlanBinding({...plan,...changes},scope),/REPLACEMENT_ROOT_PLAN_BINDING_REQUIRED/);
+ await assert.rejects(readReplacementOperationalPreflight(plan),/NO_CALLER_INPUT/);
+ await assert.rejects(readReplacementOperationalPreflight(),/OPERATIONAL_PREFLIGHT_DEFAULT_OFF/);
+});

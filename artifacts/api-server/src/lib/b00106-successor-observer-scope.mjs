@@ -41,6 +41,9 @@ const EXPECTED_POLICY_SHA='ad911f71bbba1662825199be156bf3cbc2957eb1cf86de47e708e
 // Source-only candidate pin. The disposable PG17 fixture must confirm the
 // actual deparsed catalog; the original scope remains pinned separately.
 export const REPLACEMENT_OBSERVER_POLICY_SHA='50799eca5c94d6e666ba2f66182da393cfebf996426999b604a04fc7702d9385';
+// Immutable fingerprint produced by the reviewed PostgreSQL 17 apply fixture.
+// This is a catalog pin, not authority, host authentication or a role renewal.
+export const REPLACEMENT_ACK_OBSERVER_POLICY_SHA='0874385cf0310e74ebad7e17b2fa196a9a6f64d02fef0d0792a4eeef25abdf46';
 export async function readSuccessorObserverPolicyFingerprint(client){
  const q=await client.query(SUCCESSOR_OBSERVER_POLICY_SQL,[TABLES,ROLE]);
  if(q.rowCount!==1||q.rows?.length!==1)deny('POLICY_READBACK_REQUIRED');
@@ -53,6 +56,11 @@ export async function requireSuccessorObserverScope(client){
 }
 export async function requireReplacementObserverScope(client){
  return requireExactObserverScope(client,REPLACEMENT_OBSERVER_POLICY_SHA);
+}
+// Use only after the caller's existing independently authenticated direct TLS
+// connector and inside its read-only snapshot. No caller-selected pin.
+export async function requireReplacementAckObserverScope(client){
+ return requireExactObserverScope(client,REPLACEMENT_ACK_OBSERVER_POLICY_SHA);
 }
 // Separate disposable-only scope: #468 covers reservation collision readback,
 // not every subsequent replacement event. No live fingerprint is enrolled.
