@@ -341,6 +341,12 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  };
  await windowMinutes(4);
  await rejectShortWindow(life.claimInitial,'BLOCKED');
+ // Reservation already exists; a known short role must not spend initial claim.
+ assert.deepEqual(await coordinator.initial(),{waiting:true,reason:'B00106_WAIT_FOR_OBSERVER_WINDOW'});
+ const reservedJournal=await journal();
+ assert.ok(reservedJournal.steps.reserve.result);
+ assert.equal(reservedJournal.steps['claim-initial'],undefined);
+ assert.equal(calls.filter(x=>x==='claim-initial').length,0);
  await windowMinutes(12);
  await admin.query('ALTER ROLE ai_task_b00106_observer_dev NOLOGIN');
  await rejectShortWindow(life.claimInitial,'BLOCKED');
@@ -638,7 +644,31 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
   await admin.query("UPDATE ai_task_bridge.jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",[child]);
  }
  await rejectShortWindow(life.claimRemedial,'FAILED');
+ const beforeSolve=await journal();
+ const expectWindowWait=async runner=>{
+  assert.deepEqual(await runner.solve(),{waiting:true,reason:'B00106_WAIT_FOR_OBSERVER_WINDOW'});
+  assert.deepEqual(await journal(),beforeSolve);
+  assert.equal(remedialDeliveryCount,0);
+  assert.equal(handoffs.solve,undefined);
+ };
+ await windowMinutes(12);
+ await expectWindowWait(coordinator);
  await windowMinutes(30);
+ await admin.query('ALTER ROLE ai_task_b00106_observer_dev NOLOGIN');
+ await expectWindowWait(coordinator);
+ await rejectShortWindow(life.claimRemedial,'FAILED');
+ await windowMinutes(30);
+ for(const value of [undefined,'true']){
+  const oldApi=createSuccessorCoordinator({...options,async request(action){
+   assert.equal(action,'preflight');
+   const p=await life.preflight();
+   if(value===undefined)delete p.remedialObserverWindowReady;
+   else p.remedialObserverWindowReady=value;
+   return p;
+  }});
+  await expectWindowWait(oldApi);
+ }
+ console.log('MINIMAL_OBSERVER_WAIT_FIXTURE_PASS; no initial or remedial claim intent spent during inadequate observer window; no retry of uncertain calls');
  const solveHandoff=await coordinator.solve();assert.equal(solveHandoff.pending,true);
  const remedy=(await journal()).steps['claim-remedial'].result;
  assert.notEqual(remedy.task.lease_token,normal.lease_token);
