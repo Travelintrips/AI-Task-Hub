@@ -54,6 +54,17 @@ export async function requireSuccessorObserverScope(client){
 export async function requireReplacementObserverScope(client){
  return requireExactObserverScope(client,REPLACEMENT_OBSERVER_POLICY_SHA);
 }
+// Separate disposable-only scope: #468 covers reservation collision readback,
+// not every subsequent replacement event. No live fingerprint is enrolled.
+export async function requireReplacementLifecycleObserverScopeFixture(client,expectedPolicy){
+ if(process.env.NODE_ENV!=='test'||process.env.NODE_TEST_CONTEXT!=='child-v8'||process.env.APP_ENV!=='development'||
+  process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY!=='true'||process.env.B00106_REPLACEMENT_E2E_FIXTURE!=='true'||
+  !/^[a-f0-9]{64}$/.test(expectedPolicy??''))deny('REPLACEMENT_LIFECYCLE_FIXTURE_ONLY');
+ const q=await client.query("SELECT current_database() AS db,current_setting('cst.b00106_successor_fixture',true) AS marker");
+ if(q.rowCount!==1||q.rows[0]?.db!=='b00106_successor_registry_qa'||q.rows[0]?.marker!=='DISPOSABLE_REGISTRY_ONLY')
+  deny('REPLACEMENT_LIFECYCLE_FIXTURE_ONLY');
+ return requireExactObserverScope(client,expectedPolicy);
+}
 async function requireExactObserverScope(client,expectedPolicy){
  if(!client||typeof client.query!=='function')deny('CLIENT_REQUIRED');
  const a=await client.query(PRINCIPAL_SQL),p=a.rows?.[0];
@@ -79,3 +90,4 @@ async function requireExactObserverScope(client,expectedPolicy){
  return Object.freeze({role:ROLE,scopePolicyVerified:true,readOnly:true,grantsExecution:false,
   grantsClaim:false,grantsAck:false,transportAuthenticatedByThisModule:false});
 }
+

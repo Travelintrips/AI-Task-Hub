@@ -51,3 +51,39 @@ Still required in this same draft before READY FOR REVIEW:
 
 NO deployment, merge, active database change, observer renewal, role activation,
 worker activation, or live ACK. B001-06 remains PENDING until real independent ACK.
+
+## Third source-only slice: fixed replacement end-to-end fixture
+
+The prior 57-test source slice passed both DEV Verify jobs, including the real
+TLS ledger test. This slice prepares a third PG17 harness invocation
+`--replacement-ack` using the actual archival-only fixture with the archived
+ID fixed and the replacement ID fixed. The fixture projection deliberately
+uses synthetic incident custody fields, but binds the actual archived row and
+history digests, actual parent/predecessor hashes, and fresh committed OTP.
+The original exact incident validator is unchanged and must reject this
+synthetic archive. The normal candidate still rolls back; only the explicit
+disposable E2E mode can commit a fixture reservation.
+
+The existing lifecycle, claim, QA operations and independent fixture receiver
+are reused, with an explicit replacement-only fixture binding (no live
+mount). The test requires one concurrent reservation, rollback on failed
+reservation INSERT, rejection of V4/invalid confirmation, QA exit 65 then 0,
+a separate observer readback, rejection of an altered receiver result,
+rollback of ACK when acceptance fails, one atomic ACK and PASS, and unchanged
+archive/parent/old ledger and B001-07 PENDING. Synthetic worker envelopes,
+Owner review and mail remain fixtures. The existing production root receiver
+is not activated or proven authenticated by this test.
+
+Important scope finding: reviewed #468 observer event policies permit the
+replacement reservation collision event, but not all subsequent replacement
+job events. The new isolated test first verifies #468's exact fingerprint,
+then extends ONLY the two event read policies to the fixed replacement job,
+with exact key and external ID. The resulting catalog is checked by the
+disposable-only observer path and is NOT accepted as live authority. An exact
+reviewed CST-DEV policy apply/rollback candidate and separately authenticated
+host proof remain required before any future actual execution and ACK.
+
+Local Node: 58/58 PASS, syntax checks passed. The harness mode is prepared but
+not automatically invoked by DEV Verify: workflow update was blocked by a
+credential safety check on existing workflow contents. E2E remains unverified. No merge,
+deployment, hosted database change, observer renewal or worker activation.

@@ -42,3 +42,24 @@ export function replacementArchiveFixture(){
    disposition,observedAt:'2026-12-17T13:07:00.000Z'},
   review:{candidateSha:'9'.repeat(40),reviewEvidenceSha256:h('5'),exclusionSha256:h('6')}};
 }
+
+// Only the isolated QA archive has synthetic custody fields. Keep incident
+// pins untouched and bind its *actual* DB row/history and parent digests to
+// the synthetic projection used for OTP. Never use this for a hosted archive.
+export function replacementArchivedRegistryFixture(actual,parent,predecessor){
+ if(process.env.NODE_ENV!=='test'||process.env.NODE_TEST_CONTEXT!=='child-v8'||process.env.APP_ENV!=='development'||
+  process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY!=='true'||process.env.B00106_REPLACEMENT_E2E_FIXTURE!=='true')
+  throw Error('B00106_REPLACEMENT_SYNTHETIC_ARCHIVE_DEFAULT_OFF');
+ const f=replacementArchiveFixture(),r=actual?.disposition?.payload?.receipt;
+ if(actual?.id!==f.scope.successorId||actual.status!=='FAILED'||actual.eventCount!==3||
+  actual.activeSessions!==0||actual.callbackAbsent!==true||actual.resultUnverified!==true||
+  r?.kind!=='B00106_ARCHIVED_INITIAL_ADMIN_DISPOSITION'||r.fixtureOnly!==true||
+  r.nativeOriginAuthenticated!==false||r.ownerDecisionAuthorized!==false||
+  Date.parse(actual.disposition.receivedAt)>Date.parse(actual.observedAt))
+  throw Error('B00106_REPLACEMENT_SYNTHETIC_ARCHIVE_NOT_EXCLUDED');
+ f.archive.dbJobSha256=actual.dbJobSha256;f.archive.dbHistorySha256=actual.dbHistorySha256;
+ f.archive.observedAt=actual.observedAt;f.archive.disposition.receivedAt=actual.disposition.receivedAt;
+ Object.assign(f.archive.reservation,{parentRowSha256:parent.parentRowSha256,historySha256:parent.historySha256,
+  oldFenceSha256:parent.oldFenceSha256,predecessorAcceptanceSha256:predecessor});
+ return f;
+}

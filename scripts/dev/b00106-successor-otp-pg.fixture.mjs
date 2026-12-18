@@ -377,10 +377,35 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
   await admin.query("SET LOCAL cst.b00106_replacement_otp_fixture='DISPOSABLE_ONLY'");
   await admin.query(replacementSql);await admin.query('COMMIT');
  }catch(e){await admin.query('ROLLBACK');throw e}
+ if(process.env.B00106_REPLACEMENT_E2E_FIXTURE!=='true'){
+  const {proof,reviewEvidence,exclusionSha256}=await runReplacementOtpRegistryFixture({admin,Client,dsn});
+  assert.deepEqual(await ledgerDigest(true),beforeReplacement);
+  const oldFlag=process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED;
+  process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED='true';
+  try{
+   await assert.rejects(reserveReplacementDisposableFixture({client:admin,reviewEvidence,exclusionSha256,readback:proof}),/EXACT_ROW_REQUIRED/);
+  }finally{if(oldFlag===undefined)delete process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED;else process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED=oldFlag;}
+  assert.equal(one(await admin.query('SELECT count(*)::int AS n FROM ai_task_bridge.jobs WHERE id=$1',[REPLACEMENT_ID])).n,0);
+  assert.deepEqual(await ledgerDigest(true),beforeReplacement);
+  console.log('B00106_REPLACEMENT_ATOMIC_RESERVATION_MISSING_ARCHIVE_DENIED=PASS');
+ }
+ console.log('V1_V2_V3_PRESERVED_V4_RECOVERABLE_GENERATIONS_AUTO_RESERVE=PASS; actual SMTP adapter, synthetic failures, no historical overwrite');
+ console.log('SUCCESSOR_REAL_HTTP_TLS_OTP_LEDGER=PASS; loopback HTTP, three separate principals; V1/V2/V3 preserved; V4 5 issues, 2 attempts, 1 confirmation and automatic reservation; real SMTP adapter with mock transport and identity; no hosted data');
+ return readback;
+}
+
+export async function runReplacementOtpRegistryFixture({admin,Client,dsn,fixture=replacementArchiveFixture()}){
+ const h=x=>x.repeat(64);
+ const ca=process.env.B00106_SUCCESSOR_TEST_CA_PEM;
+ async function withRole(role,fn){
+  const u=new URL(dsn);u.username=role;
+  const client=new Client({connectionString:u.href,ssl:{ca,rejectUnauthorized:true,servername:'localhost'},connectionTimeoutMillis:5000,query_timeout:15000});
+  await client.connect();try{return await fn(client)}finally{await client.end()}
+ }
  const previousReplacementFlag=process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED;
  process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED='true';
  try{
-  const f=replacementArchiveFixture();
+  const f=fixture;
   const current=async()=>one(await admin.query('SELECT clock_timestamp() AS at')).at.toISOString();
   const at=await current(),nowMs=Date.parse(at);
   const reviewEvidence={headSha:f.review.candidateSha,ciHeadSha:f.review.candidateSha,
@@ -422,21 +447,11 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
   assert.equal(proof.manifestSha256,issueRecord.snapshotSha256);assert.equal(proof.operationId,REPLACEMENT_ID);
   assert.equal(proof.exactLedgerBinding,true);assert.equal(proof.readerPrincipalAndLedgerGrantsChecked,true);
   assert.equal(proof.authorityAuthenticated,false);assert.equal(proof.grantsReservation,false);assert.equal(proof.grantsAck,false);
-  assert.deepEqual(await ledgerDigest(true),beforeReplacement);
-  // Registry in this older V4 QA has a random child, not the pinned archived
-  // successor. Do not fabricate an archive or bypass the exact historical pins.
-  await assert.rejects(reserveReplacementDisposableFixture({client:admin,reviewEvidence,
-   exclusionSha256:base.exclusionSha256,readback:proof}),/EXACT_ROW_REQUIRED/);
-  assert.equal(one(await admin.query('SELECT count(*)::int AS n FROM ai_task_bridge.jobs WHERE id=$1',[REPLACEMENT_ID])).n,0);
-  assert.deepEqual(await ledgerDigest(true),beforeReplacement);
-  console.log('B00106_REPLACEMENT_ATOMIC_RESERVATION_MISSING_ARCHIVE_DENIED=PASS');
-  console.log('B00106_REPLACEMENT_REAL_TLS_OTP_LEDGER=PASS; actual committed three-role ledger; synthetic archive, identity, review and delivery; no reservation or ACK');
+  console.log('B00106_REPLACEMENT_REAL_TLS_OTP_LEDGER=PASS; actual committed three-role ledger; synthetic archive, identity, review and delivery; no live authority');
+  return {proof,reviewEvidence,exclusionSha256:base.exclusionSha256};
  }finally{
   if(previousReplacementFlag===undefined)delete process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED;
   else process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED=previousReplacementFlag;
  }
 
- console.log('V1_V2_V3_PRESERVED_V4_RECOVERABLE_GENERATIONS_AUTO_RESERVE=PASS; actual SMTP adapter, synthetic failures, no historical overwrite');
- console.log('SUCCESSOR_REAL_HTTP_TLS_OTP_LEDGER=PASS; loopback HTTP, three separate principals; V1/V2/V3 preserved; V4 5 issues, 2 attempts, 1 confirmation and automatic reservation; real SMTP adapter with mock transport and identity; no hosted data');
- return readback;
 }

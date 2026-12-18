@@ -263,3 +263,10 @@ test('replacement three-row reader denies ordinary postgres before reading ledge
  await assert.rejects(read({client,...replacementConsentFixture()}),/REPLACEMENT_DISPOSABLE_READER_REQUIRED/);
  assert.equal(queries.length,4);assert.equal(queries.at(-1),'ROLLBACK');
 });
+
+test('replacement lifecycle profile cannot be used outside explicit disposable E2E mode',async()=>{
+ const {createSuccessorLifecycleFixture,readSuccessorResultRegistry}=await import('./b00106-successor-lifecycle.mjs');
+ const plan={identity:replacementIdentity(),payload:{action:REPLACEMENT_ACTION}};
+ assert.throws(()=>createSuccessorLifecycleFixture({replacementPlan:plan}),/UNMOUNTED_TEST_ONLY|REPLACEMENT_FIXTURE_DEFAULT_OFF/);
+ await assert.rejects(readSuccessorResultRegistry({replacementPlan:plan}),/UNMOUNTED_TEST_ONLY|REPLACEMENT_FIXTURE_DEFAULT_OFF/);
+});

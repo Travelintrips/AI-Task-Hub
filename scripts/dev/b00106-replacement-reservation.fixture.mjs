@@ -13,6 +13,7 @@ import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,inspectB
 import {requireParentDatabaseFence} from '../../artifacts/api-server/src/lib/b00106-parent-database-fence.mjs';
 import {ARCHIVED_JOB_SQL,ARCHIVED_EVENTS_SQL,projectReplacementArchive,readReplacementVisibility}
  from './b00106-replacement-archive-reader.mjs';
+import {replacementArchivedRegistryFixture} from '../../artifacts/api-server/src/lib/b00106-replacement-test-fixture.mjs';
 const deny=c=>{throw Error('B00106_REPLACEMENT_RESERVATION_FIXTURE_'+c)};
 const one=q=>{if(q?.rowCount!==1||q.rows?.length!==1)deny('EXACT_ROW_REQUIRED');return q.rows[0]};
 const scope=()=>JSON.parse(readFileSync(new URL('../../docs/ops/b00106-expired-initial-reconciliation-scope.json',import.meta.url),'utf8'));
@@ -31,7 +32,10 @@ async function ledger(client){
  }
  return records;
 }
-export async function reserveReplacementDisposableFixture({client,reviewEvidence,exclusionSha256,readback}={}){
+export const reserveReplacementDisposableFixture=input=>reserve(input,false);
+export const reserveReplacementEndToEndFixture=input=>reserve(input,true);
+async function reserve({client,reviewEvidence,exclusionSha256,readback}={},commitFixture=false){
+ if(commitFixture&&process.env.B00106_REPLACEMENT_E2E_FIXTURE!=='true')deny('E2E_DEFAULT_OFF');
  if(process.env.NODE_ENV!=='test'||process.env.APP_ENV!=='development'||process.env.NODE_TEST_CONTEXT!=='child-v8'||
   process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY!=='true'||process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED!=='true')
   deny('DISPOSABLE_ONLY');
@@ -63,13 +67,19 @@ export async function reserveReplacementDisposableFixture({client,reviewEvidence
   const visibility=await readReplacementVisibility(client),records=await ledger(client);
   const dbObservedAt=one(await client.query('SELECT clock_timestamp() AS at')).at.toISOString();
   const archive=projectReplacementArchive(j,e,dbObservedAt);archive.activeSessions=visibility.archived_sessions;
-  const plan=inspectReplacementReservationCandidate({scope:scope(),archive,reviewEvidence,exclusionSha256,
+  const projected=commitFixture?replacementArchivedRegistryFixture(archive,parentFacts,predecessor.acceptanceSha256):{scope:scope(),archive};
+  const plan=inspectReplacementReservationCandidate({...projected,reviewEvidence,exclusionSha256,
    dbObservedAt,...records,readback,parentFacts,predecessorAcceptanceSha256:predecessor.acceptanceSha256,visibility});
   const id=plan.identity;
   const result=one(await client.query(SUCCESSOR_INSERT_SQL,[id.bridgeJobId,id.externalId,id.idempotencyKey,
    id.reservationEventId,JSON.stringify(plan.payload)]));
   if(result.successorId!==id.bridgeJobId||typeof result.receiptId!=='string'||
-   Date.parse(result.receivedAt)<Date.parse(plan.payload.confirmedAt))deny('INSERT_RECEIPT_INVALID');
+   new Date(result.receivedAt).getTime()<Date.parse(plan.payload.confirmedAt))deny('INSERT_RECEIPT_INVALID');
+  if(commitFixture){
+   await client.query('COMMIT');begun=false;
+   return Object.freeze({kind:'B00106_REPLACEMENT_E2E_RESERVATION',fixtureOnly:true,plan,receiptId:result.receiptId,
+    successorId:id.bridgeJobId,reservationSha256:plan.reservationSha256,grantsExecution:false,grantsAck:false});
+  }
   // Candidate does not commit even in a disposable database yet. An actual
   // exact archive fixture and replacement lifecycle/receiver are prerequisites.
   await client.query('ROLLBACK');begun=false;
