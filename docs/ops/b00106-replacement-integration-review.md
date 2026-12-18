@@ -100,3 +100,36 @@ database credential, or active database is used. The existing tests keep their
 connection environment variable and the new PG17 replacement ACK harness is
 added to the existing isolated verification job. Latest E2E result remains
 pending until that job completes.
+
+## ACK observer scope candidate (source review only)
+
+The credential-corrected DEV Verify run 50247126605 completed successfully:
+both jobs passed, including disposable PostgreSQL 17 replacement OTP through
+atomic ACK, Issue1968 schema verification, and cleanup. This is not live proof.
+
+The separately authorized pair under `scripts/dev/` is
+`b00106-replacement-ack-scope-cstdev-review-apply.sql` and
+`b00106-replacement-ack-scope-cstdev-review-rollback.sql`.
+They are not migrations or deployment hooks. The only catalog mutations are
+the USING predicates of `b00106_successor_events_guard` (restrictive) and
+`b00106_successor_events_read` (permissive) on `ai_task_bridge.job_events`.
+The #468 collision and historical scope is preserved. The additional read
+requires the fixed replacement UUID, OPENCLAW source, exact idempotency key,
+and exact external ID. All other policy fields and policies must remain intact.
+The apply pins the reviewed #468 fingerprint; rollback proves the exact
+candidate catalog by recompiling its static predicates in a transaction and
+then restores the pinned #468 fingerprint. Any mismatch rolls back the whole
+transaction. No grants, role renewal, or row writes are included.
+
+Live use would require separately authorized, independently authenticated
+CST-DEV project selection, PostgreSQL 17, exact migration lineage, expired
+disconnected observer, unchanged historical incident, and no replacement
+reservation/session/event; neither a caller-set GUC nor a fingerprint
+authenticates the project. Both scripts acquire NOWAIT access-exclusive
+locks on the six observer relations, abort on contention, and are intended
+ONLY before reservation, not as a post-execution rollback or history deletion.
+The disposable fixture exercises the exact candidate files, lock contention,
+drift rejection, rollback/reapply and the end-to-end replacement readback.
+No live lifecycle observer fingerprint is enrolled by these scripts or tests.
+New CI is required for this revision; no merge, deployment, active database
+change, observer renewal, or worker activation is authorized.

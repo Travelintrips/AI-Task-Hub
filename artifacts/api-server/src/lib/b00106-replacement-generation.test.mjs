@@ -270,3 +270,24 @@ test('replacement lifecycle profile cannot be used outside explicit disposable E
  assert.throws(()=>createSuccessorLifecycleFixture({replacementPlan:plan}),/UNMOUNTED_TEST_ONLY|REPLACEMENT_FIXTURE_DEFAULT_OFF/);
  await assert.rejects(readSuccessorResultRegistry({replacementPlan:plan}),/UNMOUNTED_TEST_ONLY|REPLACEMENT_FIXTURE_DEFAULT_OFF/);
 });
+
+test('review-only ACK scope SQL is fixed to two SELECT policy predicates with exact rollback',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const dir=new URL('../../../../scripts/dev/',import.meta.url);
+ const a=await readFile(new URL('b00106-replacement-ack-scope-cstdev-review-apply.sql',dir),'utf8');
+ const r=await readFile(new URL('b00106-replacement-ack-scope-cstdev-review-rollback.sql',dir),'utf8');
+ const baseline='50799eca5c94d6e666ba2f66182da393cfebf996426999b604a04fc7702d9385';
+ const alterations=s=>[...s.matchAll(/^ALTER POLICY (\w+) ON ai_task_bridge\.job_events\n USING \((.*?)\);/gms)].map(m=>[m[1],m[2]]);
+ const aa=alterations(a),rr=alterations(r);
+ assert.deepEqual(aa.map(x=>x[0]),['b00106_successor_events_guard','b00106_successor_events_read']);
+ assert.deepEqual(rr.slice(0,2),aa);
+ assert.deepEqual(rr.slice(2).map(x=>x[0]),aa.map(x=>x[0]));
+ for(const [,q] of aa){assert.ok(q.includes(REPLACEMENT_ID));assert.ok(q.includes(REPLACEMENT_KEY));assert.ok(q.includes(REPLACEMENT_KEY+':'+REPLACEMENT_ID))}
+ for(const [,q] of rr.slice(2))assert.ok(!q.includes(REPLACEMENT_ID));
+ for(const s of [a,r]){
+  assert.ok(s.includes(baseline));assert.match(s,/IN ACCESS EXCLUSIVE MODE NOWAIT/);
+  assert.match(s,/EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED/);assert.match(s,/OBSERVER_MUST_REMAIN_EXPIRED_AND_DISCONNECTED/);
+  assert.match(s,/^COMMIT;$/m);assert.ok(!/^\s*(GRANT|REVOKE|ALTER ROLE|CREATE ROLE|INSERT INTO|UPDATE\s|DELETE FROM|TRUNCATE\s)/mi.test(s));
+ }
+ assert.match(r,/INVERSE_FINGERPRINT_MISMATCH/);
+});

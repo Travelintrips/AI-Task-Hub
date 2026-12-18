@@ -10,7 +10,7 @@ import {B006_RECLAIM_BRIDGE as PARENT} from '../../artifacts/api-server/src/lib/
 import {SUCCESSOR_KEY,SUCCESSOR_PARENT_FACTS_SQL} from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
 import {B00106_PREDECESSOR_BRIDGE,B00106_PREDECESSOR_SQL,inspectB00106SuccessorPredecessor} from '../../artifacts/api-server/src/lib/b00106-successor-predecessor.mjs';
 import {createSuccessorLifecycleFixture,observeSuccessorResultFixture,readSuccessorResultRegistry} from '../../artifacts/api-server/src/lib/b00106-successor-lifecycle.mjs';
-import {requireReplacementObserverScope,readSuccessorObserverPolicyFingerprint} from '../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs';
+import {requireReplacementObserverScope,readSuccessorObserverPolicyFingerprint,requireReplacementLifecycleObserverScopeFixture,REPLACEMENT_OBSERVER_POLICY_SHA} from '../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs';
 import {replacementArchivedRegistryFixture} from '../../artifacts/api-server/src/lib/b00106-replacement-test-fixture.mjs';
 import {ARCHIVED_JOB_SQL,ARCHIVED_EVENTS_SQL,projectReplacementArchive,readReplacementVisibility} from './b00106-replacement-archive-reader.mjs';
 import {runReplacementOtpRegistryFixture} from './b00106-successor-otp-pg.fixture.mjs';
@@ -18,29 +18,58 @@ import {reserveReplacementEndToEndFixture,reserveReplacementDisposableFixture} f
 import {CONFIG,initialFixture,solverFixture,executionFixture,fixtureNative} from './b00106-evidence-fixture.mjs';
 import {runB006Qa,stageB006Solution} from './b00106-qa-operation.mjs';
 const one=async(c,sql,values=[])=>{const q=await c.query(sql,values);assert.equal(q.rowCount,1);return q.rows[0]};
-// Only for the disposable test: broaden the two event *read* policies to
-// the fixed replacement job, not arbitrary events. Verify #468 before DDL.
+// Run the same static review-only SQL candidates in the disposable PG17 registry.
 async function enableFixtureEventReadback(admin,observer){
- await observer.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
- try{await requireReplacementObserverScope(observer)}finally{await observer.query('ROLLBACK')}
+ const apply=await readFile(new URL('./b00106-replacement-ack-scope-cstdev-review-apply.sql',import.meta.url),'utf8');
+ const rollback=await readFile(new URL('./b00106-replacement-ack-scope-cstdev-review-rollback.sql',import.meta.url),'utf8');
  const names=['b00106_successor_events_guard','b00106_successor_events_read'];
  const rows=async()=> (await admin.query("SELECT schemaname,tablename,policyname,permissive,roles::text,cmd,qual,with_check FROM pg_policies ORDER BY schemaname,tablename,policyname")).rows;
+ const unchanged=a=>a.filter(p=>!(p.schemaname==='ai_task_bridge'&&p.tablename==='job_events'&&names.includes(p.policyname)));
+ const marker=async value=>admin.query("SELECT set_config('cst.b00106_replacement_ack_scope_review',$1,false)",[value]);
+ const deny=async(sql,pattern)=>{try{await assert.rejects(admin.query(sql),pattern)}finally{await admin.query('ROLLBACK')}};
+ const verify=async fn=>{await observer.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');try{return await fn()}finally{await observer.query('ROLLBACK')}};
+ await verify(()=>requireReplacementObserverScope(observer));
  const before=await rows();
- await admin.query('BEGIN');
+ await marker('');
+ await deny(apply,/EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED/);
+ await marker('FIXTURE_ONLY_APPLY');
+ await observer.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
  try{
-  for(const name of names){
-   const old=before.find(p=>p.schemaname==='ai_task_bridge'&&p.tablename==='job_events'&&p.policyname===name);
-   assert.ok(old&&old.cmd==='SELECT'&&typeof old.qual==='string');
-   // Catalog qual is trusted only after exact #468 fingerprint validation.
-   await admin.query("ALTER POLICY "+name+" ON ai_task_bridge.job_events USING (("+old.qual+") OR "+
-    "(job_id='"+REPLACEMENT_ID+"'::uuid AND EXISTS (SELECT 1 FROM ai_task_bridge.jobs j WHERE j.id=job_events.job_id AND j.source='OPENCLAW' AND j.idempotency_key='"+REPLACEMENT_KEY+"' AND j.external_id='"+REPLACEMENT_KEY+':'+REPLACEMENT_ID+"')))");
-  }
-  const after=await rows(),unchanged=a=>a.filter(p=>!(p.schemaname==='ai_task_bridge'&&p.tablename==='job_events'&&names.includes(p.policyname)));
-  assert.deepEqual(unchanged(after),unchanged(before));assert.equal(after.length,before.length);
-  await admin.query('COMMIT');
- }catch(e){await admin.query('ROLLBACK');throw e}
+  await observer.query('SELECT count(*) FROM ai_task_bridge.job_events');
+  await deny(apply,/could not obtain lock/);
+ }finally{await observer.query('ROLLBACK')}
+ assert.deepEqual(await rows(),before);
+ await admin.query("CREATE POLICY fixture_ack_scope_drift ON ai_task_bridge.job_events FOR SELECT TO ai_task_b00106_observer_dev USING(false)");
+ try{await deny(apply,/BEFORE_FINGERPRINT_MISMATCH/)}
+ finally{await admin.query("DROP POLICY fixture_ack_scope_drift ON ai_task_bridge.job_events")}
+ await admin.query(apply);
+ const after=await rows();
+ assert.deepEqual(unchanged(after),unchanged(before));assert.equal(after.length,before.length);
  const fingerprint=await readSuccessorObserverPolicyFingerprint(observer);
- assert.equal(fingerprint.count,15);
+ assert.equal(fingerprint.count,15);assert.notEqual(fingerprint.sha256,REPLACEMENT_OBSERVER_POLICY_SHA);
+ await verify(()=>requireReplacementLifecycleObserverScopeFixture(observer,fingerprint.sha256));
+ await deny(apply,/BEFORE_FINGERPRINT_MISMATCH/);
+ await marker('FIXTURE_ONLY_ROLLBACK');
+ await admin.query("ALTER POLICY b00106_successor_events_guard ON ai_task_bridge.job_events USING(false)");
+ try{
+  await deny(rollback,/INVERSE_FINGERPRINT_MISMATCH/);
+  const drift=await rows();
+  assert.equal(drift.find(p=>p.policyname===names[0]).qual,'false');
+ }finally{
+  const target=after.find(p=>p.policyname===names[0]&&p.schemaname==='ai_task_bridge'&&p.tablename==='job_events');
+  await admin.query("ALTER POLICY b00106_successor_events_guard ON ai_task_bridge.job_events USING ("+target.qual+")");
+ }
+ await admin.query(rollback);
+ assert.deepEqual(await rows(),before);
+ await verify(()=>requireReplacementObserverScope(observer));
+ await deny(rollback,/INVERSE_FINGERPRINT_MISMATCH/);
+ await marker('FIXTURE_ONLY_APPLY');
+ await admin.query(apply);
+ assert.deepEqual(await rows(),after);
+ assert.equal((await readSuccessorObserverPolicyFingerprint(observer)).sha256,fingerprint.sha256);
+ await marker('');
+ console.log('B00106_ACK_SCOPE_REVIEW_POST_FINGERPRINT='+fingerprint.sha256);
+ console.log('B00106_ACK_SCOPE_REVIEW_ROUNDTRIP=PASS');
  return fingerprint.sha256;
 }
 export async function runReplacementEndToEndFixture({admin,writer,concurrent,observer,Client,dsn}){
