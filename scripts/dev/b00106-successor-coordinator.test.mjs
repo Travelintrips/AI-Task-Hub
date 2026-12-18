@@ -129,7 +129,9 @@ test('replacement-scoped existing worker handoff waits before consuming a claim,
 test('replacement callback identity fits the existing final-receiver shape but never authenticates it',()=>{
  const i=replacementIdentity();
  const p={...finalFixture(),successorId:i.operationId,callbackId:i.callbackId};
- assert.equal(inspectSuccessorReceiverSocketProof(p,{terminal:true}).successorId,REPLACEMENT_ID);
- assert.throws(()=>inspectSuccessorReceiverSocketProof({...p,callbackId:'b00106-owner-'+REPLACEMENT_ARCHIVED_ID},{terminal:true}),/B00106_/);
+ assert.throws(()=>inspectSuccessorReceiverSocketProof(p,{terminal:true}),/B00106_/);
+ assert.equal(inspectSuccessorReceiverSocketProof(p,{terminal:true,replacement:true}).successorId,REPLACEMENT_ID);
+ assert.throws(()=>inspectSuccessorReceiverSocketProof({...p,callbackId:'b00106-owner-'+REPLACEMENT_ARCHIVED_ID},{terminal:true,replacement:true}),/B00106_/);
  assert.throws(()=>requireB00106SuccessorReceiverProof(p,{}),/AUTHENTICATED_RECEIVER_REQUIRED/);
 });
+

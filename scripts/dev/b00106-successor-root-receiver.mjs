@@ -6,6 +6,7 @@ import {canonicalJson,evidenceHash} from '../../artifacts/api-server/src/lib/b00
 import {readSuccessorResultRegistry} from '../../artifacts/api-server/src/lib/b00106-successor-lifecycle.mjs';
 import {connectAuthenticatedB00106ObserverClient} from './b00106-postnative-direct-reader.mjs';
 import {loadSuccessorRootPlan,readSuccessorRootProtectedFile,SUCCESSOR_ACTIVATION_ROOT} from './b00106-successor-host-checkpoint.mjs';
+import {REPLACEMENT_ID} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
 import {inspectSuccessorNativePhase} from './b00106-successor-native-readback.mjs';
 const deny=x=>{throw Error('B00106_SUCCESSOR_ROOT_RECEIVER_'+x)};
 const exact=(o,ks)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join('|')===ks.slice().sort().join('|');
@@ -62,16 +63,28 @@ async function readCanonical(path,max){
  if(b.toString('utf8')!==canonicalJson(value)+'\n')deny('ARCHIVE_CANONICAL_BYTES_REQUIRED');
  return value;
 }
-export async function readSuccessorRootReceiver({terminal=false}={}){
+export async function readSuccessorRootReceiver({terminal=false,replacement=false}={}){
  // loadSuccessorRootPlan enforces actual root-owned activation/exclusion,
  // reviewed configuration, immutable old archive and default-OFF env.
- const plan=await loadSuccessorRootPlan();
+ let plan=await loadSuccessorRootPlan();
+ let rootReplacementPlan=null;
+ if((plan.successorId===REPLACEMENT_ID)!==replacement)deny('RECEIVER_GENERATION_MISMATCH');
+ if(plan.successorId===REPLACEMENT_ID){
+  const {readReplacementOperationalState}=await import('./b00106-replacement-archive-reader.mjs');
+  const state=await readReplacementOperationalState();
+  if(state.replacementStatus!==(terminal?'COMPLETED':'WAITING_FOR_ACK')||
+   state.rootPlan.candidateSha!==plan.candidateSha||state.rootPlan.mergeSha!==plan.mergeSha||
+   state.rootPlan.configSha256!==plan.configSha256||state.rootPlan.exclusionSha256!==plan.exclusionSha256)
+   deny('REPLACEMENT_ROOT_STATE_CHANGED');
+  rootReplacementPlan=state.replacementReservation;
+  plan=Object.freeze({...plan,exclusionSha256:state.proposalManifest.exclusionSha256});
+ }
  const dir=SUCCESSOR_ACTIVATION_ROOT+'/receiver/'+plan.successorId;
  const bundles=Object.fromEntries(await Promise.all(phases.map(async p=>[p,await readCanonical(dir+'/'+p+'.json',4194304)])));
  const receipt=await readCanonical(dir+'/receipt.json',32768);
  const client=await connectAuthenticatedB00106ObserverClient();
  try{
-  const registry=await readSuccessorResultRegistry({client,config:plan.config,terminal});
+  const registry=await readSuccessorResultRegistry({client,config:plan.config,terminal,rootReplacementPlan});
   const a=inspectSuccessorReceiverArchive({plan,registry,bundles,receipt});
   const proof={kind:terminal?'B00106_SUCCESSOR_FINAL_READBACK_V1':'B00106_SUCCESSOR_RECEIVER_READBACK_V1',
    version:1,environment:'CST-DEV',successorId:registry.successorId,parentBridgeId:registry.parentBridgeId,
@@ -92,3 +105,4 @@ export async function readSuccessorRootReceiver({terminal=false}={}){
   return Object.freeze(proof);
  }finally{await client.end()}
 }
+

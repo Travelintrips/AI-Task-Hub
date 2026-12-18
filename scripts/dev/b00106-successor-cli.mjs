@@ -11,6 +11,7 @@ import {B006_SOURCE_FILES,sourceManifest} from './b00106-openai-solution-orchest
 import {canonicalJson,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {inspectSuccessorReceiverSocketProof} from '../../artifacts/api-server/src/lib/b00106-successor-checkpoint-client.mjs';
 import {loadSuccessorRootPlan,readSuccessorRootProtectedFile,SUCCESSOR_ACTIVATION_ROOT} from './b00106-successor-host-checkpoint.mjs';
+import {REPLACEMENT_ID} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
 import {createSuccessorCoordinator,successorTransport} from './b00106-successor-coordinator.mjs';
 const ROOT=SUCCESSOR_ACTIVATION_ROOT,ENV='/etc/ai-task/development.env';
 const checkout=fileURLToPath(new URL('../../',import.meta.url));
@@ -68,7 +69,7 @@ async function preserve(store,name,value){
  await store.write(name,value);
 }
 function validateFinal(raw,plan){
- const p=inspectSuccessorReceiverSocketProof(raw,{terminal:true});
+ const p=inspectSuccessorReceiverSocketProof(raw,{terminal:true,replacement:plan.successorId===REPLACEMENT_ID});
  if(p.successorId!==plan.successorId||p.candidateSha!==plan.candidateSha||
   p.mergeSha!==plan.mergeSha||p.configSha256!==plan.configSha256||p.exclusionSha256!==plan.exclusionSha256)
   deny('FINAL_READBACK_SCOPE_CHANGED');
@@ -101,14 +102,24 @@ export async function runSuccessorCli(args){
   process.env.NODE_ENV!=='development'||process.env.APP_ENV!=='development'||
   process.env.B00106_SUCCESSOR_COORDINATOR_ENABLED!=='true'||
   process.env.AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED!=='false')deny('ROOT_DEV_DEFAULT_OFF');
- const plan=await loadSuccessorRootPlan(),manifest=await assertSuccessorCheckout(plan);
+ let plan=await loadSuccessorRootPlan();const manifest=await assertSuccessorCheckout(plan);
+ const replacement=plan.successorId===REPLACEMENT_ID;
+ if(replacement!==(process.env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true'))deny('REPLACEMENT_MODE_MISMATCH');
+ if(replacement&&receiver.includes(stage)){
+  const {readReplacementOperationalState}=await import('./b00106-replacement-archive-reader.mjs');
+  const state=await readReplacementOperationalState();
+  if(state.rootPlan.candidateSha!==plan.candidateSha||state.rootPlan.mergeSha!==plan.mergeSha||
+   state.rootPlan.configSha256!==plan.configSha256||state.rootPlan.exclusionSha256!==plan.exclusionSha256)
+   deny('REPLACEMENT_ROOT_STATE_CHANGED');
+  plan=Object.freeze({...plan,exclusionSha256:state.proposalManifest.exclusionSha256});
+ }
  const tokens=selectExistingSuccessorTokens(await readProtectedFile(ENV));
  if(receiver.includes(stage)){
   const request=successorTransport({token:tokens.receiver,kind:'receiver',enabled:process.env.B00106_SUCCESSOR_RECEIVER_EXECUTE==='true'});
   if(stage==='final-readback')return validateFinal(await request('final-readback'),plan);
-  return completeSuccessorOnce({store:await openPrivateStore(ROOT+'/receiver-journal'),request,plan});
+  return completeSuccessorOnce({store:await openPrivateStore(ROOT+'/receiver-journal'+(replacement?'/'+REPLACEMENT_ID:'')),request,plan});
  }
- const store=await openPrivateStore(ROOT+'/coordinator');
+ const store=await openPrivateStore(ROOT+'/coordinator'+(replacement?'/'+REPLACEMENT_ID:''));
  const request=stage==='inspect'?()=>deny('INSPECT_READ_ONLY'):successorTransport({token:tokens.producer,kind:'producer',enabled:process.env.AI_TASK_DEV_B00106_EXECUTE==='true'});
  const dir=ROOT+'/receiver/'+plan.successorId;
  const coordinator=createSuccessorCoordinator({config:plan.config,manifest,successorId:plan.successorId,store,request,
@@ -142,3 +153,4 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{console.log(JSON.stringify(await runSuccessorCli(process.argv.slice(2))))}
  catch(e){console.error(JSON.stringify({stage:'B00106_SUCCESSOR_RECONCILIATION_REQUIRED',error:/^B00106_[A-Z0-9_]+$/.test(e?.message??'')?e.message:'B00106_SUCCESSOR_UNCERTAIN'}));process.exitCode=2}
 }
+

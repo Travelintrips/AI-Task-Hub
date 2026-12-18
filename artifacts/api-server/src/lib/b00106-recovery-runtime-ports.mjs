@@ -5,11 +5,12 @@ import {createB00106OwnerRuntimePorts} from './b00106-owner-runtime-ports.mjs';
 import {connectB00106ConsentClient} from './b00106-owner-confirmed-consent-db.mjs';
 import {readB00106RecoveryGithubReview} from './b00106-recovery-github-review.mjs';
 import {readB00106RecoveryHostCheckpoint} from './b00106-recovery-snapshot-client.mjs';
-import {readB00106RecoveryConsent,readB00106AuthenticatedSuccessorConsent} from './b00106-recovery-consent-readback.mjs';
-import {isB00106SuccessorLiveEnabled,successorReviewSettings} from './b00106-successor-runtime-gate.mjs';
-import {readB00106SuccessorHostCheckpoint,deriveSuccessorManifest,requireCurrentSuccessorAuthorization} from './b00106-successor-checkpoint-client.mjs';
-import {SUCCESSOR_ACTION,inspectSuccessorReservationIntent,reserveSuccessorFromAuthenticatedConsent} from './b00106-successor-reservation.mjs';
+import {readB00106RecoveryConsent,readB00106AuthenticatedSuccessorConsent,readB00106AuthenticatedReplacementConsent} from './b00106-recovery-consent-readback.mjs';
+import {isB00106SuccessorLiveEnabled,successorReviewSettings,isB00106ReplacementLiveEnabled} from './b00106-successor-runtime-gate.mjs';
+import {readB00106SuccessorHostCheckpoint,deriveSuccessorManifest,requireCurrentSuccessorAuthorization,readB00106ReplacementOtpHostCheckpoint,readB00106ReplacementStateHostCheckpoint,requireCurrentReplacementStateAuthorization} from './b00106-successor-checkpoint-client.mjs';
+import {SUCCESSOR_ACTION,inspectSuccessorReservationIntent,reserveSuccessorFromAuthenticatedConsent,reserveReplacementFromAuthenticatedConsent} from './b00106-successor-reservation.mjs';
 import {requireSuccessorDirectTls,connectSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
+import {REPLACEMENT_ACTION,REPLACEMENT_ID} from './b00106-replacement-generation.mjs';
 const ROLES=['ai_task_b00106_v2_owner_issuer_dev','ai_task_b00106_owner_approval_reader_dev','ai_task_b00106_consent_writer_dev'];
 const TABLES=['issues','attempts','confirmations'].map(x=>'ai_task_bridge.b00106_recovery_otp_'+x);
 const fail=x=>{throw Error('B00106_RECOVERY_RUNTIME_'+x)};
@@ -26,7 +27,8 @@ const readinessSql=`SELECT r.rolname,n.nspname||'.'||c.relname AS table_name,
  WHERE r.rolname=ANY($1::text[]) AND c.oid IN (SELECT unnest($2::text[])::regclass)`;
 
 // Internal read-only state projection; callers own the dedicated TLS reader.
-export async function readB00106SuccessorGenerationState(c){
+export async function readB00106SuccessorGenerationState(c){return readGenerationState(c,SUCCESSOR_ACTION)}
+async function readGenerationState(c,action){
  const q=(await c.query(`WITH active AS (
      SELECT issue_nonce_sha256,expires_at FROM ai_task_bridge.b00106_recovery_otp_issues
      WHERE job_id=$1::uuid AND action=$2 AND expires_at>statement_timestamp()
@@ -35,17 +37,17 @@ export async function readB00106SuccessorGenerationState(c){
      (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_attempts a JOIN active i USING(issue_nonce_sha256) WHERE a.job_id=$1::uuid AND a.action=$2) AS attempts,
      (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_confirmations WHERE job_id=$1::uuid AND action=$2) AS confirmations,
      (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_issues WHERE job_id=$1::uuid AND action=$2) AS total_issues,
-     (SELECT max(expires_at) FROM active) AS active_expires_at`,['978fd789-c82f-487a-8a6c-ba5039f0bf5c',SUCCESSOR_ACTION])).rows[0];
+     (SELECT max(expires_at) FROM active) AS active_expires_at`,['978fd789-c82f-487a-8a6c-ba5039f0bf5c',action])).rows[0];
  if(!q||![q.issues,q.attempts,q.confirmations].every(x=>x===0||x===1)||q.attempts>q.issues||
  !Number.isSafeInteger(q.total_issues)||q.total_issues<q.issues||q.confirmations>q.total_issues||
  (q.issues===1)!==(q.active_expires_at instanceof Date))fail('GENERATION_STATE_INVALID');
  return Object.freeze({...q,active_expires_at:q.active_expires_at?.toISOString()??null});
 }
 
-function createRuntimePorts(successor=false){
+function createRuntimePorts(successor=false,replacement=false){
  const e=process.env;
- if(!(successor?isB00106SuccessorLiveEnabled(e):isB00106RecoveryLiveEnabled(e)))return Object.freeze({});
- const action=successor?SUCCESSOR_ACTION:'APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1';
+ if(!(replacement?isB00106ReplacementLiveEnabled(e):successor?isB00106SuccessorLiveEnabled(e):isB00106RecoveryLiveEnabled(e)))return Object.freeze({});
+ const action=replacement?REPLACEMENT_ACTION:successor?SUCCESSOR_ACTION:'APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1';
  const base=createB00106OwnerRuntimePorts();
  if(!base.withIssuer||!base.withApprovalReader||!base.reserveHttpAttemptOnce||!base.deliverOwnerOtp||
  !base.secretBase64url||!base.preflightConfirmedConsent)return Object.freeze({});
@@ -67,7 +69,30 @@ function createRuntimePorts(successor=false){
     if(!ROLES.includes(r.rolname)||!TABLES.includes(r.table_name)||r.scoped!==true||r.rls!==true||
      r.ins!==(r.rolname===writer)||r.sel!==(r.rolname===ROLES[1])||r.extra!==false)fail('ROLE_DRIFT');
    }
-   const q=successor?await readB00106SuccessorGenerationState(c):
+   if(replacement){
+    // The reviewed candidate changes ONLY these three CHECKs and six
+    // policies. Do not report readiness while the active ledger still
+    // rejects or hides the fixed replacement action.
+    const actions=['APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1',
+     ...[1,2,3,4].map(n=>'APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V'+n),REPLACEMENT_ACTION];
+    const list=xs=>xs.map(x=>"'"+x+"'::text").join(', ');
+    const check='CHECK ((action = ANY (ARRAY['+list(actions)+'])))';
+    const prefix="((job_id = '978fd789-c82f-487a-8a6c-ba5039f0bf5c'::uuid) AND (action = ANY (ARRAY[";
+    const read=prefix+list(actions)+'])))',insert=prefix+list([actions[0],actions[4],REPLACEMENT_ACTION])+'])))';
+    const r=await c.query(`SELECT count(*)::int AS n FROM (VALUES
+      ('issues','issue','ai_task_b00106_v2_owner_issuer_dev'),('attempts','attempt','ai_task_b00106_v2_owner_issuer_dev'),
+      ('confirmations','confirmation','ai_task_b00106_consent_writer_dev')) t(suffix,stem,writer)
+     WHERE EXISTS(SELECT 1 FROM pg_constraint c WHERE c.conrelid=to_regclass('ai_task_bridge.b00106_recovery_otp_'||t.suffix)
+      AND c.conname='b00106_recovery_otp_'||t.suffix||'_action_check' AND c.convalidated AND c.contype='c' AND pg_get_constraintdef(c.oid)=$1)
+     AND (SELECT count(*) FROM pg_policies p WHERE p.schemaname='ai_task_bridge' AND p.tablename='b00106_recovery_otp_'||t.suffix)=2
+     AND EXISTS(SELECT 1 FROM pg_policies p WHERE p.schemaname='ai_task_bridge' AND p.tablename='b00106_recovery_otp_'||t.suffix
+      AND p.policyname='b00106_recovery_'||t.stem||'_insert' AND p.cmd='INSERT' AND p.permissive='PERMISSIVE' AND p.qual IS NULL AND p.roles=ARRAY[t.writer::name] AND p.with_check=$2)
+     AND EXISTS(SELECT 1 FROM pg_policies p WHERE p.schemaname='ai_task_bridge' AND p.tablename='b00106_recovery_otp_'||t.suffix
+      AND p.policyname='b00106_recovery_'||t.stem||'_read' AND p.cmd='SELECT' AND p.permissive='PERMISSIVE' AND p.with_check IS NULL AND p.roles=ARRAY['ai_task_b00106_owner_approval_reader_dev'::name] AND p.qual=$3)`,
+     [check,insert,read]);
+    if(r.rowCount!==1||r.rows[0]?.n!==3)fail('REPLACEMENT_LEDGER_LAYOUT_NOT_APPLIED');
+   }
+   const q=successor?await readGenerationState(c,action):
     (await c.query("SELECT (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_issues WHERE job_id=$1::uuid AND action=$2) AS issues,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_attempts WHERE job_id=$1::uuid AND action=$2) AS attempts,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_confirmations WHERE job_id=$1::uuid AND action=$2) AS confirmations",['978fd789-c82f-487a-8a6c-ba5039f0bf5c',action])).rows[0];
    if(!q||![q.issues,q.attempts,q.confirmations].every(x=>x===0||x===1)||q.attempts>q.issues||(!successor&&q.confirmations>q.attempts))fail('LEDGER_STATE_INVALID');
    await c.query('ROLLBACK');return Object.freeze(q);
@@ -84,7 +109,7 @@ function createRuntimePorts(successor=false){
  };
  const readCurrentReview=()=>readB00106RecoveryGithubReview(successor?successorReviewSettings():{prNumber:Number(e.B00106_RECOVERY_REVIEW_PR),
    candidateSha:e.B00106_RECOVERY_REVIEW_HEAD,expectedMergeSha:e.B00106_RECOVERY_REVIEW_MERGE});
- const readCurrentSnapshot=successor?readB00106SuccessorHostCheckpoint:readB00106RecoveryHostCheckpoint;
+ const readCurrentSnapshot=replacement?readB00106ReplacementOtpHostCheckpoint:successor?readB00106SuccessorHostCheckpoint:readB00106RecoveryHostCheckpoint;
  // Internal evidence input only. A producer must separately verify the
  // current state under its atomic fence; this reader grants no dispatch.
  const readConfirmedRecoveryConsent=async()=>{
@@ -92,7 +117,7 @@ function createRuntimePorts(successor=false){
   const checkpoint=await readCurrentSnapshot();
   let client;try{
    client=await base.withApprovalReader();
-   return successor?await readB00106AuthenticatedSuccessorConsent({client,checkpoint,reviewEvidence,
+   return replacement?await readB00106AuthenticatedReplacementConsent({client,checkpoint,reviewEvidence}):successor?await readB00106AuthenticatedSuccessorConsent({client,checkpoint,reviewEvidence,
     authorizationManifest:deriveSuccessorManifest(checkpoint,reviewEvidence)}):await readB00106RecoveryConsent({client,checkpoint,reviewEvidence});
   }finally{if(client)await client.end().catch(()=>{})}
  };
@@ -135,15 +160,42 @@ function createRuntimePorts(successor=false){
    return match(await readCurrentSnapshot(),committed.receiptId);
   }finally{await Promise.allSettled([reader,writer].filter(Boolean).map(c=>c.end()))}
  };
+ const reconcileReplacement=async({reviewEvidence:providedReview,reserve=false}={})=>{
+  if(!replacement||!isB00106ReplacementLiveEnabled())fail('REPLACEMENT_RUNTIME_UNMOUNTED');
+  let writer,reader;
+  try{
+   const reviewEvidence=providedReview??await readCurrentReview();
+   const match=async expected=>{
+    const checkpoint=await readB00106ReplacementStateHostCheckpoint();
+    const a=requireCurrentReplacementStateAuthorization({checkpoint,reviewEvidence});
+    if(checkpoint.replacementStatus!=='BLOCKED'||
+     (expected&&(a.reservation.receiptId!==expected.receiptId||a.reservation.reservationSha256!==expected.reservationSha256)))
+     fail('INDEPENDENT_REPLACEMENT_RESERVATION_REQUIRED');
+    return Object.freeze({kind:'B00106_REPLACEMENT_RESERVED',successorId:REPLACEMENT_ID,receiptId:a.reservation.receiptId,
+     reservationSha256:a.reservation.reservationSha256,independentReservationVerified:true,
+     grantsClaim:false,grantsExecution:false,grantsAck:false,fixtureOnly:false});
+   };
+   if(!reserve)return match();
+   // Resolve any prior committed reservation before attempting a new write.
+   try{return await match()}catch{}
+   writer=await connectSuccessorRuntimeWriter();reader=await base.withApprovalReader();
+   const checkpoint=await readB00106ReplacementOtpHostCheckpoint();
+   const consent=await readB00106AuthenticatedReplacementConsent({client:reader,checkpoint,reviewEvidence});
+   let committed;
+   try{committed=await reserveReplacementFromAuthenticatedConsent({client:writer,readback:consent})}
+   catch(e){try{return await match()}catch{throw e}}
+   return match(committed);
+  }finally{await Promise.allSettled([reader,writer].filter(Boolean).map(c=>c.end()))}
+ };
  return Object.freeze({
   candidateSha:successor?e.B00106_SUCCESSOR_REVIEW_HEAD:e.B00106_RECOVERY_REVIEW_HEAD,secretBase64url:base.secretBase64url,
   withIssuer:base.withIssuer,withConsentWriter,withReader:base.withApprovalReader,
   deliverOwnerOtp:({owner}={})=>base.deliverOwnerOtp({owner,purpose:successor?'successor':'recovery'}),reserveHttpAttemptOnce:base.reserveHttpAttemptOnce,
   preflightLedger,preflightWriters,readLedgerState,readCurrentSnapshot,
   readCurrentReview,readConfirmedRecoveryConsent,...(successor?{
-   reserveConfirmedSuccessor:({reviewEvidence}={})=>reconcileConfirmedSuccessor({reviewEvidence,reserve:true}),
-   readConfirmedSuccessorReservation:()=>reconcileConfirmedSuccessor({reserve:false})}:{})
+   reserveConfirmedSuccessor:({reviewEvidence}={})=>(replacement?reconcileReplacement:reconcileConfirmedSuccessor)({reviewEvidence,reserve:true}),
+   readConfirmedSuccessorReservation:()=>(replacement?reconcileReplacement:reconcileConfirmedSuccessor)({reserve:false})}:{})
  });
 }
 export const createB00106RecoveryRuntimePorts=()=>createRuntimePorts(false);
-export const createB00106SuccessorRuntimePorts=()=>createRuntimePorts(true);
+export const createB00106SuccessorRuntimePorts=()=>createRuntimePorts(true,process.env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true');

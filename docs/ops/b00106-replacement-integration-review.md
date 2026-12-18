@@ -172,3 +172,66 @@ Fresh actual host custody and independently verified exclusion of that
 operation are still required before permitting an operational OTP, reservation
 or lifecycle. The hosted write/OTP/ACK paths remain disabled for replacement.
 No merge, deployment, active database change, role renewal or worker activation.
+
+## Follow-up operational admission: bind reviewed replacement custody to OTP manifest (NO GO)
+
+The previous operational preflight had verified the original managed legacy
+exclusion, not the later archived V4 successor. It now reuses the same fixed
+root-owned activation directory and protected-file loader to require
+`replacement-exclusion.json`, with canonical bytes and root-only permissions.
+This is a separately collected **administrative observation**, not a new signer
+or an automatic receipt generator. It must be bound to the exact archived
+successor and new fixed replacement, reviewed candidate/merge, runtime config,
+legacy exclusion receipt and the three archived DB digests observed in the
+independent read-only transaction. It must record fresh observation (maximum
+one hour, future tolerance five seconds), zero managed old execution processes,
+services and scheduled execution tasks, revoked old admission, protected
+archive ACL verification and independent administrator readback. A read-only
+audit task is not an execution task. Absence of a matching process or a chat
+transcript alone does not establish revocation/custody; do not manufacture this
+file from assertions or test examples. It proves only managed exclusion, not
+arbitrary OS execution security.
+
+The same preflight reuses the existing GitHub read-only review adapter and
+existing successor review settings. Exact PR head and merge must match the
+root plan; independently approved merged DEV PR and both exact CI checks are
+required, with a fresh authenticated review at use. The existing generation
+proposal now binds the verified review digest and the new exclusion receipt
+digest to the exact archive, parent and predecessor. Only the proposal digest
+is returned; the CLI prints only PASS/NO_GO, never root receipt bytes or DB
+record payloads. The proposal remains explicitly NO_GO and has no OTP,
+reservation, claim, execution or ACK authority.
+
+## Operational source composition (default off)
+
+This candidate uses the existing Owner OTP HTTP route, delivery provider,
+ledger writer and independent reader; it does not create a second OTP
+service. The server chooses the fixed replacement action; a replacement
+ticket cannot be confirmed as V4. After confirmation the authenticated
+consent readback binds the issue, attempt and confirmation records to the
+exact replacement manifest, independently reviewed source and current root
+checkpoint. Replacement is one-shot: an uncertain or consumed attempt must
+not be blindly retried.
+
+The existing successor reservation writer verifies fresh consent and archive
+fences inside a bounded serializable transaction. The root observer must
+read the exact persisted reservation and event history independently; local
+insert success cannot grant claim authority. Existing root checkpoint and
+receiver services use generation-specific coordinator and receiver journal
+directories. Existing lifecycle and final acceptance transactions require the
+authentic replacement checkpoint, exact registry readback and independent
+native evidence. The final ACK/acceptance transaction remains the only path
+to logical PASS. Generic bridge intake denies the reserved replacement
+namespace.
+
+The new B00106_REPLACEMENT_RUNTIME_ENABLED flag defaults off and is in
+addition to the existing reviewed runtime controls. OTP/reservation requires
+execution and receiver execution explicitly disabled. Actual execution
+and ACK remain separately gated. The distinct root-protected exclusion
+receipt, plan and journals must be independently provisioned; no test or
+source command produces operational custody evidence. The exact ledger DDL,
+RLS permissions, authenticated observer, review, runtime configuration and
+operator custody must be verified before operational use. No deployment,
+database mutation, observer renewal, worker activation, or receipt creation
+is performed by this PR. The fixture remains isolated; fixture results,
+a successful build or an HTTP response are not actual ACK evidence.

@@ -22,7 +22,7 @@ import {requireB00106RecoveryGithubReview} from './b00106-recovery-github-review
 import {SUCCESSOR_ACTION,successorAuthorizationManifest,inspectSuccessorParentFacts} from './b00106-successor-reservation.mjs';
 import {inspectB00106SuccessorPredecessor} from './b00106-successor-predecessor.mjs';
 import {isB00106SuccessorLiveEnabled} from './b00106-successor-runtime-gate.mjs';
-import {requireCurrentSuccessorAuthorization} from './b00106-successor-checkpoint-client.mjs';
+import {requireCurrentSuccessorAuthorization,requireCurrentReplacementOtpAuthorization} from './b00106-successor-checkpoint-client.mjs';
 
 import {REPLACEMENT_ACTION,buildReplacementGenerationProposal} from './b00106-replacement-generation.mjs';
 import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
@@ -487,6 +487,25 @@ function replacementContext(input,at,mac){
 const replacementProfile=Object.freeze({action:REPLACEMENT_ACTION,
  kind:'B00106_REPLACEMENT_OWNER_OTP_TICKET',prefix:'b00106-replacement-v1',
  domain:'REPLACEMENT',context:replacementContext,label:'pengganti'});
+// Fixed operational profile: no caller archive, fixture clocks or proposed
+// digest is trusted. The authenticated root checkpoint and independent review
+// supply the same manifest consumed by the existing one-shot crypto.
+function replacementLiveContext(input,at,mac){
+ if(input.env!==process.env||input.explicitAction!==REPLACEMENT_ACTION)
+  deny('REPLACEMENT_EXACT_LIVE_ACTION_REQUIRED');
+ const current=requireCurrentReplacementOtpAuthorization({checkpoint:input.hostCheckpoint,
+  reviewEvidence:input.reviewEvidence,now:at});
+ const p=current.checkpoint,m=current.manifest;
+ if(input.dbObservedAt!==p.dbObservedAt)deny('REPLACEMENT_CURRENT_DB_CLOCK_REQUIRED');
+ const owner=actor({user:input.user,sessionToken:input.sessionToken,env:input.env,nowMs:at,mac});
+ return {owner,bindings:{sourceCommit:POSTNATIVE_SOURCE,candidateSha:m.candidateSha,
+  snapshotSha256:current.manifestSha256,historicalReceiptSha256:m.archivedReceiptSha256,
+  reviewEvidenceSha256:m.reviewEvidenceSha256,ownerId:owner.ownerId,ownerAuthSupabaseId:owner.ownerAuthSupabaseId,
+  ownerAuthVerifiedAt:owner.ownerAuthVerifiedAt,ownerEmailHmac:owner.ownerEmailHmac,ownerSessionHmac:owner.ownerSessionHmac}};
+}
+const replacementLiveProfile=Object.freeze({...replacementProfile,context:replacementLiveContext});
+export const issueB00106ReplacementOwnerOtp=(input={})=>issueGenerationOwnerOtp(input,replacementLiveProfile);
+export const confirmB00106ReplacementOwnerOtpOnce=(input={})=>confirmGenerationOwnerOtpOnce(input,replacementLiveProfile);
 const recoveryProfile=Object.freeze({action:B00106_RECOVERY_OWNER_OTP_ACTION,
  kind:'B00106_RECOVERY_OWNER_OTP_TICKET',prefix:'b00106-recovery-v1',
  domain:'RECOVERY',context:recoveryContext,label:'pemulihan'});

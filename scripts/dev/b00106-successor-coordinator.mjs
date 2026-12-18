@@ -4,6 +4,7 @@
 // outcomes are reconciled by readback, never silently retried.
 import {B006_BATCH,B006_JOB,B006_WORKER,B006_RETIRED_OPERATION,scopeFor,canonicalJson,evidenceHash,findProof,artifactPath}
  from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {REPLACEMENT_ID,replacementIdentity} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
 import {successorIdentity} from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
 import {sourcePlan,workerInstruction,assertBudget} from './b00106-openai-solution-orchestration.mjs';
 import {inspectSuccessorNativePhase} from './b00106-successor-native-readback.mjs';
@@ -70,7 +71,7 @@ export function successorTransport({token,kind,enabled,fetchImpl=fetch}={}){
  };
 }
 export function createSuccessorCoordinator({config,manifest,successorId,store,request,readBundle,writeHandoff,stageSolution,now=Date.now}={}){
- const identity=successorIdentity(successorId),scope=scopeFor(successorId);
+ const identity=(successorId===REPLACEMENT_ID?replacementIdentity():successorIdentity(successorId)),scope=scopeFor(successorId);
  const plan=sourcePlan(config,manifest),planHash=evidenceHash({config,plan,identity});
  if(!store?.readEntry||!store?.writeState||!store?.withLock||typeof request!=='function'||typeof now!=='function')
   deny('DURABLE_STORE_REQUIRED');
@@ -212,3 +213,4 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
   'record-execute':()=>locked((s,save)=>record(s,save,'execute','result','execution',required(s,'claim-remedial').task,required(s,'failure').proof,required(s,'plan').proof))
  });
 }
+
