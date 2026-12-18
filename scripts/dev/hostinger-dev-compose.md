@@ -24,3 +24,53 @@ python3 -I -B scripts/dev/hostinger-dev-compose-test.py
 bash scripts/dev/test-hostinger-dev-sha-pin-isolated.sh
 node --test scripts/dev/verify-hostinger-dev-ci-run.test.mjs
 ```
+
+## Aktivasi autentikasi GitHub App CST-DEV (review terpisah)
+
+Pengecualian perubahan konfigurasi yang sempit, hanya pada transisi versi
+yang sudah dilindungi plan, exclusion receipt, CI dan review independen.
+Aplikasi privat CST DEV B00106 Review (App ID 6283799, installation ID
+194490953) dipasang hanya pada Travelintrips/AI-Task-Hub dengan akses
+Pull requests, Checks, Metadata read-only. Nama dan ID adalah metadata
+publik, bukan rahasia.
+
+* Overlay versi tetap menggunakan path root-only yang sudah diizinkan.
+  Selain lima pin rilis yang ada, transisi awal hanya boleh menambahkan
+  tiga variabel berikut dan satu bind mount file read-only:
+  `B00106_GITHUB_APP_REVIEW_AUTH_ENABLED=true`,
+  `B00106_GITHUB_APP_ID=6283799`,
+  `B00106_GITHUB_APP_INSTALLATION_ID=194490953`.
+* Contoh struktur satu volume Compose (bukan perintah provisioning):
+
+  ```yaml
+  - type: bind
+    source: /etc/ai-task/b00106-github-review-app/runtime/b00106-github-review-app-key
+    target: /run/credentials/b00106-github-review-app-key
+    read_only: true
+    bind:
+      create_host_path: false
+  ```
+
+* Salinan node (UID 1000) dan salinan root untuk pemeriksa host harus
+  file reguler terpisah, mode 0400, parent langsung root mode 0700,
+  tanpa symlink/hardlink, isi identik. Salinan host harus diprovisikan
+  sementara melalui custody operator pada
+  `/run/credentials/b00106-github-review-root/b00106-github-review-app-key`.
+  Tidak ada pemindahan key, provisioning, atau secret di source/CI.
+  Host planner membaca hanya path ini dan menjalankan adapter yang sama
+  dengan konfigurasi DEV yang tetap. Runtime menerima mount file,
+  bukan seluruh direktori credential. Tidak ada fallback anonim ketika
+  aktif. Jangan memakai private key yang pernah dikirim melalui chat.
+* Planner menolak downgrade, ID berbeda, credential path yang dipilih
+  caller, mount tulis, mount tambahan, non-node image, serta perubahan
+  env atau service lain. Perubahan/rotasi salinan key di antara dua
+  pemeriksaan menyebabkan fingerprint berbeda; ulangi preflight resmi.
+  Tidak ada perubahan izin worker, receiver, coordinator, B001-07, PROD,
+  OTP, database atau migration. Current-version check dengan auth aktif
+  juga membutuhkan custody dan review live.
+* Plan dan exclusion receipt PR lama tidak boleh dipakai ulang. Perlu
+  review independen untuk commit baru, CI exact SHA, bukti DELL baru dan
+  preflight operasional resmi. Rollback mempertahankan image lama dan
+  seluruh bukti lama. Jangan mengubah plan, credential path, atau observer
+  hanya untuk menyiasati HOLD. Provisioning live, unit checkpoint,
+  rollback, dan aktivasi owner tetap merupakan tahapan terpisah.
