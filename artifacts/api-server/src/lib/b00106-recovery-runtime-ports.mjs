@@ -10,6 +10,7 @@ import {isB00106SuccessorLiveEnabled,successorReviewSettings,isB00106Replacement
 import {readB00106SuccessorHostCheckpoint,deriveSuccessorManifest,requireCurrentSuccessorAuthorization,readB00106ReplacementOtpHostCheckpoint,readB00106ReplacementStateHostCheckpoint,requireCurrentReplacementStateAuthorization} from './b00106-successor-checkpoint-client.mjs';
 import {SUCCESSOR_ACTION,inspectSuccessorReservationIntent,reserveSuccessorFromAuthenticatedConsent,reserveReplacementFromAuthenticatedConsent} from './b00106-successor-reservation.mjs';
 import {requireSuccessorDirectTls,connectSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
+import {replacementOtpPolicy,requireReplacementReissueLayout} from './b00106-replacement-reissue-policy.mjs';
 import {REPLACEMENT_ACTION,REPLACEMENT_ID} from './b00106-replacement-generation.mjs';
 const ROLES=['ai_task_b00106_v2_owner_issuer_dev','ai_task_b00106_owner_approval_reader_dev','ai_task_b00106_consent_writer_dev'];
 const TABLES=['issues','attempts','confirmations'].map(x=>'ai_task_bridge.b00106_recovery_otp_'+x);
@@ -28,6 +29,7 @@ const readinessSql=`SELECT r.rolname,n.nspname||'.'||c.relname AS table_name,
 
 // Internal read-only state projection; callers own the dedicated TLS reader.
 export async function readB00106SuccessorGenerationState(c){return readGenerationState(c,SUCCESSOR_ACTION)}
+export async function readB00106ReplacementGenerationState(c){return readGenerationState(c,REPLACEMENT_ACTION)}
 async function readGenerationState(c,action){
  const q=(await c.query(`WITH active AS (
      SELECT issue_nonce_sha256,expires_at FROM ai_task_bridge.b00106_recovery_otp_issues
@@ -37,11 +39,14 @@ async function readGenerationState(c,action){
      (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_attempts a JOIN active i USING(issue_nonce_sha256) WHERE a.job_id=$1::uuid AND a.action=$2) AS attempts,
      (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_confirmations WHERE job_id=$1::uuid AND action=$2) AS confirmations,
      (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_issues WHERE job_id=$1::uuid AND action=$2) AS total_issues,
+     (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_attempts WHERE job_id=$1::uuid AND action=$2) AS total_attempts,
      (SELECT max(expires_at) FROM active) AS active_expires_at`,['978fd789-c82f-487a-8a6c-ba5039f0bf5c',action])).rows[0];
  if(!q||![q.issues,q.attempts,q.confirmations].every(x=>x===0||x===1)||q.attempts>q.issues||
  !Number.isSafeInteger(q.total_issues)||q.total_issues<q.issues||q.confirmations>q.total_issues||
  (q.issues===1)!==(q.active_expires_at instanceof Date))fail('GENERATION_STATE_INVALID');
- return Object.freeze({...q,active_expires_at:q.active_expires_at?.toISOString()??null});
+ if(action===REPLACEMENT_ACTION)replacementOtpPolicy(q);
+ const {total_attempts,...rest}=q;
+ return Object.freeze({...rest,...(action===REPLACEMENT_ACTION?{total_attempts}:{}),active_expires_at:q.active_expires_at?.toISOString()??null});
 }
 
 function createRuntimePorts(successor=false,replacement=false){
@@ -91,6 +96,7 @@ function createRuntimePorts(successor=false,replacement=false){
       AND p.policyname='b00106_recovery_'||t.stem||'_read' AND p.cmd='SELECT' AND p.permissive='PERMISSIVE' AND p.with_check IS NULL AND p.roles=ARRAY['ai_task_b00106_owner_approval_reader_dev'::name] AND p.qual=$3)`,
      [check,insert,read]);
     if(r.rowCount!==1||r.rows[0]?.n!==3)fail('REPLACEMENT_LEDGER_LAYOUT_NOT_APPLIED');
+    await requireReplacementReissueLayout(c);
    }
    const q=successor?await readGenerationState(c,action):
     (await c.query("SELECT (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_issues WHERE job_id=$1::uuid AND action=$2) AS issues,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_attempts WHERE job_id=$1::uuid AND action=$2) AS attempts,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_confirmations WHERE job_id=$1::uuid AND action=$2) AS confirmations",['978fd789-c82f-487a-8a6c-ba5039f0bf5c',action])).rows[0];

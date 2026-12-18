@@ -1,3 +1,4 @@
+import {replacementOtpPolicy} from './b00106-replacement-reissue-policy.mjs';
 // CST-DEV recovery OTP composition. Live only with reviewed image and DEV flag.
 // Reuses existing Google Owner/SMTP/rate ports and purpose-scoped ledger.
 // The server-owned runtime binding provides independent live connections.
@@ -91,7 +92,8 @@ function createGenerationOtpHandlers({env=process.env,getPorts,verifyOwner,now=D
    if(!fixtureOnly()||(successor&&typeof p.readLedgerState==='function')){
     if(typeof p.readLedgerState!=='function')return deny(res,503,'B00106_RECOVERY_LEDGER_UNAVAILABLE');
     const state=await p.readLedgerState();
-    if(state.confirmations===1||(!successor&&state.attempts===1)){
+    const reissue=replacement?replacementOtpPolicy(state):null;
+    if(state.confirmations===1||(replacement&&reissue.terminal)||(!successor&&state.attempts===1)){
      // Never mutate on GET. A confirmed V4 is not a reserved successor
      // until the exact live independent observer says it is.
      let successorReserved=false;
@@ -111,11 +113,11 @@ function createGenerationOtpHandlers({env=process.env,getPorts,verifyOwner,now=D
     const checkpoint=await p.readCurrentSnapshot();
     if(replacement)requireCurrentReplacementOtpAuthorization({checkpoint,reviewEvidence:review});
     else if(successor&&!fixtureOnly())requireCurrentSuccessorAuthorization({checkpoint,reviewEvidence:review,authorizationManifest:deriveSuccessorManifest(checkpoint,review),requireUnreserved:true});
-    return res.status(200).json({kind:STATUS_KIND,configured:replacement?state.confirmations===0&&state.attempts===0&&(state.total_issues===0||state.issues===1):!successor||state.attempts===0,
+    return res.status(200).json({kind:STATUS_KIND,configured:replacement?(reissue.mayIssue||reissue.mayConfirm):!successor||state.attempts===0,
      action:ACTION,candidateSha:p.candidateSha,csrf:csrf(jwt,env.B00106_OWNER_CSRF_SECRET_BASE64URL,successor,replacement),
-     ...flags,sourceOnly:fixtureOnly(),issueAlreadyReserved:replacement?state.total_issues>0:state.issues===1,
+     ...flags,sourceOnly:fixtureOnly(),issueAlreadyReserved:replacement?reissue.issueAlreadyReserved:state.issues===1,
      ...(successor?{activeExpiresAt:state.active_expires_at??null,attemptConsumed:state.attempts===1,
-       retryAfterExpiry:!replacement&&state.issues===1,previousGenerations:state.total_issues-state.issues}:{})});
+       retryAfterExpiry:replacement?reissue.retryAfterExpiry:state.issues===1,previousGenerations:state.total_issues-state.issues}:{})});
    }
    return res.status(200).json({kind:STATUS_KIND+'_SOURCE_ONLY',configured:true,
     action:ACTION,candidateSha:p.candidateSha,csrf:csrf(jwt,env.B00106_OWNER_CSRF_SECRET_BASE64URL,successor,replacement),...flags});
@@ -144,8 +146,9 @@ function createGenerationOtpHandlers({env=process.env,getPorts,verifyOwner,now=D
    if(!fixtureOnly()||(successor&&typeof p.readLedgerState==='function')){
     if(typeof p.readLedgerState!=='function')return deny(res,503,'B00106_RECOVERY_LEDGER_UNAVAILABLE');
     const state=await p.readLedgerState();
-    if(state.attempts!==0||state.confirmations!==0||
-      (phase==='issue'?(replacement?state.total_issues!==0:state.issues!==0):state.issues!==1))
+    const reissue=replacement?replacementOtpPolicy(state):null;
+    if(replacement?!(phase==='issue'?reissue.mayIssue:reissue.mayConfirm):
+      (state.attempts!==0||state.confirmations!==0||(phase==='issue'?state.issues!==0:state.issues!==1)))
      return deny(res,409,'B00106_RECOVERY_ONE_SHOT_STATE_DENIED');
    }
    const owner=await verifyOwner({req,googleAccessToken:b.googleAccessToken});
