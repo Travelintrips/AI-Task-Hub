@@ -56,13 +56,14 @@ async function persistAndRead(p,record,kind,successor=false,replacement=false,au
   const saved=await write({client:writer,record,...(replacement?{authority}:{})});
   if(saved?.accepted!==true||saved.rowCount!==1)return {accepted:false,rowCount:0};
   await writer.end();const previousWriter=writer;writer=null;
-  reader=await p.withReader();
-  if(reader===previousWriter)throw Error('B00106_RECOVERY_INDEPENDENT_CLIENT_REQUIRED');
   const read=replacement?(kind==='issue'?readB00106ReplacementIssue:kind==='confirm'?readB00106ReplacementConfirmation:readB00106ReplacementAttempt):successor?
    (kind==='issue'?readB00106SuccessorIssue:kind==='confirm'?readB00106SuccessorConfirmation:readB00106SuccessorAttempt):
    (kind==='issue'?readB00106RecoveryIssue:kind==='confirm'?readB00106RecoveryConfirmation:readB00106RecoveryAttempt);
-  let refreshed;
-  if(replacement){const reviewEvidence=await p.readCurrentReview();refreshed={reviewEvidence,checkpoint:await p.readCurrentSnapshot()};}
+  const refreshedReview=replacement?await p.readCurrentReview():null;
+  reader=await p.withReader();
+  if(reader===previousWriter)throw Error('B00106_RECOVERY_INDEPENDENT_CLIENT_REQUIRED');
+  // Read the short-lived checkpoint AFTER queue admission, not before.
+  const refreshed=replacement?{reviewEvidence:refreshedReview,checkpoint:await p.readCurrentSnapshot()}:undefined;
   const proof=await read({client:reader,record,...(replacement?{authority:refreshed}:{})});
   if(proof?.exactMatch!==true||proof.recordKind!==kind||proof.grantsClaim!==false||
      proof.ownerApprovalRecorded!==false)throw Error('B00106_RECOVERY_READBACK_DENIED');
@@ -117,11 +118,11 @@ function createGenerationOtpHandlers({env=process.env,getPorts,verifyOwner,now=D
      action:ACTION,candidateSha:p.candidateSha,csrf:csrf(jwt,env.B00106_OWNER_CSRF_SECRET_BASE64URL,successor,replacement),
      ...flags,sourceOnly:fixtureOnly(),issueAlreadyReserved:replacement?reissue.issueAlreadyReserved:state.issues===1,
      ...(successor?{activeExpiresAt:state.active_expires_at??null,attemptConsumed:state.attempts===1,
-       retryAfterExpiry:replacement?reissue.retryAfterExpiry:state.issues===1,previousGenerations:state.total_issues-state.issues}:{})});
+       retryAfterExpiry:replacement?reissue.retryAfterExpiry:state.issues===1,...(replacement&&state.recent_issues!==undefined?{cooldownActive:state.issues===0&&!reissue.terminal&&state.recent_issues>=2}:{}),previousGenerations:state.total_issues-state.issues}:{})});
    }
    return res.status(200).json({kind:STATUS_KIND+'_SOURCE_ONLY',configured:true,
     action:ACTION,candidateSha:p.candidateSha,csrf:csrf(jwt,env.B00106_OWNER_CSRF_SECRET_BASE64URL,successor,replacement),...flags});
-  }catch{return deny(res,503,'B00106_RECOVERY_PORTS_NOT_READY')}
+  }catch(e){return deny(res,503,e?.message==='B00106_APPROVAL_READER_TLS_BUSY'?'B00106_OTP_READER_BUSY':'B00106_RECOVERY_PORTS_NOT_READY')}
  };
  const operation=phase=>async(req,res)=>{
   res.set('Cache-Control','private, no-store');

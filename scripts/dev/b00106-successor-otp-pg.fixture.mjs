@@ -438,8 +438,8 @@ export async function runReplacementOtpRegistryFixture({admin,Client,dsn,fixture
    }catch(e){await admin.query('ROLLBACK');throw e}
   };
   const apply=()=>reviewSql(reissueSql,'DISPOSABLE_ONLY'),rollback=()=>reviewSql(inverse,'DISPOSABLE_ROLLBACK');
-  const checkLayout=()=>withRole(READER,async c=>{await c.query('BEGIN READ ONLY');try{return await requireReplacementReissueLayout(c)}finally{await c.query('ROLLBACK')}});
-  const status=()=>withRole(READER,readB00106ReplacementGenerationState);
+  const checkLayout=(cooldown=false)=>withRole(READER,async c=>{await c.query('BEGIN READ ONLY');try{return await requireReplacementReissueLayout(c,{cooldown})}finally{await c.query('ROLLBACK')}});
+  const status=()=>withRole(READER,c=>readB00106ReplacementGenerationState(c,{cooldown:reissue}));
   const prior=label=>evidenceHash('expired-reissue:'+label);
   let oldRow;
   if(reissue){
@@ -448,7 +448,7 @@ export async function runReplacementOtpRegistryFixture({admin,Client,dsn,fixture
    // Seed an expired historical replacement before the reviewed PG17 DDL.
    await admin.query(`INSERT INTO ai_task_bridge.b00106_recovery_otp_issues
     (job_id,action,historical_receipt_sha256,snapshot_sha256,candidate_sha,review_evidence_sha256,ticket_sha256,issue_nonce_sha256,owner_session_sha256,issued_at,expires_at,created_at)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,statement_timestamp()-interval '6 minutes',statement_timestamp()-interval '1 minute',statement_timestamp()-interval '5 minutes 59 seconds')`,
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,statement_timestamp()-interval '21 minutes',statement_timestamp()-interval '16 minutes',statement_timestamp()-interval '20 minutes 59 seconds')`,
     [PARENT,REPLACEMENT_ACTION,prior('receipt'),prior('manifest'),'f'.repeat(40),prior('review'),prior('ticket'),prior('nonce'),prior('session')]);
    oldRow=one(await admin.query("SELECT to_jsonb(i) AS row FROM ai_task_bridge.b00106_recovery_otp_issues i WHERE issue_nonce_sha256=$1",[prior('nonce')])).row;
    await withRole(READER,async c=>{
@@ -471,6 +471,29 @@ export async function runReplacementOtpRegistryFixture({admin,Client,dsn,fixture
    try{await assert.rejects(checkLayout(),/LAYOUT_NOT_APPLIED/)}finally{await admin.query('ALTER TABLE ai_task_bridge.b00106_recovery_otp_issues ENABLE TRIGGER b00106_otp_replacement_issue_guard')}
    assert.equal(await checkLayout(),true);
    console.log('REPLACEMENT_REISSUE_EXACT_LAYOUT_AND_DRIFT_GUARD_PASS');
+   // Test-only historical second expired issue, representing the actual incident.
+   // This database is disposable; never manipulate historical production rows.
+   await admin.query('ALTER TABLE ai_task_bridge.b00106_recovery_otp_issues DISABLE TRIGGER b00106_otp_replacement_issue_guard');
+   try{
+    await admin.query(`INSERT INTO ai_task_bridge.b00106_recovery_otp_issues
+      (job_id,action,historical_receipt_sha256,snapshot_sha256,candidate_sha,review_evidence_sha256,ticket_sha256,issue_nonce_sha256,owner_session_sha256,issued_at,expires_at,created_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,statement_timestamp()-interval '42 minutes',statement_timestamp()-interval '37 minutes',statement_timestamp()-interval '41 minutes 59 seconds')`,
+      [PARENT,REPLACEMENT_ACTION,prior('receipt2'),prior('manifest2'),'e'.repeat(40),prior('review2'),prior('ticket2'),prior('nonce2'),prior('session2')]);
+   }finally{await admin.query('ALTER TABLE ai_task_bridge.b00106_recovery_otp_issues ENABLE TRIGGER b00106_otp_replacement_issue_guard')}
+   const cooldownApply=file('b00106-otp-cooldown-cstdev-review-apply.sql'),cooldownRollback=file('b00106-otp-cooldown-cstdev-review-rollback.sql');
+   const runCooldown=async sql=>{
+    await admin.query('BEGIN');
+    try{await admin.query("SET LOCAL cst.b00106_otp_cooldown_fixture='DISPOSABLE_ONLY'");await admin.query(sql);await admin.query('COMMIT');}
+    catch(e){await admin.query('ROLLBACK');throw e}
+   };
+   await assert.rejects(admin.query(cooldownApply),/EXPLICIT_REVIEW_REQUIRED/);
+   await runCooldown(cooldownApply);assert.equal(await checkLayout(true),true);
+   await assert.rejects(checkLayout(),/LAYOUT_NOT_APPLIED/);
+   await runCooldown(cooldownRollback);assert.equal(await checkLayout(),true);
+   await runCooldown(cooldownApply);assert.equal(await checkLayout(true),true);
+   const two=await status();assert.equal(two.total_issues,2);assert.equal(two.recent_issues,0);assert.equal(replacementOtpPolicy(two).mayIssue,true);
+   console.log('REPLACEMENT_COOLDOWN_TWO_EXPIRED_RECOVERED_PASS');
+
   }else{
    // Even the exact disposable markers must NOT permit the new DDL on PG16.
    // Verify denial, unchanged index, missing new layout, and then preserve
@@ -486,7 +509,7 @@ export async function runReplacementOtpRegistryFixture({admin,Client,dsn,fixture
    await assert.rejects(checkLayout(),/LAYOUT_NOT_APPLIED/);
    console.log('REPLACEMENT_REISSUE_PG16_APPLY_ROLLBACK_DENIED_LEGACY_LAYOUT_PRESERVED_PASS');
   }
-  const priorState=await status();assert.equal(priorState.total_issues,reissue?1:0);assert.equal(priorState.issues,0);assert.equal(replacementOtpPolicy(priorState).mayIssue,true);
+  const priorState=await status();assert.equal(priorState.total_issues,reissue?2:0);assert.equal(priorState.issues,0);assert.equal(replacementOtpPolicy(priorState).mayIssue,true);
   const f=fixture;
   const current=async()=>one(await admin.query('SELECT clock_timestamp() AS at')).at.toISOString();
   const at=await current(),nowMs=Date.parse(at);
@@ -513,6 +536,26 @@ export async function runReplacementOtpRegistryFixture({admin,Client,dsn,fixture
   // session first and keep it open through both competing requests. The
   // second uses a separate session and must be denied by the connection
   // limit; after release a fresh duplicate must be denied by the ledger.
+
+  if(reissue){
+   // Test-only clock projection: two expired tickets within the rolling
+   // window must block a new issue even at the native writer, not just UI.
+   const times=(await admin.query("SELECT issue_nonce_sha256,issued_at::text,expires_at::text,created_at::text FROM ai_task_bridge.b00106_recovery_otp_issues WHERE action=$1 ORDER BY issued_at",[REPLACEMENT_ACTION])).rows;
+   assert.equal(times.length,2);
+   try{
+    for(const [i,t] of times.entries()){
+     const age=i===0?12:6;
+     await admin.query("UPDATE ai_task_bridge.b00106_recovery_otp_issues SET issued_at=statement_timestamp()-$2::int*interval '1 minute',expires_at=statement_timestamp()-($2::int-5)*interval '1 minute',created_at=statement_timestamp()-$2::int*interval '1 minute'+interval '1 second' WHERE issue_nonce_sha256=$1",[t.issue_nonce_sha256,age]);
+    }
+    const limited=await status();assert.equal(limited.recent_issues,2);assert.equal(replacementOtpPolicy(limited).mayIssue,false);
+    await assert.rejects(replacementIssue({...await refresh(),reserveIssuePermit:issuePort,deliverOtp:delivery}),/ISSUE_RESERVATION_UNAVAILABLE|ISSUE_NOT_UNIQUELY_RESERVED/);
+    assert.equal(deliveries,0);
+   }finally{
+    for(const t of times)await admin.query("UPDATE ai_task_bridge.b00106_recovery_otp_issues SET issued_at=$2::timestamptz,expires_at=$3::timestamptz,created_at=$4::timestamptz WHERE issue_nonce_sha256=$1",[t.issue_nonce_sha256,t.issued_at,t.expires_at,t.created_at]);
+   }
+   assert.equal((await status()).recent_issues,0);
+   console.log('REPLACEMENT_COOLDOWN_NATIVE_DENIAL_AND_EXPIRY_RECOVERY_PASS');
+  }
   const first=await refresh(),second=await refresh();
   let contenderSqlState,contenderEntered=false;
   const competingPort=async record=>{
@@ -533,7 +576,7 @@ export async function runReplacementOtpRegistryFixture({admin,Client,dsn,fixture
   const ticket=concurrent[0].value;
   console.log('REPLACEMENT_ISSUER_CONNECTION_LIMIT_CONTENDER_DENIED_PASS');
   console.log(reissue?'REPLACEMENT_REISSUE_CONCURRENT_ONE_WINNER_PASS':'REPLACEMENT_LEGACY_PG16_CONCURRENT_ONE_WINNER_PASS');
-  const currentState=await status();assert.equal(currentState.total_issues,reissue?2:1);assert.equal(replacementOtpPolicy(currentState).mayIssue,false);assert.equal(replacementOtpPolicy(currentState).mayConfirm,true);
+  const currentState=await status();assert.equal(currentState.total_issues,reissue?3:1);assert.equal(replacementOtpPolicy(currentState).mayIssue,false);assert.equal(replacementOtpPolicy(currentState).mayConfirm,true);
   assert.equal(ticket.action,REPLACEMENT_ACTION);assert.ok(otp);assert.equal(deliveries,1);
   await assert.rejects(replacementIssue({...await refresh(),reserveIssuePermit:issuePort,deliverOtp:delivery}),/ISSUE_RESERVATION_UNAVAILABLE|ISSUE_NOT_UNIQUELY_RESERVED/);
   assert.equal(deliveries,1);
@@ -552,11 +595,11 @@ export async function runReplacementOtpRegistryFixture({admin,Client,dsn,fixture
   const confirmedState=await status();assert.equal(confirmedState.confirmations,1);assert.equal(replacementOtpPolicy(confirmedState).terminal,true);
   await assert.rejects(replacementIssue({...await refresh(),reserveIssuePermit:issuePort,deliverOtp:delivery}),/ISSUE_RESERVATION_UNAVAILABLE|ISSUE_NOT_UNIQUELY_RESERVED/);assert.equal(deliveries,1);
   await assert.rejects(replacementConfirm({...await refresh(),...confirmInput()}),/ATTEMPT_RESERVATION_UNAVAILABLE|ATTEMPT_NOT_UNIQUELY_RESERVED/);
-  assert.equal(one(await admin.query('SELECT count(*)::int AS n FROM ai_task_bridge.b00106_recovery_otp_issues WHERE action=$1',[REPLACEMENT_ACTION])).n,reissue?2:1);
+  assert.equal(one(await admin.query('SELECT count(*)::int AS n FROM ai_task_bridge.b00106_recovery_otp_issues WHERE action=$1',[REPLACEMENT_ACTION])).n,reissue?3:1);
   if(reissue){
    assert.deepEqual(one(await admin.query("SELECT to_jsonb(i) AS row FROM ai_task_bridge.b00106_recovery_otp_issues i WHERE issue_nonce_sha256=$1",[prior('nonce')])).row,oldRow);
-   await assert.rejects(rollback(),/OR_ROLLBACK_HISTORY_REQUIRED/);
-   assert.equal(await checkLayout(),true);
+   await assert.rejects(rollback(),/OR_ROLLBACK_HISTORY_REQUIRED|NEW_LAYOUT_MISMATCH/);
+   assert.equal(await checkLayout(true),true);
    console.log('REPLACEMENT_REISSUE_ROLLBACK_AFTER_NEW_HISTORY_DENIED_PASS');
    console.log('REPLACEMENT_EXPIRED_REISSUE_HISTORY_PRESERVED_PASS');
   }else{

@@ -229,3 +229,15 @@ test('successor issue with 504 is uncertain, clears transient proof, and cannot 
  await assert.rejects(issueB00106SuccessorOtpFromFreshGoogle(jwt));
  assert.deepEqual(calls,['status','issue']);
 });
+
+test('successor readonly status distinguishes cooldown and transient reader busy',async t=>{
+ const {getB00106SuccessorOtpStatus}=await import('./b00106-owner-otp-client.ts');
+ const replacement='APPROVE_EXACT_CST_DEV_B00106_REPLACEMENT_RESERVATION_V1';
+ const body={...flags,kind:'B00106_REPLACEMENT_OTP_STATUS',action:replacement,configured:false,issueAlreadyReserved:true,ownerApprovalRecorded:false,cooldownActive:true,confirmationRecorded:false,attemptConsumed:false};
+ const replies=[Response.json(body),Response.json({...flags,error:'B00106_OTP_READER_BUSY'},{status:503}),Response.json({...body,configured:true,csrf})];
+ let calls=0;t.mock.method(globalThis,'fetch',async(_url,opts)=>{assert.equal(opts.method,'GET');calls++;return replies.shift()});
+ assert.equal((await getB00106SuccessorOtpStatus(jwt)).cooldownActive,true);
+ await assert.rejects(getB00106SuccessorOtpStatus(jwt),/Reader OTP sedang digunakan/);
+ await assert.rejects(getB00106SuccessorOtpStatus(jwt),/Status pemulihan DEV tidak valid/);
+ assert.equal(calls,3);
+});

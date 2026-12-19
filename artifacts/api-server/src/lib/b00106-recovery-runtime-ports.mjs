@@ -29,8 +29,8 @@ const readinessSql=`SELECT r.rolname,n.nspname||'.'||c.relname AS table_name,
 
 // Internal read-only state projection; callers own the dedicated TLS reader.
 export async function readB00106SuccessorGenerationState(c){return readGenerationState(c,SUCCESSOR_ACTION)}
-export async function readB00106ReplacementGenerationState(c){return readGenerationState(c,REPLACEMENT_ACTION)}
-async function readGenerationState(c,action){
+export async function readB00106ReplacementGenerationState(c,{cooldown=false}={}){return readGenerationState(c,REPLACEMENT_ACTION,cooldown)}
+async function readGenerationState(c,action,cooldown=false){
  const q=(await c.query(`WITH active AS (
      SELECT issue_nonce_sha256,expires_at FROM ai_task_bridge.b00106_recovery_otp_issues
      WHERE job_id=$1::uuid AND action=$2 AND expires_at>statement_timestamp()
@@ -40,13 +40,14 @@ async function readGenerationState(c,action){
      (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_confirmations WHERE job_id=$1::uuid AND action=$2) AS confirmations,
      (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_issues WHERE job_id=$1::uuid AND action=$2) AS total_issues,
      (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_attempts WHERE job_id=$1::uuid AND action=$2) AS total_attempts,
+     (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_issues WHERE job_id=$1::uuid AND action=$2 AND issued_at>statement_timestamp()-interval '15 minutes') AS recent_issues,
      (SELECT max(expires_at) FROM active) AS active_expires_at`,['978fd789-c82f-487a-8a6c-ba5039f0bf5c',action])).rows[0];
  if(!q||![q.issues,q.attempts,q.confirmations].every(x=>x===0||x===1)||q.attempts>q.issues||
  !Number.isSafeInteger(q.total_issues)||q.total_issues<q.issues||q.confirmations>q.total_issues||
  (q.issues===1)!==(q.active_expires_at instanceof Date))fail('GENERATION_STATE_INVALID');
- if(action===REPLACEMENT_ACTION)replacementOtpPolicy(q);
- const {total_attempts,...rest}=q;
- return Object.freeze({...rest,...(action===REPLACEMENT_ACTION?{total_attempts}:{}),active_expires_at:q.active_expires_at?.toISOString()??null});
+ const {total_attempts,recent_issues,...rest}=q;
+ if(action===REPLACEMENT_ACTION)replacementOtpPolicy({...rest,total_attempts,...(cooldown?{recent_issues}:{})});
+ return Object.freeze({...rest,...(action===REPLACEMENT_ACTION?{total_attempts,...(cooldown?{recent_issues}:{})}:{}),active_expires_at:q.active_expires_at?.toISOString()??null});
 }
 
 function createRuntimePorts(successor=false,replacement=false){
@@ -96,9 +97,9 @@ function createRuntimePorts(successor=false,replacement=false){
       AND p.policyname='b00106_recovery_'||t.stem||'_read' AND p.cmd='SELECT' AND p.permissive='PERMISSIVE' AND p.with_check IS NULL AND p.roles=ARRAY['ai_task_b00106_owner_approval_reader_dev'::name] AND p.qual=$3)`,
      [check,insert,read]);
     if(r.rowCount!==1||r.rows[0]?.n!==3)fail('REPLACEMENT_LEDGER_LAYOUT_NOT_APPLIED');
-    await requireReplacementReissueLayout(c);
+    await requireReplacementReissueLayout(c,{cooldown:true});
    }
-   const q=successor?await readGenerationState(c,action):
+   const q=successor?await readGenerationState(c,action,replacement):
     (await c.query("SELECT (SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_issues WHERE job_id=$1::uuid AND action=$2) AS issues,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_attempts WHERE job_id=$1::uuid AND action=$2) AS attempts,(SELECT count(*)::int FROM ai_task_bridge.b00106_recovery_otp_confirmations WHERE job_id=$1::uuid AND action=$2) AS confirmations",['978fd789-c82f-487a-8a6c-ba5039f0bf5c',action])).rows[0];
    if(!q||![q.issues,q.attempts,q.confirmations].every(x=>x===0||x===1)||q.attempts>q.issues||(!successor&&q.confirmations>q.attempts))fail('LEDGER_STATE_INVALID');
    await c.query('ROLLBACK');return Object.freeze(q);

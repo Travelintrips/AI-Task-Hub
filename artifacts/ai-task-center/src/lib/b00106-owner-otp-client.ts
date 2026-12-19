@@ -276,7 +276,7 @@ const SUCCESSOR_API = "/api/auth/gpt02/b00106-successor-otp";
 type GenerationPurpose="recovery"|"successor";
 const generation=(purpose:GenerationPurpose,replacement=false)=>purpose==="successor"?{api:SUCCESSOR_API,action:replacement?REPLACEMENT_ACTION:SUCCESSOR_ACTION,kind:replacement?"B00106_REPLACEMENT":"B00106_SUCCESSOR",csrf:"x-b00106-successor-csrf",prefix:replacement?"b00106-replacement-v1":"b00106-successor-v4"}:{api:RECOVERY_API,action:RECOVERY_ACTION,kind:"B00106_RECOVERY",csrf:"x-b00106-recovery-csrf",prefix:"b00106-recovery-v1"};
 type RecoveryStatus = {configured:boolean;action?:string;csrf?:string;issueAlreadyReserved?:boolean;
-  confirmationRecorded?:boolean;attemptConsumed?:boolean;successorReserved?:boolean;reservationPending?:boolean;activeExpiresAt?:string;retryAfterExpiry?:boolean;previousGenerations?:number};
+  confirmationRecorded?:boolean;attemptConsumed?:boolean;successorReserved?:boolean;reservationPending?:boolean;activeExpiresAt?:string;retryAfterExpiry?:boolean;cooldownActive?:boolean;previousGenerations?:number};
 function recoverySafety(v:Record<string,unknown>):boolean {
   return v.sourceOnly === false && v.grantsClaim === false && v.grantsWorker === false &&
     v.grantsAck === false && v.releaseDecision === "NO_GO_RECOVERY_EXECUTION_SEPARATELY_AUTHORIZED";
@@ -300,6 +300,11 @@ async function recoveryRequest(appToken:string,phase:"status"|"issue"|"confirm",
     throw new Error(phase==="status"
       ?"Pemeriksaan kesiapan OTP belum mendapat respons server. Periksa status kembali."
       :"Respons server OTP belum diterima. Hasil tindakan belum diketahui; periksa status dan jangan mengirim ulang tiket.");
+  if(res.status===503&&phase==="status"&&purpose==="successor"){
+    const detail=await res.json().catch(()=>null);
+    if(detail?.error==="B00106_OTP_READER_BUSY")throw new Error("Reader OTP sedang digunakan. Tunggu beberapa detik, kemudian periksa kesiapan satu kali.");
+    throw new Error("Kesiapan backend DEV belum terverifikasi. Tidak ada OTP dikirim.");
+  }
   if(!res.ok)throw new Error(res.status===409
     ?(purpose==="successor"?"Status tiket berubah. Periksa kesiapan server; tiket baru hanya tersedia setelah tiket sebelumnya kedaluwarsa dan belum ada konfirmasi.":"Tiket pemulihan sudah digunakan atau status berubah. Jangan meminta OTP ulang.")
     :"OTP pemulihan DEV belum siap. Periksa status sebelum melanjutkan.");
@@ -314,11 +319,12 @@ async function getGenerationStatus(appToken:string,signal:AbortSignal|undefined,
   const g=generation(purpose,purpose==="successor"&&v.action===REPLACEMENT_ACTION);
   if(v.kind!==g.kind+"_OTP_STATUS"||v.action!==g.action||
     typeof v.configured!=="boolean"||v.ownerApprovalRecorded!==false||
-    ["issueAlreadyReserved","confirmationRecorded","attemptConsumed","successorReserved","reservationPending","retryAfterExpiry"].some(k=>v[k]!==undefined&&typeof v[k]!=="boolean")||
+    ["issueAlreadyReserved","confirmationRecorded","attemptConsumed","successorReserved","reservationPending","retryAfterExpiry","cooldownActive"].some(k=>v[k]!==undefined&&typeof v[k]!=="boolean")||
     (v.configured&&(v.confirmationRecorded===true||v.attemptConsumed===true||
       typeof v.csrf!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(v.csrf)))||
     (v.confirmationRecorded===true&&v.attemptConsumed!==true)||
     (v.retryAfterExpiry===true&&(v.issueAlreadyReserved!==true||v.confirmationRecorded===true||typeof v.activeExpiresAt!=="string"||!Number.isFinite(Date.parse(v.activeExpiresAt))))||
+    (v.cooldownActive===true&&(v.configured!==false||v.issueAlreadyReserved!==true||v.confirmationRecorded===true||v.attemptConsumed===true))||
     (v.previousGenerations!==undefined&&(!Number.isSafeInteger(v.previousGenerations)||Number(v.previousGenerations)<0))||
     (purpose==="successor"&&((v.successorReserved===true&&(v.confirmationRecorded!==true||v.reservationPending!==false))||
      (v.reservationPending===true&&(v.confirmationRecorded!==true||v.successorReserved!==false)))))
@@ -326,7 +332,7 @@ async function getGenerationStatus(appToken:string,signal:AbortSignal|undefined,
   return {configured:v.configured,...(v.action===REPLACEMENT_ACTION?{action:REPLACEMENT_ACTION}:{}),csrf:typeof v.csrf==="string"?v.csrf:undefined,
     issueAlreadyReserved:v.issueAlreadyReserved===true,confirmationRecorded:v.confirmationRecorded===true,
     attemptConsumed:v.attemptConsumed===true,successorReserved:v.successorReserved===true,reservationPending:v.reservationPending===true,
-    activeExpiresAt:typeof v.activeExpiresAt==="string"?v.activeExpiresAt:undefined,retryAfterExpiry:v.retryAfterExpiry===true,previousGenerations:typeof v.previousGenerations==="number"?v.previousGenerations:undefined};
+    activeExpiresAt:typeof v.activeExpiresAt==="string"?v.activeExpiresAt:undefined,retryAfterExpiry:v.retryAfterExpiry===true,cooldownActive:v.cooldownActive===true,previousGenerations:typeof v.previousGenerations==="number"?v.previousGenerations:undefined};
 }
 async function issueGenerationOtp(appToken:string,purpose:GenerationPurpose):Promise<number>{
   if(inFlight)throw new Error("Permintaan OTP sedang diproses.");
