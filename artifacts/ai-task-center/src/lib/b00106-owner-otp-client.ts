@@ -284,14 +284,22 @@ function recoverySafety(v:Record<string,unknown>):boolean {
 async function recoveryRequest(appToken:string,phase:"status"|"issue"|"confirm",
   body?:Record<string,unknown>,csrf?:string,signal?:AbortSignal,purpose:GenerationPurpose="recovery"):Promise<Record<string,unknown>> {
   const g=generation(purpose);
+  // The reviewed successor mutation includes independent DB/GitHub and mail
+  // readback. Match the DEV-only proxy budget (100 s) with a longer client
+  // deadline; keep status and all legacy routes at 45 s. Never retry a POST.
+  const timeoutMs=purpose==="successor"&&phase!=="status"?120000:45000;
   let res: Response;
   try { res=await fetch(g.api+"/"+phase,{
     method:phase==="status"?"GET":"POST",cache:"no-store",credentials:"same-origin",
     headers:{Authorization:"Bearer "+appToken,Accept:"application/json",
       ...(body?{"Content-Type":"application/json"}:{}),...(csrf?{[g.csrf]:csrf}:{})},
     ...(body?{body:JSON.stringify(body)}:{}),
-    signal:signal?AbortSignal.any([signal,AbortSignal.timeout(45000)]):AbortSignal.timeout(45000),
+    signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]):AbortSignal.timeout(timeoutMs),
   }); } catch { throw new Error("Koneksi OTP pemulihan tidak terverifikasi. Periksa status sebelum melanjutkan."); }
+  if(!res.ok&&purpose==="successor"&&[502,504].includes(res.status))
+    throw new Error(phase==="status"
+      ?"Pemeriksaan kesiapan OTP belum mendapat respons server. Periksa status kembali."
+      :"Respons server OTP belum diterima. Hasil tindakan belum diketahui; periksa status dan jangan mengirim ulang tiket.");
   if(!res.ok)throw new Error(res.status===409
     ?(purpose==="successor"?"Status tiket berubah. Periksa kesiapan server; tiket baru hanya tersedia setelah tiket sebelumnya kedaluwarsa dan belum ada konfirmasi.":"Tiket pemulihan sudah digunakan atau status berubah. Jangan meminta OTP ulang.")
     :"OTP pemulihan DEV belum siap. Periksa status sebelum melanjutkan.");
