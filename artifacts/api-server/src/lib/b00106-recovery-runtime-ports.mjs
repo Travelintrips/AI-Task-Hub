@@ -2,6 +2,7 @@
 // host snapshot contains hashes only, and GitHub evidence is public/read-only.
 import {isB00106RecoveryLiveEnabled} from './b00106-recovery-runtime-gate.mjs';
 import {createB00106OwnerRuntimePorts} from './b00106-owner-runtime-ports.mjs';
+import {b00106GenerationMailPurpose} from './b00106-owner-smtp-mail.mjs';
 import {connectB00106ConsentClient} from './b00106-owner-confirmed-consent-db.mjs';
 import {readB00106RecoveryGithubReview} from './b00106-recovery-github-review.mjs';
 import {readB00106RecoveryHostCheckpoint} from './b00106-recovery-snapshot-client.mjs';
@@ -197,7 +198,7 @@ function createRuntimePorts(successor=false,replacement=false){
  return Object.freeze({
   candidateSha:successor?e.B00106_SUCCESSOR_REVIEW_HEAD:e.B00106_RECOVERY_REVIEW_HEAD,secretBase64url:base.secretBase64url,
   withIssuer:base.withIssuer,withConsentWriter,withReader:base.withApprovalReader,
-  deliverOwnerOtp:({owner}={})=>base.deliverOwnerOtp({owner,purpose:successor?'successor':'recovery'}),reserveHttpAttemptOnce:base.reserveHttpAttemptOnce,
+  deliverOwnerOtp:({owner}={})=>base.deliverOwnerOtp({owner,purpose:b00106GenerationMailPurpose(successor,replacement)}),reserveHttpAttemptOnce:base.reserveHttpAttemptOnce,
   preflightLedger,preflightWriters,readLedgerState,readCurrentSnapshot,
   readCurrentReview,readConfirmedRecoveryConsent,...(successor?{
    reserveConfirmedSuccessor:({reviewEvidence}={})=>(replacement?reconcileReplacement:reconcileConfirmedSuccessor)({reviewEvidence,reserve:true}),
