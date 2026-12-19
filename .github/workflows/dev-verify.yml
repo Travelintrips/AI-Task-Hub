@@ -633,6 +633,7 @@ jobs:
         run: |
           node --test artifacts/api-server/src/lib/b00106-replacement-generation.test.mjs \
             scripts/dev/b00106-replacement-archive-reader.test.mjs \
+            artifacts/api-server/src/lib/b00106-blocked-reservation-flow.test.mjs \
             scripts/dev/b00106-replacement-archive-integration.test.mjs
       - name: Verify expired B001-06 initial reconciliation candidate on disposable PG17
         run: |
