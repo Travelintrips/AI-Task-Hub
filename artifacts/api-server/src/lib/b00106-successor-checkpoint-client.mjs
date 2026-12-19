@@ -56,7 +56,7 @@ async function secureSocket(){
  if(!s.isSocket()||s.uid!==0||(s.mode&0o002)!==0||await realpath(SOCKET)!==SOCKET)deny('UNTRUSTED_SOCKET');
 }
 function read(path='/v1/successor-checkpoint'){
- if(!['/v1/successor-checkpoint','/v1/successor-receiver','/v1/successor-final-readback','/v1/replacement-otp-checkpoint','/v1/replacement-state-checkpoint','/v1/replacement-receiver','/v1/replacement-final-readback'].includes(path))deny('FIXED_SOCKET_PATH_REQUIRED');
+ if(!['/v1/successor-checkpoint','/v1/successor-receiver','/v1/successor-final-readback','/v1/replacement-otp-checkpoint','/v1/replacement-state-checkpoint','/v1/replacement-blocked-reservation','/v1/replacement-receiver','/v1/replacement-final-readback'].includes(path))deny('FIXED_SOCKET_PATH_REQUIRED');
  return new Promise((resolve,reject)=>{
   let size=0;const parts=[];
   const req=request({socketPath:SOCKET,path,method:'GET',
@@ -146,10 +146,10 @@ export function requireB00106SuccessorReceiverProof(p,authority,now=Date.now()){
 
 // The existing root-owned socket is the only admission point. The pure
 // validator never populates this WeakSet, including in disposable test code.
-const replacementOtpAdmitted=new WeakSet(),replacementStateAdmitted=new WeakSet();
-function inspectReplacementCheckpoint(p,now,reserved){
+const replacementOtpAdmitted=new WeakSet(),replacementStateAdmitted=new WeakSet(),replacementReservationAdmitted=new WeakSet();
+function inspectReplacementCheckpoint(p,now,reserved,reservationOnly=false){
  const fields=['kind','version','environment','successorId','candidateSha','mergeSha','configSha256',
-  'manifest','manifestSha256','dbObservedAt','archivedDispositionAt','rootCustodyVerified','managedExclusionVerified','reviewVerified',
+  'manifest','manifestSha256','dbObservedAt','archivedDispositionAt','rootCustodyVerified',reservationOnly?'historicalExclusionVerified':'managedExclusionVerified','reviewVerified',
   'independentDbAuthenticated','scopePolicyVerified','databaseFenceVerified','replacementAbsenceVerified',
   'grantsClaim','grantsExecution','grantsAck'];
  if(reserved)fields.push('replacementStatus','reservation');
@@ -157,7 +157,7 @@ function inspectReplacementCheckpoint(p,now,reserved){
  const digestFields=['archiveScopeSha256','archivedReceiptSha256','archivedJobSha256','archivedHistorySha256',
   'originalEventsSha256','parentRowSha256','parentHistorySha256','parentFenceSha256','predecessorAcceptanceSha256',
   'reviewEvidenceSha256','exclusionSha256'];
- if(!exact(p,fields)||p.kind!==(reserved?'B00106_REPLACEMENT_STATE_HOST_CHECKPOINT_V1':'B00106_REPLACEMENT_OTP_HOST_CHECKPOINT_V1')||p.version!==1||
+ if(!exact(p,fields)||p.kind!==(reservationOnly?'B00106_REPLACEMENT_BLOCKED_RESERVATION_CHECKPOINT_V1':reserved?'B00106_REPLACEMENT_STATE_HOST_CHECKPOINT_V1':'B00106_REPLACEMENT_OTP_HOST_CHECKPOINT_V1')||p.version!==1||
   p.environment!=='CST-DEV'||p.successorId!==REPLACEMENT_ID||!commit(p.candidateSha)||!commit(p.mergeSha)||
   !hex(p.configSha256)||!hex(p.manifestSha256)||!Number.isFinite(Date.parse(p.dbObservedAt))||
   new Date(p.dbObservedAt).toISOString()!==p.dbObservedAt||Math.abs(now-Date.parse(p.dbObservedAt))>5000||
@@ -172,7 +172,7 @@ function inspectReplacementCheckpoint(p,now,reserved){
   evidenceHash(m)!==p.manifestSha256)deny('EXACT_REPLACEMENT_OTP_CHECKPOINT_REQUIRED');
  if(reserved){
   const r=p.reservation,body=r?.payload;
-  if(!['BLOCKED','RUNNING','FAILED','WAITING_FOR_ACK','COMPLETED'].includes(p.replacementStatus)||
+  if((reservationOnly&&p.replacementStatus!=='BLOCKED')||!['BLOCKED','RUNNING','FAILED','WAITING_FOR_ACK','COMPLETED'].includes(p.replacementStatus)||
    !exact(r,['identity','payload','reservationSha256','receiptId','grantsReservation','grantsClaim','grantsExecution','grantsAck'])||
    evidenceHash(r.identity)!==evidenceHash(id)||!uuid(r.receiptId)||!body||
    body.action!==REPLACEMENT_ACTION||body.authorizationManifestSha256!==p.manifestSha256||
@@ -212,6 +212,30 @@ export function requireCurrentReplacementOtpAuthorization({checkpoint,reviewEvid
  return Object.freeze({checkpoint,reviewEvidence:review,manifest:checkpoint.manifest,manifestSha256:checkpoint.manifestSha256});
 }
 
+// This proof is deliberately not admitted to the OTP or execution WeakSets.
+export function inspectReplacementBlockedReservationCheckpoint(p,now=Date.now()){
+ return inspectReplacementCheckpoint(p,now,p?.replacementAbsenceVerified===false,true);
+}
+export async function readB00106ReplacementBlockedReservationCheckpoint(){
+ if(arguments.length!==0||!isB00106ReplacementOtpLiveEnabled())deny('BLOCKED_RESERVATION_DEFAULT_OFF');
+ await secureSocket();
+ const p=inspectReplacementBlockedReservationCheckpoint(await read('/v1/replacement-blocked-reservation'));
+ const settings=successorReviewSettings(),config=b006Admission(process.env);
+ if(p.candidateSha!==settings.candidateSha||p.mergeSha!==settings.expectedMergeSha||
+  config?.sourceCommit!==p.candidateSha||evidenceHash(config)!==p.configSha256)deny('BLOCKED_RESERVATION_REVIEWED_IMAGE_MISMATCH');
+ replacementReservationAdmitted.add(p);return p;
+}
+export function requireCurrentBlockedReservationAuthorization({checkpoint,reviewEvidence,now=Date.now()}={}){
+ if(!isB00106ReplacementOtpLiveEnabled()||!replacementReservationAdmitted.has(checkpoint)||
+  Math.abs(now-Date.parse(checkpoint.dbObservedAt))>5000)deny('AUTHENTICATED_BLOCKED_RESERVATION_REQUIRED');
+ const settings=successorReviewSettings(),review=requireB00106RecoveryGithubReview(reviewEvidence,{...settings,now});
+ const config=b006Admission(process.env);
+ if(checkpoint.candidateSha!==settings.candidateSha||checkpoint.mergeSha!==settings.expectedMergeSha||
+  config?.sourceCommit!==checkpoint.candidateSha||evidenceHash(config)!==checkpoint.configSha256||
+  evidenceHash(review)!==checkpoint.manifest.reviewEvidenceSha256)deny('BLOCKED_RESERVATION_REVIEW_CHANGED');
+ return Object.freeze({checkpoint,reviewEvidence:review,manifest:checkpoint.manifest,manifestSha256:checkpoint.manifestSha256,
+  reservation:checkpoint.reservation});
+}
 export async function readB00106ReplacementStateHostCheckpoint(){
  if(arguments.length!==0||!isB00106ReplacementLiveEnabled())deny('REPLACEMENT_STATE_DEFAULT_OFF');
  await secureSocket();

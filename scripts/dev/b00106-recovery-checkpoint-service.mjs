@@ -5,7 +5,7 @@ import {connectAuthenticatedB00106ObserverClient} from './b00106-postnative-dire
 import {readB00106RecoveryCurrentCheckpoint} from './b00106-recovery-current-checkpoint.mjs';
 import {readSuccessorHostCheckpoint} from './b00106-successor-host-checkpoint.mjs';
 import {readSuccessorRootReceiver} from './b00106-successor-root-receiver.mjs';
-import {readReplacementOperationalPreflight,readReplacementOperationalState} from './b00106-replacement-archive-reader.mjs';
+import {readReplacementOperationalPreflight,readReplacementOperationalState,readReplacementBlockedReservation} from './b00106-replacement-archive-reader.mjs';
 const SOCKET='/run/cst-b00106-recovery/read.sock';
 if(process.platform!=='linux'||process.geteuid?.()!==0||
  process.env.NODE_ENV!=='development'||process.env.APP_ENV!=='development'||
@@ -18,7 +18,7 @@ const server=createServer(async(req,res)=>{
  res.setHeader('Content-Type','application/json');
  const enabled=process.env.B00106_SUCCESSOR_CHECKPOINT_SERVICE_ENABLED==='true';
  const replacementMode=process.env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true';
- const replacement=enabled&&replacementMode&&['/v1/replacement-otp-checkpoint','/v1/replacement-state-checkpoint'].includes(req.url);
+ const replacement=enabled&&replacementMode&&['/v1/replacement-otp-checkpoint','/v1/replacement-state-checkpoint','/v1/replacement-blocked-reservation'].includes(req.url);
  const replacementReceiver=enabled&&replacementMode&&['/v1/replacement-receiver','/v1/replacement-final-readback'].includes(req.url);
  const successor=req.url==='/v1/successor-checkpoint'&&enabled&&!replacementMode;
  const receiver=enabled&&!replacementMode&&['/v1/successor-receiver','/v1/successor-final-readback'].includes(req.url);
@@ -30,13 +30,14 @@ const server=createServer(async(req,res)=>{
  try{
   let proof;
   if(replacement){
-   const reserved=req.url==='/v1/replacement-state-checkpoint';
-   const p=await (reserved?readReplacementOperationalState():readReplacementOperationalPreflight());
-   proof={kind:reserved?'B00106_REPLACEMENT_STATE_HOST_CHECKPOINT_V1':'B00106_REPLACEMENT_OTP_HOST_CHECKPOINT_V1',version:1,environment:'CST-DEV',
+   const reservationOnly=req.url==='/v1/replacement-blocked-reservation';
+   const p=await (reservationOnly?readReplacementBlockedReservation():req.url==='/v1/replacement-state-checkpoint'?readReplacementOperationalState():readReplacementOperationalPreflight());
+   const reserved=reservationOnly?!p.replacementAbsenceVerified:req.url==='/v1/replacement-state-checkpoint';
+   proof={kind:reservationOnly?'B00106_REPLACEMENT_BLOCKED_RESERVATION_CHECKPOINT_V1':reserved?'B00106_REPLACEMENT_STATE_HOST_CHECKPOINT_V1':'B00106_REPLACEMENT_OTP_HOST_CHECKPOINT_V1',version:1,environment:'CST-DEV',
     successorId:p.rootPlan.successorId,candidateSha:p.rootPlan.candidateSha,mergeSha:p.rootPlan.mergeSha,
     configSha256:p.rootPlan.configSha256,manifest:p.proposalManifest,manifestSha256:p.proposalManifestSha256,
     dbObservedAt:p.observedAt,archivedDispositionAt:p.archivedDispositionAt,rootCustodyVerified:p.rootPlanCustodyVerified,
-    managedExclusionVerified:p.archivedSuccessorManagedExclusionVerified,reviewVerified:p.reviewEvidenceVerified,
+    ...(reservationOnly?{historicalExclusionVerified:p.archivedSuccessorHistoricalExclusionVerified}:{managedExclusionVerified:p.archivedSuccessorManagedExclusionVerified}),reviewVerified:p.reviewEvidenceVerified,
     independentDbAuthenticated:p.independentDbAuthenticated,scopePolicyVerified:p.ackEventScopeVerified,
     databaseFenceVerified:p.databaseFenceVerified,replacementAbsenceVerified:p.replacementAbsenceVerified,
     ...(reserved?{replacementStatus:p.replacementStatus,reservation:p.replacementReservation}:{}),

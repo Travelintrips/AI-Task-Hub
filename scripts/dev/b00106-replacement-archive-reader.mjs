@@ -79,6 +79,14 @@ SELECT (SELECT count(job_id)::int FROM ai_task_bridge.sessions WHERE job_id=$1::
  (SELECT count(*)::int FROM ai_task_bridge.jobs WHERE id=$2::uuid OR
    (source='OPENCLAW' AND idempotency_key=$3) OR external_id=$4) AS replacement_jobs,
  (SELECT count(*)::int FROM ai_task_bridge.job_events WHERE event_id=$5) AS replacement_reservations`;
+// The only acceptable reservation-only observations are exact absence or a single persisted pair.
+// Counts must still be obtained under the exact scoped observer transaction.
+export function classifyReplacementBlockedVisibility(v){
+ if(!v||v.archived_sessions!==0||v.replacement_sessions!==0)deny('REPLACEMENT_COLLISION_OR_SESSION');
+ if(v.replacement_jobs===0&&v.replacement_reservations===0)return 'ABSENT';
+ if(v.replacement_jobs===1&&v.replacement_reservations===1)return 'PRESENT';
+ deny('REPLACEMENT_COLLISION_OR_SESSION');
+}
 export async function readReplacementVisibility(client){
  const row=one(await client.query(REPLACEMENT_VISIBILITY_SQL,[REPLACEMENT_ARCHIVED_ID,
   REPLACEMENT_ID,REPLACEMENT_KEY,REPLACEMENT_KEY+':'+REPLACEMENT_ID,REPLACEMENT_EVENT_ID]));
@@ -125,7 +133,10 @@ const exclusionFields=['kind','version','environment','host','archivedSuccessorI
  'archivedJobSha256','archivedHistorySha256','observedAt','observationId','scope',
  'managedOldProcessCount','managedOldServiceCount','managedOldExecutionTaskCount','oldAdmissionRevoked',
  'protectedArchiveAclVerified','independentAdministratorReadback','grantsClaim','grantsExecution','grantsAck'];
-export function inspectReplacementAdministrativeExclusion({receipt,rootPlan,archiveFacts,now=Date.now()}={}){
+// Historical custody is usable for an inert reservation only. It does not establish current OS exclusion.
+export function inspectReplacementAdministrativeExclusion(input={}){return inspectReplacementExclusion(input,false)}
+export function inspectReplacementHistoricalExclusion(input={}){return inspectReplacementExclusion(input,true)}
+function inspectReplacementExclusion({receipt,rootPlan,archiveFacts,now=Date.now()}={},historical){
  const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  const at=Date.parse(receipt?.observedAt);
  if(!receipt||typeof receipt!=='object'||Array.isArray(receipt)||
@@ -140,7 +151,7 @@ export function inspectReplacementAdministrativeExclusion({receipt,rootPlan,arch
   receipt.configSha256!==rootPlan.configSha256||receipt.legacyExclusionSha256!==rootPlan.exclusionSha256||
   ['archivalReceiptSha256','archivedJobSha256','archivedHistorySha256'].some(k=>!digest(receipt[k])||receipt[k]!==archiveFacts[k])||
   !Number.isFinite(now)||!Number.isFinite(at)||new Date(at).toISOString()!==receipt.observedAt||
-  at>now+5000||now-at>3600000||!/^[a-z0-9_.:-]{12,180}$/i.test(receipt.observationId??'')||
+  at>now+5000||(!historical&&now-at>3600000)||!/^[a-z0-9_.:-]{12,180}$/i.test(receipt.observationId??'')||
   ['managedOldProcessCount','managedOldServiceCount','managedOldExecutionTaskCount'].some(k=>receipt[k]!==0)||
   ['oldAdmissionRevoked','protectedArchiveAclVerified','independentAdministratorReadback'].some(k=>receipt[k]!==true)||
   ['grantsClaim','grantsExecution','grantsAck'].some(k=>receipt[k]!==false))
@@ -159,7 +170,13 @@ export async function readReplacementOperationalState(){
  if(arguments.length!==0)deny('NO_CALLER_INPUT');
  return readOperationalReplacement(true);
 }
-async function readOperationalReplacement(reserved){
+// Fixed no-input entrypoint; the same observation distinguishes absent, BLOCKED and collision.
+// The historical proof is never returned through OTP, lifecycle or receiver entrypoints.
+export async function readReplacementBlockedReservation(){
+ if(arguments.length!==0)deny('NO_CALLER_INPUT');
+ return readOperationalReplacement(false,true);
+}
+async function readOperationalReplacement(reserved,reservationOnly=false){
  if(process.env.APP_ENV!=='development'||process.env.NODE_ENV!=='development'||
   process.env.B00106_REPLACEMENT_ARCHIVE_READ_ENABLED!=='true'||
   process.env.B00106_REPLACEMENT_SCOPE_READ_ENABLED!=='true'||
@@ -181,7 +198,7 @@ async function readOperationalReplacement(reserved){
  const settings={prNumber:Number(e.B00106_SUCCESSOR_REVIEW_PR),candidateSha:root.candidateSha,expectedMergeSha:root.mergeSha};
  const {readB00106RecoveryGithubReview}=await import('../../artifacts/api-server/src/lib/b00106-recovery-github-review.mjs');
  const review=await readB00106RecoveryGithubReview(settings);
- return readArchive(true,{...root,receipt,review,settings,reserved});
+ return readArchive(true,{...root,receipt,review,settings,reserved,reservationOnly});
 }
 async function readArchive(expanded,operationalRoot=null){
  if(process.env.APP_ENV!=='development'||process.env.NODE_ENV!=='development'||
@@ -222,7 +239,8 @@ async function readArchive(expanded,operationalRoot=null){
   let persisted=null;
   if(expanded){
    const visibility=await readReplacementVisibility(client);
-   if(operationalRoot?.reserved){
+   const reservationOnly=operationalRoot?.reservationOnly===true;
+   if(reservationOnly?classifyReplacementBlockedVisibility(visibility)==='PRESENT':operationalRoot?.reserved){
     if(visibility.archived_sessions!==0||visibility.replacement_sessions!==0||
      visibility.replacement_jobs!==1||visibility.replacement_reservations!==1)deny('REPLACEMENT_COLLISION_OR_SESSION');
     const child=one(await client.query(`SELECT id::text AS id,status,owner IS NOT NULL AS has_owner,
@@ -233,7 +251,7 @@ async function readArchive(expanded,operationalRoot=null){
      FROM ai_task_bridge.jobs WHERE id=$1::uuid AND source='OPENCLAW' AND idempotency_key=$2 AND external_id=$3`,
      [REPLACEMENT_ID,REPLACEMENT_KEY,REPLACEMENT_KEY+':'+REPLACEMENT_ID]));
     const allowedCounts={BLOCKED:[1],RUNNING:[2,4,5],FAILED:[3],WAITING_FOR_ACK:[6],COMPLETED:[8]};
-    if(!allowedCounts[child.status]?.includes(child.event_count)||
+    if((reservationOnly&&child.status!=='BLOCKED')||!allowedCounts[child.status]?.includes(child.event_count)||
      (child.status==='BLOCKED'&&[child.has_owner,child.has_lease,child.has_callback,child.has_result].some(Boolean))||
      parent.batchStatus!==(child.status==='COMPLETED'?'PASS':'PENDING'))deny('REPLACEMENT_STATE_CHANGED');
     const event=one(await client.query(`SELECT id::text AS id,event_id AS "eventId",kind,sender,payload,received_at AS "receivedAt"
@@ -255,8 +273,8 @@ async function readArchive(expanded,operationalRoot=null){
    predecessor.acceptanceSha256!==facts.predecessorAcceptanceSha256)deny('HISTORICAL_BINDING_CHANGED');
   let operational;
   if(operationalRoot){
-   const {receipt,review,settings,reserved,...rootPlan}=operationalRoot;
-   const exclusion=inspectReplacementAdministrativeExclusion({receipt,rootPlan,archiveFacts:facts,now:Date.parse(archive.observedAt)});
+   const {receipt,review,settings,reserved,reservationOnly,...rootPlan}=operationalRoot;
+   const exclusion=(reservationOnly?inspectReplacementHistoricalExclusion:inspectReplacementAdministrativeExclusion)({receipt,rootPlan,archiveFacts:facts,now:Date.parse(archive.observedAt)});
    const {requireB00106RecoveryGithubReview}=await import('../../artifacts/api-server/src/lib/b00106-recovery-github-review.mjs');
    requireB00106RecoveryGithubReview(review,settings);
    const proposal=buildReplacementGenerationProposal({scope:pinnedScope,archive,review:{
@@ -270,7 +288,7 @@ async function readArchive(expanded,operationalRoot=null){
      manifestSha256:proposal.manifestSha256,event:persisted.event});
    }
    operational={rootPlan,rootPlanCustodyVerified:true,ackEventScopeVerified:true,
-    archivedSuccessorManagedExclusionVerified:true,reviewEvidenceVerified:true,
+    ...(reservationOnly?{archivedSuccessorHistoricalExclusionVerified:true}:{archivedSuccessorManagedExclusionVerified:true}),reviewEvidenceVerified:true,
     proposalManifestSha256:proposal.manifestSha256,proposalManifest:proposal.manifest,
     archivedDispositionAt:archive.disposition.receivedAt,
     ...(persisted?{replacementStatus:persisted.child.status,replacementReservation}: {})};
