@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createB00106OwnerMailPort as make,B00106_OWNER_MAIL_SUBJECT as subject} from './b00106-owner-smtp-mail.mjs';
+import {createB00106OwnerMailPort as make,B00106_OWNER_MAIL_SUBJECT as subject,b00106GenerationMailPurpose} from './b00106-owner-smtp-mail.mjs';
 process.env.NODE_ENV='test';process.env.APP_ENV='development';
 const owner='owner@example.invalid';
 const env=()=>({NODE_ENV:'development',APP_ENV:'development',
@@ -80,14 +80,17 @@ test('injection is disabled outside test mode',async()=>{
  }finally{process.env.NODE_ENV=prev;}
 });
 
-// Regression: the generated recovery/successor mail is purpose-specific.
-test('real SMTP adapter accepts the exact successor/recovery templates and denies crossed purpose',async()=>{
- const messages=['pemulihan','successor'].map(p=>({to:owner,subject:'OTP '+p+' khusus B001-06 CST-DEV',text:'Kode persetujuan '+p+' B001-06 CST-DEV: 01234567. Berlaku 5 menit, hanya untuk generasi '+p+' ini.'}));
- for(const [purpose,index] of [['recovery',0],['successor',1]]){
+// Regression: the generated recovery/successor/replacement mail is purpose-specific.
+test('real SMTP adapter accepts each exact generation template and denies crossed purpose',async()=>{
+ const messages=['pemulihan','successor','pengganti'].map(p=>({to:owner,subject:'OTP '+p+' khusus B001-06 CST-DEV',text:'Kode persetujuan '+p+' B001-06 CST-DEV: 01234567. Berlaku 5 menit, hanya untuk generasi '+p+' ini.'}));
+ for(const [successor,replacement,index] of [[false,false,0],[true,false,1],[true,true,2]]){
+  const purpose=b00106GenerationMailPurpose(successor,replacement);
+  assert.equal(purpose,['recovery','successor','replacement'][index]);
   let sends=0,actual;
   const deliver=await make({env:env(),verifiedOwnerEmail:owner,purpose,createTransport:()=>({sendMail:async m=>{actual=m;sends++;return {accepted:[owner],rejected:[]}}})});
   assert.equal((await deliver(message())).ok,false);
-  assert.equal((await deliver(messages[1-index])).ok,false);
+  for(const [other,m] of messages.entries())if(other!==index)assert.equal((await deliver(m)).ok,false);
+  assert.equal((await deliver({...messages[index],to:'attacker@example.invalid'})).ok,false);
   assert.equal((await deliver({...messages[index],text:messages[index].text+' extra'})).ok,false);
   assert.equal(sends,0);
   assert.equal((await deliver(messages[index])).ok,true);
