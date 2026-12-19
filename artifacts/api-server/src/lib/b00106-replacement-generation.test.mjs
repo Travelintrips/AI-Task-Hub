@@ -169,9 +169,18 @@ test('replacement real OTP crypto -> synthetic ledger -> exact replacement conse
  await assert.rejects(issue(base),/REPLACEMENT_RUNTIME_UNMOUNTED/);
  process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED='true';
  let code,issued,attempt,deliveries=0;
+ const {createB00106OwnerMailPort,b00106GenerationMailPurpose}=await import('./b00106-owner-smtp-mail.mjs');
+ const deliverOtp=await createB00106OwnerMailPort({
+  env:{...base.env,SMTP_HOST:'smtp.hostinger.com',SMTP_PORT:'465',SMTP_USER:'sender@example.invalid',
+   SMTP_FROM:'sender@example.invalid',SMTP_PASS:'synthetic-only'},verifiedOwnerEmail:base.user.email,
+  purpose:b00106GenerationMailPurpose(true,true),createTransport:()=>({sendMail:async message=>{
+   deliveries++;code=message.text.match(/\b\d{8}\b/)?.[0];
+   assert.equal(message.to,base.user.email);assert.equal(message.subject,'OTP pengganti khusus B001-06 CST-DEV');
+   return {accepted:[base.user.email],rejected:[]};
+  }})});
  const issueInput={...base,reserveIssuePermit:async r=>{
   if(issued)return {accepted:false,rowCount:0};issued=r;return {accepted:true,rowCount:1};
- },deliverOtp:async message=>{deliveries++;code=message.text.match(/\b\d{8}\b/)?.[0];return {ok:true}}};
+ },deliverOtp};
  const ticket=await issue(issueInput);
  assert.equal(ticket.action,REPLACEMENT_ACTION);assert.ok(code);assert.equal(deliveries,1);
  await assert.rejects(issue(issueInput),/ISSUE_NOT_UNIQUELY_RESERVED/);assert.equal(deliveries,1);
