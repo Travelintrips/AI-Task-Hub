@@ -162,3 +162,70 @@ test('successor reissue requires server-confirmed expiry and fresh Google; activ
  fresh();await assert.rejects(issueB00106SuccessorOtpFromFreshGoogle(jwt));
  assert.equal(calls.filter(x=>x==='issue').length,1);
 });
+
+test('successor mutation deadline is aligned with the proposed DEV proxy; gateway timeout never retries',async t=>{
+ const {issueB00106SuccessorOtpFromFreshGoogle,confirmB00106SuccessorOtpFromFreshGoogle}=await import('./b00106-owner-otp-client.ts');
+ clearB00106OwnerOtpMemory();t.after(clearB00106OwnerOtpMemory);
+ assert.equal(bindB00106FreshGoogleMemory({providerToken:google,signedAppToken:jwt,ownerEmail:'owner@example.invalid',ownerRole:'super_admin'}),true);
+ const a='APPROVE_EXACT_CST_DEV_B00106_REPLACEMENT_RESERVATION_V1';
+ const tk=ticket.replace('b00106-recovery-v1','b00106-replacement-v1');
+ const timeouts=[],calls=[];
+ const original=AbortSignal.timeout.bind(AbortSignal);
+ t.mock.method(AbortSignal,'timeout',ms=>{timeouts.push(ms);return original(ms)});
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+  const phase=url.split('/').at(-1);calls.push(phase);
+  assert.equal(url,'/api/auth/gpt02/b00106-successor-otp/'+phase);
+  assert.ok(opts.signal);
+  if(phase==='status')return Response.json({...status(),kind:'B00106_REPLACEMENT_OTP_STATUS',action:a});
+  if(phase==='issue')return Response.json({...issued(),kind:'B00106_REPLACEMENT_OWNER_OTP_ISSUED_SOURCE_ONLY',action:a,ticket:tk});
+  assert.equal(phase,'confirm');
+  return new Response('SYNTHETIC_PRIVATE_GATEWAY_DATA',{status:504});
+ });
+ await issueB00106SuccessorOtpFromFreshGoogle(jwt);
+ assert.equal(getB00106OwnerOtpMemoryState().phase,'issued');
+ await assert.rejects(confirmB00106SuccessorOtpFromFreshGoogle(jwt,'12345678'),
+  e=>/hasil tindakan belum diketahui/i.test(e.message)&&!e.message.includes('SYNTHETIC_PRIVATE'));
+ assert.equal(getB00106OwnerOtpMemoryState().phase,'idle');
+ await assert.rejects(confirmB00106SuccessorOtpFromFreshGoogle(jwt,'12345678'));
+ assert.deepEqual(calls,['status','issue','confirm']);
+ assert.deepEqual(timeouts,[45000,120000,120000]);
+});
+
+test('legacy recovery keeps its existing 45 second deadline',async t=>{
+ const timeouts=[],original=AbortSignal.timeout.bind(AbortSignal);
+ t.mock.method(AbortSignal,'timeout',ms=>{timeouts.push(ms);return original(ms)});
+ const calls=setup(t,[status(),issued(),confirmed()]);
+ await issueB00106RecoveryOtpFromFreshGoogle(jwt);
+ await confirmB00106RecoveryOtpFromFreshGoogle(jwt,'12345678');
+ assert.deepEqual(calls,['status','issue','confirm']);
+ assert.deepEqual(timeouts,[45000,45000,45000]);
+});
+
+test('proposed successor proxy uses only three exact DEV routes, no retry and a shorter deadline than browser',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const proxy=await readFile(new URL('../../../../deploy/hostinger/nginx.development-b00106-successor-otp.PROPOSED.conf',import.meta.url),'utf8');
+ const locations=[...proxy.matchAll(/location = (\/api\/auth\/gpt02\/b00106-successor-otp\/(status|issue|confirm)) \{/g)];
+ assert.deepEqual(locations.map(x=>x[2]),['status','issue','confirm']);
+ assert.equal((proxy.match(/proxy_next_upstream off;/g)??[]).length,3);
+ assert.deepEqual([...proxy.matchAll(/proxy_read_timeout (\d+)s;/g)].map(x=>Number(x[1])),[40,100,100]);
+ assert.equal((proxy.match(/proxy_pass http:\/\/127\.0\.0\.1:18181;/g)??[]).length,3);
+ assert.doesNotMatch(proxy,/proxy_set_header\s+(?:Authorization|Cookie)\s+""/);
+});
+
+test('successor issue with 504 is uncertain, clears transient proof, and cannot replay the POST',async t=>{
+ const {issueB00106SuccessorOtpFromFreshGoogle}=await import('./b00106-owner-otp-client.ts');
+ clearB00106OwnerOtpMemory();t.after(clearB00106OwnerOtpMemory);
+ assert.equal(bindB00106FreshGoogleMemory({providerToken:google,signedAppToken:jwt,ownerEmail:'owner@example.invalid',ownerRole:'super_admin'}),true);
+ const calls=[];
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+  const phase=url.split('/').at(-1);calls.push(phase);
+  assert.equal(url,'/api/auth/gpt02/b00106-successor-otp/'+phase);
+  if(phase==='status')return Response.json({...status(),kind:'B00106_REPLACEMENT_OTP_STATUS',action:'APPROVE_EXACT_CST_DEV_B00106_REPLACEMENT_RESERVATION_V1'});
+  assert.equal(phase,'issue');assert.equal(opts.method,'POST');
+  return new Response('SYNTHETIC_PRIVATE_GATEWAY_DATA',{status:504});
+ });
+ await assert.rejects(issueB00106SuccessorOtpFromFreshGoogle(jwt),e=>/hasil tindakan belum diketahui/i.test(e.message)&&!e.message.includes('SYNTHETIC_PRIVATE'));
+ assert.equal(getB00106OwnerOtpMemoryState().phase,'idle');
+ await assert.rejects(issueB00106SuccessorOtpFromFreshGoogle(jwt));
+ assert.deepEqual(calls,['status','issue']);
+});
