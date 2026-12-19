@@ -8,7 +8,7 @@ import {readB00106RecoveryGithubReview} from './b00106-recovery-github-review.mj
 import {readB00106RecoveryHostCheckpoint} from './b00106-recovery-snapshot-client.mjs';
 import {readB00106RecoveryConsent,readB00106AuthenticatedSuccessorConsent,readB00106AuthenticatedReplacementConsent} from './b00106-recovery-consent-readback.mjs';
 import {isB00106SuccessorLiveEnabled,successorReviewSettings,isB00106ReplacementLiveEnabled} from './b00106-successor-runtime-gate.mjs';
-import {readB00106SuccessorHostCheckpoint,deriveSuccessorManifest,requireCurrentSuccessorAuthorization,readB00106ReplacementOtpHostCheckpoint,readB00106ReplacementStateHostCheckpoint,requireCurrentReplacementStateAuthorization} from './b00106-successor-checkpoint-client.mjs';
+import {readB00106SuccessorHostCheckpoint,deriveSuccessorManifest,requireCurrentSuccessorAuthorization,readB00106ReplacementOtpHostCheckpoint,readB00106ReplacementBlockedReservationCheckpoint,requireCurrentBlockedReservationAuthorization} from './b00106-successor-checkpoint-client.mjs';
 import {SUCCESSOR_ACTION,inspectSuccessorReservationIntent,reserveSuccessorFromAuthenticatedConsent,reserveReplacementFromAuthenticatedConsent} from './b00106-successor-reservation.mjs';
 import {requireSuccessorDirectTls,connectSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
 import {replacementOtpPolicy,requireReplacementReissueLayout} from './b00106-replacement-reissue-policy.mjs';
@@ -122,10 +122,11 @@ function createRuntimePorts(successor=false,replacement=false){
  // current state under its atomic fence; this reader grants no dispatch.
  const readConfirmedRecoveryConsent=async()=>{
   const reviewEvidence=await readCurrentReview();
-  const checkpoint=await readCurrentSnapshot();
+  const checkpoint=replacement?await readB00106ReplacementBlockedReservationCheckpoint():await readCurrentSnapshot();
+  if(replacement&&checkpoint.replacementAbsenceVerified!==true)fail('REPLACEMENT_ALREADY_RESERVED');
   let client;try{
    client=await base.withApprovalReader();
-   return replacement?await readB00106AuthenticatedReplacementConsent({client,checkpoint,reviewEvidence}):successor?await readB00106AuthenticatedSuccessorConsent({client,checkpoint,reviewEvidence,
+   return replacement?await readB00106AuthenticatedReplacementConsent({client,checkpoint,reviewEvidence,forReservation:true}):successor?await readB00106AuthenticatedSuccessorConsent({client,checkpoint,reviewEvidence,
     authorizationManifest:deriveSuccessorManifest(checkpoint,reviewEvidence)}):await readB00106RecoveryConsent({client,checkpoint,reviewEvidence});
   }finally{if(client)await client.end().catch(()=>{})}
  };
@@ -173,9 +174,8 @@ function createRuntimePorts(successor=false,replacement=false){
   let writer,reader;
   try{
    const reviewEvidence=providedReview??await readCurrentReview();
-   const match=async expected=>{
-    const checkpoint=await readB00106ReplacementStateHostCheckpoint();
-    const a=requireCurrentReplacementStateAuthorization({checkpoint,reviewEvidence});
+   const match=(checkpoint,expected)=>{
+    const a=requireCurrentBlockedReservationAuthorization({checkpoint,reviewEvidence});
     if(checkpoint.replacementStatus!=='BLOCKED'||
      (expected&&(a.reservation.receiptId!==expected.receiptId||a.reservation.reservationSha256!==expected.reservationSha256)))
      fail('INDEPENDENT_REPLACEMENT_RESERVATION_REQUIRED');
@@ -183,16 +183,19 @@ function createRuntimePorts(successor=false,replacement=false){
      reservationSha256:a.reservation.reservationSha256,independentReservationVerified:true,
      grantsClaim:false,grantsExecution:false,grantsAck:false,fixtureOnly:false});
    };
-   if(!reserve)return match();
-   // Resolve any prior committed reservation before attempting a new write.
-   try{return await match()}catch{}
-   writer=await connectSuccessorRuntimeWriter();reader=await base.withApprovalReader();
-   const checkpoint=await readB00106ReplacementOtpHostCheckpoint();
-   const consent=await readB00106AuthenticatedReplacementConsent({client:reader,checkpoint,reviewEvidence});
+   // One authenticated collision-domain observation distinguishes absence from a prior commit.
+   // A failed observation is never treated as absence. No writer is opened for readback.
+   const checkpoint=await readB00106ReplacementBlockedReservationCheckpoint();
+   requireCurrentBlockedReservationAuthorization({checkpoint,reviewEvidence});
+   if(checkpoint.replacementAbsenceVerified===false)return match(checkpoint);
+   if(!reserve)return null;
+   reader=await base.withApprovalReader();
+   const consent=await readB00106AuthenticatedReplacementConsent({client:reader,checkpoint,reviewEvidence,forReservation:true});
+   writer=await connectSuccessorRuntimeWriter();
    let committed;
    try{committed=await reserveReplacementFromAuthenticatedConsent({client:writer,readback:consent})}
-   catch(e){try{return await match()}catch{throw e}}
-   return match(committed);
+   catch(e){try{return match(await readB00106ReplacementBlockedReservationCheckpoint())}catch{throw e}}
+   return match(await readB00106ReplacementBlockedReservationCheckpoint(),committed);
   }finally{await Promise.allSettled([reader,writer].filter(Boolean).map(c=>c.end()))}
  };
  return Object.freeze({

@@ -6,7 +6,7 @@ import {B006_RECLAIM_BRIDGE} from './b00106-noeffect-reclaim.mjs';
 import {POSTNATIVE_SOURCE} from './b00106-postnative-recovery.mjs';
 import {isB00106SuccessorLiveEnabled} from './b00106-successor-runtime-gate.mjs';
 import {requireSuccessorDirectTls} from './b00106-successor-db-client.mjs';
-import {requireCurrentSuccessorAuthorization,requireCurrentReplacementOtpAuthorization,requireCurrentReplacementStateAuthorization} from './b00106-successor-checkpoint-client.mjs';
+import {requireCurrentSuccessorAuthorization,requireCurrentReplacementOtpAuthorization,requireCurrentReplacementStateAuthorization,requireCurrentBlockedReservationAuthorization} from './b00106-successor-checkpoint-client.mjs';
 import {SUCCESSOR_ACTION,successorAuthorizationManifest,inspectSuccessorReservationIntent} from './b00106-successor-reservation.mjs';
 import {REPLACEMENT_ACTION,REPLACEMENT_ID,buildReplacementGenerationProposal} from './b00106-replacement-generation.mjs';
 
@@ -120,9 +120,11 @@ export function inspectB00106ReplacementConsent({scope,archive,reviewEvidence,ex
 }
 
 /** Reuse the existing dedicated approval reader; never call a write port. */
-async function readGenerationConsent({client,checkpoint,reviewEvidence,authorizationManifest,historicalReceiptSha256,scope,archive,exclusionSha256,liveReplacement=false,forClaim=false}={},action=ACTION){
- const auth=forClaim?requireCurrentReplacementStateAuthorization:requireCurrentReplacementOtpAuthorization;
+async function readGenerationConsent({client,checkpoint,reviewEvidence,authorizationManifest,historicalReceiptSha256,scope,archive,exclusionSha256,liveReplacement=false,forClaim=false,forReservation=false}={},action=ACTION){
+ if(forClaim&&forReservation)fail('REPLACEMENT_AUTHORITY_SCOPE_MISMATCH');
+ const auth=forClaim?requireCurrentReplacementStateAuthorization:forReservation?requireCurrentBlockedReservationAuthorization:requireCurrentReplacementOtpAuthorization;
  const current=liveReplacement?auth({checkpoint,reviewEvidence}):null;
+ if(forReservation&&(!liveReplacement||checkpoint.replacementAbsenceVerified!==true))fail('REPLACEMENT_ABSENCE_REQUIRED');
  if(forClaim&&(!liveReplacement||checkpoint.replacementStatus!=='BLOCKED'))fail('REPLACEMENT_CLAIM_STATE_REQUIRED');
  if(liveReplacement&&(action!==REPLACEMENT_ACTION||!current))fail('REPLACEMENT_RUNTIME_UNMOUNTED');
  if(liveReplacement)requireSuccessorDirectTls(client,ROLE);
@@ -222,15 +224,15 @@ export const readB00106ReplacementConsentFixture=input=>readGenerationConsent(in
 // Only an authenticated current root checkpoint and exact independent TLS
 // three-row read can populate this admission capability. No fixture fallback.
 const authenticatedReplacementConsent=new WeakMap();
-export async function readB00106AuthenticatedReplacementConsent({client,checkpoint,reviewEvidence,forClaim=false}={}){
- const result=await readGenerationConsent({client,checkpoint,reviewEvidence,liveReplacement:true,forClaim},REPLACEMENT_ACTION);
- authenticatedReplacementConsent.set(result,{checkpoint,reviewEvidence,forClaim});
+export async function readB00106AuthenticatedReplacementConsent({client,checkpoint,reviewEvidence,forClaim=false,forReservation=false}={}){
+ const result=await readGenerationConsent({client,checkpoint,reviewEvidence,liveReplacement:true,forClaim,forReservation},REPLACEMENT_ACTION);
+ authenticatedReplacementConsent.set(result,{checkpoint,reviewEvidence,forClaim,forReservation});
  return result;
 }
 export function requireAuthenticatedReplacementConsent(proof,{forClaim=false}={}){
  const authority=authenticatedReplacementConsent.get(proof);
  if(!authority||authority.forClaim!==forClaim)fail('AUTHENTICATED_REPLACEMENT_CONSENT_REQUIRED');
- const current=(forClaim?requireCurrentReplacementStateAuthorization:requireCurrentReplacementOtpAuthorization)(authority);
+ const current=(forClaim?requireCurrentReplacementStateAuthorization:authority.forReservation?requireCurrentBlockedReservationAuthorization:requireCurrentReplacementOtpAuthorization)(authority);
  if(proof.manifestSha256!==current.manifestSha256)fail('REPLACEMENT_CONSENT_MANIFEST_CHANGED');
  return current;
 }
