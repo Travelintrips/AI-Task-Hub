@@ -11,7 +11,10 @@ const TXT=/^Kode B001-06: ([0-9]{8})$/;
 // Each server-owned caller selects exactly one purpose. No generic email sender.
 const PURPOSES=Object.freeze({legacy:Object.freeze({subject:SUBJECT,text:TXT}),
  recovery:Object.freeze({subject:'OTP pemulihan khusus B001-06 CST-DEV',text:/^Kode persetujuan pemulihan B001-06 CST-DEV: [0-9]{8}\. Berlaku 5 menit, hanya untuk generasi pemulihan ini\.$/}),
- successor:Object.freeze({subject:'OTP successor khusus B001-06 CST-DEV',text:/^Kode persetujuan successor B001-06 CST-DEV: [0-9]{8}\. Berlaku 5 menit, hanya untuk generasi successor ini\.$/})});
+ successor:Object.freeze({subject:'OTP successor khusus B001-06 CST-DEV',text:/^Kode persetujuan successor B001-06 CST-DEV: [0-9]{8}\. Berlaku 5 menit, hanya untuk generasi successor ini\.$/}),
+ replacement:Object.freeze({subject:'OTP pengganti khusus B001-06 CST-DEV',text:/^Kode persetujuan pengganti B001-06 CST-DEV: [0-9]{8}\. Berlaku 5 menit, hanya untuk generasi pengganti ini\.$/})});
+// Select the server-owned generation, never a caller-supplied mail purpose.
+export const b00106GenerationMailPurpose=(successor,replacement)=>replacement?'replacement':successor?'successor':'recovery';
 export async function createB00106OwnerMailPort({
  env=process.env,verifiedOwnerEmail,createTransport,purpose='legacy'
 }={}){
