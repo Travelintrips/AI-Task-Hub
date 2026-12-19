@@ -37,3 +37,22 @@ test('connection error closes client and refuses a reader',async()=>{
  })}),/AUTHENTICATED_READER_CONNECT_REJECTED/);
  assert.equal(closed,1);
 });
+
+test('parallel callers have exactly one reader; release admits the next FIFO',async()=>{
+ let current=0,peak=0;
+ const factory=()=>({connect:async()=>{current++;peak=Math.max(peak,current)},query:async()=>{},end:async()=>{current--}});
+ const a=await connect({settings:config(),createClient:factory});
+ const b=connect({settings:config(),createClient:factory});
+ const c=connect({settings:config(),createClient:factory});
+ await a.end();await a.end();
+ const second=await b;assert.equal(current,1);await second.end();
+ const third=await c;await third.end();assert.equal(peak,1);assert.equal(current,0);
+});
+test('53300 retries only connection, bounded; other authentication error is not retried',async()=>{
+ let opens=0,ends=0;
+ const c=await connect({settings:config(),createClient:()=>({connect:async()=>{if(++opens<3)throw Object.assign(Error('busy'),{code:'53300'})},query:async()=>{},end:async()=>{ends++}})});
+ assert.equal(opens,3);await c.end();assert.equal(ends,3);
+ opens=0;
+ await assert.rejects(connect({settings:config(),createClient:()=>({connect:async()=>{opens++;throw Object.assign(Error('auth'),{code:'28P01'})},query:async()=>{},end:async()=>{}})}),/CONNECT_REJECTED/);
+ assert.equal(opens,1);
+});

@@ -22,3 +22,12 @@ test('missing or contradictory history fails closed',()=>{
  for(const bad of [{},state(3),state(0,1),state(1,0,0,0,1),state(1,1,0,1),state(1,0,1,1)])
   assert.throws(()=>p(bad),/STATE_INVALID/);
 });
+
+test('rolling cooldown recovers two expired unused issues without erasing history',()=>{
+ const old={...state(2),recent_issues:0};
+ assert.equal(p(old).mayIssue,true);assert.equal(p(old).issueAlreadyReserved,false);
+ assert.equal(p({...old,recent_issues:2}).mayIssue,false);
+ assert.equal(p({...state(3,1),recent_issues:1}).mayConfirm,true);
+ assert.equal(p({...state(3,0,1),recent_issues:0}).mayIssue,false);
+ assert.throws(()=>p({...old,recent_issues:3}),/STATE_INVALID/);
+});

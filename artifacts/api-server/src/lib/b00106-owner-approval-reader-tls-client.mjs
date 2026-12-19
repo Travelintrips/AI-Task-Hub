@@ -3,10 +3,30 @@
 import pg from 'pg';
 import {TLSSocket} from 'node:tls';
 import {createHash} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 const fail=x=>{throw Error('B00106_APPROVAL_READER_TLS_'+x)};
 const HOST='db.xssrfshdrtdfupgqwfdw.supabase.co';
 const ROLE='ai_task_b00106_owner_approval_reader_dev';
 const KEYS=['host','port','database','user','password','caPem','tlsServerName','caSha256'];
+// Keep the existing one-session role. FIFO admission is local to this
+// server process; the DB remains the authority across processes.
+let occupied=false;
+const waiting=[];
+function release(){
+ const next=waiting.shift();
+ if(next){clearTimeout(next.timer);next.resolve(release);}else occupied=false;
+}
+function acquire(){
+ if(!occupied){occupied=true;return Promise.resolve(release);}
+ if(waiting.length>=4)return Promise.reject(Error('B00106_APPROVAL_READER_TLS_BUSY'));
+ return new Promise((resolve,reject)=>{
+  const entry={resolve,timer:setTimeout(()=>{
+   const i=waiting.indexOf(entry);if(i>=0)waiting.splice(i,1);
+   reject(Error('B00106_APPROVAL_READER_TLS_BUSY'));
+  },10000)};
+  waiting.push(entry);
+ });
+}
 export async function connectB00106ApprovalReader({settings,createClient}={}){
  if(!settings||typeof settings!=='object'||Array.isArray(settings)||
   Object.keys(settings).sort().join('|')!==KEYS.slice().sort().join('|'))
@@ -23,28 +43,34 @@ export async function connectB00106ApprovalReader({settings,createClient}={}){
  if(createClient!==undefined&&process.env.NODE_ENV!=='test')
   fail('TEST_CLIENT_INJECTION_DENIED');
  const factory=createClient??(options=>new pg.Client(options));
- const client=factory({host,port,database,user,password,
-  ssl:{ca:caPem,rejectUnauthorized:true,servername:host,minVersion:'TLSv1.2'},
-  connectionTimeoutMillis:6000,statement_timeout:8000,
-  application_name:'b00106-owner-approval-reader-dev'});
- if(!client||typeof client.connect!=='function'||
-  typeof client.query!=='function'||typeof client.end!=='function')
-  fail('READ_ONLY_CLIENT_REQUIRED');
+ const unlock=await acquire();
  try{
-  await client.connect();
-  if(process.env.NODE_ENV!=='test'){
-   const stream=client.connection?.stream;
-   if(!(stream instanceof TLSSocket)||stream.encrypted!==true||
-    stream.authorized!==true||stream.destroyed===true||
-    !['TLSv1.2','TLSv1.3'].includes(stream.getProtocol())||
-    !stream.getPeerCertificate()?.raw)
-    fail('VERIFIED_TLS_SOCKET_REQUIRED');
+  for(let attempt=0;attempt<3;attempt++){
+   const client=factory({host,port,database,user,password,
+    ssl:{ca:caPem,rejectUnauthorized:true,servername:host,minVersion:'TLSv1.2'},
+    connectionTimeoutMillis:6000,statement_timeout:8000,
+    application_name:'b00106-owner-approval-reader-dev'});
+   if(!client||typeof client.connect!=='function'||
+    typeof client.query!=='function'||typeof client.end!=='function')
+    fail('READ_ONLY_CLIENT_REQUIRED');
+   try{
+    await client.connect();
+    if(process.env.NODE_ENV!=='test'){
+     const stream=client.connection?.stream;
+     if(!(stream instanceof TLSSocket)||stream.encrypted!==true||
+      stream.authorized!==true||stream.destroyed===true||
+      !['TLSv1.2','TLSv1.3'].includes(stream.getProtocol())||
+      !stream.getPeerCertificate()?.raw)fail('VERIFIED_TLS_SOCKET_REQUIRED');
+    }
+    const end=client.end.bind(client);let closing;
+    client.end=()=>closing??=(async()=>{try{return await end()}finally{unlock()}})();
+    return client;
+   }catch(e){
+    await client.end().catch(()=>{});
+    // A denied connection has not executed a statement. No mutation retry.
+    if(e?.code==='53300'&&attempt<2){await delay(150*(2**attempt));continue;}
+    fail(e?.code==='53300'?'BUSY':'AUTHENTICATED_READER_CONNECT_REJECTED');
+   }
   }
-  // The readback adapter independently checks current_user=session_user,
-  // FORCE RLS and exact per-column permissions before its SELECT query.
-  return client;
- }catch{
-  await client.end().catch(()=>{});
-  fail('AUTHENTICATED_READER_CONNECT_REJECTED');
- }
+ }catch(e){unlock();throw e}
 }
