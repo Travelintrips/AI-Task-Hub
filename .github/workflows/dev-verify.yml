@@ -32,6 +32,8 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Verify JOB-04 canonical DEV authentication routing and TLS
+        run: node --experimental-strip-types --test scripts/dev/job04-auth-nginx-cutover.test.mjs
       - name: Verify UJI-10 task195 recovered source and receiver proof gates
         run: node --test scripts/dev/uji10-task195-reconciliation.test.mjs scripts/dev/uji10-task195-source-attester.test.mjs
       - name: Start disposable Issue1968 PostgreSQL with per-run credentials
