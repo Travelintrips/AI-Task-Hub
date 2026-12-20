@@ -32,6 +32,8 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Verify UJI-10 task195 recovered source and receiver proof gates
+        run: node --test scripts/dev/uji10-task195-reconciliation.test.mjs scripts/dev/uji10-task195-source-attester.test.mjs
       - name: Start disposable Issue1968 PostgreSQL with per-run credentials
         shell: bash
         run: |
@@ -633,6 +635,7 @@ jobs:
         run: |
           node --test artifacts/api-server/src/lib/b00106-replacement-generation.test.mjs \
             scripts/dev/b00106-replacement-archive-reader.test.mjs \
+            artifacts/api-server/src/lib/b00106-blocked-reservation-flow.test.mjs \
             scripts/dev/b00106-replacement-archive-integration.test.mjs
       - name: Verify expired B001-06 initial reconciliation candidate on disposable PG17
         run: |

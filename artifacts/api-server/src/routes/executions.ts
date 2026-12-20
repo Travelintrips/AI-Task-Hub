@@ -1737,6 +1737,13 @@ router.post("/ai-tasks/:id/execution", requireAuth, async (req: Request, res: Re
     const taskId = Number(req.params.id);
     if (!Number.isInteger(taskId) || taskId < 1) { res.status(400).json({ error: "Invalid task id" }); return; }
     const companyId = getCompanyIdForWrite(req);
+    // #195 is a recovered result, not a new AI Core dispatch. The dedicated
+    // DEV ledger also fences cross-table execution inserts at the database.
+    if (taskId===195 && companyId==="default" && process.env.NODE_ENV==="development" &&
+        process.env.APP_ENV==="development" && process.env.UJI10_TASK195_ENABLED==="true") {
+      res.status(409).json({error:"UJI10_TASK195_RECONCILIATION_NO_REDISPATCH",dispatchNotStarted:true});
+      return;
+    }
     const [task] = await db.select().from(aiTasksTable)
       .where(and(eq(aiTasksTable.id, taskId), eq(aiTasksTable.companyId, companyId))).limit(1);
     if (!task) { res.status(404).json({ error: "AI task not found" }); return; }

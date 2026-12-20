@@ -552,6 +552,21 @@ export default function AiTaskDetail() {
     },
   });
 
+  // Exact DEV-only recovered result. It does not create an execution.
+  const showUji10 = id === "195" && currentUser?.role === "super_admin" &&
+    typeof window !== "undefined" && window.location.hostname === "dev-ai-task.cstlogistic.co.id";
+  const uji10Query = useQuery<{ reconciliation: null | { status: string; result: string | null;
+    resultReceiptId: string | null; ackReceiptId: string | null; finalAckVerified: boolean;
+    dispatched: boolean; challengeExpiresAt: string } }>({
+    queryKey: ["uji10-task195-reconciliation"], enabled: showUji10, retry: false,
+    queryFn: () => apiFetch("/ai-tasks/195/openclaw-reconciliation"),
+    refetchInterval: 10_000,
+  });
+  const uji10Reserve = useMutation<{ledger: Record<string, unknown>}, Error>({
+    mutationFn: () => apiFetch("/ai-tasks/195/openclaw-reconciliation/reserve", {method:"POST",body:"{}"}),
+    onSuccess: () => {void queryClient.invalidateQueries({queryKey:["uji10-task195-reconciliation"]});},
+  });
+
   // DEV-only assignment view for Super Admin. A team-member record is not
   // approval to dispatch GPT02 or proof of native worker completion.
   const gpt02PicPath = `/ai-tasks/${id}/gpt02-pic-options?companyId=${encodeURIComponent(task?.companyId ?? "")}`;
@@ -1354,6 +1369,30 @@ export default function AiTaskDetail() {
           </Select>
         </div>
       </div>
+
+      {showUji10 && (
+        <section className="border border-blue-200 rounded-xl bg-white p-4 shadow-sm">
+          <h2 className="text-base font-semibold text-gray-900">UJI-10 · Rekonsiliasi hasil OpenClaw</h2>
+          <p className="mt-1 text-xs text-gray-500">Hasil run yang sudah selesai; bukan dispatch baru atau perubahan status bisnis.</p>
+          {uji10Query.isError ? <p className="mt-2 text-sm text-amber-700">Jalur rekonsiliasi DEV belum tersedia atau autentikasi belum terverifikasi.</p> :
+            uji10Query.isLoading ? <p className="mt-2 text-sm">Memuat ledger...</p> : (
+            <>
+              <p className="mt-2 text-sm">Ledger: {uji10Query.data?.reconciliation?.status ?? "Belum direservasi"}</p>
+              <p className="text-sm">Final ACK: {uji10Query.data?.reconciliation?.finalAckVerified === true ? "PASS" : "Belum terverifikasi"}</p>
+              {uji10Query.data?.reconciliation?.result && <p className="text-sm">Hasil: {uji10Query.data.reconciliation.result}</p>}
+              {uji10Query.data?.reconciliation?.ackReceiptId && <p className="text-xs break-all">Receipt ACK: {uji10Query.data.reconciliation.ackReceiptId}</p>}
+              {(!uji10Query.data?.reconciliation || uji10Query.data.reconciliation.status === "RECONCILIATION_PENDING") &&
+                <Button variant="outline" size="sm" className="mt-3" disabled={uji10Reserve.isPending}
+                  onClick={() => uji10Reserve.mutate()}>Siapkan binding pemulihan #195</Button>}
+              {uji10Reserve.isError && <p className="mt-2 text-xs text-amber-700">Reservasi ditolak. Periksa autentikasi dan ledger.</p>}
+              {uji10Reserve.data?.ledger && uji10Query.data?.reconciliation?.status === "RECONCILIATION_PENDING" &&
+                <details className="mt-2 text-xs"><summary>Challenge khusus adapter sumber (DEV)</summary>
+                  <pre className="whitespace-pre-wrap break-all">{JSON.stringify(uji10Reserve.data.ledger)}</pre>
+                </details>}
+            </>
+          )}
+        </section>
+      )}
 
       <div id="penugasan-lifecycle" className="border border-blue-200 rounded-xl bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-3">
