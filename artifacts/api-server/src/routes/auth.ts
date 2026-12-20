@@ -190,6 +190,11 @@ router.get("/auth/google/start", (_req: Request, res: Response): void => {
 router.post("/auth/google", async (req: Request, res: Response): Promise<void> => {
   const { accessToken } = req.body as { accessToken?: string };
   const { supabaseUrl, publishableKey } = getSupabaseAuthConfig();
+  const exactDevHandoff = !isProduction && process.env.APP_ENV === "development" &&
+    process.env.PUBLIC_APP_BASE_URL?.replace(/\/+$/, "") === "https://dev-ai-task.cstlogistic.co.id" &&
+    req.hostname === "dev-ai-task.cstlogistic.co.id";
+  let handoffStage = "provider";
+  if (exactDevHandoff) res.setHeader("Cache-Control", "no-store");
 
   if (!accessToken) {
     res.status(400).json({ error: "Supabase access token is required" });
@@ -210,6 +215,11 @@ router.post("/auth/google", async (req: Request, res: Response): Promise<void> =
     });
     const { data, error } = await supabase.auth.getUser(accessToken);
     if (error || !data.user) {
+      if (exactDevHandoff && error && (error.status === undefined || error.status === 429 || error.status >= 500)) {
+        logger.warn({ stage: "provider" }, "DEV Google handoff unavailable");
+        res.status(503).json({ error: "DEV Google handoff temporarily unavailable", stage: "provider" });
+        return;
+      }
       res.status(401).json({ error: "Invalid Supabase session" });
       return;
     }
@@ -231,6 +241,7 @@ router.post("/auth/google", async (req: Request, res: Response): Promise<void> =
     }
 
     if (!isProduction) {
+      handoffStage = "profile";
       // Reuse verified Supabase Auth app_metadata, as existing PROD OAuth does.
       // Never trust user_metadata or infer the preferred role from a duplicate.
       const pin = trustedGoogleDevProfilePin(authUser.app_metadata, USER_ROLES);
@@ -272,28 +283,54 @@ router.post("/auth/google", async (req: Request, res: Response): Promise<void> =
       // Keep the original API response and signed JWT field shape unchanged.
       const { loginStatus: _loginStatus, ...registeredUser } = uniqueProfile;
 
-      await db
-        .update(usersTable)
-        .set({ lastLoginAt: new Date() })
-        .where(eq(usersTable.id, registeredUser.id));
+      handoffStage = "login_record";
+      let loginUser = registeredUser;
+      if (exactDevHandoff) {
+        // CST-DEV has TEXT user IDs, nullable INTEGER company ID and
+        // timestamp-without-time-zone columns. Bind the exact verified
+        // profile using TEXT comparisons instead of legacy schema assumptions.
+        // No JWT may be minted if the profile changed or the write failed.
+        const [updated] = await db.update(usersTable)
+          .set({ lastLoginAt: sql`now()`, updatedAt: sql`now()` })
+          .where(sql`${usersTable.id}::text = ${String(registeredUser.id)}
+            AND lower(btrim(${usersTable.email})) = ${email}
+            AND ${usersTable.role} = ${registeredUser.role}
+            AND ${usersTable.companyId}::text IS NOT DISTINCT FROM ${registeredUser.companyId == null ? null : String(registeredUser.companyId)}::text
+            AND ${usersTable.isActive} IS TRUE AND "users"."status" = 'active'
+            AND (${pin !== "absent"} OR (SELECT count(*) FROM "users" AS candidate WHERE lower(btrim(candidate."email")) = ${email}) = 1)`)
+          .returning(projection);
+        if (!updated || !selectUniqueActiveGoogleDevProfile([updated], USER_ROLES) ||
+            (pin !== "absent" && !profileMatchesTrustedGoogleDevPin(updated, pin))) {
+          res.status(403).json({ error: "Google account is not registered, active and unambiguous" });
+          return;
+        }
+        const { loginStatus: _updatedStatus, ...confirmed } = updated;
+        loginUser = confirmed;
+      } else {
+        await db.update(usersTable).set({ lastLoginAt: new Date() })
+          .where(eq(usersTable.id, registeredUser.id));
+      }
 
       // getUser(accessToken) above already validated the exact Supabase token.
       // Its AMR plus the Google identity's last-sign-in timestamp must show
       // recent actual Google OAuth, not merely a historically linked provider.
-      const decoded = registeredUser.role === "super_admin" ? jwt.decode(accessToken) : null;
+      const decoded = loginUser.role === "super_admin" ? jwt.decode(accessToken) : null;
       const authMethods = decoded && typeof decoded === "object" ? decoded.amr : undefined;
       const verifiedGoogleOAuthAt = recentGoogleOAuthEvidenceAt(
         authMethods, authUser.identities, linkedProviders, Date.now(),
         authUser.last_sign_in_at,
       );
 
+      handoffStage = "session";
+      // Serialize verified profile before issuing any application JWT.
+      const responseUser = safeUser({ ...loginUser, lastLoginAt: exactDevHandoff ? loginUser.lastLoginAt : new Date() });
       const token = signToken({
-        id: registeredUser.id,
-        email: registeredUser.email,
-        role: registeredUser.role as UserRole,
-        companyId: registeredUser.companyId,
-        name: registeredUser.name,
-        ...(registeredUser.role === "super_admin" && verifiedGoogleOAuthAt !== null
+        id: loginUser.id,
+        email: loginUser.email,
+        role: loginUser.role as UserRole,
+        companyId: loginUser.companyId,
+        name: loginUser.name,
+        ...(loginUser.role === "super_admin" && verifiedGoogleOAuthAt !== null
           ? {
               authSource: "supabase_google_identity" as const,
               authSupabaseId: authUser.id,
@@ -303,11 +340,11 @@ router.post("/auth/google", async (req: Request, res: Response): Promise<void> =
       });
 
       logger.info(
-        { userId: registeredUser.id, email, role: registeredUser.role },
+        { userId: loginUser.id, email, role: loginUser.role },
         "DEV user logged in with Google via Supabase OAuth",
       );
 
-      res.json({ token, user: safeUser({ ...registeredUser, lastLoginAt: new Date() }) });
+      res.json({ token, user: responseUser });
       return;
     }
 
@@ -368,6 +405,12 @@ router.post("/auth/google", async (req: Request, res: Response): Promise<void> =
 
     res.json({ token, user });
   } catch (err) {
+    if (exactDevHandoff) {
+      // Never print exceptions, OAuth tokens, DB parameters or user data.
+      logger.warn({ stage: handoffStage }, "DEV Google handoff unavailable");
+      res.status(503).json({ error: "DEV Google handoff temporarily unavailable", stage: handoffStage });
+      return;
+    }
     logger.warn({ err }, "Supabase Google login verification failed");
     res.status(401).json({ error: "Google login verification failed" });
   }
