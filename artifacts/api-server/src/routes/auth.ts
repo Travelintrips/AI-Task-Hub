@@ -300,6 +300,8 @@ router.post("/auth/google", async (req: Request, res: Response): Promise<void> =
             AND (${pin !== "absent"} OR (SELECT count(*) FROM "users" AS candidate WHERE lower(btrim(candidate."email")) = ${email}) = 1)`)
           .returning(projection);
         if (!updated || !selectUniqueActiveGoogleDevProfile([updated], USER_ROLES) ||
+            String(updated.id) !== String(registeredUser.id) || updated.role !== registeredUser.role ||
+            updated.companyId !== registeredUser.companyId || updated.email?.trim().toLowerCase() !== email ||
             (pin !== "absent" && !profileMatchesTrustedGoogleDevPin(updated, pin))) {
           res.status(403).json({ error: "Google account is not registered, active and unambiguous" });
           return;
@@ -314,7 +316,7 @@ router.post("/auth/google", async (req: Request, res: Response): Promise<void> =
       // getUser(accessToken) above already validated the exact Supabase token.
       // Its AMR plus the Google identity's last-sign-in timestamp must show
       // recent actual Google OAuth, not merely a historically linked provider.
-      const decoded = loginUser.role === "super_admin" ? jwt.decode(accessToken) : null;
+      const decoded = registeredUser.role === "super_admin" ? jwt.decode(accessToken) : null;
       const authMethods = decoded && typeof decoded === "object" ? decoded.amr : undefined;
       const verifiedGoogleOAuthAt = recentGoogleOAuthEvidenceAt(
         authMethods, authUser.identities, linkedProviders, Date.now(),
@@ -330,7 +332,7 @@ router.post("/auth/google", async (req: Request, res: Response): Promise<void> =
         role: loginUser.role as UserRole,
         companyId: loginUser.companyId,
         name: loginUser.name,
-        ...(loginUser.role === "super_admin" && verifiedGoogleOAuthAt !== null
+        ...(registeredUser.role === "super_admin" && verifiedGoogleOAuthAt !== null && loginUser.role === "super_admin"
           ? {
               authSource: "supabase_google_identity" as const,
               authSupabaseId: authUser.id,
