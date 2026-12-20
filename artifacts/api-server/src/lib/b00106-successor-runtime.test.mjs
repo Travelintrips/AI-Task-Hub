@@ -146,3 +146,45 @@ test('independent observer verifies history before taking the actual final snaps
   readSnapshot:async()=>{freshCalled=true;return snapshot}}),/invalid old signature/);
  assert.equal(freshCalled,false);
 });
+
+test('BLOCKED reservation checkpoint has a distinct shape and cannot authorize lifecycle or OTP',async()=>{
+ const {inspectReplacementBlockedReservationCheckpoint,inspectReplacementOtpHostCheckpoint,inspectReplacementStateHostCheckpoint,
+  requireCurrentBlockedReservationAuthorization,requireCurrentReplacementStateAuthorization,requireCurrentReplacementOtpAuthorization,
+  readB00106ReplacementBlockedReservationCheckpoint}=await import('./b00106-successor-checkpoint-client.mjs');
+ const {replacementIdentity,REPLACEMENT_ID,REPLACEMENT_ACTION,REPLACEMENT_SCOPE_SHA256}=await import('./b00106-replacement-generation.mjs');
+ const {evidenceHash}=await import('./b00106-openai-solution.mjs');
+ const identity=replacementIdentity(),h=x=>x.repeat(64),candidateSha='a'.repeat(40),mergeSha='b'.repeat(40);
+ const now=Date.now(),dbObservedAt=new Date(now).toISOString(),archivedDispositionAt=new Date(now-1000).toISOString();
+ const manifest={kind:'B00106_REPLACEMENT_AUTHORIZATION_MANIFEST',version:1,...identity,action:REPLACEMENT_ACTION,
+  archivedReceiptId:'fa93ffdf-55dd-4739-b733-2f8924ecec02',candidateSha,archiveScopeSha256:REPLACEMENT_SCOPE_SHA256,
+  archivedReceiptSha256:h('1'),archivedJobSha256:h('2'),archivedHistorySha256:h('3'),originalEventsSha256:h('4'),
+  parentRowSha256:h('5'),parentHistorySha256:h('6'),parentFenceSha256:h('7'),predecessorAcceptanceSha256:h('8'),
+  reviewEvidenceSha256:h('9'),exclusionSha256:h('a')};
+ const manifestSha256=evidenceHash(manifest);
+ const absent={kind:'B00106_REPLACEMENT_BLOCKED_RESERVATION_CHECKPOINT_V1',version:1,environment:'CST-DEV',successorId:REPLACEMENT_ID,
+  candidateSha,mergeSha,configSha256:h('b'),manifest,manifestSha256,dbObservedAt,archivedDispositionAt,rootCustodyVerified:true,
+  historicalExclusionVerified:true,reviewVerified:true,independentDbAuthenticated:true,scopePolicyVerified:true,databaseFenceVerified:true,
+  replacementAbsenceVerified:true,grantsClaim:false,grantsExecution:false,grantsAck:false};
+ const a=inspectReplacementBlockedReservationCheckpoint(absent,now);
+ assert.equal(a.replacementAbsenceVerified,true);
+ const payload={...manifest,...identity,kind:'B00106_SUCCESSOR_RESERVED',version:1,scope:'CST-DEV-B00106-REPLACEMENT',
+  authorizationManifestSha256:manifestSha256,confirmationRecordSha256:h('c'),consentSha256:h('d'),issueNonceSha256:h('e'),
+  issuedAt:new Date(now-5000).toISOString(),confirmedAt:new Date(now-4000).toISOString(),expiresAt:new Date(now+1000).toISOString(),
+  historySha256:manifest.parentHistorySha256,oldFenceSha256:manifest.parentFenceSha256,grantsClaim:false,grantsExecution:false,grantsAck:false};
+ const reservation={identity,payload,reservationSha256:evidenceHash(payload),receiptId:'fa93ffdf-55dd-4739-b733-2f8924ecec03',
+  grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsAck:false};
+ const present={...absent,replacementAbsenceVerified:false,replacementStatus:'BLOCKED',reservation};
+ const b=inspectReplacementBlockedReservationCheckpoint(present,now);
+ assert.equal(b.replacementStatus,'BLOCKED');
+ for(const status of ['RUNNING','FAILED','WAITING_FOR_ACK','COMPLETED'])
+  assert.throws(()=>inspectReplacementBlockedReservationCheckpoint({...present,replacementStatus:status},now),/EXACT_REPLACEMENT_RESERVATION_REQUIRED/);
+ for(const change of [{environment:'CST-PROD'},{grantsClaim:true},{grantsAck:true},{historicalExclusionVerified:false},{databaseFenceVerified:false}])
+  assert.throws(()=>inspectReplacementBlockedReservationCheckpoint({...absent,...change},now),/EXACT_REPLACEMENT_OTP_CHECKPOINT_REQUIRED/);
+ assert.throws(()=>inspectReplacementBlockedReservationCheckpoint(absent,now+5001),/EXACT_REPLACEMENT_OTP_CHECKPOINT_REQUIRED/);
+ assert.throws(()=>inspectReplacementOtpHostCheckpoint(a,now),/EXACT_REPLACEMENT_OTP_CHECKPOINT_REQUIRED/);
+ assert.throws(()=>inspectReplacementStateHostCheckpoint(b,now),/EXACT_REPLACEMENT_OTP_CHECKPOINT_REQUIRED/);
+ assert.throws(()=>requireCurrentBlockedReservationAuthorization({checkpoint:a,now}),/AUTHENTICATED_BLOCKED_RESERVATION_REQUIRED/);
+ assert.throws(()=>requireCurrentReplacementStateAuthorization({checkpoint:b,now}),/AUTHENTICATED_CURRENT_REPLACEMENT_STATE_REQUIRED/);
+ assert.throws(()=>requireCurrentReplacementOtpAuthorization({checkpoint:a,now}),/AUTHENTICATED_CURRENT_REPLACEMENT_OTP_REQUIRED/);
+ await assert.rejects(readB00106ReplacementBlockedReservationCheckpoint(),/BLOCKED_RESERVATION_DEFAULT_OFF/);
+});

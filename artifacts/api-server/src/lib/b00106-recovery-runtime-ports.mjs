@@ -8,11 +8,12 @@ import {readB00106RecoveryGithubReview} from './b00106-recovery-github-review.mj
 import {readB00106RecoveryHostCheckpoint} from './b00106-recovery-snapshot-client.mjs';
 import {readB00106RecoveryConsent,readB00106AuthenticatedSuccessorConsent,readB00106AuthenticatedReplacementConsent} from './b00106-recovery-consent-readback.mjs';
 import {isB00106SuccessorLiveEnabled,successorReviewSettings,isB00106ReplacementLiveEnabled} from './b00106-successor-runtime-gate.mjs';
-import {readB00106SuccessorHostCheckpoint,deriveSuccessorManifest,requireCurrentSuccessorAuthorization,readB00106ReplacementOtpHostCheckpoint,readB00106ReplacementStateHostCheckpoint,requireCurrentReplacementStateAuthorization} from './b00106-successor-checkpoint-client.mjs';
+import {readB00106SuccessorHostCheckpoint,deriveSuccessorManifest,requireCurrentSuccessorAuthorization,readB00106ReplacementOtpHostCheckpoint,readB00106ReplacementBlockedReservationCheckpoint,requireCurrentBlockedReservationAuthorization} from './b00106-successor-checkpoint-client.mjs';
 import {SUCCESSOR_ACTION,inspectSuccessorReservationIntent,reserveSuccessorFromAuthenticatedConsent,reserveReplacementFromAuthenticatedConsent} from './b00106-successor-reservation.mjs';
 import {requireSuccessorDirectTls,connectSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
 import {replacementOtpPolicy,requireReplacementReissueLayout} from './b00106-replacement-reissue-policy.mjs';
 import {REPLACEMENT_ACTION,REPLACEMENT_ID} from './b00106-replacement-generation.mjs';
+import {reconcileBlockedReservationOnce,withClosedClient} from './b00106-blocked-reservation-flow.mjs';
 const ROLES=['ai_task_b00106_v2_owner_issuer_dev','ai_task_b00106_owner_approval_reader_dev','ai_task_b00106_consent_writer_dev'];
 const TABLES=['issues','attempts','confirmations'].map(x=>'ai_task_bridge.b00106_recovery_otp_'+x);
 const fail=x=>{throw Error('B00106_RECOVERY_RUNTIME_'+x)};
@@ -122,10 +123,11 @@ function createRuntimePorts(successor=false,replacement=false){
  // current state under its atomic fence; this reader grants no dispatch.
  const readConfirmedRecoveryConsent=async()=>{
   const reviewEvidence=await readCurrentReview();
-  const checkpoint=await readCurrentSnapshot();
+  const checkpoint=replacement?await readB00106ReplacementBlockedReservationCheckpoint():await readCurrentSnapshot();
+  if(replacement&&checkpoint.replacementAbsenceVerified!==true)fail('REPLACEMENT_ALREADY_RESERVED');
   let client;try{
    client=await base.withApprovalReader();
-   return replacement?await readB00106AuthenticatedReplacementConsent({client,checkpoint,reviewEvidence}):successor?await readB00106AuthenticatedSuccessorConsent({client,checkpoint,reviewEvidence,
+   return replacement?await readB00106AuthenticatedReplacementConsent({client,checkpoint,reviewEvidence,forReservation:true}):successor?await readB00106AuthenticatedSuccessorConsent({client,checkpoint,reviewEvidence,
     authorizationManifest:deriveSuccessorManifest(checkpoint,reviewEvidence)}):await readB00106RecoveryConsent({client,checkpoint,reviewEvidence});
   }finally{if(client)await client.end().catch(()=>{})}
  };
@@ -170,30 +172,25 @@ function createRuntimePorts(successor=false,replacement=false){
  };
  const reconcileReplacement=async({reviewEvidence:providedReview,reserve=false}={})=>{
   if(!replacement||!isB00106ReplacementLiveEnabled())fail('REPLACEMENT_RUNTIME_UNMOUNTED');
-  let writer,reader;
-  try{
-   const reviewEvidence=providedReview??await readCurrentReview();
-   const match=async expected=>{
-    const checkpoint=await readB00106ReplacementStateHostCheckpoint();
-    const a=requireCurrentReplacementStateAuthorization({checkpoint,reviewEvidence});
-    if(checkpoint.replacementStatus!=='BLOCKED'||
-     (expected&&(a.reservation.receiptId!==expected.receiptId||a.reservation.reservationSha256!==expected.reservationSha256)))
-     fail('INDEPENDENT_REPLACEMENT_RESERVATION_REQUIRED');
-    return Object.freeze({kind:'B00106_REPLACEMENT_RESERVED',successorId:REPLACEMENT_ID,receiptId:a.reservation.receiptId,
-     reservationSha256:a.reservation.reservationSha256,independentReservationVerified:true,
-     grantsClaim:false,grantsExecution:false,grantsAck:false,fixtureOnly:false});
-   };
-   if(!reserve)return match();
-   // Resolve any prior committed reservation before attempting a new write.
-   try{return await match()}catch{}
-   writer=await connectSuccessorRuntimeWriter();reader=await base.withApprovalReader();
-   const checkpoint=await readB00106ReplacementOtpHostCheckpoint();
-   const consent=await readB00106AuthenticatedReplacementConsent({client:reader,checkpoint,reviewEvidence});
-   let committed;
-   try{committed=await reserveReplacementFromAuthenticatedConsent({client:writer,readback:consent})}
-   catch(e){try{return await match()}catch{throw e}}
-   return match(committed);
-  }finally{await Promise.allSettled([reader,writer].filter(Boolean).map(c=>c.end()))}
+  const reviewEvidence=providedReview??await readCurrentReview();
+  const observe=async()=>{
+   const checkpoint=await readB00106ReplacementBlockedReservationCheckpoint();
+   const authority=requireCurrentBlockedReservationAuthorization({checkpoint,reviewEvidence});
+   return {checkpoint,authority};
+  };
+  const match=({checkpoint,authority:a},expected)=>{
+   if(checkpoint.replacementStatus!=='BLOCKED'||
+    (expected&&(a.reservation.receiptId!==expected.receiptId||a.reservation.reservationSha256!==expected.reservationSha256)))
+    fail('INDEPENDENT_REPLACEMENT_RESERVATION_REQUIRED');
+   return Object.freeze({kind:'B00106_REPLACEMENT_RESERVED',successorId:REPLACEMENT_ID,receiptId:a.reservation.receiptId,
+    reservationSha256:a.reservation.reservationSha256,independentReservationVerified:true,
+    grantsClaim:false,grantsExecution:false,grantsAck:false,fixtureOnly:false});
+  };
+  return reconcileBlockedReservationOnce({reserve,observe,match,
+   readConsent:checkpoint=>withClosedClient(base.withApprovalReader,client=>
+    readB00106AuthenticatedReplacementConsent({client,checkpoint,reviewEvidence,forReservation:true})),
+   writeOnce:readback=>withClosedClient(connectSuccessorRuntimeWriter,client=>
+    reserveReplacementFromAuthenticatedConsent({client,readback}))});
  };
  return Object.freeze({
   candidateSha:successor?e.B00106_SUCCESSOR_REVIEW_HEAD:e.B00106_RECOVERY_REVIEW_HEAD,secretBase64url:base.secretBase64url,
