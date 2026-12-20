@@ -195,3 +195,20 @@ test('rate limit stops without unauthenticated fallback or new token retries',as
  await assert.rejects(read(settings),/GITHUB_RATE_LIMITED/);
  assert.deepEqual(a.counts(),{opens:1,posts:1,gets:3});
 });
+
+import {inspectIndependentDevMergeChecks} from './b00106-recovery-github-review.mjs';
+test('independent HOLD requires exact merge CI separately from candidate CI',()=>{
+ const x=fixture();const merge=x.pr.merge_commit_sha;
+ assert.throws(()=>inspectIndependentDevMergeChecks(merge,x.checks),/DEV_HOLD_MERGE_CI_NOT_PASS/);
+ const c=structuredClone(x.checks);for(const item of c.check_runs)item.head_sha=merge;
+ assert.equal(inspectIndependentDevMergeChecks(merge,c),true);
+ for(const change of [
+  v=>v.check_runs[0].conclusion='failure',
+  v=>v.check_runs[1].status='in_progress',
+  v=>v.check_runs[0].app.slug='third-party',
+  v=>v.check_runs.pop(),
+  v=>{v.check_runs.push(v.check_runs[0]);v.total_count++}
+ ]){const altered=structuredClone(c);change(altered);
+  assert.throws(()=>inspectIndependentDevMergeChecks(merge,altered),/DEV_HOLD_MERGE_/);
+ }
+});
