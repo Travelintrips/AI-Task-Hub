@@ -74,3 +74,56 @@ publik, bukan rahasia.
   seluruh bukti lama. Jangan mengubah plan, credential path, atau observer
   hanya untuk menyiasati HOLD. Provisioning live, unit checkpoint,
   rollback, dan aktivasi owner tetap merupakan tahapan terpisah.
+
+## Jalur rilis aplikasi DEV independen ketika B001-06 HOLD (default OFF)
+
+Keputusan Owner untuk Master #483/JOB-04: aplikasi DEV boleh menerima rilis
+independen tanpa menghidupkan kembali B001-06, sementara jalur aktivasi
+successor asli dan semua dokumen root-nya tetap utuh. Ini bukan approval
+B001-06, bukan recovery, bukan observer/readback database B001-06, dan tidak
+memindahkan izin versi lama ke source baru. Tidak mengubah PROD, schema,
+credential, role, data, receiver atau Core AI. B00107 next intent dan seluruh
+global workers harus OFF. Ketersediaan panel/OTP/lifecycle B001-06 sengaja
+dinonaktifkan selama HOLD; jangan menggunakan jalur ini untuk menjalankannya.
+
+- Jalur opt-in root-only: `/etc/ai-task/dev-independent-release/release-<40-char merge SHA>/release.json`
+  dan `compose-hold.yml`. Jangan mengganti, menyalin ulang atau mengubah
+  `/etc/ai-task/b00106-successor-activation/{plan,exclusion,replacement-exclusion}.json`.
+  File regular root mode 0400/0600, tanpa symlink/hardlink, direktori root
+  non-writable group/other. Hanya operator root setelah persetujuan Owner dan
+  review manusia GitHub pada HEAD baru boleh memprovisikan stage. CI exact
+  HEAD **dan** exact merge wajib SUCCESS. Release planner memeriksa review
+  dan kedua check resmi secara langsung melalui GitHub App read-only yang
+  sudah ada; tidak membaca / membuka observer B001-06 atau provider AI.
+- Schema dokumen rilis: `kind=CST_DEV_INDEPENDENT_HOLD_RELEASE`, `version=1`,
+  `environment=CST-DEV`, `mergeSha`, `candidateSha`, `prNumber` (integer),
+  `priorMergeSha`, `priorImage`, `priorImageId` (immutable sha256),
+  `legacyAuthoritySha256` (map nama persis tiga file root lama ke SHA256
+  bytes-nya), `ownerDecisionRef` (referensi keputusan Owner yang nyata),
+  serta `grantsClaim=false`, `grantsExecution=false`, `grantsAck=false`.
+  Ini bukti scope administratif rilis saja, bukan receipt operasional
+  B001-06. Manifest tidak menghasilkan otorisasi dengan sendirinya.
+- Overlay hanya berisi `services.app.image=ai-task-hub:dev-hold-<12 char merge SHA>`
+  dan `services.app.environment`: marker `AI_TASK_DEV_B00106_ADMIN_HOLD=true`
+  serta semua nama di `HOLD_OFF` pada planner dengan nilai string "false".
+  Jangan ubah pin B001-06 versi lama, konfigurasi keamanan, secret, port,
+  mount, network, service, database, auth GitHub App, atau settings lain.
+  Planner menolak switch B001-06/B001-07 lain yang true (kecuali marker HOLD
+  dan auth App read-only), pergeseran konfigurasi, atau current worker aktif.
+- Planner memverifikasi container DEV sehat, exact runtime build SHA, pin
+  historis, root authority lama konsisten dan tidak berubah, image rollback
+  yang sama, ancestry maju, Core AI DEV efektif dispatcher/safe workers/
+  production workers/reviewer issuance OFF, serta konfigurasi hasil build
+  identik kecuali image/marker dan action switches OFF. Tahap before/after
+  mengikat identitas stage, receipt, authority, custody, core, dan container.
+  Jalankan entrypoint Hostinger DEV resmi, bukan `docker run` atau bypass
+  planner; hanya service app yang boleh diganti. Verifikasi SHA, HTTPS
+  readiness, effective flags, bukti history/ledger tetap, dan readback
+  fungsional yang diotorisasi. Simpan rollback image dan layer order lama.
+- Rilis HOLD berikutnya membutuhkan manifest baru dan mengganti **hanya**
+  layer HOLD terakhir, tanpa menumpuk layer atau mengganti pins lama.
+  CURRENT tetap memerlukan manifest yang cocok, fresh review/CI dan semua
+  pengaman HOLD. Stage hilang, perubahan receipt, auth/worker, review/CI
+  tidak sah, atau attempt kembali ke jalur aktif tanpa prosedur eksplisit
+  ditolak. Mengakhiri HOLD bukan bagian jalur ini; perlu keputusan Owner
+  dan jalur aktivasi B001-06 yang direview secara terpisah.

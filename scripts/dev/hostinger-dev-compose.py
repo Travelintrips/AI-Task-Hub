@@ -20,6 +20,35 @@ VERSION_KEYS = {SOURCE, REVIEW + "PR", REVIEW + "HEAD", REVIEW + "MERGE",
                 "AI_TASK_DEV_B00106_RELEASE_ID"}
 OVERLAY = re.compile(r"staged-[a-f0-9]{8}/compose-(?:successor-staged|preserve-core-network|successor-owner-ready|hotfix)\.yml")
 SHA = re.compile("[0-9a-f]{40}")
+HOLD_ROOT = Path("/etc/ai-task/dev-independent-release")
+HOLD_LAYER = re.compile(r"release-[a-f0-9]{40}/compose-hold\.yml")
+HOLD_MARKER = "AI_TASK_DEV_B00106_ADMIN_HOLD"
+# Only narrow, explicitly OFF action switches may change. Preserve authentication,
+# all B001-06 version pins, protected custody, mounts, and unrelated settings.
+HOLD_OFF = frozenset("""
+AI_TASK_DEV_B00106_ENABLED AI_TASK_DEV_B00106_EXECUTE
+AI_TASK_DEV_B00106_NOEFFECT_RECLAIM_ENABLED AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED
+AI_TASK_DEV_B00106_POSTNATIVE_ENABLED AI_TASK_DEV_B00106_POSTNATIVE_ORIGIN_ENABLED
+AI_TASK_DEV_B00106_POSTNATIVE_RECEIVER_ENABLED AI_TASK_DEV_B00106_POSTNATIVE_RECOVERY_ADAPTER_ENABLED
+AI_TASK_DEV_B00106_POSTNATIVE_RESULT_ENABLED AI_TASK_DEV_B00106_POSTNATIVE_SIGNED_ACK_ENABLED
+AI_TASK_DEV_B00106_RETRY1_ENABLED AI_TASK_DEV_B00106_WORKER_EXECUTE
+AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED B00106_ARCHIVAL_ADMIN_APPLY_ENABLED
+B00106_ARCHIVAL_ADMIN_ENABLED B00106_CONFIRMED_CONSENT_STAGE_ENABLED
+B00106_EVENT13_WRITER_CONNECT_ENABLED B00106_EXPIRED_INITIAL_ADMIN_APPLY_ENABLED
+B00106_EXPIRED_INITIAL_ADMIN_ENABLED B00106_HOST_EXECUTE
+B00106_LINUX_FIXED_DB_ADAPTER_ENABLED B00106_LINUX_OS_ADMISSION_ENABLED
+B00106_OWNER_IDENTITY_OTP_ENABLED B00106_OWNER_OTP_HTTP_BINDING_ENABLED
+B00106_OWNER_OTP_ISSUE_ENABLED B00106_RECOVERY_OTP_HTTP_ENABLED
+B00106_RECOVERY_PLAN_ENABLED B00106_REPLACEMENT_RUNTIME_ENABLED
+B00106_REVIEW_RENEWAL_ENABLED B00106_SINGLE_OPENCLAW_REVIEW_ENABLED
+B00106_SUCCESSOR_CHECKPOINT_SERVICE_ENABLED B00106_SUCCESSOR_COORDINATOR_ENABLED
+B00106_SUCCESSOR_LIFECYCLE_ENABLED B00106_SUCCESSOR_OTP_HTTP_ENABLED
+B00106_SUCCESSOR_RECEIVER_EXECUTE B00106_SUCCESSOR_RELEASE_ENABLED
+B00106_SUCCESSOR_RUNTIME_ENABLED B00106_REPLACEMENT_ARCHIVE_READ_ENABLED
+B00106_REPLACEMENT_SCOPE_READ_ENABLED
+""".split())
+HOLD_AUTHORITY_FILES = ("plan.json", "exclusion.json", "replacement-exclusion.json")
+
 # Reviewed CST-DEV installation only; these identifiers are not secrets.
 AUTH_ENV = {"B00106_GITHUB_APP_REVIEW_AUTH_ENABLED": "true",
             "B00106_GITHUB_APP_ID": "6283799",
@@ -51,10 +80,10 @@ def docker(*args):
     return json.loads(output("docker", *args))
 
 
-def protected(path):
+def protected_file(path, root):
     # Docker labels are inventory only. Accept regular, private files under
     # the fixed root-owned stage tree, never arbitrary label-supplied paths.
-    require(path.is_relative_to(ROOT) and ".." not in path.parts, "PATH")
+    require(path.is_relative_to(root) and ".." not in path.parts, "PATH")
     for parent in path.parents:
         s = parent.lstat()
         require(stat.S_ISDIR(s.st_mode) and s.st_uid == 0 and not s.st_mode & 0o022, "DIRECTORY")
@@ -62,6 +91,18 @@ def protected(path):
     require(stat.S_ISREG(s.st_mode) and s.st_uid == 0 and s.st_nlink == 1
             and stat.S_IMODE(s.st_mode) in (0o400, 0o600) and 0 < s.st_size <= 65536, "FILE")
     return (s.st_dev, s.st_ino, s.st_mtime_ns, s.st_ctime_ns, s.st_size)
+
+
+def protected(path):
+    return protected_file(path, ROOT)
+
+
+def protected_hold(path):
+    return protected_file(path, HOLD_ROOT)
+
+
+def hold_layer(path):
+    return path.startswith(str(HOLD_ROOT)+"/") and HOLD_LAYER.fullmatch(path[len(str(HOLD_ROOT))+1:]) is not None
 
 
 def layers(labels, base):
@@ -73,9 +114,13 @@ def layers(labels, base):
     require(original[:len(base)] == expected, "BASE_LAYER_DRIFT")
     extra = original[len(base):]
     require(extra and len(extra) == len(set(extra)), "MISSING_OR_DUPLICATE_LAYER")
-    for f in extra:
-        require(f.startswith(str(ROOT)+"/") and OVERLAY.fullmatch(f[len(str(ROOT))+1:]), "UNRECOGNIZED_LAYER")
-        protected(Path(f))
+    for i, f in enumerate(extra):
+        if hold_layer(f):
+            require(i == len(extra)-1 and i > 0, "HOLD_LAYER_ORDER")
+            protected_hold(Path(f))
+        else:
+            require(f.startswith(str(ROOT)+"/") and OVERLAY.fullmatch(f[len(str(ROOT))+1:]), "UNRECOGNIZED_LAYER")
+            protected(Path(f))
     return extra
 
 
@@ -219,13 +264,178 @@ def verify_review(target, expected):
         raise Hold("REVIEW_UNAVAILABLE_OR_INVALID") from None
 
 
+
+def validate_hold_env(before, after):
+    require(after.get("NODE_ENV") == after.get("APP_ENV") == "development"
+            and after.get("PUBLIC_APP_BASE_URL") == "https://dev-ai-task.cstlogistic.co.id"
+            and after.get("RUN_STARTUP_MIGRATIONS") == "false"
+            and after.get("ISSUE1968_PANEL_HOLD_ENABLED") != "true", "HOLD_DEV_ONLY")
+    require(after.get(HOLD_MARKER) == "true" and all(after.get(k) == "false" for k in HOLD_OFF),
+            "HOLD_ACTION_FLAGS")
+    # Fail closed on a new, unreviewed enabled B001-06/B001-07 switch.
+    require(not any(("B00106" in k or "B00107" in k) and v.lower() == "true"
+                    and k not in {HOLD_MARKER, "B00106_GITHUB_APP_REVIEW_AUTH_ENABLED"}
+                    for k, v in after.items()), "HOLD_UNKNOWN_ACTIVE_FLAG")
+    ignored = HOLD_OFF | {HOLD_MARKER}
+    require({k:v for k,v in before.items() if k not in ignored} ==
+            {k:v for k,v in after.items() if k not in ignored}, "HOLD_ENV_DRIFT")
+
+
+def hold_authority(target):
+    # Existing protected B001-06 state is inventoried, not renewed or replaced.
+    # This verifies its original binding, never calls an observer or opens its gate.
+    pinned = target.get(REVIEW+"MERGE", "")
+    require(SHA.fullmatch(pinned), "HOLD_LEGACY_PIN")
+    paths = [ROOT / n for n in HOLD_AUTHORITY_FILES]
+    stamps = [protected(p) for p in paths]
+    check_authority(target, pinned)
+    result = {p.name: digest(p.read_bytes()) for p in paths}
+    require(stamps == [protected(p) for p in paths], "HOLD_AUTHORITY_CHANGED")
+    return result
+
+
+def hold_manifest(expected, authority):
+    path = HOLD_ROOT / ("release-" + expected) / "release.json"
+    stamp = protected_hold(path)
+    raw = path.read_bytes()
+    require(stamp == protected_hold(path), "HOLD_MANIFEST_CHANGED")
+    data = json.loads(raw)
+    keys = {"kind", "version", "environment", "mergeSha", "candidateSha", "prNumber",
+            "priorMergeSha", "priorImage", "priorImageId", "legacyAuthoritySha256",
+            "grantsClaim", "grantsExecution", "grantsAck", "ownerDecisionRef"}
+    require(isinstance(data, dict) and set(data) == keys
+            and data["kind"] == "CST_DEV_INDEPENDENT_HOLD_RELEASE"
+            and data["version"] == 1 and data["environment"] == "CST-DEV"
+            and data["mergeSha"] == expected
+            and SHA.fullmatch(data["candidateSha"]) and SHA.fullmatch(data["priorMergeSha"])
+            and data["priorMergeSha"] != expected and data["candidateSha"] != expected
+            and type(data["prNumber"]) is int and 1 <= data["prNumber"] <= 999999999
+            and re.fullmatch(r"ai-task-hub:dev-[a-z0-9._-]+", data["priorImage"])
+            and re.fullmatch(r"sha256:[a-f0-9]{64}", data["priorImageId"])
+            and re.fullmatch(r"[A-Za-z0-9_.:-]{12,180}", data["ownerDecisionRef"])
+            and all(data[k] is False for k in ("grantsClaim", "grantsExecution", "grantsAck"))
+            and data["legacyAuthoritySha256"] == authority, "HOLD_MANIFEST_BINDING")
+    return data, path, stamp
+
+
+def verify_hold_review(data, expected):
+    # Reuse the scoped read-only GitHub App, not the B001-06 database observer.
+    # Both the independently reviewed candidate and exact merged SHA must pass.
+    js = """import { readIndependentDevHoldReview } from
+            './artifacts/api-server/src/lib/b00106-recovery-github-review.mjs';
+            const [number, candidateSha, expectedMergeSha] = process.argv.slice(1);
+            await readIndependentDevHoldReview({prNumber:Number(number),candidateSha,expectedMergeSha});"""
+    try:
+        clean = {k:v for k,v in os.environ.items() if not k.startswith("B00106_GITHUB_APP_")
+                 and k != "CREDENTIALS_DIRECTORY"}
+        clean.update(AUTH_ENV, APP_ENV="development", NODE_ENV="development",
+                     CREDENTIALS_DIRECTORY=AUTH_ROOT_DIR)
+        subprocess.check_output(("node", "--input-type=module", "-e", js,
+            str(data["prNumber"]), data["candidateSha"], expected), env=clean,
+            stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
+    except (OSError, subprocess.SubprocessError):
+        raise Hold("HOLD_REVIEW_UNAVAILABLE_OR_INVALID") from None
+
+
+def has_hold_manifest(expected):
+    return os.path.lexists(HOLD_ROOT / ("release-" + expected) / "release.json")
+
+
+def check_core_off():
+    core, = docker("inspect", "--type", "container", "core-ai-dev")
+    require(core["Name"] == "/core-ai-dev" and core["State"]["Running"], "HOLD_CORE_DEV_REQUIRED")
+    # Check effective process environment, not ambiguous repeated Docker Env
+    # entries. Only these nonsecret switches leave the container.
+    js = """const keys=['APP_ENV','AI_DISPATCHER_ENABLED','AI_DEV_SAFE_WORKERS_ENABLED',
+            'AI_PRODUCTION_WORKERS_ALLOWED','B00106_REVIEWER_ISSUANCE_ENABLED'];
+            process.stdout.write(JSON.stringify(keys.map(k=>process.env[k]??null)));"""
+    profile = json.loads(output("docker", "exec", core["Id"], "node", "-e", js))
+    require(profile == ["development", "false", "false", "false", "false"], "HOLD_GLOBAL_WORKERS_NOT_OFF")
+    return core["Id"]
+
+
+def independent_hold_plan(expected, running, before, live, current, old, base, extra, built):
+    held = before.get(HOLD_MARKER) == "true"
+    require(held == hold_layer(extra[-1]), "HOLD_ACTIVE_LAYER")
+    require(auth_state(before, old) and current["Config"].get("User") == "node"
+            and live["Config"].get("User") == "node", "HOLD_AUTH_REQUIRED")
+    require(all(before.get(k) == "false" for k in (
+        "AI_TASK_DEV_B00106_EXECUTE", "AI_TASK_DEV_B00106_WORKER_EXECUTE",
+        "AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED", "B00106_SUCCESSOR_COORDINATOR_ENABLED",
+        "B00106_SUCCESSOR_RECEIVER_EXECUTE", "AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED")),
+        "HOLD_PRIOR_EXECUTION_NOT_OFF")
+    authority = hold_authority(before)
+    keys = auth_custody()
+    core = check_core_off()
+    manifest, path, stamp = hold_manifest(expected, authority)
+    if held:
+        validate_hold_env(before, before)
+        old_manifest, old_path, old_stamp = hold_manifest(running, authority)
+        require(extra[-1] == str(old_path.with_name("compose-hold.yml"))
+                and old["image"] == "ai-task-hub:dev-hold-" + running[:12],
+                "HOLD_ACTIVE_BINDING")
+        previous_overlay = old_path.with_name("compose-hold.yml")
+        previous_overlay_stamp = protected_hold(previous_overlay)
+        if running == expected:
+            verify_hold_review(manifest, expected)
+            require(keys == auth_custody() and authority == hold_authority(before)
+                    and core == check_core_off() and stamp == protected_hold(path)
+                    and previous_overlay_stamp == protected_hold(previous_overlay),
+                    "HOLD_EVIDENCE_CHANGED")
+            return ["CURRENT"]
+        extra = extra[:-1]
+    else:
+        require(before.get(REVIEW+"MERGE") == running and running != expected,
+                "HOLD_PRIOR_BINDING")
+        old_path = None
+        old_stamp = None
+        previous_overlay = None
+        previous_overlay_stamp = None
+    try:
+        output("git", "merge-base", "--is-ancestor", running, expected)
+    except (OSError, subprocess.SubprocessError):
+        raise Hold("HOLD_NOT_FORWARD_RELEASE") from None
+    require(manifest["priorMergeSha"] == running and manifest["priorImage"] == old["image"]
+            and manifest["priorImageId"] == live["Image"], "HOLD_PRIOR_IDENTITY")
+    nxt = path.with_name("compose-hold.yml")
+    overlay_stamp = protected_hold(nxt)
+    new_extra = extra + [str(nxt)]
+    cfg, new = compose(base + new_extra)
+    check_shape(live, cfg, new)
+    require({k:v for k,v in old.items() if k not in {"environment","image"}} ==
+            {k:v for k,v in new.items() if k not in {"environment","image"}}, "HOLD_SERVICE_DRIFT")
+    require(new["image"] == "ai-task-hub:dev-hold-" + expected[:12]
+            and new["image"] != old["image"], "HOLD_DISTINCT_IMAGE")
+    rollback, = docker("image", "inspect", old["image"])
+    require(rollback["Id"] == live["Image"], "ROLLBACK_IMAGE")
+    defaults = env(current["Config"]["Env"])
+    if built:
+        image, = docker("image", "inspect", new["image"])
+        require(image["Id"] != live["Image"] and image["Config"].get("User") == "node",
+                "HOLD_NEW_IMAGE")
+        defaults = env(image["Config"]["Env"])
+    target = {**defaults, **new["environment"]}
+    require(auth_state(target, new), "HOLD_AUTH_REQUIRED")
+    validate_hold_env(before, target)
+    require(authority == hold_authority(target), "HOLD_AUTHORITY_CHANGED")
+    verify_hold_review(manifest, expected)
+    require(keys == auth_custody() and authority == hold_authority(before)
+            and core == check_core_off() and stamp == protected_hold(path) and overlay_stamp == protected_hold(nxt)
+            and (old_path is None or old_stamp == protected_hold(old_path))
+            and (previous_overlay is None or previous_overlay_stamp == protected_hold(previous_overlay)),
+            "HOLD_EVIDENCE_CHANGED")
+    ids = [protected(Path(f)) for f in extra]
+    fingerprint = digest(json.dumps([ids, stamp, overlay_stamp, old_stamp, previous_overlay_stamp, keys, authority, core]).encode())
+    return ["PRESERVE "+live["Id"]+" "+new["image"]+" "+fingerprint, *new_extra]
+
+
 def plan(expected, env_file, base, built=False):
     require(SHA.fullmatch(expected) and env_file == ENV, "DEV_TARGET")
     # A failed Docker call is not evidence that this is a first deployment.
     ids = output("docker", "ps", "-aq", "--no-trunc", "--filter", "name=^/"+NAME+"$").split()
     installed = os.path.lexists(ROOT)
     if not ids:
-        require(not installed, "ACTIVE_CONTAINER_REQUIRED")
+        require(not installed and not os.path.lexists(HOLD_ROOT), "ACTIVE_CONTAINER_REQUIRED")
         return ["BASE"]
     require(len(ids) == 1, "AMBIGUOUS_CONTAINER")
     live, = docker("inspect", "--type", "container", ids[0].decode())
@@ -233,7 +443,7 @@ def plan(expected, env_file, base, built=False):
     labels = live["Config"]["Labels"]
     before = env(live["Config"]["Env"])
     if not installed:
-        require(str(ROOT) not in labels.get(CONFIG+"project.config_files", "") and
+        require(not os.path.lexists(HOLD_ROOT) and str(ROOT) not in labels.get(CONFIG+"project.config_files", "") and
                 not any(k.startswith("B00106_SUCCESSOR_") for k in before), "ACTIVATION_ROOT_MISSING")
         return ["BASE"]
     require(live["State"]["Health"]["Status"] == "healthy", "ACTIVE_NOT_HEALTHY")
@@ -246,10 +456,16 @@ def plan(expected, env_file, base, built=False):
             {**defaults, **old["environment"]} == before, "ACTIVE_DRIFT")
     running = output("docker", "exec", live["Id"], "cat",
                      "/app/artifacts/api-server/dist/build-sha").decode().strip()
-    require(SHA.fullmatch(running) and before.get(REVIEW+"MERGE") == running and
-            before.get(REVIEW+"HEAD") == before.get(SOURCE), "ACTIVE_BINDING")
+    require(SHA.fullmatch(running) and before.get(REVIEW+"HEAD") == before.get(SOURCE),
+            "ACTIVE_BINDING")
     require(SHA.fullmatch(before.get(SOURCE, "")) and before["NODE_ENV"] == "development"
             and before["APP_ENV"] == "development", "ACTIVE_SOURCE")
+    # Independent lane is explicit and exact-SHA only; no fallback from a
+    # malformed manifest or from an already HOLD-only running release.
+    hold_requested = has_hold_manifest(expected)
+    if hold_requested or before.get(HOLD_MARKER) == "true" or hold_layer(extra[-1]):
+        return independent_hold_plan(expected, running, before, live, current, old, base, extra, built)
+    require(before.get(REVIEW+"MERGE") == running, "ACTIVE_BINDING")
     old_auth = auth_state(before, old)
     if old_auth:
         require(current["Config"].get("User") == "node" and live["Config"].get("User") == "node", "AUTH_RUNTIME_USER")

@@ -101,3 +101,30 @@ export function requireB00106RecoveryGithubReview(evidence,{prNumber,candidateSh
   fail('AUTHENTICATED_CURRENT_REVIEW_REQUIRED');
  return evidence;
 }
+
+// Independent DEV HOLD release review, not B001-06 operational authority.
+// Keep the existing exact candidate review and independently verify both
+// required GitHub Actions checks on the exact merged SHA as well.
+export function inspectIndependentDevMergeChecks(expectedMergeSha,checks){
+ if(!sha(expectedMergeSha)||!Array.isArray(checks?.check_runs)||
+  checks.total_count!==checks.check_runs.length||checks.total_count>100)
+  fail('DEV_HOLD_MERGE_EVIDENCE_REQUIRED');
+ for(const name of REQUIRED){
+  const matches=checks.check_runs.filter(c=>c.name===name&&c.head_sha===expectedMergeSha&&
+    c.app?.slug==='github-actions'&&typeof c.details_url==='string'&&
+    /^https:\/\/github\.com\/Travelintrips\/AI-Task-Hub\/actions\/runs\/\d+\/job\/\d+$/.test(c.details_url));
+  if(matches.length!==1||matches[0].status!=='completed'||matches[0].conclusion!=='success')
+   fail('DEV_HOLD_MERGE_CI_NOT_PASS');
+ }
+ return true;
+}
+export async function readIndependentDevHoldReview({prNumber,candidateSha,expectedMergeSha}={}){
+ if(!sha(expectedMergeSha)||candidateSha===expectedMergeSha)
+  fail('DEV_HOLD_MERGE_BINDING_REQUIRED');
+ const reviewed=await readB00106RecoveryGithubReview({prNumber,candidateSha,expectedMergeSha});
+ const token=await readB00106GithubAppReviewToken();
+ const checks=await get('/commits/'+expectedMergeSha+'/check-runs?per_page=100&filter=latest',token);
+ inspectIndependentDevMergeChecks(expectedMergeSha,checks);
+ requireB00106RecoveryGithubReview(reviewed,{prNumber,candidateSha,expectedMergeSha});
+ return reviewed;
+}

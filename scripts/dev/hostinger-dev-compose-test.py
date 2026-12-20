@@ -80,6 +80,7 @@ class Planner(unittest.TestCase):
                    "HostConfig":{"PortBindings":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"8021"}]},
                                  "RestartPolicy":{"Name":"unless-stopped"}}}
         self.mock(m.os.path, "lexists", return_value=True)
+        self.mock(m, "has_hold_manifest", return_value=False)
         self.mock(m, "protected", return_value=(1,2,3,4,5))
         self.mock(m.Path, "read_bytes", autospec=True,side_effect=lambda p:self.files[p.name])
         self.review = self.mock(m, "verify_review")
@@ -305,6 +306,176 @@ class Planner(unittest.TestCase):
         self.docker.side_effect=wrong
         with self.assertRaisesRegex(m.Hold,"AUTH_RUNTIME_USER"): self.run_plan(built=True)
 
+    def setup_hold(self):
+        # No real host/files/DB/GitHub; exact preserved activation pins in the prior image.
+        self.files=documents(HEAD,PRIOR)
+        self.files["replacement-exclusion.json"]=b"retained historical bytes"
+        old=self.old["services"]["app"]
+        old["environment"].update(m.AUTH_ENV)
+        old["environment"].update({k:"false" for k in m.HOLD_OFF})
+        old["environment"]["B00106_SUCCESSOR_RELEASE_ENABLED"]="true"
+        old["environment"]["B00106_OWNER_OTP_ISSUE_ENABLED"]="true"
+        old["volumes"].append(copy.deepcopy(m.AUTH_MOUNT))
+        self.ct["Config"]["Env"]=["=".join(kv) for kv in old["environment"].items()]
+        self.ct["Mounts"].append({"Type":"bind","Source":m.AUTH_SOURCE,"Destination":m.AUTH_TARGET,"RW":False})
+        self.ct["Image"]=self.rollback_id="sha256:"+"1"*64
+        self.new=copy.deepcopy(self.old)
+        self.app=self.new["services"]["app"]
+        self.app["image"]="ai-task-hub:dev-hold-"+TARGET[:12]
+        self.app["environment"].update({k:"false" for k in m.HOLD_OFF})
+        self.app["environment"][m.HOLD_MARKER]="true"
+        self.manifest={"kind":"CST_DEV_INDEPENDENT_HOLD_RELEASE","version":1,"environment":"CST-DEV",
+            "mergeSha":TARGET,"candidateSha":NEW,"prNumber":555,"priorMergeSha":PRIOR,
+            "priorImage":old["image"],"priorImageId":self.ct["Image"],
+            "legacyAuthoritySha256":{n:m.digest(self.files[n]) for n in m.HOLD_AUTHORITY_FILES},
+            "grantsClaim":False,"grantsExecution":False,"grantsAck":False,"ownerDecisionRef":"owner-dev-hold-1"}
+        self.files["release.json"]=json.dumps(self.manifest).encode()
+        self.hold_final=str(m.HOLD_ROOT/("release-"+TARGET)/"compose-hold.yml")
+        m.has_hold_manifest.return_value=True
+        self.mock(m,"protected_hold",return_value=(11,12,13,14,15))
+        self.hold_review=self.mock(m,"verify_hold_review")
+        self.core=self.mock(m,"check_core_off",return_value="core-dev-id")
+        def command(*a):
+            if a[0]=="inspect": return [self.ct]
+            if a[0]=="image":
+                ident=("sha256:"+"2"*64) if a[-1]==self.app["image"] else self.rollback_id
+                return [{"Id":ident,"Config":{"User":"node","Env":[]}}]
+            self.assertEqual(a[0],"compose")
+            req=list(a[4:-3:2])
+            if req==BASE+EXTRA: return self.old
+            self.assertEqual(req,BASE+EXTRA+[self.hold_final])
+            return self.new
+        self.docker.side_effect=command
+
+    def test_independent_hold_release_is_explicit_and_stable(self):
+        self.setup_hold()
+        first=self.run_plan()
+        self.assertEqual(first[1:],EXTRA+[self.hold_final])
+        self.assertEqual(first,self.run_plan(built=True))
+        self.assertEqual(self.hold_review.call_count,2)
+        self.review.assert_not_called()
+        self.assertEqual(self.app["environment"][m.REVIEW+"MERGE"],PRIOR)
+
+    def test_hold_legacy_plan_no_longer_matches_NEW_but_is_not_replaced(self):
+        self.setup_hold()
+        self.assertNotEqual(json.loads(self.files["plan.json"])["mergeSha"],TARGET)
+        self.run_plan()
+        self.files["replacement-exclusion.json"]+=b"changed"
+        with self.assertRaisesRegex(m.Hold,"HOLD_MANIFEST_BINDING"): self.run_plan()
+
+    def test_hold_denies_stale_prior_or_authorization(self):
+        self.setup_hold()
+        for change in ({"priorMergeSha":NEW},{"priorImageId":"sha256:"+"9"*64},
+                       {"grantsExecution":True},{"grantsClaim":True},{"grantsAck":True},
+                       {"environment":"PROD"},{"mergeSha":PRIOR},{"prNumber":True}):
+            with self.subTest(change=change):
+                data={**self.manifest,**change}
+                self.files["release.json"]=json.dumps(data).encode()
+                with self.assertRaises(m.Hold): self.run_plan()
+        self.hold_review.assert_not_called()
+
+    def test_hold_denies_privilege_activation_or_unrelated_config_drift(self):
+        self.setup_hold()
+        for k,v in [(k,"true") for k in m.HOLD_OFF]+[
+            ("B00106_FUTURE_UNKNOWN_ENABLED","true"),("QA_VARIABLE","changed"),
+            (m.REVIEW+"MERGE",TARGET),("RUN_STARTUP_MIGRATIONS","true"),
+            ("PUBLIC_APP_BASE_URL","https://ai-task.cstlogistic.co.id"),
+            (m.HOLD_MARKER,"false")]:
+            with self.subTest(k=k),patch.dict(self.app["environment"],{k:v}),self.assertRaises(m.Hold):
+                self.run_plan()
+        self.hold_review.assert_not_called()
+
+    def test_hold_does_not_cutover_if_prior_execution_is_active(self):
+        self.setup_hold()
+        self.old["services"]["app"]["environment"]["B00106_SUCCESSOR_RECEIVER_EXECUTE"]="true"
+        self.ct["Config"]["Env"]=["=".join(kv) for kv in self.old["services"]["app"]["environment"].items()]
+        with self.assertRaisesRegex(m.Hold,"HOLD_PRIOR_EXECUTION_NOT_OFF"): self.run_plan()
+
+    def test_hold_requires_auth_and_distinct_review(self):
+        self.setup_hold()
+        self.hold_review.side_effect=m.Hold("HOLD_REVIEW_UNAVAILABLE_OR_INVALID")
+        with self.assertRaisesRegex(m.Hold,"HOLD_REVIEW"): self.run_plan()
+        self.hold_review.side_effect=None
+        with patch.dict(self.app["environment"],{"B00106_GITHUB_APP_REVIEW_AUTH_ENABLED":"false"}),self.assertRaises(m.Hold):
+            self.run_plan()
+
+    def test_hold_denies_shape_drift_and_rollback_loss(self):
+        self.setup_hold()
+        with patch.dict(self.app,{"privileged":True}),self.assertRaisesRegex(m.Hold,"SERVICE_POLICY"):
+            self.run_plan()
+        self.rollback_id="sha256:"+"4"*64
+        with self.assertRaisesRegex(m.Hold,"ROLLBACK_IMAGE"): self.run_plan()
+
+    def test_hold_change_during_build_changes_fingerprint(self):
+        self.setup_hold()
+        a=self.run_plan()
+        m.protected_hold.return_value=(21,22,23,24,25)
+        self.assertNotEqual(a,self.run_plan(built=True))
+
+    def test_hold_current_requires_exact_manifest_and_all_flags(self):
+        self.setup_hold()
+        self.old=self.new
+        self.ct["Config"]["Image"]=self.app["image"]
+        self.ct["Config"]["Env"]=["=".join(kv) for kv in self.app["environment"].items()]
+        self.labels[m.CONFIG+"project.config_files"]=",".join(LOCAL+EXTRA+[self.hold_final])
+        self.proc.side_effect=lambda *a:b"test-id" if a[1]=="ps" else TARGET.encode()
+        def command(*a):
+            if a[0]=="inspect": return [self.ct]
+            if a[0]=="image": return [{"Id":self.ct["Image"],"Config":{"User":"node","Env":[]}}]
+            self.assertEqual(list(a[4:-3:2]),BASE+EXTRA+[self.hold_final])
+            return self.old
+        self.docker.side_effect=command
+        self.assertEqual(self.run_plan(),["CURRENT"])
+        m.has_hold_manifest.return_value=False
+        self.files.pop("release.json")
+        with self.assertRaises((m.Hold,KeyError)): self.run_plan()
+
+
+    def test_hold_global_worker_gate_and_core_identity(self):
+        self.setup_hold()
+        self.core.side_effect=m.Hold("HOLD_GLOBAL_WORKERS_NOT_OFF")
+        with self.assertRaisesRegex(m.Hold,"HOLD_GLOBAL_WORKERS_NOT_OFF"): self.run_plan()
+        self.hold_review.assert_not_called()
+        self.core.side_effect=["core-a","core-b"]
+        with self.assertRaisesRegex(m.Hold,"HOLD_EVIDENCE_CHANGED"): self.run_plan()
+
+    def test_hold_next_release_replaces_only_hold_overlay(self):
+        self.setup_hold()
+        prior_hold=self.hold_final
+        prev=json.loads(self.files["release.json"])
+        old=self.new
+        self.old=old
+        self.ct["Config"]["Image"]=self.app["image"]
+        self.ct["Config"]["Env"]=["=".join(kv) for kv in self.app["environment"].items()]
+        self.labels[m.CONFIG+"project.config_files"]=",".join(LOCAL+EXTRA+[prior_hold])
+        self.ct["Image"]=self.rollback_id="sha256:"+"2"*64
+        self.proc.side_effect=lambda *a:b"test-id" if a[1]=="ps" else TARGET.encode()
+        following="e"*40
+        self.new=copy.deepcopy(old)
+        self.app=self.new["services"]["app"]
+        self.app["image"]="ai-task-hub:dev-hold-"+following[:12]
+        new_manifest={**prev,"mergeSha":following,"candidateSha":"f"*40,"prNumber":556,
+                      "priorMergeSha":TARGET,"priorImage":old["services"]["app"]["image"],
+                      "priorImageId":self.ct["Image"]}
+        self.hold_final=str(m.HOLD_ROOT/("release-"+following)/"compose-hold.yml")
+        m.Path.read_bytes.side_effect=lambda p: (json.dumps(prev if p.parent.name=="release-"+TARGET else new_manifest).encode()
+                                                if p.name=="release.json" else self.files[p.name])
+        def command(*a):
+            if a[0]=="inspect": return [self.ct]
+            if a[0]=="image":
+                return [{"Id":"sha256:"+"3"*64 if a[-1]==self.app["image"] else self.rollback_id,
+                         "Config":{"User":"node","Env":[]}}]
+            req=list(a[4:-3:2])
+            if req==BASE+EXTRA+[prior_hold]:return self.old
+            self.assertEqual(req,BASE+EXTRA+[self.hold_final])
+            return self.new
+        self.docker.side_effect=command
+        a=self.run_plan(following)
+        self.assertEqual(a[1:],EXTRA+[self.hold_final])
+        self.assertNotIn(prior_hold,a)
+        self.assertEqual(a,self.run_plan(following,built=True))
+
+
 
 class AuthCustody(unittest.TestCase):
     def test_host_and_runtime_key_must_match_and_not_alias(self):
@@ -330,6 +501,18 @@ class AuthCustody(unittest.TestCase):
             for k,v in m.AUTH_ENV.items(): self.assertEqual(clean[k],v)
             self.assertEqual(clean["APP_ENV"],"development")
             self.assertEqual(clean["NODE_ENV"],"development")
+
+
+    def test_core_off_reads_only_fixed_effective_profile(self):
+        c={"Name":"/core-ai-dev","Id":"dev-id","State":{"Running":True}}
+        with patch.object(m,"docker",return_value=[c]) as d,patch.object(m,"output",return_value=b'["development","false","false","false","false"]') as o:
+            self.assertEqual(m.check_core_off(),"dev-id")
+            d.assert_called_once_with("inspect","--type","container","core-ai-dev")
+            self.assertEqual(o.call_args.args[:5],("docker","exec","dev-id","node","-e"))
+            o.return_value=b'["development","true","false","false","false"]'
+            with self.assertRaisesRegex(m.Hold,"HOLD_GLOBAL_WORKERS_NOT_OFF"):m.check_core_off()
+            c["Name"]="/ai-core-prod-api"
+            with self.assertRaisesRegex(m.Hold,"HOLD_CORE_DEV_REQUIRED"):m.check_core_off()
 
 
 
