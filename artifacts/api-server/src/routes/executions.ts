@@ -1196,6 +1196,73 @@ router.post("/ai-tasks/:id/gpt02-adopt-existing", requireAuth, async (req: Reque
 });
 
 router.get("/ai-tasks/:id/execution", requireAuth, async (req: Request, res: Response): Promise<void> => {
+  // Session-independent coordinator observation. This is deliberately a
+  // separate early-return mode of the existing authenticated endpoint.
+  // It must never schedule tracking/retry, create a command, or grant a lease.
+  if (req.query.observeOnly !== undefined) {
+    res.setHeader("Cache-Control", "no-store");
+    if (req.query.observeOnly !== "1") {
+      res.status(400).json({ error: "INVALID_OBSERVE_MODE" }); return;
+    }
+    if (process.env.NODE_ENV !== "development" ||
+        (process.env.APP_ENV !== undefined && process.env.APP_ENV !== "development") ||
+        req.hostname !== "dev-ai-task.cstlogistic.co.id") {
+      res.sendStatus(404); return;
+    }
+    const taskId = Number(req.params.id);
+    const companyId = req.query.companyId;
+    if (!Number.isSafeInteger(taskId) || taskId < 1 ||
+        typeof companyId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(companyId)) {
+      res.status(400).json({ error: "EXACT_TASK_AND_COMPANY_REQUIRED" }); return;
+    }
+    if (!req.user) { res.sendStatus(401); return; }
+    if (!["super_admin", "company_admin", "owner", "supervisor", "staff"].includes(req.user.role) ||
+        (req.user.role !== "super_admin" && req.user.companyId !== companyId)) {
+      res.sendStatus(403); return;
+    }
+    try {
+      const [task] = await db.select({
+        taskId: aiTasksTable.id, companyId: aiTasksTable.companyId,
+        taskNumber: aiTasksTable.taskNumber, status: aiTasksTable.status,
+        assignedToId: aiTasksTable.assignedToId,
+      }).from(aiTasksTable)
+        .where(and(eq(aiTasksTable.id, taskId), eq(aiTasksTable.companyId, companyId))).limit(1);
+      if (!task) { res.sendStatus(404); return; }
+      const [execution] = await db.select().from(aiExecutionJobsTable)
+        .where(and(eq(aiExecutionJobsTable.taskId, taskId),
+          eq(aiExecutionJobsTable.companyId, companyId), eq(aiExecutionJobsTable.source, "AI_TASK")))
+        .orderBy(desc(aiExecutionJobsTable.createdAt), desc(aiExecutionJobsTable.id)).limit(1);
+      const events = execution ? await db.select().from(aiExecutionEventsTable)
+        .where(and(eq(aiExecutionEventsTable.executionId, execution.id),
+          eq(aiExecutionEventsTable.taskId, taskId), eq(aiExecutionEventsTable.companyId, companyId)))
+        .orderBy(desc(aiExecutionEventsTable.createdAt), desc(aiExecutionEventsTable.id)).limit(100) : [];
+      const proof = execution ? verifiedContinuation(events) : null;
+      // Whitelist persisted fields. Do not expose instructions, metadata,
+      // historical session IDs, raw receipts, credentials or event payloads.
+      res.json({
+        readOnly: true, observationOnly: true, authorizationGranted: false,
+        dispatchPermitted: false, resumeAuthorized: false, leaseGranted: false,
+        task, execution: execution ? {
+          id: execution.id, taskId: execution.taskId, companyId: execution.companyId,
+          externalId: execution.externalId, commandId: execution.commandId,
+          correlationId: execution.correlationId, status: execution.status,
+          progress: execution.progress, finalAckVerified: execution.finalAckVerified === true,
+        } : null,
+        checkpoint: proof ? {
+          jobId: proof.jobId, checkpointId: proof.checkpointId,
+          stepId: proof.stepId, sopVersion: proof.sopVersion,
+        } : null,
+        // This is a bounded observation, not an atomic handoff or acceptance.
+        eventReadLimit: 100, verifiedCheckpointPresent: Boolean(proof),
+        recoveredResultLedgerIncluded: false,
+      });
+    } catch (err) {
+      logger.error({ err, taskId }, "DEV coordinator observation failed");
+      res.status(503).json({ error: "COORDINATOR_OBSERVATION_UNAVAILABLE" });
+    }
+    return;
+  }
+
   try {
     const taskId = Number(req.params.id);
     if (!Number.isInteger(taskId) || taskId < 1) { res.status(400).json({ error: "Invalid task id" }); return; }
