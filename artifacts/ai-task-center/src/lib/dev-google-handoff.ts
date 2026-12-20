@@ -12,6 +12,8 @@ export function readDevGoogleCallback(host: string, pathname: string, accessToke
 }
 export function devGoogleFailureMessage(error: unknown): string {
   const reason = error instanceof Error ? error.message : "";
+  if (/DEV Google handoff temporarily unavailable/i.test(reason))
+    return "Identitas Google belum dapat diteruskan karena layanan DEV tidak tersedia. Tidak ada sesi aplikasi yang diterbitkan. Hubungi administrator DEV.";
   return /not registered|unambiguous|canonical google/i.test(reason)
     ? "Akun Google sudah terverifikasi, tetapi tidak cocok dengan profil Admin DEV."
     : /invalid supabase session|verified google account/i.test(reason)

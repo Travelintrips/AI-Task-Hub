@@ -255,3 +255,128 @@ test("JOB04 observation: legacy GET without observeOnly still keeps existing tra
   const h=await job04ObserverHarness();const r=await h.invoke({query:{}});
   assert.equal(r.code,200);assert.equal(r.body.execution.id,"exec-194");assert.deepEqual(h.scheduled,[["tracking","exec-194"]]);
 });
+
+
+// JOB04 targeted regressions: execute the exact changed route slices; only
+// synthetic DB/provider fixtures, no live login, credential, model or job.
+async function job04SourceHarness(file, start, end, context) {
+  const {readFileSync}=await import("node:fs");
+  const {stripTypeScriptTypes}=await import("node:module");
+  const {runInNewContext}=await import("node:vm");
+  const source=readFileSync(new URL("../../"+file,import.meta.url),"utf8");
+  const i=source.indexOf(start), j=source.indexOf(end,i);
+  assert.ok(i>=0&&j>i);
+  runInNewContext(stripTypeScriptTypes(source.slice(i,j)),context);
+}
+function job04Response() {
+  return {code:200,body:null,headers:{},setHeader(k,v){this.headers[k]=v;return this;},
+    status(n){this.code=n;return this;},sendStatus(n){this.code=n;return this;},
+    json(v){this.body=JSON.parse(JSON.stringify(v));return this;}};
+}
+async function job04LoginHarness(options={}) {
+  const profile={id:"google_fixture",email:"owner@example.invalid",role:"super_admin",
+    companyId:null,isActive:true,loginStatus:"active",name:"QA owner",lastLoginAt:new Date(1000),
+    createdAt:new Date(1000),updatedAt:new Date(1000)};
+  const pin={id:profile.id,role:profile.role,company:"@NULL@"};
+  const rows=options.rows??[profile,{...profile,id:"other",role:"staff"}];
+  let handler,reads=0,writes=0,mints=0,where,sets;
+  const usersTable=Object.fromEntries(Object.keys(profile).map(k=>[k,k]));
+  const db={select(){return {from(){return this;},where(){return this;},async limit(){
+    reads++;if(options.readError)throw Error("fixture");return reads===1?rows:[profile];
+  }};},
+  update(){return {set(v){sets=v;return this;},where(v){where=v;return this;},async returning(){
+    writes++;if(options.writeError)throw Error("fixture");return options.changed?[]:[profile];
+  }};}};
+  const context={router:{post(path,fn){assert.equal(path,"/auth/google");handler=fn;}},
+    isProduction:false,process:{env:{APP_ENV:"development",PUBLIC_APP_BASE_URL:"https://dev-ai-task.cstlogistic.co.id"}},
+    getSupabaseAuthConfig:()=>({supabaseUrl:"https://fixture.invalid",publishableKey:"fixture"}),
+    createClient:()=>({auth:{getUser:async()=>({data:{user:options.invalid?null:{
+      email:profile.email,email_confirmed_at:"yes",id:"fixture-supabase",app_metadata:{provider:"google",providers:["google"]},identities:[{provider:"google"}]}},
+      error:options.invalid?{status:401}:null})}}),
+    getTableColumns:()=>usersTable,usersTable,db,sql:(strings,...values)=>({text:strings.join("?"),values}),
+    eq:(x,y)=>[x,y],selectUniqueActiveGoogleDevProfile:(r)=>r.length===1&&r[0].isActive&&r[0].loginStatus==="active"?r[0]:null,
+    trustedGoogleDevProfilePin:()=>options.pin??pin,profileMatchesTrustedGoogleDevPin:(r,p)=>!!r&&r.id===p.id&&r.role===p.role&&r.companyId===null&&p.company==="@NULL@",
+    USER_ROLES:["super_admin","staff"],jwt:{decode:()=>({amr:[]})},
+    recentGoogleOAuthEvidenceAt:()=>options.fresh===false?null:1000,
+    signToken:v=>{mints++;assert.equal(v.id,"google_fixture");assert.equal(v.authSource,options.fresh===false?undefined:"supabase_google_identity");return "synthetic-app-jwt";},
+    safeUser:v=>({id:v.id,lastLoginAt:v.lastLoginAt.toISOString()}),
+    logger:{warn(){},info(){}}};
+  await job04SourceHarness("artifacts/api-server/src/routes/auth.ts",'router.post("/auth/google",','// B001-06: reuse the canonical',context);
+  const res=job04Response();await handler({body:{accessToken:"synthetic-not-a-real-token"},hostname:"dev-ai-task.cstlogistic.co.id"},res);
+  return {res,reads,writes,mints,where,sets};
+}
+test("JOB04 targeted: DEV Google accepted identity binds exact TEXT profile and records login before mint",async()=>{
+  const r=await job04LoginHarness();
+  assert.equal(r.res.code,200);assert.equal(r.mints,1);assert.equal(r.reads,2);assert.equal(r.writes,1);
+  assert.match(r.where.text,/::text =/);assert.match(r.where.text,/IS NOT DISTINCT FROM/);
+  assert.ok(r.where.values.includes("google_fixture"));assert.equal(r.sets.lastLoginAt.text,"now()");
+  assert.equal(r.res.headers["Cache-Control"],"no-store");
+});
+test("JOB04 targeted: Google rejection or invalid pin never mints a session or writes login",async()=>{
+  for(const cfg of [{invalid:true},{pin:"invalid"},{pin:{id:"wrong",role:"super_admin",company:"@NULL@"}},{pin:"absent"}]){
+    const r=await job04LoginHarness(cfg);assert.ok([401,403].includes(r.res.code));assert.equal(r.mints,0);assert.equal(r.writes,0);
+  }
+});
+test("JOB04 targeted: verified identity app failure is 503, changed profile denied, stale proof grants no step-up",async()=>{
+  for(const cfg of [{readError:true},{writeError:true}]){
+    const r=await job04LoginHarness(cfg);assert.equal(r.res.code,503);assert.equal(r.mints,0);assert.match(r.res.body.stage,/profile|login_record/);
+  }
+  const changed=await job04LoginHarness({changed:true});assert.equal(changed.res.code,403);assert.equal(changed.mints,0);
+  const stale=await job04LoginHarness({fresh:false});assert.equal(stale.res.code,200);assert.equal(stale.mints,1);
+});
+
+async function job04AssignmentHarness(options={}) {
+  const master="https://github.com/Travelintrips/AI-Task-Hub/issues/483";
+  const task={id:194,companyId:"default",description:master,status:"new_inquiry",...options.task};
+  const audits=options.audits??[],reads=[],writes=[],locks=[];
+  const aiTasksTable={id:"task.id",companyId:"task.companyId",description:"task.description",status:"task.status"};
+  const auditLogsTable=Object.fromEntries(["id","after","userEmail","createdAt","entityId","companyId","module","entityType","action"].map(k=>[k,"audit."+k]));
+  const tx={execute:async q=>locks.push(q),
+    select(){return {from(t){return {where(v){reads.push(v);return this;},orderBy(){return this;},async limit(n){
+      if(options.fail)throw Error("fixture");return t===aiTasksTable?(options.missing?[]:[task]):audits.slice(0,n);
+    }};}};},
+    insert(t){assert.equal(t,auditLogsTable);return {values(v){return {async returning(){
+      if(options.insertFailure)throw Error("fixture");writes.push(v);const row={id:77,at:"2026-12-20T00:00:00Z",after:v.after,actorEmail:v.userEmail};audits.push(row);return [row];
+    }};}};}
+  };
+  const routes={},requireAuth=()=>{};
+  const context={router:{get(p,a,f){assert.equal(a,requireAuth);routes.GET=f;},post(p,a,f){assert.equal(a,requireAuth);routes.POST=f;}},
+    requireAuth,db:{transaction:fn=>fn(tx)},aiTasksTable,auditLogsTable,
+    sql:(strings,...values)=>({text:strings.join("?"),values}),eq:(a,b)=>[a,b],and:(...v)=>v,desc:v=>v,
+    asRecord:v=>v&&typeof v==="object"&&!Array.isArray(v)?v:{},
+    hasRecentVerifiedGpt02DevGoogleOperator:()=>options.fresh!==false,
+    process:{env:{NODE_ENV:"development",APP_ENV:"development",...options.env}},logger:{warn(){}}};
+  await job04SourceHarness("artifacts/api-server/src/routes/executions.ts","// JOB-04: persistent administrative role",'router.get("/ai-tasks/:id/execution", requireAuth',context);
+  async function call(method="GET",req={}) {
+    const r=job04Response();await routes[method]({method,params:{id:"194"},query:{companyId:"default"},hostname:"dev-ai-task.cstlogistic.co.id",
+      user:{role:"super_admin",id:"google_fixture",email:"owner@example.invalid",name:"QA"},
+      body:{role:"openclaw_coordinator",masterIssue:483},get:()=> "https://dev-ai-task.cstlogistic.co.id",...req},r);return r;
+  }
+  return {call,reads,writes,locks,audits};
+}
+test("JOB04 targeted: passive coordination persists once with audit and replay/readback without execution writes",async()=>{
+  const h=await job04AssignmentHarness();const before=await h.call();assert.equal(before.body.assignmentPersisted,false);
+  const saved=await h.call("POST"),replayed=await h.call("POST"),get=await h.call();
+  assert.equal(saved.code,200);assert.equal(saved.body.assignmentPersisted,true);assert.equal(replayed.body.reused,true);
+  assert.equal(saved.body.receiptId,get.body.receiptId);assert.equal(h.writes.length,1);assert.equal(h.locks.length,2);
+  assert.equal(h.writes[0].entityId,194);assert.equal(h.writes[0].companyId,"default");
+  for(const k of ["authorizationGranted","dispatchPermitted","resumeAuthorized","leaseGranted","commandDispatched"])assert.equal(get.body[k],false);
+  assert.equal(get.body.coordinationOnly,true);assert.doesNotMatch(JSON.stringify(get.body),/owner@example|google_fixture/);
+});
+test("JOB04 targeted: assignment denies non-DEV, wrong task/company, stale Google, role, origin and payload before DB",async()=>{
+  const cases=[
+    [{env:{APP_ENV:"production"}},{} ,404],
+    [{},{hostname:"ai-task.cstlogistic.co.id"},404],
+    [{},{params:{id:"195"}},404],
+    [{},{query:{companyId:"other"}},404],
+    [{},{user:{role:"staff"}},403],
+    [{fresh:false},{},403],
+    [{},{get:()=>"https://other.invalid"},403],
+    [{},{body:{role:"openclaw_coordinator",masterIssue:483,dispatch:true}},400],
+  ];
+  for(const [cfg,req,status] of cases){const h=await job04AssignmentHarness(cfg);const r=await h.call("POST",req);assert.equal(r.code,status);assert.equal(h.reads.length,0);assert.equal(h.writes.length,0);}
+});
+test("JOB04 targeted: absent master, terminal task, conflicting receipt and insert failure fail closed",async()=>{
+  const cases=[[{missing:true},404],[{task:{description:"other"}},404],[{task:{status:"completed"}},409],[{audits:[{after:"bad"}]},409],[{audits:[{},{}]},409],[{insertFailure:true},503]];
+  for(const [cfg,status] of cases){const h=await job04AssignmentHarness(cfg);const r=await h.call("POST");assert.equal(r.code,status);assert.equal(h.writes.length,0);}
+});

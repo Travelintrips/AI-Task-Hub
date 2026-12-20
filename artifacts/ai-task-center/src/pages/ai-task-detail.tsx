@@ -552,6 +552,44 @@ export default function AiTaskDetail() {
     },
   });
 
+  // JOB-04 is administrative coordination on one existing DEV task.
+  // Reuse the ordinary app-authenticated API; never request an execution.
+  const showJob04 = id === "194" && task?.companyId === "default" &&
+    currentUser?.role === "super_admin" && typeof window !== "undefined" &&
+    window.location.hostname === "dev-ai-task.cstlogistic.co.id";
+  const job04Observation = useQuery<{
+    task: {taskId:number; companyId:string}; readOnly:boolean; observationOnly:boolean;
+    authorizationGranted:boolean; dispatchPermitted:boolean; resumeAuthorized:boolean; leaseGranted:boolean;
+    execution: {status:string} | null;
+  }>({
+    queryKey:["job04-observation",id],enabled:showJob04,retry:false,
+    queryFn:()=>apiFetch("/ai-tasks/194/execution?observeOnly=1&companyId=default"),
+  });
+  const job04AssignmentPath = "/ai-tasks/194/job04-coordination-assignment?companyId=default";
+  const job04Assignment = useQuery<{
+    role:string|null;assignmentPersisted:boolean;receiptId:number|null;assignedAt:string|null;
+    coordinationOnly:boolean;authorizationGranted:boolean;dispatchPermitted:boolean;
+    resumeAuthorized:boolean;leaseGranted:boolean;commandDispatched:boolean;
+  }>({
+    queryKey:["job04-assignment",id],enabled:showJob04,retry:false,
+    queryFn:()=>apiFetch(job04AssignmentPath),
+  });
+  const job04Assign = useMutation({
+    mutationFn:()=>apiFetch(job04AssignmentPath,{method:"POST",
+      body:JSON.stringify({role:"openclaw_coordinator",masterIssue:483})}),
+    onSuccess:()=>{void queryClient.invalidateQueries({queryKey:["job04-assignment",id]});},
+  });
+  const job04Observed = job04Observation.data?.task.taskId === 194 &&
+    job04Observation.data.task.companyId === "default" &&
+    job04Observation.data.readOnly === true && job04Observation.data.observationOnly === true &&
+    job04Observation.data.authorizationGranted === false && job04Observation.data.dispatchPermitted === false &&
+    job04Observation.data.resumeAuthorized === false && job04Observation.data.leaseGranted === false;
+  const job04Persisted = job04Assignment.data?.assignmentPersisted === true &&
+    job04Assignment.data.role === "openclaw_coordinator" && job04Assignment.data.receiptId != null &&
+    job04Assignment.data.coordinationOnly === true && job04Assignment.data.authorizationGranted === false &&
+    job04Assignment.data.dispatchPermitted === false && job04Assignment.data.resumeAuthorized === false &&
+    job04Assignment.data.leaseGranted === false && job04Assignment.data.commandDispatched === false;
+
   // Exact DEV-only recovered result. It does not create an execution.
   const showUji10 = id === "195" && currentUser?.role === "super_admin" &&
     typeof window !== "undefined" && window.location.hostname === "dev-ai-task.cstlogistic.co.id";
@@ -1369,6 +1407,25 @@ export default function AiTaskDetail() {
           </Select>
         </div>
       </div>
+
+      {showJob04 && (
+        <section className="border border-blue-200 rounded-xl bg-white p-4 shadow-sm">
+          <h2 className="text-base font-semibold text-gray-900">JOB-04 · Koordinasi OpenClaw</h2>
+          <p className="mt-1 text-xs text-gray-500">Master #483 · Task #194 DEV. Hanya penugasan administratif; tidak memberi izin eksekusi, lease, atau dispatch.</p>
+          <p className="mt-2 text-sm">Observasi terautentikasi: {job04Observed ? "PASS · baca-saja" : job04Observation.isFetching ? "Memuat..." : "Belum terverifikasi"}</p>
+          {job04Observed && <p className="text-sm">Riwayat eksekusi: {job04Observation.data?.execution?.status ?? "Tidak ada"}</p>}
+          <p className="mt-2 text-sm">Coordinator: {job04Persisted ? "OpenClaw · tersimpan" : job04Assignment.isFetching ? "Memuat..." : "Belum ditetapkan"}</p>
+          {job04Persisted && <p className="text-xs text-gray-500">Receipt audit: {job04Assignment.data?.receiptId}</p>}
+          {job04Assignment.data?.assignmentPersisted === false && job04Observed && (
+            <Button variant="outline" size="sm" className="mt-3" disabled={job04Assign.isPending}
+              onClick={()=>job04Assign.mutate()}>Tetapkan Coordinator OpenClaw</Button>
+          )}
+          {job04Assign.isError && <p className="mt-2 text-xs text-amber-700">Penugasan belum tersimpan. Pastikan sesi Google Super Admin DEV baru dan tidak ada konflik audit.</p>}
+          {job04Assignment.isError && <p className="mt-2 text-xs text-amber-700">Readback penugasan belum tersedia.</p>}
+          <Button variant="outline" size="sm" className="mt-3 ml-2" disabled={job04Observation.isFetching || job04Assignment.isFetching}
+            onClick={()=>{void job04Observation.refetch();void job04Assignment.refetch();}}>Periksa ulang</Button>
+        </section>
+      )}
 
       {showUji10 && (
         <section className="border border-blue-200 rounded-xl bg-white p-4 shadow-sm">

@@ -1195,6 +1195,99 @@ router.post("/ai-tasks/:id/gpt02-adopt-existing", requireAuth, async (req: Reque
   }
 });
 
+// JOB-04: persistent administrative role assignment for the existing Master
+// Checklist only. The audit row is the coordination ledger, NOT a worker
+// identity, PIC, execution admission, reservation, authorization or lease.
+// No new schema, team member, execution, task status or notification is created.
+const JOB04_MASTER_TASK = 194;
+const JOB04_MASTER_COMPANY = "default";
+const JOB04_MASTER_LINK = "https://github.com/Travelintrips/AI-Task-Hub/issues/483";
+const JOB04_ROLE = "openclaw_coordinator";
+const JOB04_ACTION = "job04_coordination_role_assigned";
+
+async function job04CoordinationAssignment(req: Request, res: Response): Promise<void> {
+  res.setHeader("Cache-Control", "no-store");
+  if (process.env.NODE_ENV !== "development" || process.env.APP_ENV !== "development" ||
+      req.hostname !== "dev-ai-task.cstlogistic.co.id") { res.sendStatus(404); return; }
+  if (String(req.params.id) !== String(JOB04_MASTER_TASK) ||
+      req.query.companyId !== JOB04_MASTER_COMPANY) { res.sendStatus(404); return; }
+  if (req.user?.role !== "super_admin") { res.sendStatus(403); return; }
+  const write = req.method === "POST";
+  if (write) {
+    if (req.get("origin") !== "https://dev-ai-task.cstlogistic.co.id" ||
+        !hasRecentVerifiedGpt02DevGoogleOperator(req.user)) {
+      res.status(403).json({ error: "FRESH_GOOGLE_OPERATOR_AND_SAME_ORIGIN_REQUIRED" }); return;
+    }
+    const body = asRecord(req.body);
+    if (Object.keys(body).length !== 2 || body.role !== JOB04_ROLE || body.masterIssue !== 483) {
+      res.status(400).json({error:"EXACT_COORDINATION_ROLE_REQUIRED"}); return;
+    }
+  }
+  const actor = req.user;
+  try {
+    const outcome = await db.transaction(async tx => {
+      if (write) {
+        // Same canonical task lock convention as execution/PIC admission.
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${JOB04_MASTER_COMPANY} || ':' || ${JOB04_MASTER_TASK}::text, 0))`);
+      }
+      const [task] = await tx.select({id:aiTasksTable.id, companyId:aiTasksTable.companyId,
+        description:aiTasksTable.description, status:aiTasksTable.status})
+        .from(aiTasksTable).where(and(eq(aiTasksTable.id,JOB04_MASTER_TASK),
+          eq(aiTasksTable.companyId,JOB04_MASTER_COMPANY))).limit(1);
+      if (!task || !task.description?.includes(JOB04_MASTER_LINK)) return {kind:"missing" as const};
+      const audits = await tx.select({id:auditLogsTable.id, after:auditLogsTable.after,
+        actorEmail:auditLogsTable.userEmail, at:auditLogsTable.createdAt})
+        .from(auditLogsTable).where(and(eq(auditLogsTable.companyId,JOB04_MASTER_COMPANY),
+          eq(auditLogsTable.entityId,JOB04_MASTER_TASK), eq(auditLogsTable.module,"ai_tasks"),
+          eq(auditLogsTable.entityType,"ai_task"),eq(auditLogsTable.action,JOB04_ACTION)))
+        .orderBy(desc(auditLogsTable.createdAt),desc(auditLogsTable.id)).limit(2);
+      if (audits.length > 1) return {kind:"conflict" as const};
+      if (audits.length === 1) {
+        const row = audits[0];
+        let payload: Record<string, unknown>;
+        try { payload = asRecord(JSON.parse(row.after ?? "null")); }
+        catch { return {kind:"conflict" as const}; }
+        const identity = asRecord(payload.actorIdentity);
+        if (payload.version !== 1 || payload.taskId !== JOB04_MASTER_TASK ||
+            payload.companyId !== JOB04_MASTER_COMPANY || payload.masterIssue !== 483 ||
+            payload.role !== JOB04_ROLE || payload.coordinationOnly !== true ||
+            payload.dispatchPermitted !== false || payload.leaseGranted !== false ||
+            payload.authorizationGranted !== false || payload.resumeAuthorized !== false ||
+            identity.role !== "super_admin" || typeof identity.id !== "string" ||
+            !identity.id.trim() || typeof identity.email !== "string" ||
+            identity.email !== row.actorEmail?.trim().toLowerCase()) return {kind:"conflict" as const};
+        return {kind:"record" as const, receiptId:row.id, at:row.at, reused:write};
+      }
+      if (!write) return {kind:"none" as const};
+      if (["completed","cancelled"].includes(task.status)) return {kind:"conflict" as const};
+      const [row] = await tx.insert(auditLogsTable).values({
+        action:JOB04_ACTION, module:"ai_tasks", entityType:"ai_task",
+        entityId:JOB04_MASTER_TASK, companyId:JOB04_MASTER_COMPANY,
+        userId:null, userEmail:actor.email, userName:actor.name,
+        after:JSON.stringify({version:1,taskId:JOB04_MASTER_TASK,companyId:JOB04_MASTER_COMPANY,
+          masterIssue:483,role:JOB04_ROLE,coordinationOnly:true,authorizationGranted:false,
+          dispatchPermitted:false,leaseGranted:false,resumeAuthorized:false,
+          actorIdentity:{id:String(actor.id),email:actor.email.trim().toLowerCase(),role:actor.role}})
+      }).returning({id:auditLogsTable.id, at:auditLogsTable.createdAt});
+      if (!row) throw new Error("COORDINATION_ASSIGNMENT_NOT_PERSISTED");
+      return {kind:"record" as const, receiptId:row.id, at:row.at, reused:false};
+    });
+    if (outcome.kind === "missing") {res.sendStatus(404); return;}
+    if (outcome.kind === "conflict") {res.status(409).json({error:"COORDINATION_ASSIGNMENT_CONFLICT"}); return;}
+    res.json({taskId:JOB04_MASTER_TASK,companyId:JOB04_MASTER_COMPANY,masterIssue:483,
+      role:outcome.kind === "record" ? JOB04_ROLE : null,
+      assignmentPersisted:outcome.kind === "record",receiptId:outcome.kind === "record" ? outcome.receiptId : null,
+      assignedAt:outcome.kind === "record" ? outcome.at : null,reused:outcome.kind === "record" && outcome.reused,
+      coordinationOnly:true,authorizationGranted:false,dispatchPermitted:false,
+      resumeAuthorized:false,leaseGranted:false,commandDispatched:false});
+  } catch {
+    logger.warn({taskId:JOB04_MASTER_TASK}, "DEV coordinator assignment unavailable");
+    res.status(503).json({error:"COORDINATION_ASSIGNMENT_UNAVAILABLE"});
+  }
+}
+router.get("/ai-tasks/:id/job04-coordination-assignment", requireAuth, job04CoordinationAssignment);
+router.post("/ai-tasks/:id/job04-coordination-assignment", requireAuth, job04CoordinationAssignment);
+
 router.get("/ai-tasks/:id/execution", requireAuth, async (req: Request, res: Response): Promise<void> => {
   // Session-independent coordinator observation. This is deliberately a
   // separate early-return mode of the existing authenticated endpoint.
