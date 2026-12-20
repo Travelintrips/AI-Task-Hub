@@ -12,12 +12,21 @@ if(e.NODE_ENV!=='development'||e.APP_ENV!=='development'||e.PORT!=='8080'||
    !e.AI_TASK_BRIDGE_ACK_TOKEN||e.AI_TASK_BRIDGE_ACK_TOKEN===e.AI_TASK_BRIDGE_TOKEN)throw Error('DEV_RECEIVER_AUTH_UNAVAILABLE');
 const [phase,payload]=process.argv.slice(1);
 if(!['receiver-evidence','ack'].includes(phase))throw Error('RECEIVER_PATH_DENIED');
-const r=await fetch('http://127.0.0.1:8080/api/ai-tasks/195/openclaw-reconciliation/'+phase,{
- method:phase==='ack'?'POST':'GET',redirect:'error',headers:{Host:'dev-ai-task.cstlogistic.co.id',
- Authorization:'Bearer '+e.AI_TASK_BRIDGE_ACK_TOKEN,'Content-Type':'application/json'},
- body:phase==='ack'?payload:undefined,signal:AbortSignal.timeout(10000)});
-if(!r.ok)throw Error('RECEIVER_HTTP_'+r.status);
-process.stdout.write(JSON.stringify(await r.json()));
+// Undici fetch rewrites Host to the URL authority. Use native HTTP on
+// fixed loopback, with no redirect mechanism, so Express sees the DEV host.
+const {request}=await import('node:http');
+const output=await new Promise((resolve,reject)=>{
+ const req=request({hostname:'127.0.0.1',port:8080,path:'/api/ai-tasks/195/openclaw-reconciliation/'+phase,
+  method:phase==='ack'?'POST':'GET',timeout:10000,headers:{Host:'dev-ai-task.cstlogistic.co.id',
+  Authorization:'Bearer '+e.AI_TASK_BRIDGE_ACK_TOKEN,'Content-Type':'application/json'}},res=>{
+   if(res.statusCode<200||res.statusCode>=300){res.resume();reject(Error('RECEIVER_HTTP_'+res.statusCode));return;}
+   let body='';res.setEncoding('utf8');res.on('data',chunk=>{body+=chunk;if(body.length>65536)req.destroy(Error('RECEIVER_RESPONSE_TOO_LARGE'));});
+   res.on('error',reject);res.on('end',()=>{try{resolve(JSON.parse(body));}catch(error){reject(error);}});
+  });
+ req.on('error',reject);req.on('timeout',()=>req.destroy(Error('RECEIVER_TIMEOUT')));
+ req.end(phase==='ack'?payload:undefined);
+});
+process.stdout.write(JSON.stringify(output));
 `;
 function transport(phase,envelope) {
   // The token value is never printed, retrieved, copied, exported, or transmitted

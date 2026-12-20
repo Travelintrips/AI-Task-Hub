@@ -73,3 +73,13 @@ Node container on the same internal network. Set `UJI10_DISPOSABLE_DB=true`,
 `UJI10_PG_PACKAGE_PATH` to the installed API package.json. Run
 `node --test scripts/dev/uji10-task195-ledger.pg.test.mjs`. Remove all
 disposable containers/networks. Never target a live database.
+
+The HTTP fixture (`scripts/dev/uji10-task195-http.fixture.mjs`) is run only in
+an isolated Docker network, with synthetic Owner JWT and bridge tokens, a
+disposable DB, and the exact built API bundle. It verifies 14 HTTP cases:
+wrong host, absent Owner auth, wrong receiver credential, missing trust,
+invalid source signature, persisted source, independent signed receiver,
+wrong signer, wrong credential at ACK, exactly one committed ACK, replay
+rejection and Owner readback. The local receiver uses native HTTP on the
+fixed loopback address because Node fetch rewrites the Host header. The
+synthetic HTTP result is never a live task ACK.
