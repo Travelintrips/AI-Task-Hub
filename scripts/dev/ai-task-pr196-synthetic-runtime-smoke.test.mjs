@@ -108,7 +108,8 @@ test("PR196 built DEV API + Google login bundle run safely without live services
     assert.equal(loginRedirect.hostname, "synthetic.invalid", "Never contact real OAuth during test");
     assert.equal(loginRedirect.searchParams.get("provider"), "google");
 
-    for (const endpoint of ["/api/system/onboarding-status", "/api/system/whatsapp-health"]) {
+    for (const endpoint of ["/api/system/onboarding-status", "/api/system/whatsapp-health",
+      "/api/ai-tasks/194/execution?observeOnly=1&companyId=default"]) {
       const response = await fetch(origin + endpoint, {
         signal: AbortSignal.timeout(3000),
       });
@@ -155,4 +156,102 @@ test("PR196 built DEV API + Google login bundle run safely without live services
     await Promise.race([once(child, "exit").catch(() => {}), delay(2000)]);
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   }
+});
+
+
+// JOB-04: exercise the exact new observation handler with in-memory query
+// fixtures only. No DB, browser, provider, dispatch or existing job replay.
+async function job04ObserverHarness({ task = true, execution = true, verified = true, fail = false, env = {}, hostname = "dev-ai-task.cstlogistic.co.id" } = {}) {
+  const { readFileSync } = await import("node:fs");
+  const { stripTypeScriptTypes } = await import("node:module");
+  const { runInNewContext } = await import("node:vm");
+  const source = readFileSync(new URL("../../artifacts/api-server/src/routes/executions.ts", import.meta.url), "utf8");
+  const start = source.indexOf('router.get("/ai-tasks/:id/execution", requireAuth');
+  const end = source.indexOf("// DEV-only Human review handoff", start);
+  assert.ok(start >= 0 && end > start);
+  const raw = source.slice(start, end);
+  const taskRow = { taskId: 194, companyId: "default", taskNumber: "SYNTH-194", status: "new_inquiry", assignedToId: 7 };
+  const executionRow = { id: "exec-194", taskId: 194, companyId: "default", externalId: "ai-task:default:194",
+    commandId: "cmd-194", correlationId: "corr-194", status: "waiting_for_session", progress: 5,
+    finalAckVerified: false, metadata: { conversationId: "MUST_NOT_LEAK" }, instruction: "MUST_NOT_LEAK" };
+  const eventRows = [{ signatureVerified: true, payload: { token: "MUST_NOT_LEAK" } }];
+  const schema = (table, columns) => Object.fromEntries(columns.map(c => [c, table + "." + c]));
+  const aiTasksTable = schema("task", ["id", "companyId", "taskNumber", "status", "assignedToId"]);
+  const aiExecutionJobsTable = schema("execution", ["id", "taskId", "companyId", "source", "createdAt"]);
+  const aiExecutionEventsTable = schema("event", ["id", "executionId", "taskId", "companyId", "createdAt"]);
+  const queries = [], scheduled = [];
+  const db = { select(projection) { return { from(table) {
+    const name = table === aiTasksTable ? "task" : table === aiExecutionJobsTable ? "execution" : "event";
+    let where, order;
+    return { where(v) { where = v; return this; }, orderBy(...args) { order = args; return this; },
+      async limit(limit) { queries.push({ name, where, order, limit, projection }); if (fail) throw Error("fixture DB unavailable");
+        return name === "task" ? (task ? [taskRow] : []) : name === "execution" ? (execution ? [executionRow] : []) : eventRows; } };
+  } }; } };
+  let handler;
+  const requireAuth = () => {};
+  const router = { get(path, auth, fn) { assert.equal(path, "/ai-tasks/:id/execution"); assert.equal(auth, requireAuth); handler = fn; } };
+  const context = { router, requireAuth, db, aiTasksTable, aiExecutionJobsTable, aiExecutionEventsTable,
+    process: { env: { NODE_ENV: "development", APP_ENV: "development", ...env } },
+    eq: (a,b)=>[a,b], and: (...v)=>v, desc: v=>["desc",v],
+    verifiedContinuation: rows=>verified && rows.length ? { jobId:"job-194", checkpointId:"CP-194", stepId:"B", sopVersion:"1.1.0", secret:"MUST_NOT_LEAK" } : null,
+    getCompanyId: req=>req.user.companyId, TERMINAL_EXECUTION_STATUSES: new Set(["completed","failed","blocked","cancelled"]),
+    scheduleChatGptDispatchRetry: id=>scheduled.push(["retry",id]), scheduleExecutionTracking: id=>scheduled.push(["tracking",id]),
+    aiCoreBridgeConfigured: ()=>true, logger: { error(){} } };
+  runInNewContext(stripTypeScriptTypes(raw), context);
+  const invoke = async ({query={observeOnly:"1",companyId:"default"}, params={id:"194"},user={role:"staff",companyId:"default"},host=hostname}={}) => {
+    const res = { code:200, headers:{}, body:null, setHeader(k,v){this.headers[k]=v;return this;}, status(x){this.code=x;return this;},
+      sendStatus(x){this.code=x;return this;}, json(x){this.body=JSON.parse(JSON.stringify(x));return this;} };
+    await handler({query,params,user,hostname:host},res);
+    return res;
+  };
+  return { invoke, queries, scheduled };
+}
+test("JOB04 observation: exact Task ID and tenant, verified checkpoint, no session dependency or scheduler", async () => {
+  const h=await job04ObserverHarness();
+  const a=await h.invoke(), b=await h.invoke({query:{observeOnly:"1",companyId:"default",conversationId:"different-session"}});
+  assert.equal(a.code,200); assert.equal(a.headers["Cache-Control"],"no-store"); assert.deepEqual(a.body,b.body);
+  assert.equal(a.body.task.taskId,194); assert.equal(a.body.execution.commandId,"cmd-194");
+  assert.equal(a.body.checkpoint.checkpointId,"CP-194");
+  for (const k of ["authorizationGranted","dispatchPermitted","resumeAuthorized","leaseGranted","recoveredResultLedgerIncluded"]) assert.equal(a.body[k],false);
+  assert.doesNotMatch(JSON.stringify(a.body),/MUST_NOT_LEAK|conversationId|token|instruction/);
+  assert.deepEqual(h.scheduled,[]);
+  const q=JSON.parse(JSON.stringify(h.queries.slice(0,3)));
+  assert.deepEqual(q[0].where,[["task.id",194],["task.companyId","default"]]);
+  assert.deepEqual(q[1].where,[["execution.taskId",194],["execution.companyId","default"],["execution.source","AI_TASK"]]);
+  assert.deepEqual(q[2].where,[["event.executionId","exec-194"],["event.taskId",194],["event.companyId","default"]]);
+  assert.equal(q[2].limit,100);
+});
+test("JOB04 observation: task without execution remains a durable task, no fabricated completion or dispatch",async()=>{
+  const h=await job04ObserverHarness({execution:false});
+  const r=await h.invoke();
+  assert.equal(r.code,200);assert.equal(r.body.task.status,"new_inquiry");assert.equal(r.body.execution,null);assert.equal(r.body.checkpoint,null);
+  assert.equal(r.body.verifiedCheckpointPresent,false);assert.equal(h.queries.length,2);assert.equal(h.scheduled.length,0);
+});
+test("JOB04 observation: fail closed before DB for invalid mode, tenant, role, host, environment and authentication",async()=>{
+  const cases=[
+    [{},{query:{observeOnly:"2",companyId:"default"}},400],
+    [{},{query:{observeOnly:["1"],companyId:"default"}},400],
+    [{},{query:{observeOnly:"1"}},400],
+    [{},{query:{observeOnly:"1",companyId:["default"]}},400],
+    [{},{params:{id:"0"}},400],
+    [{},{params:{id:"9007199254740992"}},400],
+    [{},{user:null},401],
+    [{},{user:{role:"staff",companyId:"other"}},403],
+    [{},{user:{role:"customer",companyId:"default"}},403],
+    [{},{host:"ai-task.cstlogistic.co.id"},404],
+    [{env:{NODE_ENV:"production"}},{},404],
+    [{env:{APP_ENV:"production"}},{},404],
+    [{env:{APP_ENV:"staging"}},{},404],
+  ];
+  for(const [cfg,req,code] of cases){const h=await job04ObserverHarness(cfg);const r=await h.invoke(req);assert.equal(r.code,code,JSON.stringify([cfg,req]));assert.equal(h.queries.length,0);assert.equal(h.scheduled.length,0);}
+});
+test("JOB04 observation: nonexistent task / unverified checkpoint / DB failure with no retries",async()=>{
+  const missing=await job04ObserverHarness({task:false});assert.equal((await missing.invoke()).code,404);assert.equal(missing.queries.length,1);
+  const unverified=await job04ObserverHarness({verified:false});const r=await unverified.invoke();assert.equal(r.body.checkpoint,null);assert.equal(r.body.verifiedCheckpointPresent,false);
+  const failed=await job04ObserverHarness({fail:true});assert.equal((await failed.invoke()).code,503);
+  for(const h of [missing,unverified,failed])assert.equal(h.scheduled.length,0);
+});
+test("JOB04 observation: legacy GET without observeOnly still keeps existing tracking behavior",async()=>{
+  const h=await job04ObserverHarness();const r=await h.invoke({query:{}});
+  assert.equal(r.code,200);assert.equal(r.body.execution.id,"exec-194");assert.deepEqual(h.scheduled,[["tracking","exec-194"]]);
 });
