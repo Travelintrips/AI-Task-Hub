@@ -1,6 +1,23 @@
 -- Explicit DEV-only staging migration; never add to the automatic migration chain.
 -- Run by the approved DEV deployment process after independent target verification.
 BEGIN;
+-- Dedicated server-owned trust. No credentials are stored here: only public
+-- verification keys and exact source pins. Default absent/off.
+CREATE TABLE ai_task_bridge.uji10_task195_trust (
+  task_id integer PRIMARY KEY REFERENCES public.ai_tasks(id) ON DELETE RESTRICT CHECK (task_id=195),
+  environment text NOT NULL CHECK (environment='CST-DEV'),
+  company_id text NOT NULL CHECK (company_id='default'),
+  enabled boolean NOT NULL DEFAULT false,
+  session_id uuid NOT NULL, run_id text NOT NULL UNIQUE CHECK (run_id LIKE 'uji10-195-%'),
+  result_sha256 text NOT NULL CHECK (result_sha256 ~ '^[0-9a-f]{64}$'),
+  source_log_sha256 text NOT NULL CHECK (source_log_sha256 ~ '^[0-9a-f]{64}$'),
+  source_public_key text NOT NULL, receiver_public_key text NOT NULL,
+  source_fingerprint text NOT NULL CHECK (source_fingerprint ~ '^[0-9a-f]{64}$'),
+  receiver_fingerprint text NOT NULL CHECK (receiver_fingerprint ~ '^[0-9a-f]{64}$'),
+  CHECK (source_fingerprint<>receiver_fingerprint)
+);
+ALTER TABLE ai_task_bridge.uji10_task195_trust ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON ai_task_bridge.uji10_task195_trust FROM PUBLIC, anon, authenticated;
 CREATE TABLE ai_task_bridge.uji10_task195_reconciliation (
   binding_id uuid PRIMARY KEY,
   task_id integer NOT NULL UNIQUE REFERENCES public.ai_tasks(id) ON DELETE RESTRICT CHECK (task_id = 195),
@@ -9,6 +26,8 @@ CREATE TABLE ai_task_bridge.uji10_task195_reconciliation (
   environment text NOT NULL CHECK (environment = 'CST-DEV'),
   session_id uuid NOT NULL,
   run_id text NOT NULL UNIQUE CHECK (run_id LIKE 'uji10-195-%'),
+  source_fingerprint text NOT NULL CHECK (source_fingerprint ~ '^[0-9a-f]{64}$'),
+  receiver_fingerprint text NOT NULL CHECK (receiver_fingerprint ~ '^[0-9a-f]{64}$'),
   nonce text NOT NULL UNIQUE CHECK (nonce ~ '^[0-9a-f]{64}$'),
   challenge_issued_at timestamptz NOT NULL,
   challenge_expires_at timestamptz NOT NULL,

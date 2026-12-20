@@ -5,7 +5,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { SCOPE, sourceSigningBytes, receiverSigningBytes, verifyPersistedSourceForReceiver } from '../../artifacts/api-server/src/lib/uji10-task195-reconciliation.mjs';
 import { reserveReconciliation, persistRecoveredSource, readReceiverEvidence,
-  persistRecoveredAck, readReconciliation, configuredScope } from '../../artifacts/api-server/src/lib/uji10-task195-ledger.mjs';
+  persistRecoveredAck, readReconciliation, configuredScope, loadScopedTrust } from '../../artifacts/api-server/src/lib/uji10-task195-ledger.mjs';
 const env=process.env;
 if(env.UJI10_DISPOSABLE_DB!=='true'||env.PGHOST!=='uji10-ledger-pg'||env.PGDATABASE!=='uji10_fixture'||env.PGUSER!=='uji10_fixture')
  throw Error('DISPOSABLE_DATABASE_ONLY');
@@ -26,11 +26,19 @@ test('isolated PostgreSQL: atomic reservation, source persistence, independent A
   assert.equal(configuredScope({NODE_ENV:'production',APP_ENV:'development',UJI10_TASK195_ENABLED:'true'},'dev-ai-task.cstlogistic.co.id'),false);
   assert.equal(configuredScope({NODE_ENV:'development',APP_ENV:'development',UJI10_TASK195_ENABLED:'true'},'ai-task.cstlogistic.co.id'),false);
   assert.equal(configuredScope({NODE_ENV:'development',APP_ENV:'development',UJI10_TASK195_ENABLED:'true'},'dev-ai-task.cstlogistic.co.id'),true);
+  await bad(loadScopedTrust(pool),/DEV_SCOPE_DENIED/);
+  await pool.query(`INSERT INTO ai_task_bridge.uji10_task195_trust(task_id,environment,company_id,enabled,session_id,run_id,result_sha256,source_log_sha256,source_public_key,receiver_public_key,source_fingerprint,receiver_fingerprint)
+    VALUES(195,'CST-DEV','default',true,$1,$2,$3,$4,$5,$6,$7,$8)`,
+   [trust.sessionId,trust.runId,trust.resultSha256,trust.sourceLogSha256,trust.sourcePublicKey,trust.receiverPublicKey,trust.sourceFingerprint,trust.receiverFingerprint]);
+  assert.equal((await loadScopedTrust(pool)).sourceFingerprint,trust.sourceFingerprint);
   assert.equal(await readReconciliation(pool,trust),null);
   // Original execution conflict must not allow a second source.
   await pool.query("INSERT INTO public.ai_execution_jobs(task_id,company_id) VALUES(195,'default')");
   await bad(reserveReconciliation(pool,trust,'fixture-owner'),/ORIGINAL_EXECUTION_ALREADY_EXISTS/);
   await pool.query("DELETE FROM public.ai_execution_jobs WHERE task_id=195");
+  await pool.query('UPDATE ai_task_bridge.uji10_task195_trust SET enabled=false WHERE task_id=195');
+  await bad(reserveReconciliation(pool,trust,'fixture-owner'),/DEV_SCOPE_DENIED/);
+  await pool.query('UPDATE ai_task_bridge.uji10_task195_trust SET enabled=true WHERE task_id=195');
   const [a,b]=await Promise.all([reserveReconciliation(pool,trust,'fixture-owner'),reserveReconciliation(pool,trust,'fixture-owner')]);
   assert.equal(a.bindingId,b.bindingId);
   await bad(pool.query("INSERT INTO public.ai_execution_jobs(task_id,company_id) VALUES(195,'default')"),/UJI10_TASK195_RECONCILIATION_NO_REDISPATCH/);
@@ -45,6 +53,15 @@ test('isolated PostgreSQL: atomic reservation, source persistence, independent A
   assert.match(races.find(r=>r.status==='rejected').reason.message,/SOURCE_ALREADY_RECORDED/);
   const sourceReceipt=races.find(r=>r.status==='fulfilled').value;
   assert.equal(sourceReceipt.status,'WAITING_FOR_ACK');assert.equal(sourceReceipt.finalAckVerified,false);
+  // Trust rotation cannot reinterpret an already persisted binding.
+  const newReceiver=generateKeyPairSync('ed25519');
+  await pool.query("UPDATE ai_task_bridge.uji10_task195_trust SET receiver_public_key=$1,receiver_fingerprint=$2 WHERE task_id=195",
+   [newReceiver.publicKey.export({type:'spki',format:'pem'}),fp(newReceiver.publicKey)]);
+  const changed=await loadScopedTrust(pool);
+  await bad(readReceiverEvidence(pool,changed),/RECEIVER_STATE_DENIED/);
+  await bad(readReceiverEvidence(pool,trust),/TRUST_CONFIGURATION_CHANGED/);
+  await pool.query("UPDATE ai_task_bridge.uji10_task195_trust SET receiver_public_key=$1,receiver_fingerprint=$2 WHERE task_id=195",
+   [trust.receiverPublicKey,trust.receiverFingerprint]);
   const evidence=await readReceiverEvidence(pool,trust);
   const verified=verifyPersistedSourceForReceiver({trust,...evidence});
   assert.equal(verified.resultReceiptId,sourceReceipt.resultReceiptId);

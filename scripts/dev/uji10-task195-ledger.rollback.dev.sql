@@ -11,4 +11,5 @@ $$;
 DROP TRIGGER uji10_task195_block_duplicate_execution ON public.ai_execution_jobs;
 DROP FUNCTION ai_task_bridge.uji10_task195_block_duplicate_execution();
 DROP TABLE ai_task_bridge.uji10_task195_reconciliation;
+DROP TABLE ai_task_bridge.uji10_task195_trust;
 COMMIT;

@@ -26,11 +26,22 @@ function publicReceipt(r) {
 }
 export function configuredScope(env, hostname) {
   return env.NODE_ENV === 'development' && env.APP_ENV === 'development' &&
-    env.UJI10_TASK195_ENABLED === 'true' &&
     hostname === 'dev-ai-task.cstlogistic.co.id';
 }
-function assertTrust(trust) {
-  verifyTrustConfiguration(trust);
+function assertTrust(trust) { verifyTrustConfiguration(trust); }
+const trustTable='ai_task_bridge.uji10_task195_trust';
+const mappedTrust=r=>r?({enabled:r.enabled,environment:r.environment,companyId:r.company_id,taskId:r.task_id,
+  sessionId:r.session_id,runId:r.run_id,resultSha256:r.result_sha256,sourceLogSha256:r.source_log_sha256,
+  sourcePublicKey:r.source_public_key,receiverPublicKey:r.receiver_public_key,
+  sourceFingerprint:r.source_fingerprint,receiverFingerprint:r.receiver_fingerprint}):null;
+export async function loadScopedTrust(pool) {
+ const {rows}=await pool.query('SELECT * FROM '+trustTable+' WHERE task_id=$1 AND enabled=true',[SCOPE.taskId]);
+ const trust=mappedTrust(rows[0]); assertTrust(trust); return trust;
+}
+async function lockTrust(client,trust) {
+ const {rows}=await client.query('SELECT * FROM '+trustTable+' WHERE task_id=$1 AND enabled=true FOR SHARE',[SCOPE.taskId]);
+ const actual=mappedTrust(rows[0]); assertTrust(actual);
+ if(Object.keys(actual).some(k=>actual[k]!==trust[k])) fail('TRUST_CONFIGURATION_CHANGED');
 }
 async function transaction(pool, fn) {
  const client = await pool.connect();
@@ -60,11 +71,13 @@ async function lockRow(client) {
  const {rows} = await client.query('SELECT * FROM '+TABLE+' WHERE task_id=$1 FOR UPDATE',[SCOPE.taskId]);
  return rows[0]??null;
 }
-const matchesTrust = (r, trust) => r && r.session_id===trust.sessionId && r.run_id===trust.runId;
+const matchesTrust = (r, trust) => r && r.session_id===trust.sessionId && r.run_id===trust.runId &&
+ r.source_fingerprint===trust.sourceFingerprint && r.receiver_fingerprint===trust.receiverFingerprint;
 export async function reserveReconciliation(pool,trust,ownerId) {
  assertTrust(trust);
  if (typeof ownerId!=='string'||ownerId.length<1||ownerId.length>180) fail('OWNER_REQUIRED');
  return transaction(pool,async client=>{
+  await lockTrust(client,trust);
   await lockTask(client);
   const previous=await lockRow(client);
   if (previous) {
@@ -77,14 +90,15 @@ export async function reserveReconciliation(pool,trust,ownerId) {
    const {rows}=await client.query('UPDATE '+TABLE+' SET nonce=$2,challenge_issued_at=clock_timestamp(),challenge_expires_at=clock_timestamp()+interval \'4 minutes\' WHERE binding_id=$1 AND status=\'RECONCILIATION_PENDING\' RETURNING *',[previous.binding_id,randomBytes(32).toString('hex')]);
    return state(rows[0]);
   }
-  const {rows}=await client.query('INSERT INTO '+TABLE+' (binding_id,task_id,company_id,task_number,environment,session_id,run_id,nonce,challenge_issued_at,challenge_expires_at,owner_id,status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp(),clock_timestamp()+interval \'4 minutes\',$9,\'RECONCILIATION_PENDING\') RETURNING *',
-   [randomUUID(),SCOPE.taskId,SCOPE.companyId,SCOPE.taskNumber,SCOPE.environment,trust.sessionId,trust.runId,randomBytes(32).toString('hex'),ownerId]);
+  const {rows}=await client.query('INSERT INTO '+TABLE+' (binding_id,task_id,company_id,task_number,environment,session_id,run_id,source_fingerprint,receiver_fingerprint,nonce,challenge_issued_at,challenge_expires_at,owner_id,status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,clock_timestamp(),clock_timestamp()+interval \'4 minutes\',$11,\'RECONCILIATION_PENDING\') RETURNING *',
+   [randomUUID(),SCOPE.taskId,SCOPE.companyId,SCOPE.taskNumber,SCOPE.environment,trust.sessionId,trust.runId,trust.sourceFingerprint,trust.receiverFingerprint,randomBytes(32).toString('hex'),ownerId]);
   return state(rows[0]);
  });
 }
 export async function persistRecoveredSource(pool,trust,envelope) {
  assertTrust(trust);
  return transaction(pool,async client=>{
+  await lockTrust(client,trust);
   await lockTask(client);
   const row=await lockRow(client);
   if (!matchesTrust(row,trust)) fail('BINDING_REQUIRED');
@@ -100,6 +114,7 @@ export async function persistRecoveredSource(pool,trust,envelope) {
 export async function readReceiverEvidence(pool,trust) {
  assertTrust(trust);
  return transaction(pool,async client=>{
+  await lockTrust(client,trust);
   await lockTask(client);
   const row=await lockRow(client);
   if (!matchesTrust(row,trust) || row.status!=='WAITING_FOR_ACK') fail('RECEIVER_STATE_DENIED');
@@ -111,6 +126,7 @@ export async function readReceiverEvidence(pool,trust) {
 export async function persistRecoveredAck(pool,trust,receiverProof) {
  assertTrust(trust);
  return transaction(pool,async client=>{
+  await lockTrust(client,trust);
   await lockTask(client);
   const row=await lockRow(client);
   if (!matchesTrust(row,trust)) fail('BINDING_REQUIRED');
@@ -123,8 +139,11 @@ export async function persistRecoveredAck(pool,trust,receiverProof) {
 }
 export async function readReconciliation(pool,trust) {
  assertTrust(trust);
- const {rows}=await pool.query('SELECT * FROM '+TABLE+' WHERE task_id=$1',[SCOPE.taskId]);
- if(!rows.length) return null;
- if(!matchesTrust(rows[0],trust)) fail('BINDING_CONFLICT');
- return publicReceipt(rows[0]);
+ return transaction(pool,async client=>{
+  await lockTrust(client,trust);
+  const {rows}=await client.query('SELECT * FROM '+TABLE+' WHERE task_id=$1',[SCOPE.taskId]);
+  if(!rows.length) return null;
+  if(!matchesTrust(rows[0],trust)) fail('BINDING_CONFLICT');
+  return publicReceipt(rows[0]);
+ });
 }

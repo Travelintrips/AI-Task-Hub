@@ -6,3 +6,4 @@ export function persistRecoveredSource(pool: Pool, trust: Uji10Trust, envelope: 
 export function readReceiverEvidence(pool: Pool, trust: Uji10Trust): Promise<unknown>;
 export function persistRecoveredAck(pool: Pool, trust: Uji10Trust, envelope: unknown): Promise<unknown>;
 export function readReconciliation(pool: Pool, trust: Uji10Trust): Promise<unknown>;
+export function loadScopedTrust(pool: Pool): Promise<Uji10Trust>;

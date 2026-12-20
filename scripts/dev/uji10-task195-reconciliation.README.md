@@ -18,15 +18,17 @@ historical AI Core dispatch.
   the VPS respectively. Only public keys/fingerprints are pinned by the
   server. Do not use ephemeral test keys or upload operational private keys,
   session IDs, hashes or tokens to GitHub.
-- Required DEV runtime variables: `UJI10_TASK195_ENABLED=true` and
-  `UJI10_TASK195_SESSION_ID`, `UJI10_TASK195_RUN_ID`,
-  `UJI10_TASK195_RESULT_SHA256`, `UJI10_TASK195_LOG_SHA256`,
-  `UJI10_TASK195_SOURCE_PUBLIC_KEY`, `UJI10_TASK195_SOURCE_FINGERPRINT`,
-  `UJI10_TASK195_RECEIVER_PUBLIC_KEY`, `UJI10_TASK195_RECEIVER_FINGERPRINT`.
-  Server must already have distinct configured `AI_TASK_BRIDGE_TOKEN` and
-  `AI_TASK_BRIDGE_ACK_TOKEN`; no change to either token is required. Source
-  has no general bridge credential. Unknown/prod host or missing DEV enable
-  flag fails closed. Source/receiver private keys never enter the API container.
+- No new shared runtime environment variables are required. The separate
+  private-schema trust table is absent/off until the approved DEV migration
+  and explicit scoped public-key enrollment. Populate only the exact task,
+  run, session, hashes and public keys/fingerprints in that table via the
+  authorized DEV deployment operator; enable that row only after verifying
+  the release and signatures. The source and receiver load their separately
+  staged public-only trust configuration. The existing server must already
+  have distinct configured `AI_TASK_BRIDGE_TOKEN` and
+  `AI_TASK_BRIDGE_ACK_TOKEN`; neither token is changed. Unknown/prod host or
+  absent/disabled trust row fails closed. Private keys never enter the API
+  container. No protected shared B001-06 runtime configuration is modified.
 - Deploy the exact candidate to DEV and verify authenticated Owner login,
   task/tenant identity, DEV route scope, reject unauthenticated read/receiver,
   and verify exact SHA. In the existing DEV task #195 detail the verified Google

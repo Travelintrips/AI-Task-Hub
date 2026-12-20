@@ -3,25 +3,18 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { pool } from "@workspace/db";
 import { requireAuth, requireRole, getCompanyIdForWrite } from "../middleware/auth";
 import { configuredScope, reserveReconciliation, persistRecoveredSource,
-  readReceiverEvidence, persistRecoveredAck, readReconciliation } from "../lib/uji10-task195-ledger.mjs";
-import { verifyTrustConfiguration, verifySourceSignatureAdmission } from "../lib/uji10-task195-reconciliation.mjs";
+  readReceiverEvidence, persistRecoveredAck, readReconciliation, loadScopedTrust } from "../lib/uji10-task195-ledger.mjs";
+import { verifySourceSignatureAdmission } from "../lib/uji10-task195-reconciliation.mjs";
 
 const router = Router();
 const base = "/ai-tasks/195/openclaw-reconciliation";
-function trust() {
-  const e = process.env;
-  return {
-    enabled: e.UJI10_TASK195_ENABLED === "true", environment: "CST-DEV", companyId: "default", taskId: 195,
-    sessionId: e.UJI10_TASK195_SESSION_ID, runId: e.UJI10_TASK195_RUN_ID,
-    resultSha256: e.UJI10_TASK195_RESULT_SHA256, sourceLogSha256: e.UJI10_TASK195_LOG_SHA256,
-    sourcePublicKey: e.UJI10_TASK195_SOURCE_PUBLIC_KEY, sourceFingerprint: e.UJI10_TASK195_SOURCE_FINGERPRINT,
-    receiverPublicKey: e.UJI10_TASK195_RECEIVER_PUBLIC_KEY, receiverFingerprint: e.UJI10_TASK195_RECEIVER_FINGERPRINT,
-  };
-}
 function scoped(req: Request,res: Response,next: NextFunction) {
   res.setHeader("Cache-Control","no-store");
   if (!configuredScope(process.env,req.hostname)) {res.status(404).json({error:"NOT_FOUND"});return;}
-  try { verifyTrustConfiguration(trust()); }
+  next();
+}
+async function configuredTrust(_req:Request,res:Response,next:NextFunction) {
+  try {res.locals.uji10Trust=await loadScopedTrust(pool);}
   catch {res.status(503).json({error:"UJI10_TRUST_NOT_CONFIGURED"});return;}
   next();
 }
@@ -32,7 +25,7 @@ function owner(req: Request,res: Response,next: NextFunction) {
   }
   next();
 }
-const authorizedOwner = [scoped,requireAuth,requireRole("super_admin"),owner];
+const authorizedOwner = [scoped,requireAuth,requireRole("super_admin"),owner,configuredTrust];
 // The established official receiver credential is distinct from the bridge
 // producer credential. Even it cannot finalize without the pinned receiver signature.
 function receiver(req: Request,res: Response,next: NextFunction) {
@@ -54,25 +47,25 @@ function failure(res:Response,error:unknown) {
   res.status(safe?409:503).json({error:safe?code:"UJI10_LEDGER_UNAVAILABLE"});
 }
 router.post(base+"/reserve",...authorizedOwner,async(req,res)=>{
-  try {res.json({ledger:await reserveReconciliation(pool,trust(),String(req.user!.id))});}
+  try {res.json({ledger:await reserveReconciliation(pool,res.locals.uji10Trust,String(req.user!.id))});}
   catch(error){failure(res,error);}
 });
 router.get(base,...authorizedOwner,async(_req,res)=>{
-  try {res.json({reconciliation:await readReconciliation(pool,trust())});}
+  try {res.json({reconciliation:await readReconciliation(pool,res.locals.uji10Trust)});}
   catch(error){failure(res,error);}
 });
 // Source signature authenticates the exact task, scope, challenge and history.
 // No general bridge credential is transferred to the DELL source.
-router.post(base+"/source",scoped,async(req,res)=>{
-  try {const t=trust();verifySourceSignatureAdmission(t,req.body);res.status(202).json({reconciliation:await persistRecoveredSource(pool,t,req.body)});}
+router.post(base+"/source",scoped,configuredTrust,async(req,res)=>{
+  try {const t=res.locals.uji10Trust;verifySourceSignatureAdmission(t,req.body);res.status(202).json({reconciliation:await persistRecoveredSource(pool,t,req.body)});}
   catch(error){failure(res,error);}
 });
-router.get(base+"/receiver-evidence",scoped,receiver,async(_req,res)=>{
-  try {res.json(await readReceiverEvidence(pool,trust()));}
+router.get(base+"/receiver-evidence",scoped,receiver,configuredTrust,async(_req,res)=>{
+  try {res.json(await readReceiverEvidence(pool,res.locals.uji10Trust));}
   catch(error){failure(res,error);}
 });
-router.post(base+"/ack",scoped,receiver,async(req,res)=>{
-  try {res.json({reconciliation:await persistRecoveredAck(pool,trust(),req.body)});}
+router.post(base+"/ack",scoped,receiver,configuredTrust,async(req,res)=>{
+  try {res.json({reconciliation:await persistRecoveredAck(pool,res.locals.uji10Trust,req.body)});}
   catch(error){failure(res,error);}
 });
 export default router;

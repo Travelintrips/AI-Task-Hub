@@ -1740,7 +1740,7 @@ router.post("/ai-tasks/:id/execution", requireAuth, async (req: Request, res: Re
     // #195 is a recovered result, not a new AI Core dispatch. The dedicated
     // DEV ledger also fences cross-table execution inserts at the database.
     if (taskId===195 && companyId==="default" && process.env.NODE_ENV==="development" &&
-        process.env.APP_ENV==="development" && process.env.UJI10_TASK195_ENABLED==="true") {
+        process.env.APP_ENV==="development") {
       res.status(409).json({error:"UJI10_TASK195_RECONCILIATION_NO_REDISPATCH",dispatchNotStarted:true});
       return;
     }
