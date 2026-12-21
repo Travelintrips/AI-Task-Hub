@@ -288,6 +288,8 @@ jobs:
         run: node --test artifacts/api-server/tests/job08-isolated-contract.test.mjs
       - name: Verify JOB-08 GitHub Owner consent evidence remains inert
         run: node --test artifacts/api-server/tests/job08-github-owner-review.test.mjs
+      - name: Verify exact expired JOB-08 renewal Owner consent
+        run: node --test artifacts/api-server/tests/job08-github-renewal-review.test.mjs
       - name: Verify JOB-08 proof-bound GitHub registrar contract
         run: node --test artifacts/api-server/tests/job08-github-register.test.mjs
       - name: Verify JOB-08 GitHub activation manifest exact scope
