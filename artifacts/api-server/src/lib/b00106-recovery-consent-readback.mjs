@@ -9,7 +9,7 @@ import {requireSuccessorDirectTls} from './b00106-successor-db-client.mjs';
 import {requireCurrentSuccessorAuthorization,requireCurrentReplacementOtpAuthorization,requireCurrentReplacementStateAuthorization,requireCurrentBlockedReservationAuthorization} from './b00106-successor-checkpoint-client.mjs';
 import {SUCCESSOR_ACTION,successorAuthorizationManifest,inspectSuccessorReservationIntent} from './b00106-successor-reservation.mjs';
 import {REPLACEMENT_ACTION,REPLACEMENT_ID,buildReplacementGenerationProposal} from './b00106-replacement-generation.mjs';
-import {readB00106ReplacementRefreshReview,requireAuthenticatedReplacementRefreshReview} from './b00106-replacement-refresh-review.mjs';
+import {readB00106ReplacementRefreshReview} from './b00106-replacement-refresh-review.mjs';
 import {readRefreshConsumption,refreshConsumptionExpectedFromReservation} from './b00106-refresh-consumption.mjs';
 
 const ACTION='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1';
@@ -229,7 +229,7 @@ export async function readB00106ReplacementRefreshReviewFromCheckpoint({checkpoi
   priorCandidateSha:'52390b9007385ae152372f51cb05b5a50bec763b',priorManifestSha256:'1a2ce3e57ab958b44a783f04508bb06d6be7e4daafbd3818c6c014eb1659c30a',
   priorConfirmationRecordSha256:'ad102d86005f14ce28e681caa903d4bfd4d7160cbd0912afa1f69272c84028db',
   priorHistoricalReceiptSha256:'d041e5e8f76ee5388f544eca96919de46fe329103eb377d094a2a596584fcbcb',
-  candidateSha:checkpoint.candidateSha,mergeSha:checkpoint.mergeSha,manifestSha256:checkpoint.manifestSha256,
+  deployedSha:e.B00106_SUCCESSOR_SOURCE_MERGE,candidateSha:checkpoint.candidateSha,mergeSha:checkpoint.mergeSha,manifestSha256:checkpoint.manifestSha256,
   exclusionSha256:m.exclusionSha256,reviewEvidenceSha256:m.reviewEvidenceSha256,parentHistorySha256:m.parentHistorySha256,
   archiveHistorySha256:m.archivedHistorySha256,predecessorAcceptanceSha256:m.predecessorAcceptanceSha256,deadline};
  return readB00106ReplacementRefreshReview({expected,prNumber:pr,approvalHead:head});
@@ -238,10 +238,6 @@ export async function readB00106AuthenticatedReplacementRefreshConsent({client,c
  const current=requireCurrentReplacementStateAuthorization({checkpoint,reviewEvidence});
  const reservation=current.reservation,p=reservation?.payload;
  if(!reservation||p?.version!==2||p.scope!=='CST-DEV-B00106-REPLACEMENT-REFRESH'||!reservation.refreshConsumption?.independentReadback)fail('REFRESH_RESERVATION_READBACK_REQUIRED');
- const review=await readB00106ReplacementRefreshReviewFromCheckpoint({checkpoint});requireAuthenticatedReplacementRefreshReview(review);
- if(review.proofSha256!==p.refreshProofSha256||review.approvalHead!==p.refreshApprovalHead||review.prNumber!==p.refreshApprovalPr||
-  String(review.reviewId)!==String(p.refreshReviewId)||review.ownerId!==p.refreshOwnerId||review.reviewedAt!==p.refreshReviewedAt||
-  review.statement.deadline!==p.refreshDeadline)fail('REFRESH_REVIEW_CHANGED');
  const expected=refreshConsumptionExpectedFromReservation({id:reservation.receiptId,kind:'B00106_SUCCESSOR_RESERVED',payload:p});
  const consumption=await readRefreshConsumption({client,expected});
  if(!reservation.refreshConsumption||!sameRefreshConsumption(consumption,reservation.refreshConsumption))fail('INDEPENDENT_REFRESH_READBACK_CHANGED');
@@ -249,8 +245,8 @@ export async function readB00106AuthenticatedReplacementRefreshConsent({client,c
   reservationSha256:reservation.reservationSha256,refreshProofSha256:p.refreshProofSha256,
   priorConfirmationRecordSha256:p.priorConfirmationRecordSha256,confirmationRecordSha256:p.priorConfirmationRecordSha256,
   manifestSha256:p.authorizationManifestSha256,authorizationScope:p.authorizationScope,refreshConsumption:consumption,
-  independentDbAuthenticated:true,reviewAuthenticated:true,grantsClaim:false,grantsExecution:false,grantsAck:false});
- authenticatedReplacementRefreshConsent.set(proof,{checkpoint,reviewEvidence,review});return proof;
+  independentDbAuthenticated:true,reviewAuthenticated:true,reviewAuthenticatedAtReservation:true,grantsClaim:false,grantsExecution:false,grantsAck:false});
+ authenticatedReplacementRefreshConsent.set(proof,{checkpoint,reviewEvidence,consumption});return proof;
 }
 function sameRefreshConsumption(a,b){
  const keys=['replacementId','receiptId','proofSha256','manifestSha256','priorConfirmationRecordSha256','candidateSha','mergeSha',
@@ -264,7 +260,10 @@ export function requireAuthenticatedReplacementRefreshConsent(proof){
  const current=requireCurrentReplacementStateAuthorization(authority);
  if(current.reservation?.receiptId!==proof.reservationReceiptId||current.reservation?.reservationSha256!==proof.reservationSha256||
   current.reservation?.payload?.refreshProofSha256!==proof.refreshProofSha256||proof.refreshConsumption?.independentReadback!==true)fail('REFRESH_CONSENT_CHANGED');
- requireAuthenticatedReplacementRefreshReview(authority.review);return proof;
+ if(proof.reviewAuthenticated!==true||proof.reviewAuthenticatedAtReservation!==true||
+  !sameRefreshConsumption(authority.consumption,proof.refreshConsumption)||
+  authority.consumption?.independentReadback!==true)fail('REFRESH_CONSENT_LEDGER_CHANGED');
+ return proof;
 }
 
 export const readB00106SuccessorConsentFixture=async input=>{

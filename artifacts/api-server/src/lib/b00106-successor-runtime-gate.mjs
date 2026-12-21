@@ -9,7 +9,10 @@ export const successorReleaseRequested=(env=process.env)=>env.NODE_ENV==='develo
  env.B00106_SUCCESSOR_RELEASE_ENABLED==='true';
 export function successorReleaseConfigured(env){
  return successorReleaseRequested(env)&&env.PUBLIC_APP_BASE_URL==='https://dev-ai-task.cstlogistic.co.id'&&
-  env.B00106_SUCCESSOR_RUNTIME_ENABLED==='true'&&env.B00106_SUCCESSOR_OTP_HTTP_ENABLED==='true'&&
+  env.B00106_SUCCESSOR_RUNTIME_ENABLED==='true'&&
+  (env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true'
+   ? env.B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED==='true'&&env.B00106_SUCCESSOR_OTP_HTTP_ENABLED==='false'
+   : env.B00106_SUCCESSOR_OTP_HTTP_ENABLED==='true')&&
   env.B00106_SUCCESSOR_LIFECYCLE_ENABLED==='true'&&env.AI_TASK_DEV_B00106_ENABLED==='true'&&
   token(env.AI_TASK_BRIDGE_TOKEN)&&token(env.AI_TASK_BRIDGE_ACK_TOKEN)&&env.AI_TASK_BRIDGE_TOKEN!==env.AI_TASK_BRIDGE_ACK_TOKEN&&
   ['B00106_RECOVERY_OTP_HTTP_ENABLED','AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED',
@@ -25,8 +28,9 @@ function exactImageBuild(merge){
  catch{return false}
 }
 export function isB00106SuccessorLiveEnabled(env=process.env){
+ const buildSha=env.B00106_SUCCESSOR_SOURCE_MERGE??env.B00106_SUCCESSOR_REVIEW_MERGE;
  return env===process.env&&env.NODE_TEST_CONTEXT===undefined&&successorReleaseConfigured(env)&&
-  exactImageBuild(env.B00106_SUCCESSOR_REVIEW_MERGE);
+  sha(buildSha)&&exactImageBuild(buildSha);
 }
 export const isB00106SuccessorLifecycleEnabled=()=>isB00106SuccessorLiveEnabled();
 // Owner OTP authorizes a BLOCKED reservation only. Execution is a separate
@@ -43,9 +47,10 @@ export function successorReviewSettings(){
 // reviewed-image gate and fixed TLS roles remain mandatory. This source
 // candidate does NOT enable execution or a receipt writer.
 export function isB00106ReplacementLiveEnabled(env=process.env){
- return isB00106SuccessorLiveEnabled(env)&&env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true';
+ return isB00106SuccessorLiveEnabled(env)&&env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true'&&
+  env.B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED==='true';
 }
 export function isB00106ReplacementOtpLiveEnabled(env=process.env){
- return isB00106ReplacementLiveEnabled(env)&&
+ return isB00106ReplacementLiveEnabled(env)&&env.B00106_SUCCESSOR_OTP_HTTP_ENABLED==='true'&&
   env.AI_TASK_DEV_B00106_EXECUTE==='false'&&env.B00106_SUCCESSOR_RECEIVER_EXECUTE==='false';
 }
