@@ -1,0 +1,16 @@
+# JOB-08 CST-DEV — actual final evidence and forward HOLD closure
+
+Master #483, 21 December 2026. Scope: isolated synthetic deterministic one-job, no model calls, no global workers, no PROD, B001-06 HOLD. Prior dormant release #500 `e72bcf5c40f5b24fbf05f3235b9aec7f020bb023`; activation #501 `dcc48d94e61fd1bbfc7c124a928bb1dce70e3f1b`; Core `5d6ed39a4e7fc531c74f12d6d36b56dbc82b5453`. Reviewed migration backup and schema/ACL readback completed; #502 is open consent-only, exact HEAD `96c4e8e5351d22054dd78466eb3557cb95529a0a`, @bizportal review 6440546299 APPROVED at 12:58:44 UTC, proof SHA256 `993c2200c00a67eaa452cb411ed9c5423c734787e9830c0fec56bb6aba753232`.
+
+## Canonical live ledger and independent evidence
+
+- Job `433b9984-04c3-4adc-8f0f-80c058b11153`, Hub #197, reserved once at 13:04:27 UTC; old #196 superseded, retained along with its one renewal audit. No prior admission, command, or event was replayed. Original reservation deadline 13:18:57.035 UTC.
+- Fresh independent Core Owner admission 13:05:33.917382 UTC; task `ba9491db-b137-4b5b-8b4d-0ef2052e8b21`, command `24b64689-ecbb-4c40-84bf-ee273dc38e54`.
+- Reviewed custodian supervisor launched once, actual OS SIGKILL (9); A checkpoint 53 exactly once; distinct runner and process, PID A 23/PID B 91, fencing 1→2, retained A and recovered B=14, result 67 exactly once. Source state COMPLETED. Events CORE_ADMITTED, A_CLAIMED, A_CHECKPOINTED, B_RECOVERED, B_COMPLETED. Source completion ref `2d4f59f979d49eef48e6aef46a54940c52136a08f4738127d539450a536f44a8`; exit evidence `b68949d3ef0cfa9964442d3e4f160ae6c25e50b0c76e273cc508203c0e02cc2c`.
+- Independent HTTPS receiver returned 200 with signed exit verified, finalAckVerified true and reused false. Result `4120e5eb-2c6c-44b3-95d2-e72507983c6d`, receipt `70585505-d338-4330-a74a-360b42a679c0`, canonical snapshot SHA256 `dd91cefa53f3bfafaa6bcdedf6c51eb111dde7022ab6141775489fbe7da1eb84`, ACK 13:07:35.476418 UTC, FINAL_ACK_PASS. Hub #197 completed. Generic execution rows for #196/#197 = 0.
+- Three dedicated roles returned to NOLOGIN after canonical ACK readback. No general rights granted. No new launch or registration permitted. Earlier #195 continuity and review evidence retained, no old live tests repeated.
+- Fresh encrypted scoped ledger backup before schema replacement: plaintext digest `3e7255222189aaf0ebcaa55b48a249b09ccdf05c87324b67cdad9055e3a73b8f`, ciphertext digest `97ada3244d2e31af81f85c03b6e405e2a881471d5556d51b60320046e4da0b48`; verified decryption, not a full DB restore test.
+
+## Forward dormant release
+
+No new implementation or authority. Exact #501 active runtime and successful final receipt are prerequisites. After exact review and merge CI, deploy official DEV HOLD profile from #500 dormant compose (no JOB08 keys), prior-image binding to actual #501 runtime; all grantsClaim, grantsExecution, grantsAck false. Core returns to previous dormant profile, all three roles NOLOGIN, no PROD changes. Preserve all source records, receipts, audit, and custody. Do not run another job. No model or generic dispatch. This document is evidence, not automatic Owner final acceptance or unrestricted operational readiness. Final acceptance remains for Owner; readiness limited to the verified isolated DEV workflow, not general autonomous production deployment.
