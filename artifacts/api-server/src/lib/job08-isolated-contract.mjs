@@ -18,7 +18,11 @@ export const taskId = value => (typeof value === 'number' || typeof value === 's
 export const exactTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 
 export function configuredScope(env,hostname,buildSha) {
-  return hostname===HOST && env.NODE_ENV==='development' && env.APP_ENV==='development' &&
+  const deadline=Date.parse(env.JOB08_DEV_ACTIVATION_DEADLINE??'');
+  const now=Date.now();
+  return Number.isFinite(deadline) && deadline>now && deadline<=now+30*60_000 &&
+    env.AI_TASK_DEV_B00106_ADMIN_HOLD==='true' && env.AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED==='false' &&
+    hostname===HOST && env.NODE_ENV==='development' && env.APP_ENV==='development' &&
     env.PUBLIC_APP_BASE_URL===ORIGIN && env.SUPABASE_URL_DEV===`https://${PROJECT}.supabase.co` &&
     env.JOB08_DEV_ENABLED==='true' && UUID4.test(env.JOB08_DEV_JOB_ID??'') && SHA.test(buildSha??'') && env.JOB08_DEV_RELEASE_SHA===buildSha &&
     env.AI_TASK_PROD_SOURCE_RECONCILE_ENABLED!=='true' && env.AI_DISPATCHER_ENABLED==='false' &&

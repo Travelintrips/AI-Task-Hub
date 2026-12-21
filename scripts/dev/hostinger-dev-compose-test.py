@@ -477,6 +477,108 @@ class Planner(unittest.TestCase):
 
 
 
+    def test_job08_forward_activation_integrates_official_hold_planner(self):
+        self.setup_hold()
+        prior_hold=self.hold_final
+        prev=json.loads(self.files["release.json"])
+        self.old=self.new
+        self.ct["Config"]["Image"]=self.app["image"]
+        self.ct["Config"]["Env"]=["=".join(kv) for kv in self.app["environment"].items()]
+        self.labels[m.CONFIG+"project.config_files"]=",".join(LOCAL+EXTRA+[prior_hold])
+        self.ct["Image"]=self.rollback_id="sha256:"+"2"*64
+        self.proc.side_effect=lambda *a:b"test-id" if a[1]=="ps" else TARGET.encode()
+        following="e"*40
+        self.new=copy.deepcopy(self.old)
+        self.app=self.new["services"]["app"]
+        self.app["image"]="ai-task-hub:dev-hold-"+following[:12]
+        spec={"jobId":"12345678-1234-4234-9234-123456789abc","coreReleaseSha":"9"*40,
+              "deadline":"2026-12-21T09:00:00Z"}
+        new_manifest={**prev,"mergeSha":following,"candidateSha":"f"*40,"prNumber":556,
+                      "priorMergeSha":TARGET,"priorImage":self.old["services"]["app"]["image"],
+                      "priorImageId":self.ct["Image"],"job08Activation":spec}
+        self.app["environment"].update({k:"synthetic" for k in m.JOB08_KEYS})
+        self.app["environment"].update({k:"false" for k in m.JOB08_OFF})
+        self.app["environment"].update(JOB08_DEV_ENABLED="true",JOB08_DEV_JOB_ID=spec["jobId"],
+            JOB08_DEV_RELEASE_SHA=following,JOB08_DEV_CORE_RELEASE_SHA=spec["coreReleaseSha"],
+            JOB08_DEV_ACTIVATION_DEADLINE=spec["deadline"])
+        self.hold_final=str(m.HOLD_ROOT/("release-"+following)/"compose-hold.yml")
+        m.Path.read_bytes.side_effect=lambda p: (json.dumps(prev if p.parent.name=="release-"+TARGET else new_manifest).encode()
+                                                if p.name=="release.json" else self.files[p.name])
+        def command(*a):
+            if a[0]=="inspect": return [self.ct]
+            if a[0]=="image":
+                return [{"Id":"sha256:"+"3"*64 if a[-1]==self.app["image"] else self.rollback_id,
+                         "Config":{"User":"node","Env":[]}}]
+            req=list(a[4:-3:2])
+            if req==BASE+EXTRA+[prior_hold]:return self.old
+            self.assertEqual(req,BASE+EXTRA+[self.hold_final])
+            return self.new
+        self.docker.side_effect=command
+        with patch.object(m,"validate_job08_credentials") as credentials, patch.object(m,"check_core_job08") as core:
+            before=self.run_plan(following)
+            self.assertEqual(before[1:],EXTRA+[self.hold_final])
+            self.assertEqual(before,self.run_plan(following,built=True))
+            self.assertEqual(credentials.call_count,2)
+            self.assertEqual(core.call_count,2)
+            del new_manifest["job08Activation"]
+            with self.assertRaisesRegex(m.Hold,"JOB08_UNAPPROVED_ENV"):
+                self.run_plan(following)
+
+
+class Job08Activation(unittest.TestCase):
+    def setUp(self):
+        self.spec = {"jobId":"12345678-1234-4234-9234-123456789abc",
+                     "coreReleaseSha":"e"*40,"deadline":"2026-12-21T09:00:00Z"}
+        self.before = {"QA_VARIABLE":"unchanged"}
+        self.target = {**self.before, **{k:"synthetic" for k in m.JOB08_KEYS},
+                       **{k:"false" for k in m.JOB08_OFF}}
+        self.target.update(JOB08_DEV_ENABLED="true",JOB08_DEV_JOB_ID=self.spec["jobId"],
+                           JOB08_DEV_RELEASE_SHA=TARGET,JOB08_DEV_CORE_RELEASE_SHA=self.spec["coreReleaseSha"],
+                           JOB08_DEV_ACTIVATION_DEADLINE=self.spec["deadline"])
+
+    def test_only_exact_activation_delta_is_allowed(self):
+        with patch.object(m,"validate_job08_credentials") as creds, patch.object(m,"check_core_job08") as core:
+            delta=m.job08_transition(self.before,self.target,None,self.spec,PRIOR,TARGET,"core")
+            self.assertEqual(delta,m.JOB08_KEYS|m.JOB08_OFF)
+            creds.assert_called_once_with(self.target,TARGET)
+            core.assert_called_once_with("core",self.spec)
+
+    def test_unknown_job_key_and_unapproved_overlay_denied(self):
+        for proposed,spec in (({**self.target,"JOB08_UNRELATED":"true"},self.spec),(self.target,None)):
+            with self.assertRaises(m.Hold):
+                m.job08_transition(self.before,proposed,None,spec,PRIOR,TARGET,"core")
+
+    def test_identity_and_global_flags_bound(self):
+        for patch_values in ({"JOB08_DEV_JOB_ID":"bad"},{"JOB08_DEV_RELEASE_SHA":PRIOR},
+                             {"JOB08_DEV_CORE_RELEASE_SHA":NEW},{"JOB08_DEV_ACTIVATION_DEADLINE":"bad"},
+                             {"AI_DISPATCHER_ENABLED":"true"},{"AI_DEV_SAFE_WORKERS_ENABLED":"true"},
+                             {"AI_PRODUCTION_WORKERS_ALLOWED":"true"}):
+            with self.subTest(patch=patch_values), self.assertRaises(m.Hold):
+                m.job08_transition(self.before,{**self.target,**patch_values},None,self.spec,PRIOR,TARGET,"core")
+
+    def test_manifest_no_arbitrary_authority(self):
+        for patch_values in ({"grantsExecution":True},{"jobId":"old"},{"coreReleaseSha":"bad"},{"deadline":"tomorrow"}):
+            with self.assertRaises(m.Hold):
+                m.validate_job08_manifest({**self.spec,**patch_values})
+
+    def test_no_replacement_and_complete_removal_only(self):
+        after={**self.target,"JOB08_DEV_RELEASE_SHA":NEW}
+        with self.assertRaisesRegex(m.Hold,"JOB08_NO_REACTIVATION"):
+            m.job08_transition(self.target,after,self.spec,self.spec,TARGET,NEW,"core")
+        delta=m.job08_transition(self.target,self.before,self.spec,None,TARGET,NEW,"core")
+        self.assertEqual(delta,m.JOB08_KEYS|m.JOB08_OFF)
+        with self.assertRaises(m.Hold):
+            m.job08_transition(self.target,{**self.before,"JOB08_DEV_ENABLED":"false"},self.spec,None,TARGET,NEW,"core")
+
+    def test_reject_credentials_or_wrong_core(self):
+        with patch.object(m,"validate_job08_credentials",side_effect=m.Hold("INVALID")):
+            with self.assertRaises(m.Hold):
+                m.job08_transition(self.before,self.target,None,self.spec,PRIOR,TARGET,"core")
+        with patch.object(m,"validate_job08_credentials"), patch.object(m,"check_core_job08",side_effect=m.Hold("INVALID")):
+            with self.assertRaises(m.Hold):
+                m.job08_transition(self.before,self.target,None,self.spec,PRIOR,TARGET,"core")
+
+
 class AuthCustody(unittest.TestCase):
     def test_host_and_runtime_key_must_match_and_not_alias(self):
         for values in [(((1,2),"a"),((1,2),"a")),(((1,2),"a"),((3,4),"b"))]:
