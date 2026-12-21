@@ -4,6 +4,7 @@ import { BridgeJobVisibility } from "@/components/bridge-job-visibility";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useServerEvents } from "@/hooks/use-server-events";
 import { formatDistanceToNow } from "date-fns";
+import { id } from "date-fns/locale";
 import { Link } from "wouter";
 import {
   Search, RefreshCw, Filter, ChevronDown, Plus, X, Calendar, AlertCircle,
@@ -115,6 +116,90 @@ function normalizeStatus(status: string): TaskStatus {
   return "New Inquiry";
 }
 
+const STATUS_LABELS: Record<TaskStatus, string> = {
+  "New Inquiry": "Baru masuk",
+  "Waiting Documents": "Menunggu dokumen",
+  "Ready for Review": "Siap diperiksa",
+  "Assigned": "Sudah ditugaskan",
+  "In Progress": "Sedang dikerjakan",
+  "Completed": "Selesai",
+  "Cancelled": "Dibatalkan",
+};
+
+const CATEGORY_LABELS: Record<string, string> = {
+  Import: "Impor",
+  Export: "Ekspor",
+  Trucking: "Angkutan truk",
+  Customs: "Kepabeanan",
+  Warehouse: "Gudang",
+  Freight: "Pengiriman",
+  "Product Sales": "Penjualan produk",
+  Complaint: "Keluhan",
+  Finance: "Keuangan",
+  "General Inquiry": "Pertanyaan umum",
+};
+
+const DIVISION_LABELS: Record<string, string> = {
+  Import: "Impor",
+  Export: "Ekspor",
+  Trucking: "Angkutan truk",
+  "Customs Clearance": "Bea cukai",
+  Warehouse: "Gudang",
+  Finance: "Keuangan",
+  CS: "Layanan pelanggan",
+  "Customer Service": "Layanan pelanggan",
+  Sales: "Penjualan",
+  Operasional: "Operasional",
+  Operations: "Operasional",
+};
+
+function displayStatus(status: string): string {
+  return STATUS_LABELS[normalizeStatus(status)];
+}
+
+function displayPriority(priority: string): string {
+  const labels: Record<string, string> = {
+    urgent: "Mendesak",
+    high: "Tinggi",
+    medium: "Sedang",
+    low: "Rendah",
+  };
+  return labels[priority.toLowerCase()] ?? "Biasa";
+}
+
+function displayCategory(value: string | null | undefined): string {
+  return value ? CATEGORY_LABELS[value] ?? value : "—";
+}
+
+function displayDivision(value: string | null | undefined): string {
+  return value ? DIVISION_LABELS[value] ?? value : "—";
+}
+
+function displayExecutionStatus(value: string | undefined): string {
+  const labels: Record<string, string> = {
+    "not started": "Belum dimulai",
+    pending: "Menunggu",
+    queued: "Dalam antrean",
+    running: "Sedang dikerjakan",
+    in_progress: "Sedang dikerjakan",
+    completed: "Selesai",
+    failed: "Gagal",
+    blocked: "Terhambat",
+    waiting_for_ack: "Menunggu hasil",
+  };
+  return value ? labels[value.toLowerCase()] ?? "Sedang diproses" : "Belum dimulai";
+}
+
+function displayAuditStatus(value: string): string {
+  const labels: Record<string, string> = {
+    passed: "Lulus",
+    incomplete: "Belum lengkap",
+    failed: "Tidak lulus",
+    pending: "Menunggu pemeriksaan",
+  };
+  return labels[value.toLowerCase()] ?? "Perlu diperiksa";
+}
+
 // ─── API helpers ──────────────────────────────────────────────────────────────
 
 const BASE = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
@@ -186,7 +271,7 @@ function StatusCards({
           >
             <div className="flex items-center gap-1.5 mb-1">
               <span className={`w-2 h-2 rounded-full flex-shrink-0 ${cfg.dot}`} />
-              <span className={`text-[11px] font-medium truncate ${active ? cfg.cardText : "text-gray-500"}`}>{s}</span>
+              <span className={`text-[11px] font-medium truncate ${active ? cfg.cardText : "text-gray-500"}`}>{displayStatus(s)}</span>
             </div>
             <span className={`text-xl font-bold tabular-nums ${active ? cfg.cardText : "text-gray-800"}`}>
               {counts[s]}
@@ -204,10 +289,10 @@ function canArchiveTask(task: AiTask, execution?: ExecutionJobLite): boolean {
   if (execution) return execution.status.toLowerCase() === "completed" && execution.callbackVerified && execution.attestationVerified && execution.finalAckVerified;
   return normalizeStatus(task.status) === "Completed";
 }
-function TaskRow({ task, highlight, execution, selected, onSelect, allowRestore }: { task: AiTask; highlight?: string; execution?: ExecutionJobLite; selected?: boolean; onSelect?: (checked:boolean)=>void; allowRestore?: boolean }) {
+function TaskRow({ task, highlight, execution, selected, onSelect, allowRestore, showTechnicalDetails }: { task: AiTask; highlight?: string; execution?: ExecutionJobLite; selected?: boolean; onSelect?: (checked:boolean)=>void; allowRestore?: boolean; showTechnicalDetails: boolean }) {
   const normalized = normalizeStatus(task.status);
   const cfg = STATUS_CONFIG[normalized];
-  const age = formatDistanceToNow(new Date(task.createdAt), { addSuffix: true });
+  const age = formatDistanceToNow(new Date(task.createdAt), { addSuffix: true, locale: id });
   const customerLabel = task.customerName?.trim() || task.customerPhone?.trim() || "Pelanggan";
 
   function hl(text: string) {
@@ -225,7 +310,7 @@ function TaskRow({ task, highlight, execution, selected, onSelect, allowRestore 
 
   return (
     <tr className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
-      <td className="px-3 py-2.5"><input type="checkbox" aria-label={`Pilih job ${task.id}`} checked={Boolean(selected)} disabled={false} onChange={e=>onSelect?.(e.target.checked)} /></td>
+      <td className="px-3 py-2.5"><input type="checkbox" aria-label={`Pilih pekerjaan ${task.id}`} checked={Boolean(selected)} disabled={false} onChange={e=>onSelect?.(e.target.checked)} /></td>
       <td className="px-3 py-2.5 whitespace-nowrap">
         <Link href={`/ai-tasks/${task.id}`}>
           <span className="text-sm font-mono text-blue-600 hover:underline cursor-pointer">
@@ -255,13 +340,13 @@ function TaskRow({ task, highlight, execution, selected, onSelect, allowRestore 
       <td className="px-3 py-2.5 whitespace-nowrap">
         <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium ${cfg.badge}`}>
           <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />
-          {normalized}
+          {displayStatus(normalized)}
         </span>
       </td>
       <td className="px-3 py-2.5 whitespace-nowrap">
         <div className="min-w-[110px]">
           <div className="mb-1 flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium capitalize text-gray-600">{execution?.status ?? "not started"}</span>
+            <span className="text-[11px] font-medium capitalize text-gray-600">{displayExecutionStatus(execution?.status)}</span>
             <span className="text-[11px] tabular-nums text-gray-400">{execution?.progress ?? 0}%</span>
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-gray-100">
@@ -271,26 +356,28 @@ function TaskRow({ task, highlight, execution, selected, onSelect, allowRestore 
       </td>
       <td className="px-3 py-2.5 whitespace-nowrap">
         <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold capitalize ${PRIORITY_BADGE[task.priority] ?? "bg-gray-100 text-gray-700"}`}>
-          {task.priority}
+          {displayPriority(task.priority)}
         </span>
       </td>
       <td className="px-3 py-2.5 whitespace-nowrap">
-        <span className="text-xs text-gray-600">{task.category ?? "—"}</span>
+        <span className="text-xs text-gray-600">{displayCategory(task.category)}</span>
       </td>
-      <td className="px-3 py-2.5 whitespace-nowrap">
-        <span className="text-xs text-gray-600">{task.division ?? "—"}</span>
-      </td>
-      <td className="px-3 py-2.5">
-        <span className="text-xs text-gray-500 line-clamp-1">{task.aiIntent ?? "—"}</span>
-      </td>
-      <td className="px-3 py-2.5 whitespace-nowrap">
-        {task.auditStatus
-          ? <span className="text-xs text-gray-600">{task.auditStatus}</span>
-          : <span className="text-xs text-gray-300">—</span>}
-      </td>
-      <td className="px-3 py-2.5 max-w-[140px]">
-        <span className="text-xs text-gray-500 line-clamp-1">{task.latestMessage ?? "—"}</span>
-      </td>
+      {showTechnicalDetails && <>
+        <td className="px-3 py-2.5 whitespace-nowrap">
+          <span className="text-xs text-gray-600">{displayDivision(task.division)}</span>
+        </td>
+        <td className="px-3 py-2.5">
+          <span className="text-xs text-gray-500 line-clamp-1">{task.aiIntent ?? "—"}</span>
+        </td>
+        <td className="px-3 py-2.5 whitespace-nowrap">
+          {task.auditStatus
+            ? <span className="text-xs text-gray-600">{displayAuditStatus(task.auditStatus)}</span>
+            : <span className="text-xs text-gray-300">—</span>}
+        </td>
+        <td className="px-3 py-2.5 max-w-[140px]">
+          <span className="text-xs text-gray-500 line-clamp-1">{task.latestMessage ?? "—"}</span>
+        </td>
+      </>}
       <td className="px-3 py-2.5 whitespace-nowrap">
         {task.assignedTo
           ? <span className="text-xs font-medium text-gray-700">{task.assignedTo}</span>
@@ -302,12 +389,12 @@ function TaskRow({ task, highlight, execution, selected, onSelect, allowRestore 
 
 // ─── Table Skeleton ───────────────────────────────────────────────────────────
 
-function TableSkeleton() {
+function TableSkeleton({ columns = 9 }: { columns?: number }) {
   return (
     <tbody>
       {Array.from({ length: 8 }).map((_, i) => (
         <tr key={i} className="border-b border-gray-100">
-          {Array.from({ length: 12 }).map((__, j) => (
+          {Array.from({ length: columns }).map((__, j) => (
             <td key={j} className="px-3 py-2.5">
               <Skeleton className="h-4 w-full rounded" />
             </td>
@@ -385,7 +472,7 @@ function AddTaskDialog({
     <Dialog open={open} onOpenChange={(v) => !v && handleClose()}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Tambah Task Baru</DialogTitle>
+          <DialogTitle>Buat Pekerjaan Baru</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
@@ -410,11 +497,11 @@ function AddTaskDialog({
           {/* Customer */}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="customerName">Nama Customer</Label>
+              <Label htmlFor="customerName">Nama Pelanggan</Label>
               <Input id="customerName" placeholder="Budi Santoso" value={form.customerName} onChange={set("customerName")} />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="customerPhone">No. HP Customer</Label>
+              <Label htmlFor="customerPhone">Nomor HP Pelanggan</Label>
               <Input id="customerPhone" placeholder="628111222333" value={form.customerPhone} onChange={set("customerPhone")} />
             </div>
           </div>
@@ -429,7 +516,7 @@ function AddTaskDialog({
                 className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm"
               >
                 <option value="">— Pilih Kategori —</option>
-                {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                {CATEGORIES.map((c) => <option key={c} value={c}>{displayCategory(c)}</option>)}
               </select>
             </div>
             <div className="space-y-1.5">
@@ -440,7 +527,7 @@ function AddTaskDialog({
                 className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm"
               >
                 <option value="">— Pilih Divisi —</option>
-                {DIVISIONS.map((d) => <option key={d} value={d}>{d}</option>)}
+                {DIVISIONS.map((d) => <option key={d} value={d}>{displayDivision(d)}</option>)}
               </select>
             </div>
           </div>
@@ -453,10 +540,10 @@ function AddTaskDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="low">🟢 Low</SelectItem>
-                <SelectItem value="medium">🟡 Medium</SelectItem>
-                <SelectItem value="high">🔴 High</SelectItem>
-                <SelectItem value="urgent">🚨 Urgent</SelectItem>
+                <SelectItem value="low">🟢 Rendah</SelectItem>
+                <SelectItem value="medium">🟡 Sedang</SelectItem>
+                <SelectItem value="high">🔴 Tinggi</SelectItem>
+                <SelectItem value="urgent">🚨 Mendesak</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -479,7 +566,7 @@ function AddTaskDialog({
               Batal
             </Button>
             <Button type="submit" disabled={mutation.isPending}>
-              {mutation.isPending ? "Menyimpan..." : "Buat Task"}
+              {mutation.isPending ? "Menyimpan..." : "Buat Pekerjaan"}
             </Button>
           </DialogFooter>
         </form>
@@ -520,6 +607,7 @@ export default function AiTaskBoard() {
   const [dateTo,         setDateTo]   = useState("");
   const [addOpen,        setAddOpen]  = useState(false);
   const [storageView, setStorageView] = useState<"active" | "archive" | "trash">("active");
+  const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [storageError, setStorageError] = useState<string | null>(null);
   const queryClient = useQueryClient();
@@ -601,9 +689,9 @@ export default function AiTaskBoard() {
 
   // Hitung berapa filter aktif (selain search)
   const activeServerFilters = [
-    categoryFilter !== "all" && `Kat: ${categoryFilter}`,
-    divisionFilter !== "all" && `Div: ${divisionFilter}`,
-    priorityFilter !== "all" && `Prior: ${priorityFilter}`,
+    categoryFilter !== "all" && `Kategori: ${displayCategory(categoryFilter)}`,
+    divisionFilter !== "all" && `Divisi: ${displayDivision(divisionFilter)}`,
+    priorityFilter !== "all" && `Prioritas: ${displayPriority(priorityFilter)}`,
     dateFrom && `Dari: ${dateFrom}`,
     dateTo   && `S/d: ${dateTo}`,
   ].filter(Boolean) as string[];
@@ -622,22 +710,22 @@ export default function AiTaskBoard() {
         {/* Header row */}
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-gray-900">AI Task Center</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-gray-900">Daftar Pekerjaan</h1>
             <p className="text-sm text-gray-500 mt-0.5">
               {filtered.length !== allTasks.length
-                ? <><span className="font-medium text-blue-600">{filtered.length}</span> dari {allTasks.length} task</>
-                : <>{allTasks.length} task</>}
+                ? <><span className="font-medium text-blue-600">{filtered.length}</span> dari {allTasks.length} pekerjaan</>
+                : <>{allTasks.length} pekerjaan</>}
               {isFetching && <span className="ml-2 text-[11px] text-gray-400 animate-pulse">memperbarui…</span>}
             </p>
           </div>
           <div className="flex gap-2">
             <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching} className="gap-2">
               <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin" : ""}`} />
-              Refresh
+              Muat Ulang
             </Button>
             <Button size="sm" onClick={() => setAddOpen(true)} className="gap-2">
               <Plus className="w-3.5 h-3.5" />
-              Tambah Task
+              Buat Pekerjaan
             </Button>
           </div>
         </div>
@@ -645,17 +733,17 @@ export default function AiTaskBoard() {
         <div className="flex flex-wrap items-center gap-2">
           {(["active","archive","trash"] as const).map(v=>(
             <Button key={v} size="sm" className={`bg-blue-600 text-white hover:bg-blue-700 font-semibold ${storageView===v?"ring-2 ring-blue-300":"opacity-85"}`} onClick={()=>{setStorageView(v);setSelectedIds([]);setStorageError(null);}}>
-              {v==="active"?"Job Aktif":v==="archive"?"Arsip":"Sampah"}
+              {v==="active"?"Pekerjaan Aktif":v==="archive"?"Arsip":"Sampah"}
             </Button>
           ))}
           <label className="flex items-center gap-1 text-xs text-gray-600"><input type="checkbox" checked={filtered.length>0 && filtered.every(t=>selectedIds.includes(t.id))} onChange={e=>setSelectedIds(e.target.checked?filtered.map(t=>t.id):[])} /> Pilih Semua</label>
-          {storageUnavailable && <span role="alert" className="text-xs text-red-600">Arsip tidak tersedia. Job disembunyikan sementara untuk mencegah salah operasi.</span>}
+          {storageUnavailable && <span role="alert" className="text-xs text-red-600">Arsip belum tersedia. Pekerjaan disembunyikan sementara agar tidak terjadi kesalahan.</span>}
           {storageLoading && <span className="text-xs text-gray-500">Memuat status arsip…</span>}
           <span className="text-xs text-gray-500">{selectedIds.length} dipilih</span>
-          {selectedNotCompleted>0 && <span role="status" className="text-xs text-amber-700">{selectedNotCompleted} job belum E2E COMPLETED; tidak bisa diarsipkan atau dibuang</span>}
+          {selectedNotCompleted>0 && <span role="status" className="text-xs text-amber-700">{selectedNotCompleted} pekerjaan belum selesai dan diverifikasi; belum dapat diarsipkan atau dipindahkan</span>}
           {storageView==="active" ? <>
-            <Button size="sm" disabled={!selectedIds.length || selectedNotCompleted>0 || storageMutation.isPending} onClick={()=>storageMutation.mutate("archive")}>Arsipkan + kompres</Button>
-            <Button size="sm" variant="outline" disabled={!selectedIds.length || selectedNotCompleted>0 || storageMutation.isPending} onClick={()=>storageMutation.mutate("trash")}>Pindah ke Sampah</Button>
+            <Button size="sm" disabled={!selectedIds.length || selectedNotCompleted>0 || storageMutation.isPending} onClick={()=>storageMutation.mutate("archive")}>Simpan ke Arsip</Button>
+            <Button size="sm" variant="outline" disabled={!selectedIds.length || selectedNotCompleted>0 || storageMutation.isPending} onClick={()=>storageMutation.mutate("trash")}>Pindahkan ke Sampah</Button>
           </> : <Button size="sm" disabled={!selectedIds.length || storageMutation.isPending} onClick={()=>storageMutation.mutate("active")}>Pulihkan</Button>}
           {storageError && <span role="alert" className="text-xs text-red-600">{storageError}</span>}
         </div>
@@ -665,12 +753,17 @@ export default function AiTaskBoard() {
         <BridgeJobVisibility location="ai-tasks" />
 
         {/* Search + Filter bar */}
+        <label className="flex items-center gap-2 text-xs text-gray-600">
+          <input type="checkbox" checked={showTechnicalDetails} onChange={(event) => setShowTechnicalDetails(event.target.checked)} />
+          Tampilkan informasi tambahan
+        </label>
+
         <div className="flex gap-2 flex-wrap items-center">
           {/* Search */}
           <div className="relative flex-1 min-w-52">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
             <Input
-              placeholder="Cari judul, nama, HP, nomor task..."
+              placeholder="Cari judul, nama pelanggan, atau nomor pekerjaan..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-8 h-8 text-sm pr-8"
@@ -694,7 +787,7 @@ export default function AiTaskBoard() {
                 className="h-8 gap-1.5 text-sm"
               >
                 <Filter className="w-3.5 h-3.5" />
-                Filter
+                Saring
                 {activeServerFilters.length > 0 && (
                   <span className="ml-0.5 bg-white text-blue-700 text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">
                     {activeServerFilters.length}
@@ -713,7 +806,7 @@ export default function AiTaskBoard() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">Semua Kategori</SelectItem>
-                    {CATEGORIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                    {CATEGORIES.map((c) => <SelectItem key={c} value={c}>{displayCategory(c)}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>
@@ -727,7 +820,7 @@ export default function AiTaskBoard() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">Semua Divisi</SelectItem>
-                    {DIVISIONS.map((d) => <SelectItem key={d} value={d}>{d}</SelectItem>)}
+                    {DIVISIONS.map((d) => <SelectItem key={d} value={d}>{displayDivision(d)}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>
@@ -741,10 +834,10 @@ export default function AiTaskBoard() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">Semua Prioritas</SelectItem>
-                    <SelectItem value="urgent">🚨 Urgent</SelectItem>
-                    <SelectItem value="high">🔴 High</SelectItem>
-                    <SelectItem value="medium">🟡 Medium</SelectItem>
-                    <SelectItem value="low">🟢 Low</SelectItem>
+                    <SelectItem value="urgent">🚨 Mendesak</SelectItem>
+                    <SelectItem value="high">🔴 Tinggi</SelectItem>
+                    <SelectItem value="medium">🟡 Sedang</SelectItem>
+                    <SelectItem value="low">🟢 Rendah</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -786,7 +879,7 @@ export default function AiTaskBoard() {
                   className="w-full h-7 text-xs text-gray-500"
                   onClick={() => { setCategory("all"); setDivision("all"); setPriority("all"); setDateFrom(""); setDateTo(""); }}
                 >
-                  <X className="w-3 h-3 mr-1" /> Reset Filter
+                  <X className="w-3 h-3 mr-1" /> Hapus Saringan
                 </Button>
               )}
             </DropdownMenuContent>
@@ -805,7 +898,7 @@ export default function AiTaskBoard() {
           <div className="flex flex-wrap gap-1.5 -mt-1">
             {initialView === "active" && (
               <FilterBadge
-                label="View: Active Jobs"
+                label="Tampilan: Pekerjaan Aktif"
                 onRemove={() => {
                   const url = new URL(window.location.href);
                   url.searchParams.delete("view");
@@ -815,16 +908,16 @@ export default function AiTaskBoard() {
               />
             )}
             {statusFilter !== "all" && (
-              <FilterBadge label={`Status: ${statusFilter}`} onRemove={() => setStatus("all")} />
+              <FilterBadge label={`Status: ${displayStatus(statusFilter)}`} onRemove={() => setStatus("all")} />
             )}
             {categoryFilter !== "all" && (
-              <FilterBadge label={`Kategori: ${categoryFilter}`} onRemove={() => setCategory("all")} />
+              <FilterBadge label={`Kategori: ${displayCategory(categoryFilter)}`} onRemove={() => setCategory("all")} />
             )}
             {divisionFilter !== "all" && (
-              <FilterBadge label={`Divisi: ${divisionFilter}`} onRemove={() => setDivision("all")} />
+              <FilterBadge label={`Divisi: ${displayDivision(divisionFilter)}`} onRemove={() => setDivision("all")} />
             )}
             {priorityFilter !== "all" && (
-              <FilterBadge label={`Prioritas: ${priorityFilter}`} onRemove={() => setPriority("all")} />
+              <FilterBadge label={`Prioritas: ${displayPriority(priorityFilter)}`} onRemove={() => setPriority("all")} />
             )}
             {dateFrom && (
               <FilterBadge label={`Dari: ${dateFrom}`} onRemove={() => setDateFrom("")} />
@@ -838,10 +931,10 @@ export default function AiTaskBoard() {
 
       {/* ── Table ── */}
       <div className="flex-1 overflow-auto">
-        <table className="w-full text-left border-collapse min-w-[960px]">
+        <table className={`w-full text-left border-collapse ${showTechnicalDetails ? "min-w-[1120px]" : "min-w-[760px]"}`}>
           <thead className="sticky top-0 z-10 bg-gray-50 border-b border-gray-200">
             <tr>
-              {["Pilih", "No. Task", "Pelanggan", "Judul", "Status", "Progress", "Prioritas", "Kategori", "Divisi", "AI Intent", "Audit", "Pesan Terakhir", "Assignee"].map((h) => (
+              {["Pilih", "Nomor", "Pelanggan", "Judul Pekerjaan", "Status", "Kemajuan", "Prioritas", "Kategori", ...(showTechnicalDetails ? ["Divisi", "Kategori Otomatis", "Pemeriksaan", "Pesan Terakhir"] : []), "Penanggung Jawab"].map((h) => (
                 <th key={h} className="px-3 py-2 text-[11px] font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap">
                   {h}
                 </th>
@@ -849,26 +942,26 @@ export default function AiTaskBoard() {
             </tr>
           </thead>
           {isLoading ? (
-            <TableSkeleton />
+            <TableSkeleton columns={showTechnicalDetails ? 13 : 9} />
           ) : filtered.length === 0 ? (
             <tbody>
               <tr>
-                <td colSpan={13} className="px-3 py-16 text-center">
+                <td colSpan={showTechnicalDetails ? 13 : 9} className="px-3 py-16 text-center">
                   <div className="flex flex-col items-center gap-3 text-gray-400">
                     <Search className="w-10 h-10 opacity-25" />
                     <div>
                       <p className="text-sm font-medium text-gray-500">
-                        {hasFilters ? "Tidak ada task yang sesuai filter" : "Belum ada task"}
+                        {hasFilters ? "Tidak ada pekerjaan yang sesuai saringan" : "Belum ada pekerjaan"}
                       </p>
                       <p className="text-xs text-gray-400 mt-1 text-center">
                         {hasFilters
-                          ? "Coba ubah atau hapus filter untuk melihat semua task"
-                          : "Task dibuat otomatis ketika pesan WA masuk dan terdeteksi oleh AI, atau buat manual dengan tombol di kanan atas"}
+                          ? "Coba ubah atau hapus saringan untuk melihat semua pekerjaan"
+                          : "Pekerjaan akan tercatat otomatis saat ada pesan masuk, atau buat pekerjaan baru melalui tombol di kanan atas"}
                       </p>
                     </div>
                     {hasFilters && (
                       <Button variant="ghost" size="sm" onClick={resetAllFilters} className="text-xs">
-                        Hapus semua filter
+                        Hapus semua saringan
                       </Button>
                     )}
                   </div>
@@ -878,7 +971,7 @@ export default function AiTaskBoard() {
           ) : (
             <tbody>
               {filtered.map((task) => (
-                <TaskRow key={task.id} task={task} highlight={debouncedSearch} execution={executionMapData?.byTask[String(task.id)]}
+                <TaskRow key={task.id} task={task} highlight={debouncedSearch} execution={executionMapData?.byTask[String(task.id)]} showTechnicalDetails={showTechnicalDetails}
                   selected={selectedIds.includes(task.id)} allowRestore={storageView!=="active"}
                   onSelect={checked=>setSelectedIds(old=>checked?[...old,task.id]:old.filter(id=>id!==task.id))} />
               ))}

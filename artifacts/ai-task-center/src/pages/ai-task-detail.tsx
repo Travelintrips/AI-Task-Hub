@@ -6,6 +6,7 @@ import { SlaBadge } from "@/components/sla-badge";
 import { OperationalChecklist } from "@/components/operational-checklist";
 import { ShipmentTrackingPanel } from "@/components/shipment-tracking";
 import { formatDistanceToNow, format } from "date-fns";
+import { id as idLocale } from "date-fns/locale";
 import {
   ArrowLeft,
   Upload,
@@ -200,18 +201,18 @@ interface ExecutionPayload {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 const AI_TASK_STATUSES: Record<string, string> = {
-  new_inquiry: "Inquiry Baru",
+  new_inquiry: "Permintaan Baru",
   waiting_documents: "Menunggu Dokumen",
   documents_received: "Dokumen Diterima",
-  audit_in_progress: "Audit Berjalan",
-  missing_data: "Data Kurang",
-  ready_for_review: "Siap Direview",
+  audit_in_progress: "Sedang Diperiksa",
+  missing_data: "Perlu Dilengkapi",
+  ready_for_review: "Siap Diperiksa",
   assigned: "Ditugaskan",
   in_progress: "Sedang Dikerjakan",
-  waiting_customer: "Menunggu Customer",
-  waiting_vendor: "Menunggu Vendor",
-  quotation_ready: "Quotation Siap",
-  approved_by_customer: "Disetujui Customer",
+  waiting_customer: "Menunggu Pelanggan",
+  waiting_vendor: "Menunggu Pemasok",
+  quotation_ready: "Penawaran Siap",
+  approved_by_customer: "Disetujui Pelanggan",
   completed: "Selesai",
   cancelled: "Dibatalkan",
 };
@@ -251,6 +252,26 @@ const TIMELINE_ICONS: Record<string, string> = {
   quotation_submitted: "💰",
   trucking_info_added: "🚛",
   token_created: "🔗",
+};
+
+const PRIORITY_LABELS: Record<string, string> = {
+  low: "Rendah",
+  medium: "Sedang",
+  high: "Tinggi",
+  urgent: "Mendesak",
+};
+
+const CATEGORY_LABELS: Record<string, string> = {
+  Import: "Impor",
+  Export: "Ekspor",
+  Trucking: "Angkutan truk",
+  Customs: "Kepabeanan",
+  Warehouse: "Gudang",
+  Freight: "Pengiriman",
+  "Product Sales": "Penjualan produk",
+  Complaint: "Keluhan",
+  Finance: "Keuangan",
+  "General Inquiry": "Pertanyaan umum",
 };
 
 const PRIORITY_COLORS: Record<string, string> = {
@@ -1279,13 +1300,13 @@ export default function AiTaskDetail() {
     return (
       <div className="p-6 text-center">
         <AlertCircle className="h-12 w-12 text-red-400 mx-auto mb-3" />
-        <p className="text-gray-600 mb-4">Task tidak ditemukan. Task mungkin sudah dihapus atau belum tersedia untuk akun ini.</p>
+        <p className="text-gray-600 mb-4">Pekerjaan tidak ditemukan. Mungkin sudah dihapus atau Anda tidak memiliki akses.</p>
         <div className="flex gap-2 justify-center">
           <Link href="/ai-tasks">
-            <Button variant="outline">Kembali ke Board</Button>
+            <Button variant="outline">Kembali ke Daftar Pekerjaan</Button>
           </Link>
           <Link href="/messages">
-            <Button variant="outline">Kembali ke Pesan</Button>
+            <Button variant="outline">Kembali ke Pesan Masuk</Button>
           </Link>
         </div>
       </div>
@@ -1330,10 +1351,10 @@ export default function AiTaskDetail() {
               <span className="text-xs font-mono text-gray-400">{task.taskNumber}</span>
             )}
             <Badge className={PRIORITY_COLORS[task.priority] ?? "bg-gray-100"}>
-              {task.priority}
+              {PRIORITY_LABELS[task.priority] ?? "Biasa"}
             </Badge>
             {task.category && (
-              <Badge variant="outline" className="text-xs">{task.category}</Badge>
+              <Badge variant="outline" className="text-xs">{CATEGORY_LABELS[task.category] ?? task.category}</Badge>
             )}
             {task.slaStatus && (
               <SlaBadge
@@ -1387,7 +1408,7 @@ export default function AiTaskDetail() {
             onClick={() => setCorrectionOpen(true)}
           >
             <FlaskConical className="h-3.5 w-3.5 mr-1" />
-            Koreksi AI
+            Perbaiki Informasi
           </Button>
 
           {/* Status picker */}
@@ -2062,7 +2083,7 @@ export default function AiTaskDetail() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] font-semibold text-gray-700">{event.eventType}</span>
-                      <span className="text-[10px] text-gray-400">{formatDistanceToNow(new Date(event.createdAt), { addSuffix: true })}</span>
+                      <span className="text-[10px] text-gray-400">{formatDistanceToNow(new Date(event.createdAt), { addSuffix: true, locale: idLocale })}</span>
                     </div>
                     {event.message && <p className="mt-0.5 text-xs text-gray-500">{event.message}</p>}
                   </div>
@@ -2087,7 +2108,7 @@ export default function AiTaskDetail() {
           {/* AI Summary */}
           {task.aiSummary && (
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-              <p className="text-xs font-semibold text-blue-600 mb-1 uppercase tracking-wide">AI Summary</p>
+              <p className="text-xs font-semibold text-blue-600 mb-1 uppercase tracking-wide">Ringkasan Otomatis</p>
               <p className="text-sm text-blue-900 whitespace-pre-wrap">{task.aiSummary}</p>
             </div>
           )}
@@ -2096,7 +2117,7 @@ export default function AiTaskDetail() {
           {missingDataKeys.length > 0 && (
             <div className="bg-orange-50 border border-orange-200 rounded-lg p-4">
               <p className="text-xs font-semibold text-orange-600 mb-2 uppercase tracking-wide flex items-center gap-1">
-                <AlertCircle className="h-3.5 w-3.5" /> Outstanding information
+                <AlertCircle className="h-3.5 w-3.5" /> Informasi yang perlu dilengkapi
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {missingDataKeys.map((k) => (
@@ -2108,12 +2129,12 @@ export default function AiTaskDetail() {
             </div>
           )}
 
-          {/* Conversation thread */}
+          {/* Riwayat Pesan */}
           <div>
-            <h2 className="text-sm font-semibold text-gray-700 mb-3">Conversation thread</h2>
+            <h2 className="text-sm font-semibold text-gray-700 mb-3">Riwayat Pesan</h2>
             <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
               {task.comments.length === 0 && (
-                <p className="text-sm text-gray-400 italic">No notes yet.</p>
+                <p className="text-sm text-gray-400 italic">Belum ada catatan.</p>
               )}
               {task.comments.map((c) => (
                 <div key={c.id} className={`flex gap-2 ${c.senderType === "customer" ? "" : "flex-row-reverse"}`}>
@@ -2124,7 +2145,7 @@ export default function AiTaskDetail() {
                   }`}>
                     <p className="whitespace-pre-wrap">{c.comment}</p>
                     <p className={`text-[10px] mt-1 opacity-60`}>
-                      {c.senderName ?? "Agent"} · {formatDistanceToNow(new Date(c.createdAt), { addSuffix: true })}
+                      {c.senderName ?? "Agent"} · {formatDistanceToNow(new Date(c.createdAt), { addSuffix: true, locale: idLocale })}
                     </p>
                   </div>
                 </div>
@@ -2136,7 +2157,7 @@ export default function AiTaskDetail() {
               <Textarea
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
-                placeholder="Add an internal note…"
+                placeholder="Tambahkan catatan internal…"
                 className="resize-none h-16 text-sm"
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && comment.trim()) {
@@ -2185,7 +2206,7 @@ export default function AiTaskDetail() {
                   )}
                   <div className="flex items-center gap-2">
                     <History className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                    <span className="text-gray-700">{customerCtx.totalTasks} total task</span>
+                    <span className="text-gray-700">{customerCtx.totalTasks} total pekerjaan</span>
                   </div>
                   {customerCtx.frequentService && (
                     <div>
@@ -2319,7 +2340,7 @@ export default function AiTaskDetail() {
             )}
             <div className="flex justify-between">
               <span className="text-gray-500">Created</span>
-              <span className="text-gray-800">{formatDistanceToNow(new Date(task.createdAt), { addSuffix: true })}</span>
+              <span className="text-gray-800">{formatDistanceToNow(new Date(task.createdAt), { addSuffix: true, locale: idLocale })}</span>
             </div>
           </div>
 
@@ -2753,7 +2774,7 @@ export default function AiTaskDetail() {
                         <div className="flex items-start justify-between gap-2">
                           <p className="text-sm font-medium text-gray-800">{event.title}</p>
                           <span className="text-xs text-gray-400 shrink-0">
-                            {formatDistanceToNow(new Date(event.createdAt), { addSuffix: true })}
+                            {formatDistanceToNow(new Date(event.createdAt), { addSuffix: true, locale: idLocale })}
                           </span>
                         </div>
                         {event.description && (
