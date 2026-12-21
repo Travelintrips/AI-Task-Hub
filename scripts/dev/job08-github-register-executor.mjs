@@ -19,7 +19,7 @@ const {Client}=createRequire('/app/artifacts/api-server/package.json')('pg');
 const client=new Client(cfg);
 try{
  await client.connect();
- const r=await client.query(`SELECT current_user=$1 AND session_user=$1
+ const legacyAcl=`SELECT current_user=$1 AND session_user=$1
       AND pg_catalog.pg_has_role(current_user,$2,'USAGE') AND NOT pg_catalog.pg_has_role(current_user,$3,'MEMBER')
       AND NOT pg_catalog.pg_has_role(current_user,'job08_dev_worker','MEMBER')
       AND NOT pg_catalog.pg_has_role(current_user,'aicore_dev_runtime','MEMBER')
@@ -36,11 +36,15 @@ try{
       AND NOT pg_catalog.has_table_privilege(current_user,'job08_dev.reservation','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
       AND NOT pg_catalog.has_table_privilege(current_user,'job08_dev.source_command','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
       AND NOT pg_catalog.has_table_privilege(current_user,'job08_dev.hub_ack','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
-      AND (pg_catalog.has_function_privilege(current_user,'job08_dev.register(uuid,text,text,text,timestamp with time zone)','EXECUTE')=($4::boolean AND NOT $5::boolean))
+      AND (pg_catalog.has_function_privilege(current_user,'job08_dev.register(uuid,text,text,text,timestamp with time zone)','EXECUTE')=$4::boolean)
       AND (pg_catalog.has_function_privilege(current_user,'job08_dev.read_singleton()','EXECUTE')=$4::boolean)
       AND (pg_catalog.has_function_privilege(current_user,'job08_dev.source_snapshot(uuid)','EXECUTE')=(NOT $4::boolean))
       AND (pg_catalog.has_function_privilege(current_user,'job08_dev.ack(uuid,bigint,uuid,text)','EXECUTE')=(NOT $4::boolean))
-      AND (pg_catalog.has_function_privilege(current_user,'job08_dev.read_receipt(uuid)','EXECUTE')=(NOT $4::boolean)) AS allowed`,['job08_dev_hub_login','job08_dev_hub','job08_dev_receiver',true,replacement]);
+      AND (pg_catalog.has_function_privilege(current_user,'job08_dev.read_receipt(uuid)','EXECUTE')=(NOT $4::boolean)) AS allowed`;
+ const condition="(pg_catalog.has_function_privilege(current_user,'job08_dev.register(uuid,text,text,text,timestamp with time zone)','EXECUTE')=$4::boolean)";
+ const aclSql=replacement?legacyAcl.replace(condition,condition.replace('=$4::boolean','=(NOT $4::boolean)')):legacyAcl;
+ if(replacement&&aclSql===legacyAcl)err();
+ const r=await client.query(aclSql,['job08_dev_hub_login','job08_dev_hub','job08_dev_receiver',true]);
  if(r.rows.length!==1||r.rows[0].allowed!==true)err();
  const prior=(await client.query("SELECT job08_dev.read_singleton() AS receipt")).rows[0]?.receipt;
  if(!replacement){if(!renewal){if(prior!==null)err();}} // original registration remains singleton-only
