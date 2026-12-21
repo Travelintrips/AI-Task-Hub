@@ -534,7 +534,7 @@ class Planner(unittest.TestCase):
 
         statement = {
             **m.B00106_REFRESH_FIXED,
-            "deployedSha":TARGET,
+            "deployedSha":PRIOR,
             "candidateSha":HEAD,
             "mergeSha":PRIOR,
             "manifestSha256":"1"*64,
