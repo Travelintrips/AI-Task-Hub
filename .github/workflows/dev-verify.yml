@@ -286,6 +286,8 @@ jobs:
           node --test artifacts/api-server/src/lib/b00106-owner-smtp-mail.test.mjs artifacts/api-server/src/lib/b00106-single-owner-otp.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-http-router.test.mjs artifacts/api-server/src/lib/b00106-owner-runtime-ports.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-reader-tls-client.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-writer-tls-client.test.mjs
       - name: Verify JOB-08 exact isolated Core-to-Hub contract
         run: node --test artifacts/api-server/tests/job08-isolated-contract.test.mjs
+      - name: Verify explicit JOB-08 Owner UI source contract
+        run: node --test artifacts/ai-task-center/src/lib/job08-owner-ui.test.mjs
       - name: Verify Owner-approved B001-06 pg exception and unsigned event13 handoff stay inert
         run: node --test scripts/dev/b00106-owner-pg-exception-contract.test.mjs artifacts/api-server/src/lib/b00106-v2-event13-source-prep.test.mjs artifacts/api-server/src/lib/b00106-v2-event13-insert-plan.test.mjs
       - name: Verify B001-06 host-key-pinned SSH signed source review and nonce fail closed
