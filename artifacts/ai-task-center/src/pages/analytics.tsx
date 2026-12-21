@@ -240,7 +240,7 @@ export default function Analytics() {
             className="gap-1.5"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin" : ""}`} />
-            <span className="hidden sm:inline">Refresh</span>
+            <span className="hidden sm:inline">Muat ulang</span>
           </Button>
         </div>
       </div>
