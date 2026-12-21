@@ -1537,7 +1537,7 @@ export default function AiTaskDetail() {
                   aria-label="Tahapan Proses GPT02 DEV belum aktif karena bukti sebelum pengiriman belum lengkap"
                 >
                   {startExecutionMutation.isPending ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Brain className="h-3.5 w-3.5 mr-1" />}
-                  Mulai Tahapan Proses GPT02 (belum diaktifkan)
+                  Mulai Lifecycle GPT02 (Tahapan Proses, belum diaktifkan)
                 </Button>
               </>
             )}
@@ -1912,12 +1912,12 @@ export default function AiTaskDetail() {
                 <p>Pengikatan data sistem: {gpt02Lineage.bindingSchemaReady ? "Ada" : "Belum tersedia"} · Pengesahan: {gpt02Lineage.attestationVerified ? "Tercatat" : "Belum"} · Tanda Terima Akhir (ACK): {gpt02Lineage.finalAckVerified ? "Tercatat" : "Belum"}</p>
                 <p className="font-medium">Hasil eksekusi: {gpt02Lineage.executionOutcome?.verified === true ? "Selesai — respons native dan ACK akhir cocok dengan command ini." : "Bukti lengkap hasil eksekusi belum terverifikasi."}</p>
                 {gpt02Lineage.executionOutcome?.route === "direct_chatgpt_command" && !gpt02Lineage.coreTaskIdPresent && <p>Jalur uji ini membuat perintah ChatGPT langsung, bukan pekerjaan pengodean Core. Pencatatan tahapan proses tetap belum lengkap.</p>}
-                <p className="font-medium text-amber-800">Pencatatan tahapan proses — BELUM BOLEH DILANJUTKAN: {gpt02Lineage.diagnosticReasons.length ? gpt02Lineage.diagnosticReasons.join(", ") : "Verifikasi native independen tetap diperlukan"}</p>
+                <p className="font-medium text-amber-800">Pencatatan tahapan proses — NO-GO: BELUM BOLEH DILANJUTKAN. Ini bukan persetujuan operator atau izin resume (melanjutkan kembali): {gpt02Lineage.diagnosticReasons.length ? gpt02Lineage.diagnosticReasons.join(", ") : "Verifikasi native independen tetap diperlukan"}</p>
                 {gpt02PicOptions?.assignmentReady && gpt02PicAudit?.auditMatchesCurrent &&
                   gpt02Lineage.diagnosticReasons.includes("PIC_ID_NOT_BOUND") && (
                     <p className="text-amber-800">Penanggung jawab telah diverifikasi pada pekerjaan ini, tetapi keterkaitannya dengan percobaan eksekusi/Core belum dapat dibuktikan. Kode PIC_ID_NOT_BOUND pada hasil pemeriksaan tidak membatalkan penugasan yang sudah diaudit.</p>
                   )}
-                <p>Hasil eksekusi dan kelengkapan lifecycle dinilai terpisah. Pemeriksaan ini bukan persetujuan operator, izin melanjutkan kembali, atau penutupan pekerjaan; tidak memberi izin menjalankan ulang.</p>
+                <p>Hasil eksekusi dan kelengkapan tahapan proses dinilai terpisah. Pemeriksaan ini bukan persetujuan operator, izin resume (melanjutkan kembali), atau penutupan pekerjaan; tidak memberi izin menjalankan ulang.</p>
               </div>
             )}
           </div>
