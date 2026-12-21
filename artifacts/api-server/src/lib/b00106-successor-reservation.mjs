@@ -423,7 +423,8 @@ export async function reserveReplacementFromAuthenticatedRefresh({client,proof,a
  const binding=inspectRefreshManifestBinding(p.statement,current),identity=replacementIdentity();
  const payload=Object.freeze({...current.manifest,...identity,...binding,kind:SUCCESSOR_EVENT_KIND,version:2,scope:'CST-DEV-B00106-REPLACEMENT-REFRESH',
   mergeSha:p.statement.mergeSha,refreshProofDomain:p.statement.kind,refreshProofSha256:p.proofSha256,
-  refreshReviewedAt:p.reviewedAt,refreshDeadline:p.statement.deadline,refreshApprovalHead:p.approvalHead,
+  refreshReviewedAt:p.reviewedAt,refreshDeadline:p.statement.deadline,refreshDeployedSha:p.statement.deployedSha,
+  refreshConsentBaseSha:p.statement.consentBaseSha,refreshApprovalHead:p.approvalHead,
   refreshApprovalPr:p.prNumber,refreshReviewId:Number(p.reviewId),refreshOwnerId:p.ownerId,
   parentRowSha256:current.manifest.parentRowSha256,historySha256:current.manifest.parentHistorySha256,oldFenceSha256:current.manifest.parentFenceSha256});
  const plan=Object.freeze({identity,payload,reservationSha256:evidenceHash(payload)});
@@ -496,6 +497,8 @@ export async function requireDurableReplacementRefreshConsentLive(client,plan,re
  if(current.reservation?.reservationSha256!==plan.reservationSha256||current.reservation?.receiptId!==reservation.id||
   consent.reservationSha256!==plan.reservationSha256||consent.reservationReceiptId!==reservation.id||
   consent.refreshProofSha256!==plan.payload.refreshProofSha256||
+  consent.deployedSha!==plan.payload.refreshDeployedSha||
+  consent.consentBaseSha!==plan.payload.refreshConsentBaseSha||
   consent.priorConfirmationRecordSha256!==plan.payload.priorConfirmationRecordSha256||
   consent.refreshConsumption?.independentReadback!==true)
   deny('REPLACEMENT_REFRESH_LEDGER_OR_STATE_CHANGED');

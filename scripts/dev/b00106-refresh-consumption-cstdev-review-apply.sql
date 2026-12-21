@@ -93,6 +93,12 @@ BEGIN
  OR e.payload->>'candidateSha' IS DISTINCT FROM r.candidate_sha
  OR e.payload->>'refreshProofDomain' IS DISTINCT FROM 'CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1'
  OR e.payload->>'mergeSha' IS DISTINCT FROM r.merge_sha
+ OR e.payload->>'refreshDeployedSha' IS NULL
+ OR length(e.payload->>'refreshDeployedSha')<>40
+ OR translate(e.payload->>'refreshDeployedSha','0123456789abcdef','')<>''
+ OR e.payload->>'refreshConsentBaseSha' IS NULL
+ OR length(e.payload->>'refreshConsentBaseSha')<>40
+ OR translate(e.payload->>'refreshConsentBaseSha','0123456789abcdef','')<>''
  OR e.payload->>'refreshApprovalHead' IS DISTINCT FROM r.approval_head
  OR e.payload->>'refreshApprovalPr' IS DISTINCT FROM r.approval_pr::text
  OR e.payload->>'refreshReviewId' IS DISTINCT FROM r.review_id::text

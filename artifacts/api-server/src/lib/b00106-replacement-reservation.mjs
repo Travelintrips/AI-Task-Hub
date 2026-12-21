@@ -48,6 +48,7 @@ export function inspectPersistedReplacementRefreshReservation({manifest,manifest
   !p||event.kind!==SUCCESSOR_EVENT_KIND||event.eventId!==identity.reservationEventId||event.sender!=='cst-dev-successor-producer'||
   !/^[0-9a-f-]{36}$/.test(event.id??'')||!stamp(event.receivedAt)||p.version!==2||p.scope!=='CST-DEV-B00106-REPLACEMENT-REFRESH'||
   p.refreshProofDomain!=='CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1'||!hex(p.refreshProofSha256)||
+  !/^[a-f0-9]{40}$/.test(p.refreshDeployedSha??'')||!/^[a-f0-9]{40}$/.test(p.refreshConsentBaseSha??'')||
   p.authorizationManifestSha256!==manifestSha256||p.priorConfirmationRecordSha256!=='ad102d86005f14ce28e681caa903d4bfd4d7160cbd0912afa1f69272c84028db'||
   p.candidateSha!==manifest.candidateSha||p.exclusionSha256!==manifest.exclusionSha256||!/^([a-f0-9]{40})$/.test(p.mergeSha??'')||
   p.refreshApprovalHead===p.candidateSha||p.refreshApprovalHead===p.mergeSha||!Number.isSafeInteger(p.refreshApprovalPr)||p.refreshApprovalPr<1||
@@ -59,6 +60,7 @@ export function inspectPersistedReplacementRefreshReservation({manifest,manifest
   p.historySha256!==manifest.parentHistorySha256||p.oldFenceSha256!==manifest.parentFenceSha256)deny('PERSISTED_REFRESH_RESERVATION_REQUIRED');
  const expected={...manifest,...identity,kind:SUCCESSOR_EVENT_KIND,version:2,scope:'CST-DEV-B00106-REPLACEMENT-REFRESH',
   refreshProofDomain:p.refreshProofDomain,refreshProofSha256:p.refreshProofSha256,refreshReviewedAt:p.refreshReviewedAt,refreshDeadline:p.refreshDeadline,
+  refreshDeployedSha:p.refreshDeployedSha,refreshConsentBaseSha:p.refreshConsentBaseSha,
   refreshApprovalHead:p.refreshApprovalHead,refreshApprovalPr:p.refreshApprovalPr,refreshReviewId:p.refreshReviewId,refreshOwnerId:p.refreshOwnerId,
   mergeSha:p.mergeSha,authorizationManifestSha256:manifestSha256,priorConfirmationRecordSha256:p.priorConfirmationRecordSha256,
   ...scope,parentRowSha256:manifest.parentRowSha256,historySha256:manifest.parentHistorySha256,oldFenceSha256:manifest.parentFenceSha256,
