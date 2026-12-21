@@ -227,7 +227,7 @@ function SessionRow({ session, onAction }: { session: IntakeSession; onAction: (
           )}
           {missing.length > 0 && (
             <div>
-              <span className="font-medium text-xs text-orange-600 uppercase">Field Belum Ada</span>
+              <span className="font-medium text-xs text-orange-600 uppercase">Kolom yang Belum Diisi</span>
               <div className="flex flex-wrap gap-1 mt-1">
                 {missing.map((f) => (
                   <Badge key={f} className="bg-orange-100 text-orange-800 border-0 text-xs font-mono">{f}</Badge>
@@ -343,7 +343,7 @@ export default function ConversationIntakePage() {
         <div className="col-span-2">Intent</div>
         <div className="col-span-2">Kelengkapan</div>
         <div className="col-span-2">Status</div>
-        <div className="col-span-2">Field Belum Ada</div>
+        <div className="col-span-2">Kolom yang Belum Diisi</div>
         <div className="col-span-1">Aktivitas</div>
         <div className="col-span-1">Task?</div>
       </div>
