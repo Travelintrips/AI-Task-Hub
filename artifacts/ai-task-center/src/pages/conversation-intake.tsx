@@ -291,7 +291,7 @@ export default function ConversationIntakePage() {
           <p className="text-sm text-muted-foreground">Pantau sesi pengumpulan data WhatsApp sebelum pekerjaan dibuat</p>
         </div>
         <Button variant="outline" size="sm" onClick={refresh} disabled={sessionsQ.isFetching}>
-          <Muat ulangCw className={`w-4 h-4 mr-2 ${sessionsQ.isFetching ? "animate-spin" : ""}`} />
+          <RefreshCw className={`w-4 h-4 mr-2 ${sessionsQ.isFetching ? "animate-spin" : ""}`} />
           Muat ulang
         </Button>
       </div>
