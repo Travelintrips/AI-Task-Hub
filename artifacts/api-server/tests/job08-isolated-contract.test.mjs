@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash,generateKeyPairSync,randomUUID,sign } from 'node:crypto';
 import { PURPOSE,HOST,ORIGIN,PROJECT,configuredScope,dedicatedDbConfig,verifiedDedicatedReceiver,assertSingleton,verifySourceSnapshot,verifySignedExit } from '../src/lib/job08-isolated-contract.mjs';
 const SHA='a'.repeat(40), CORE='b'.repeat(40), ID=randomUUID(), TASK=randomUUID(), CMD=randomUUID(), RESULT=randomUUID(), HUB=196, OWNER=randomUUID();
-const env={NODE_ENV:'development',APP_ENV:'development',PUBLIC_APP_BASE_URL:ORIGIN,SUPABASE_URL_DEV:`https://${PROJECT}.supabase.co`,JOB08_DEV_ENABLED:'true',JOB08_DEV_JOB_ID:ID,JOB08_DEV_RELEASE_SHA:SHA,JOB08_DEV_CORE_RELEASE_SHA:CORE,AI_DISPATCHER_ENABLED:'false',AI_DEV_SAFE_WORKERS_ENABLED:'false',AI_PRODUCTION_WORKERS_ALLOWED:'false'};
+const env={NODE_ENV:'development',APP_ENV:'development',PUBLIC_APP_BASE_URL:ORIGIN,SUPABASE_URL_DEV:`https://${PROJECT}.supabase.co`,JOB08_DEV_ENABLED:'true',JOB08_DEV_ACTIVATION_EXPIRES_AT:new Date(Date.now()+15*60_000).toISOString(),JOB08_DEV_JOB_ID:ID,JOB08_DEV_RELEASE_SHA:SHA,JOB08_DEV_CORE_RELEASE_SHA:CORE,AI_DISPATCHER_ENABLED:'false',AI_DEV_SAFE_WORKERS_ENABLED:'false',AI_PRODUCTION_WORKERS_ALLOWED:'false'};
 const key=generateKeyPairSync('ed25519');
 const keys={JOB08_DEV_EXIT_PUBLIC_KEY_PEM:key.publicKey.export({type:'spki',format:'pem'}),JOB08_DEV_EXIT_PUBLIC_KEY_SHA256:createHash('sha256').update(key.publicKey.export({type:'spki',format:'der'})).digest('hex')};
 const canonical=v=>Array.isArray(v)?'['+v.map(canonical).join(',')+']':v&&typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}':JSON.stringify(v);
