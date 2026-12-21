@@ -1829,7 +1829,7 @@ export default function AiTaskDetail() {
                   gpt02PrepareOnlyMutation.mutate();
               }}>
               {gpt02PrepareOnlyMutation.isPending ? "Menyiapkan Pekerjaan Inti..." :
-                "Siapkan Pekerjaan Inti (tanpa dispatch)"}
+                "Siapkan Core Task (tanpa dispatch) — Siapkan Pekerjaan Inti"}
             </Button>
             <p className="text-xs text-amber-800">
               Preparation bukan persetujuan operator. Run Worker tetap terkunci sampai
