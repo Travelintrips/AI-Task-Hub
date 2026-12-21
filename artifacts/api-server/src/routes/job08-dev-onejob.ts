@@ -60,7 +60,11 @@ async function usingDedicated<T>(lane:Lane,fn:(client:pg.Client)=>Promise<T>):Pr
       AND EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication)
       AND NOT pg_catalog.has_table_privilege(current_user,'public.ai_tasks','INSERT,UPDATE,DELETE,TRUNCATE')
       AND NOT pg_catalog.has_table_privilege(current_user,'public.ai_execution_jobs','INSERT,UPDATE,DELETE,TRUNCATE')
-      AND NOT pg_catalog.has_table_privilege(current_user,'ai_task_bridge.jobs','INSERT,UPDATE,DELETE,TRUNCATE')
+      -- The dedicated login intentionally has no USAGE on ai_task_bridge. Resolve the
+      -- exact catalog relation OID, require it to exist, and check its ACL without granting USAGE.
+      AND EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='ai_task_bridge' AND c.relname='jobs' AND c.relkind IN ('r','p')
+        AND NOT pg_catalog.has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE'))
       AND NOT pg_catalog.has_table_privilege(current_user,'job08_dev.reservation','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
       AND NOT pg_catalog.has_table_privilege(current_user,'job08_dev.source_command','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
       AND NOT pg_catalog.has_table_privilege(current_user,'job08_dev.hub_ack','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
