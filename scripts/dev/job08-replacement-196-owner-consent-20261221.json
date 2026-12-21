@@ -1,0 +1,12 @@
+{
+  "kind": "CST_DEV_JOB08_GITHUB_REPLACEMENT_CONSENT_V1",
+  "purpose": "master483-job08-v1",
+  "intent": "REPLACE_EXPIRED_JOB08_DEV_196_NO_MODEL",
+  "jobId": "433b9984-04c3-4adc-8f0f-80c058b11153",
+  "coreReleaseSha": "5d6ed39a4e7fc531c74f12d6d36b56dbc82b5453",
+  "hubReleaseSha": "dcc48d94e61fd1bbfc7c124a928bb1dce70e3f1b",
+  "deadline": "2026-12-21T13:14:00Z",
+  "priorJobId": "a8faaa0d-a9ec-4425-b9eb-b222f2984061",
+  "priorHubTaskId": 196,
+  "priorProofSha256": "699da4674c07d8bbe26f76f293f70a7f45cb2c0523a2bc5cbb2146c0e0cc18e9"
+}
