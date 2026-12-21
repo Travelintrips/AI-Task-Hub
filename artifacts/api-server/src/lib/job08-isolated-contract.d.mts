@@ -3,6 +3,7 @@ export const SHA: RegExp, UUID4: RegExp, HEX64: RegExp, UUID: RegExp;
 export function exactBody(value:unknown, keys:string[]):value is Record<string,unknown>;
 export function taskId(value:unknown):boolean;
 export function exactTime(value:unknown):boolean;
+export function activationDeadlineValid(env:NodeJS.ProcessEnv,now?:number):boolean;
 export function configuredScope(env:NodeJS.ProcessEnv,hostname:string,buildSha:string|undefined):boolean;
 export function dedicatedDbConfig(env:NodeJS.ProcessEnv,role:'hub'|'receiver'):import('pg').ClientConfig|null;
 export function verifiedDedicatedReceiver(env:NodeJS.ProcessEnv,header:unknown):'UNCONFIGURED'|'DENIED'|'VERIFIED';
