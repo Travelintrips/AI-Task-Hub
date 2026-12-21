@@ -152,7 +152,7 @@ export default function FleetRiskPage() {
       toast({ title: `${res.processed ?? 0} unit diperbarui` });
       qc.invalidateQueries({ queryKey: ["fleet-risk-scores"] });
     },
-    onError: () => toast({ title: "Gagal refresh risk", variant: "destructive" }),
+    onError: () => toast({ title: "Gagal memperbarui risiko", variant: "destructive" }),
   });
 
   const rows = data ?? [];
@@ -178,11 +178,11 @@ export default function FleetRiskPage() {
         </div>
         <div className="flex gap-2">
           <Link href="/fleet/dashboard">
-            <Button variant="outline" size="sm">← Dashboard</Button>
+            <Button variant="outline" size="sm">← Dasbor</Button>
           </Link>
           <Button size="sm" onClick={() => refresh.mutate()} disabled={refresh.isPending}>
             <RefreshCw className={`h-4 w-4 mr-1 ${refresh.isPending ? "animate-spin" : ""}`} />
-            Refresh Semua
+            Perbarui Semua
           </Button>
         </div>
       </div>
@@ -214,7 +214,7 @@ export default function FleetRiskPage() {
         <div className="text-center py-12 text-muted-foreground">
           <Shield className="h-12 w-12 mx-auto mb-3 opacity-30" />
           <div className="font-medium">Belum ada data risiko</div>
-          <div className="text-sm">Klik "Refresh Semua" untuk menghitung risk score semua unit</div>
+          <div className="text-sm">Klik "Perbarui Semua" untuk menghitung skor risiko semua kendaraan</div>
         </div>
       )}
 
