@@ -8,7 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
 import {
-  MessageSquare, CheckCircle2, XCircle, AlertCircle, Muat ulangCw,
+  MessageSquare, CheckCircle2, XCircle, AlertCircle, RefreshCw,
   Clock, ArrowRightCircle, CheckCheck, Eye, ChevronDown, ChevronUp,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
