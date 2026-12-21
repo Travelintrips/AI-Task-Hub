@@ -69,6 +69,7 @@ B00106_REFRESH_CONSENT_PR = "B00106_REPLACEMENT_REFRESH_CONSENT_PR"
 B00106_REFRESH_CONSENT_HEAD = "B00106_REPLACEMENT_REFRESH_CONSENT_HEAD"
 B00106_REFRESH_DEADLINE = "B00106_REPLACEMENT_REFRESH_DEADLINE"
 B00106_REFRESH_DEPLOYED_SHA = "B00106_REPLACEMENT_REFRESH_DEPLOYED_SHA"
+B00106_REFRESH_CONSENT_BASE_SHA = "B00106_REPLACEMENT_REFRESH_CONSENT_BASE_SHA"
 B00106_REFRESH_ON = {
     "AI_TASK_DEV_B00106_ENABLED": "true",
     "AI_TASK_DEV_B00106_EXECUTE": "true",
@@ -82,6 +83,7 @@ B00106_REFRESH_ON = {
 B00106_REFRESH_KEYS = frozenset(set(B00106_REFRESH_ON) | {
     B00106_SOURCE_MERGE, B00106_REFRESH_CONSENT_PR,
     B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE, B00106_REFRESH_DEPLOYED_SHA,
+    B00106_REFRESH_CONSENT_BASE_SHA,
 })
 B00106_REFRESH_FIXED = {
     "kind": "CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1",
@@ -103,7 +105,7 @@ B00106_REFRESH_FIXED = {
     "priorHistoricalReceiptSha256": "d041e5e8f76ee5388f544eca96919de46fe329103eb377d094a2a596584fcbcb",
 }
 B00106_REFRESH_DYNAMIC = frozenset({
-    "deployedSha", "candidateSha", "mergeSha", "manifestSha256", "exclusionSha256",
+    "deployedSha", "consentBaseSha", "candidateSha", "mergeSha", "manifestSha256", "exclusionSha256",
     "reviewEvidenceSha256", "parentHistorySha256", "archiveHistorySha256",
     "predecessorAcceptanceSha256", "deadline",
 })
@@ -336,7 +338,7 @@ def validate_b00106_refresh_manifest(spec, expected, prior_merge_sha):
             and all(statement.get(k) == v for k, v in B00106_REFRESH_FIXED.items())
             and statement.get("deployedSha") == prior_merge_sha
             and all(isinstance(statement.get(k), str) and SHA.fullmatch(statement[k])
-                    for k in ("deployedSha", "candidateSha", "mergeSha"))
+                    for k in ("deployedSha", "consentBaseSha", "candidateSha", "mergeSha"))
             and statement["candidateSha"] != statement["priorCandidateSha"]
             and statement["candidateSha"] != statement["mergeSha"]
             and all(isinstance(statement.get(k), str) and re.fullmatch(r"[a-f0-9]{64}", statement[k])
@@ -398,6 +400,7 @@ def b00106_refresh_transition(before, target, old_spec, new_spec, running, expec
         B00106_REFRESH_CONSENT_HEAD: new_spec["approvalHead"] if new_spec else None,
         B00106_REFRESH_DEADLINE: new_spec["statement"]["deadline"] if new_spec else None,
         B00106_REFRESH_DEPLOYED_SHA: new_spec["statement"]["deployedSha"] if new_spec else None,
+        B00106_REFRESH_CONSENT_BASE_SHA: new_spec["statement"]["consentBaseSha"] if new_spec else None,
     }
     for key, value in consent_values.items():
         require(target.get(key) == value, "B00106_REFRESH_CONSENT_BINDING")
@@ -407,7 +410,8 @@ def b00106_refresh_transition(before, target, old_spec, new_spec, running, expec
             old_value = (str(old_spec["consentPrNumber"]) if key == B00106_REFRESH_CONSENT_PR else
                          old_spec["approvalHead"] if key == B00106_REFRESH_CONSENT_HEAD else
                          old_spec["statement"]["deadline"] if key == B00106_REFRESH_DEADLINE else
-                         old_spec["statement"]["deployedSha"])
+                         old_spec["statement"]["deployedSha"] if key == B00106_REFRESH_DEPLOYED_SHA else
+                         old_spec["statement"]["consentBaseSha"])
             require(before.get(key) == old_value, "B00106_REFRESH_PRIOR_CONSENT_CHANGED")
     if old_spec is not None and new_spec is None:
         require(all(before.get(k) == "true" for k in B00106_REFRESH_ON),
@@ -438,16 +442,19 @@ def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=froze
             "HOLD_GLOBAL_WORKERS_NOT_OFF")
     if after.get(B00106_REFRESH_CONSENT_PR):
         require(after.get(B00106_REFRESH_CONSENT_HEAD) and after.get(B00106_REFRESH_DEADLINE)
-                and after.get(B00106_REFRESH_DEPLOYED_SHA), "B00106_REFRESH_CONSENT_ENV_REQUIRED")
+                and after.get(B00106_REFRESH_DEPLOYED_SHA) and after.get(B00106_REFRESH_CONSENT_BASE_SHA),
+                "B00106_REFRESH_CONSENT_ENV_REQUIRED")
     else:
         require(all(after.get(k) in (None, "") for k in (B00106_REFRESH_CONSENT_PR,
-                B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE, B00106_REFRESH_DEPLOYED_SHA)),
+                B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE, B00106_REFRESH_DEPLOYED_SHA,
+                B00106_REFRESH_CONSENT_BASE_SHA)),
                 "B00106_REFRESH_CONSENT_UNAPPROVED")
     require(not any(("B00106" in k or "B00107" in k) and v.lower() == "true"
                     and k not in ({HOLD_MARKER, "B00106_GITHUB_APP_REVIEW_AUTH_ENABLED"} | allowed_on)
                     for k, v in after.items()), "HOLD_UNKNOWN_ACTIVE_FLAG")
     ignored = HOLD_OFF | {HOLD_MARKER} | job08_delta | b00106_delta | {B00106_SOURCE_MERGE,
-              B00106_REFRESH_CONSENT_PR, B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE}
+              B00106_REFRESH_CONSENT_PR, B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE,
+              B00106_REFRESH_DEPLOYED_SHA, B00106_REFRESH_CONSENT_BASE_SHA}
     require({k:v for k, v in before.items() if k not in ignored} ==
             {k:v for k, v in after.items() if k not in ignored}, "HOLD_ENV_DRIFT")
 
