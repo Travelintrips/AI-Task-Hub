@@ -68,6 +68,7 @@ B00106_SOURCE_MERGE = "B00106_SUCCESSOR_SOURCE_MERGE"
 B00106_REFRESH_CONSENT_PR = "B00106_REPLACEMENT_REFRESH_CONSENT_PR"
 B00106_REFRESH_CONSENT_HEAD = "B00106_REPLACEMENT_REFRESH_CONSENT_HEAD"
 B00106_REFRESH_DEADLINE = "B00106_REPLACEMENT_REFRESH_DEADLINE"
+B00106_REFRESH_DEPLOYED_SHA = "B00106_REPLACEMENT_REFRESH_DEPLOYED_SHA"
 B00106_REFRESH_ON = {
     "AI_TASK_DEV_B00106_ENABLED": "true",
     "AI_TASK_DEV_B00106_EXECUTE": "true",
@@ -80,7 +81,7 @@ B00106_REFRESH_ON = {
 }
 B00106_REFRESH_KEYS = frozenset(set(B00106_REFRESH_ON) | {
     B00106_SOURCE_MERGE, B00106_REFRESH_CONSENT_PR,
-    B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE,
+    B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE, B00106_REFRESH_DEPLOYED_SHA,
 })
 B00106_REFRESH_FIXED = {
     "kind": "CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1",
@@ -325,7 +326,7 @@ def verify_review(target, expected):
 
 
 
-def validate_b00106_refresh_manifest(spec, expected):
+def validate_b00106_refresh_manifest(spec, expected, prior_merge_sha):
     require(isinstance(spec, dict) and set(spec) == {"consentPrNumber", "approvalHead", "statement"}
             and type(spec["consentPrNumber"]) is int and 1 <= spec["consentPrNumber"] <= 999999999
             and isinstance(spec["approvalHead"], str) and SHA.fullmatch(spec["approvalHead"]),
@@ -333,7 +334,7 @@ def validate_b00106_refresh_manifest(spec, expected):
     statement = spec["statement"]
     require(isinstance(statement, dict) and set(statement) == B00106_REFRESH_STATEMENT_KEYS
             and all(statement.get(k) == v for k, v in B00106_REFRESH_FIXED.items())
-            and statement.get("deployedSha") == expected
+            and statement.get("deployedSha") == prior_merge_sha
             and all(isinstance(statement.get(k), str) and SHA.fullmatch(statement[k])
                     for k in ("deployedSha", "candidateSha", "mergeSha"))
             and statement["candidateSha"] != statement["priorCandidateSha"]
@@ -348,7 +349,7 @@ def validate_b00106_refresh_manifest(spec, expected):
 
 
 def verify_b00106_refresh_review(data, expected):
-    spec = validate_b00106_refresh_manifest(data.get("b00106RefreshActivation"), expected)
+    spec = validate_b00106_refresh_manifest(data.get("b00106RefreshActivation"), expected, data["priorMergeSha"])
     js = """import {readFileSync} from 'node:fs';
             import {readB00106ReplacementRefreshReview} from
               './artifacts/api-server/src/lib/b00106-replacement-refresh-review.mjs';
@@ -368,7 +369,7 @@ def verify_b00106_refresh_review(data, expected):
         raise Hold("B00106_REFRESH_OWNER_REVIEW_UNAVAILABLE_OR_INVALID") from None
 
 
-def b00106_refresh_transition(before, target, old_spec, new_spec, running, expected):
+def b00106_refresh_transition(before, target, old_spec, new_spec, running, expected, prior_merge_sha=None):
     if old_spec is not None and new_spec is not None:
         require(running == expected and old_spec == new_spec, "B00106_REFRESH_NO_REACTIVATION")
     elif old_spec is not None:
@@ -376,7 +377,7 @@ def b00106_refresh_transition(before, target, old_spec, new_spec, running, expec
     elif new_spec is not None:
         require(running != expected, "B00106_REFRESH_NO_SAME_SHA_ACTIVATION")
     if new_spec is not None:
-        validate_b00106_refresh_manifest(new_spec, expected)
+        validate_b00106_refresh_manifest(new_spec, expected, prior_merge_sha or running)
         statement = new_spec["statement"]
         require(statement["candidateSha"] == target.get(SOURCE)
                 and statement["mergeSha"] == target.get(REVIEW+"MERGE"),
@@ -396,6 +397,7 @@ def b00106_refresh_transition(before, target, old_spec, new_spec, running, expec
         B00106_REFRESH_CONSENT_PR: str(new_spec["consentPrNumber"]) if new_spec else None,
         B00106_REFRESH_CONSENT_HEAD: new_spec["approvalHead"] if new_spec else None,
         B00106_REFRESH_DEADLINE: new_spec["statement"]["deadline"] if new_spec else None,
+        B00106_REFRESH_DEPLOYED_SHA: new_spec["statement"]["deployedSha"] if new_spec else None,
     }
     for key, value in consent_values.items():
         require(target.get(key) == value, "B00106_REFRESH_CONSENT_BINDING")
@@ -404,7 +406,8 @@ def b00106_refresh_transition(before, target, old_spec, new_spec, running, expec
         elif new_spec is None:
             old_value = (str(old_spec["consentPrNumber"]) if key == B00106_REFRESH_CONSENT_PR else
                          old_spec["approvalHead"] if key == B00106_REFRESH_CONSENT_HEAD else
-                         old_spec["statement"]["deadline"])
+                         old_spec["statement"]["deadline"] if key == B00106_REFRESH_DEADLINE else
+                         old_spec["statement"]["deployedSha"])
             require(before.get(key) == old_value, "B00106_REFRESH_PRIOR_CONSENT_CHANGED")
     if old_spec is not None and new_spec is None:
         require(all(before.get(k) == "true" for k in B00106_REFRESH_ON),
@@ -434,11 +437,12 @@ def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=froze
     require(all(after.get(k) == "false" and before.get(k) == "false" for k in JOB08_OFF),
             "HOLD_GLOBAL_WORKERS_NOT_OFF")
     if after.get(B00106_REFRESH_CONSENT_PR):
-        require(after.get(B00106_REFRESH_CONSENT_HEAD) and after.get(B00106_REFRESH_DEADLINE),
-                "B00106_REFRESH_CONSENT_ENV_REQUIRED")
+        require(after.get(B00106_REFRESH_CONSENT_HEAD) and after.get(B00106_REFRESH_DEADLINE)
+                and after.get(B00106_REFRESH_DEPLOYED_SHA), "B00106_REFRESH_CONSENT_ENV_REQUIRED")
     else:
         require(all(after.get(k) in (None, "") for k in (B00106_REFRESH_CONSENT_PR,
-                B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE)), "B00106_REFRESH_CONSENT_UNAPPROVED")
+                B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE, B00106_REFRESH_DEPLOYED_SHA)),
+                "B00106_REFRESH_CONSENT_UNAPPROVED")
     require(not any(("B00106" in k or "B00107" in k) and v.lower() == "true"
                     and k not in ({HOLD_MARKER, "B00106_GITHUB_APP_REVIEW_AUTH_ENABLED"} | allowed_on)
                     for k, v in after.items()), "HOLD_UNKNOWN_ACTIVE_FLAG")
@@ -512,7 +516,7 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
         validate_job08_manifest(data["job08Activation"])
     if "b00106RefreshActivation" in data:
         require("job08Activation" not in data, "HOLD_MULTIPLE_ACTIVATIONS")
-        validate_b00106_refresh_manifest(data["b00106RefreshActivation"], expected)
+        validate_b00106_refresh_manifest(data["b00106RefreshActivation"], expected, data["priorMergeSha"])
     return data, path, stamp, transition_stamp
 
 
@@ -666,7 +670,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
         previous_overlay_stamp = protected_hold(previous_overlay)
         if running == expected:
             delta = job08_transition(before, before, old_spec, new_spec, running, expected, core)
-            b00106_delta = b00106_refresh_transition(before, before, old_b00106, new_b00106, running, expected)
+            b00106_delta = b00106_refresh_transition(before, before, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"])
             validate_hold_env(before, before, delta, b00106_delta,
                               expected if before.get(B00106_SOURCE_MERGE) else None, running)
             verify_hold_review(manifest, expected)
@@ -713,7 +717,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     target = {**defaults, **new["environment"]}
     require(auth_state(target, new), "HOLD_AUTH_REQUIRED")
     delta = job08_transition(before, target, old_spec, new_spec, running, expected, core)
-    b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected)
+    b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"])
     validate_hold_env(before, target, delta, b00106_delta, expected, running)
     require(authority == hold_authority(target), "HOLD_AUTHORITY_CHANGED")
     verify_hold_review(manifest, expected)

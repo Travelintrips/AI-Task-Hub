@@ -534,7 +534,7 @@ class Planner(unittest.TestCase):
 
         statement = {
             **m.B00106_REFRESH_FIXED,
-            "deployedSha":TARGET,
+            "deployedSha":PRIOR,
             "candidateSha":HEAD,
             "mergeSha":PRIOR,
             "manifestSha256":"1"*64,
@@ -551,6 +551,7 @@ class Planner(unittest.TestCase):
             m.B00106_REFRESH_CONSENT_PR:"509",
             m.B00106_REFRESH_CONSENT_HEAD:"f"*40,
             m.B00106_REFRESH_DEADLINE:statement["deadline"],
+            m.B00106_REFRESH_DEPLOYED_SHA:PRIOR,
         })
         self.manifest["b00106RefreshActivation"] = activation
         target_manifest = json.dumps(self.manifest).encode()
@@ -801,7 +802,7 @@ class B00106RefreshActivation(unittest.TestCase):
     def setUp(self):
         self.statement = {
             **m.B00106_REFRESH_FIXED,
-            "deployedSha": TARGET,
+            "deployedSha": PRIOR,
             "candidateSha": HEAD,
             "mergeSha": PRIOR,
             "manifestSha256": "1"*64,
@@ -824,7 +825,8 @@ class B00106RefreshActivation(unittest.TestCase):
             m.B00106_SOURCE_MERGE:TARGET,
             m.B00106_REFRESH_CONSENT_PR:"509",
             m.B00106_REFRESH_CONSENT_HEAD:"f"*40,
-            m.B00106_REFRESH_DEADLINE:self.statement["deadline"]}
+            m.B00106_REFRESH_DEADLINE:self.statement["deadline"],
+            m.B00106_REFRESH_DEPLOYED_SHA:PRIOR}
 
     def test_exact_one_time_refresh_activation_is_scoped(self):
         delta=m.b00106_refresh_transition(self.before,self.target,None,self.spec,PRIOR,TARGET)
@@ -833,8 +835,12 @@ class B00106RefreshActivation(unittest.TestCase):
         self.assertFalse(self.target["B00106_SUCCESSOR_OTP_HTTP_ENABLED"]=="true")
         m.validate_hold_env(self.before,self.target,frozenset(),delta,TARGET,PRIOR)
 
+    def test_same_sha_reconciliation_preserves_exact_existing_refresh_activation(self):
+        delta=m.b00106_refresh_transition(self.target,self.target,self.spec,self.spec,TARGET,TARGET,PRIOR)
+        self.assertEqual(delta,m.B00106_REFRESH_KEYS)
+
     def test_rejects_wrong_deployed_candidate_or_operational_checkpoint_sha(self):
-        for field,value in (("deployedSha",PRIOR),("candidateSha",NEW),("mergeSha",HEAD)):
+        for field,value in (("deployedSha",TARGET),("candidateSha",NEW),("mergeSha",HEAD)):
             with self.subTest(field=field):
                 statement={**self.statement,field:value}
                 spec={**self.spec,"statement":statement}
@@ -866,7 +872,7 @@ class B00106RefreshActivation(unittest.TestCase):
 
     def test_host_review_uses_exact_consent_statement_and_read_only_app_credential(self):
         with patch.object(m.subprocess,"run") as run:
-            m.verify_b00106_refresh_review({"b00106RefreshActivation":self.spec},TARGET)
+            m.verify_b00106_refresh_review({"priorMergeSha":PRIOR,"b00106RefreshActivation":self.spec},TARGET)
         call=run.call_args
         self.assertEqual(call.kwargs["env"]["B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED"],"true")
         self.assertEqual(call.kwargs["env"]["CREDENTIALS_DIRECTORY"],m.AUTH_ROOT_DIR)
