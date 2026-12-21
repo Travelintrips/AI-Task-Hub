@@ -1,0 +1,81 @@
+name: JOB08 DEV replacement 196 (disposable only)
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'scripts/dev/job08-replace-expired-196-DEV-only.sql'
+      - 'scripts/dev/job08-github-replace-196.mjs'
+      - 'scripts/dev/job08-github-register-executor.mjs'
+      - 'artifacts/api-server/src/lib/job08-github-replacement-review.mjs'
+      - 'artifacts/api-server/tests/job08-github-replacement-review.test.mjs'
+      - 'scripts/tests/job08-replacement-*'
+      - '.github/workflows/job08-replacement-196-pg17.yml'
+  push:
+    branches: [develop]
+    paths:
+      - 'scripts/dev/job08-replace-expired-196-DEV-only.sql'
+      - 'scripts/dev/job08-github-replace-196.mjs'
+      - 'scripts/dev/job08-github-register-executor.mjs'
+      - 'artifacts/api-server/src/lib/job08-github-replacement-review.mjs'
+      - 'artifacts/api-server/tests/job08-github-replacement-review.test.mjs'
+      - 'scripts/tests/job08-replacement-*'
+      - '.github/workflows/job08-replacement-196-pg17.yml'
+permissions:
+  contents: read
+jobs:
+  replacement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: job08_replacement_disposable
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d job08_replacement_disposable"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify replacement-only consent and custody
+        run: |
+          node --check scripts/dev/job08-github-replace-196.mjs
+          node --check scripts/dev/job08-github-register-executor.mjs
+          node --test artifacts/api-server/tests/job08-github-replacement-review.test.mjs
+      - name: Run replacement regression on disposable PostgreSQL
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGDATABASE: job08_replacement_disposable
+          PGUSER: postgres
+          PGPASSWORD: fixture_only
+        run: |
+          set -euo pipefail
+          source=scripts/dev/job08-replace-expired-196-DEV-only.sql
+          temp=$(mktemp -d)
+          trap 'rm -rf "$temp"' EXIT
+          test "$(psql -X -Atc 'select current_database()')" = job08_replacement_disposable
+          if psql -X -v ON_ERROR_STOP=1 -f "$source" > "$temp/guard.log" 2>&1; then exit 1; fi
+          grep -F 'JOB08 replacement: DEV identity or closed-role gate' "$temp/guard.log"
+          psql -X -v ON_ERROR_STOP=1 -f scripts/tests/job08-replacement-setup.sql
+          python3 - "$source" "$temp/fixture-migration.sql" <<'PY'
+          import pathlib,re,sys
+          src=pathlib.Path(sys.argv[1]).read_text()
+          guard="DO $guard$ BEGIN IF current_database()<>'job08_replacement_disposable' OR current_user<>'postgres' THEN RAISE EXCEPTION 'fixture identity'; END IF; END $guard$;"
+          result,n=re.subn(r'DO \$guard\$.*?\$guard\$;',lambda _:guard,src,count=1,flags=re.S)
+          assert n==1
+          pathlib.Path(sys.argv[2]).write_text(result)
+          PY
+          psql -X -v ON_ERROR_STOP=1 -f "$temp/fixture-migration.sql"
+          psql -X -v ON_ERROR_STOP=1 -f scripts/tests/job08-replacement-assert.sql
