@@ -271,7 +271,7 @@ export default function UnifiedDashboard() {
       <main className="px-4 sm:px-6 py-5 space-y-5">
         <div className="flex flex-wrap justify-between gap-3 items-center">
           <div>
-            <h1 className="text-2xl font-bold">Dashboard Pekerjaan</h1>
+            <h1 className="text-2xl font-bold">Ringkasan Pekerjaan</h1>
             <p className="text-sm text-muted-foreground">
               Satu tempat untuk memantau AI Tasks dan pekerjaan yang dikirim melalui AI Core / ChatGPT.
             </p>
@@ -286,7 +286,7 @@ export default function UnifiedDashboard() {
               <RefreshCw className="w-4 h-4 mr-2" /> Refresh
             </Button>
             <Link href="/ai-tasks">
-              <Button type="button"><Plus className="w-4 h-4 mr-2" /> Buat / Kelola Task</Button>
+              <Button type="button"><Plus className="w-4 h-4 mr-2" /> Buat / Kelola Pekerjaan</Button>
             </Link>
           </div>
         </div>
@@ -297,7 +297,7 @@ export default function UnifiedDashboard() {
         {source !== "bridge" && source !== "session" && sourceRows.some(r => r.bucket === "business") &&
           <div className="space-y-2 text-sm text-muted-foreground" data-testid="business-workflow-note">
             <p>Alur kasbon belum selesai dipisahkan dari antrean dan pekerjaan dalam proses. Status berasal dari AI Tasks, bukan bukti worker aktif, persetujuan Owner, pencairan dana, atau posting jurnal.</p>
-            {kasbonCounts !== null && <div className="flex flex-wrap gap-2 items-center" role="group" aria-label="Filter status alur kasbon">
+            {kasbonCounts !== null && <div className="flex flex-wrap gap-2 items-center" role="group" aria-label="Saring status pengajuan kasbon">
               <Button type="button" size="sm" variant={status === "business" && kasbonFilter === "ready_for_review" ? "default" : "outline"}
                 aria-pressed={status === "business" && kasbonFilter === "ready_for_review"}
                 onClick={() => chooseKasbonWorkflow("ready_for_review")} data-testid="kasbon-review-filter">
@@ -314,7 +314,7 @@ export default function UnifiedDashboard() {
               <div className="flex flex-wrap items-center gap-2">
                 <a href={DEV_KASBON_FINANCE_URL} target="_blank" rel="noopener noreferrer"
                   referrerPolicy="no-referrer" data-testid="dev-kasbon-finance-link"
-                  className="font-medium text-blue-700 underline">Lihat status Finance di BizPortal DEV</a>
+                  className="font-medium text-blue-700 underline">Lihat status Keuangan di BizPortal DEV</a>
                 <span>Gunakan sesi OTP BizPortal sendiri dan pilih perusahaan CST. Tautan ini tidak memberikan hak akses Finance.</span>
               </div>}
           </div>}
@@ -350,7 +350,7 @@ export default function UnifiedDashboard() {
                 disabled={!selectedSessions.length || cleanupPending}>Hapus Sesi ({selectedSessions.length})</Button>
             </div>
             <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" aria-label="Check All sesi tidak aktif" disabled={!eligibleSessionKeys.length || cleanupPending}
+              <input type="checkbox" aria-label="Pilih semua sesi tidak aktif" disabled={!eligibleSessionKeys.length || cleanupPending}
                 checked={eligibleSessionKeys.length > 0 && eligibleSessionKeys.every(k => selectedSessions.includes(k))}
                 onChange={e => toggleAllSessions(e.target.checked)} />
               Check All (sesi tidak aktif saja)
@@ -406,7 +406,7 @@ export default function UnifiedDashboard() {
                 <thead className="border-y bg-slate-50 text-slate-600"><tr>
                   <th className="p-3 font-medium w-20">
                     <label className="flex flex-col gap-1 text-xs">
-                      <input type="checkbox" aria-label="Check All job yang aman diarsipkan"
+                      <input type="checkbox" aria-label="Pilih semua pekerjaan yang aman diarsipkan"
                         disabled={eligibleJobIds.length + eligibleTaskIds.length === 0 || cleanupPending}
                         checked={eligibleJobIds.length + eligibleTaskIds.length > 0 &&
                           eligibleJobIds.every(id => selectedJobs.includes(id)) &&
@@ -487,7 +487,7 @@ function RowWithEvents({ row, expanded, onExpand, events, selectable, selected, 
       </td>
       <td className="p-3 whitespace-nowrap">{stamp(row.date)}</td>
       <td className="p-3">{row.kind === "bridge" ?
-        row.ack ? <span className="text-green-700 font-semibold">ACK Terverifikasi</span> : "Belum terverifikasi" :
+        row.ack ? <span className="text-green-700 font-semibold">Tanda Terima (ACK) Terverifikasi</span> : "Belum terverifikasi" :
         <span className="text-muted-foreground">{row.task && isEmployeeKasbonTask(row.task) ? "Status alur · bukan bukti pencairan" : "Status tugas"}</span>}</td>
     </tr>
     {expanded && <tr className="bg-slate-50 border-b"><td colSpan={7} className="p-4">
@@ -500,11 +500,11 @@ function RowWithEvents({ row, expanded, onExpand, events, selectable, selected, 
           {row.task && isEmployeeKasbonTask(row.task) && <p className="text-xs text-muted-foreground">
             Terakhir diperbarui: {stamp(row.task.updatedAt)}. Konfirmasi persetujuan dan pencairan pada sumber bisnis yang berwenang; tidak disimpulkan dari status task.
           </p>}
-          <Link href={"/ai-tasks/" + row.rawId} className="text-blue-700 underline">Buka pengelolaan task</Link>
+          <Link href={"/ai-tasks/" + row.rawId} className="text-blue-700 underline">Buka pengelolaan pekerjaan</Link>
         </> : <>
           {row.bucket === "passive" && <p className="text-muted-foreground">Catatan EVENT_BINDING dari sumber. Status registry tetap QUEUED; bukan pekerjaan baru untuk worker. Riwayat notifikasi/ACK tetap perlu diperiksa.</p>}
           <p>Hasil terverifikasi: {row.ack ? "Ya" : "Belum"} · Callback: {stamp(row.job?.callback_received_at ?? null)}</p>
-          <p className="font-medium">Riwayat event dan ACK</p>
+          <p className="font-medium">Riwayat aktivitas dan tanda terima (ACK)</p>
           {events?.isLoading && <p>Memuat event…</p>}
           {events?.isError && <p role="alert" className="text-red-700">Riwayat event tidak dapat dibaca.</p>}
           {!events?.isLoading && !events?.isError && events?.data?.events.length === 0 && <p>Belum ada event.</p>}
@@ -514,7 +514,7 @@ function RowWithEvents({ row, expanded, onExpand, events, selectable, selected, 
             </li>)}
           </ol>
           <Link href={"/bridge-jobs?job=" + encodeURIComponent(row.rawId)}
-            className="text-blue-700 underline">Buka audit lengkap</Link>
+            className="text-blue-700 underline">Buka pemeriksaan lengkap</Link>
         </>}
       </div>
     </td></tr>}

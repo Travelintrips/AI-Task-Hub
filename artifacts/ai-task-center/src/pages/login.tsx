@@ -23,8 +23,8 @@ export default function Login() {
     try {
       await login(email, password);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Login gagal";
-      toast({ title: "Login gagal", description: msg, variant: "destructive" });
+      const msg = err instanceof Error ? err.message : "Gagal masuk";
+      toast({ title: "Gagal masuk", description: msg, variant: "destructive" });
     } finally {
       setLoading(false);
     }
@@ -36,7 +36,7 @@ export default function Login() {
         <div className="flex flex-col items-center gap-2 text-center">
           <div className="flex items-center gap-2 font-bold text-primary text-xl">
             <Activity className="h-6 w-6" />
-            <span>AI Task Center</span>
+            <span>AI Task — Pusat Pekerjaan</span>
           </div>
           <p className="text-sm text-muted-foreground">Masuk ke akun Anda</p>
         </div>
@@ -44,7 +44,7 @@ export default function Login() {
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="text-lg">Masuk</CardTitle>
-            <CardDescription>{isDevPasswordless ? "Masuk dengan akun Google yang terverifikasi" : "Gunakan email dan password yang terdaftar"}</CardDescription>
+            <CardDescription>{isDevPasswordless ? "Masuk dengan akun Google yang terverifikasi" : "Gunakan email dan kata sandi yang terdaftar"}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             {isDevPasswordless && googleLoginError && (
@@ -81,7 +81,7 @@ export default function Login() {
               </div>
               {!isDevPasswordless && (
                               <div className="space-y-2">
-                                <Label htmlFor="password">Password</Label>
+                                <Label htmlFor="password">Kata sandi</Label>
                                 <div className="relative">
                                   <Input
                                     id="password"
@@ -114,12 +114,12 @@ export default function Login() {
         </Card>
 
         <div className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
-          {isDevPasswordless ? "DEV: gunakan Google yang terverifikasi. Email saja bukan OTP dan tidak memberikan akses." : "Gunakan akun Google perusahaan atau email/password yang sudah terdaftar."}
+          {isDevPasswordless ? "DEV: gunakan Google yang terverifikasi. Email saja bukan kode verifikasi sekali pakai (OTP) dan tidak memberikan akses." : "Gunakan akun Google perusahaan atau email dan kata sandi yang sudah terdaftar."}
         </div>
         <p className="text-center text-xs text-muted-foreground">
-          Belum ada akun admin?{" "}
+          Belum memiliki akun administrator?{" "}
           <a href={`${import.meta.env.BASE_URL.replace(/\/$/, "")}/setup`} className="underline hover:text-foreground">
-            Setup awal
+            Pengaturan awal
           </a>
         </p>
       </div>

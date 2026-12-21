@@ -44,7 +44,7 @@ test("Results are expanded on demand; only bridge UUIDs request event history", 
   assert.match(ui, /openedJob\?\.startsWith\("bridge:"\)/);
   assert.match(ui, /enabled: canSeeBridge && activeBridgeId !== null/);
   assert.match(ui, /\/api\/bridge\/admin\/jobs\//);
-  assert.match(ui, /ACK Terverifikasi/);
+  assert.match(ui, /Tanda Terima \(ACK\) Terverifikasi/);
   assert.match(ui, /href=\{"\/ai-tasks\/" \+ row\.rawId\}/);
   assert.match(ui, /\/bridge-jobs\?job=/);
 });
