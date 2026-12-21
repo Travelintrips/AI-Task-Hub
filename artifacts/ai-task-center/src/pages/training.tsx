@@ -160,7 +160,7 @@ function CorrectionQueueTab() {
           </SelectContent>
         </Select>
         <Select value={fieldFilter} onValueChange={setFieldFilter}>
-          <SelectTrigger className="w-44"><SelectValue placeholder="Field" /></SelectTrigger>
+          <SelectTrigger className="w-44"><SelectValue placeholder="Kolom" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Semua Kolom</SelectItem>
             <SelectItem value="intent">Intent</SelectItem>
@@ -574,7 +574,7 @@ function PromptVersionsTab() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreating(false)}>Batal</Button>
             <Button onClick={() => createMut.mutate()} disabled={createMut.isPending || !newLabel || !newPrompt}>
-              {createMut.isPending ? "Menyimpan..." : "Simpan Draft"}
+              {createMut.isPending ? "Menyimpan..." : "Simpan Draf"}
             </Button>
           </DialogFooter>
         </DialogContent>
