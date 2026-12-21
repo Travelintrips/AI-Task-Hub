@@ -43,7 +43,7 @@ try{
       AND (pg_catalog.has_function_privilege(current_user,'job08_dev.read_receipt(uuid)','EXECUTE')=(NOT $4::boolean)) AS allowed`,['job08_dev_hub_login','job08_dev_hub','job08_dev_receiver',true]);
  if(r.rows.length!==1||r.rows[0].allowed!==true)err();
  const prior=(await client.query("SELECT job08_dev.read_singleton() AS receipt")).rows[0]?.receipt;
- if(!renewal&&prior!==null)err(); // original registration remains singleton-only
+ if(!renewal){if(prior!==null)err();} // original registration remains singleton-only
  if(renewal){
   if(input.jobId!=='a8faaa0d-a9ec-4425-b9eb-b222f2984061'||!prior||prior.job_id!==input.jobId||Number(prior.hub_task_id)!==196||
     prior.source_state!=='RESERVED'||prior.hub_approver!=='github-owner:343134351:aee1cbdd511834e48e47b508b146d3c29996e3cb4afccc0b8ef69a479e491a3e'||
