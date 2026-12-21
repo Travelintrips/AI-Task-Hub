@@ -1961,7 +1961,7 @@ export default function AiTaskDetail() {
                           data-testid="gpt02-existing-linked-dev-task"
                           data-compatibility-contract="Task DEV E2E baru yang tertaut audit; Belum ada Task baru dibuat oleh pemeriksaan ini; Status eksekusi sekarang tetap NO-GO; Task DEV E2E pengganti sudah tercatat; jangan buat Task pengganti kedua; Buka Task pengganti"
                           className="space-y-1">
-                          <p>Pekerjaan pengganti untuk uji menyeluruh DEV sudah tercatat — jangan buat pekerjaan pengganti kedua.</p>
+                          <p>Task DEV E2E pengganti sudah tercatat (pekerjaan uji menyeluruh DEV) — jangan buat Task pengganti kedua (pekerjaan pengganti kedua).</p>
                           <p>Pekerjaan #{reconciliation.recoveryDecision.linkedTaskId}
                             {reconciliation.recoveryDecision.linkedTaskNumber ?
                               ` (${reconciliation.recoveryDecision.linkedTaskNumber})` : ""}
@@ -1969,7 +1969,7 @@ export default function AiTaskDetail() {
                             · PIC {reconciliation.recoveryDecision.linkedTaskPicAssigned ? "Sudah ditugaskan" : "Belum ditugaskan"}</p>
                           <Link href={`/ai-tasks/${reconciliation.recoveryDecision.linkedTaskId}`}
                             className="font-semibold underline text-blue-700">
-                            Buka Pekerjaan pengganti #{reconciliation.recoveryDecision.linkedTaskId}
+                            Buka Task pengganti #{reconciliation.recoveryDecision.linkedTaskId}
                           </Link>
                           <p>Berikutnya: penugasan PIC melalui sesi Google Super Admin yang masih berlaku.
                             Tidak ada approval, issuer lease, atau dispatch dari pemeriksaan ini.</p>
@@ -1980,12 +1980,12 @@ export default function AiTaskDetail() {
                           Audit duplikasi sebelum melakukan tindakan berikutnya.
                         </p>
                       ) : (
-                        <p>Langkah berikutnya: buat Pekerjaan uji menyeluruh DEV baru yang tertaut audit ke Pekerjaan #{reconciliation.recoveryDecision.oldTaskId ?? id}.
+                        <p>Langkah berikutnya: buat Task DEV E2E baru yang tertaut audit (pekerjaan uji menyeluruh DEV) ke Pekerjaan #{reconciliation.recoveryDecision.oldTaskId ?? id}.
                           Belum ada Task baru dibuat oleh pemeriksaan ini.</p>
                       )}
                       <p>Untuk eksekusi nantinya tetap perlu satu persetujuan Owner/Super Admin
                         yang sah serta pembuktian penerbit izin teknis dan persetujuan yang terikat pada perintah.
-                        Status eksekusi sekarang tetap BELUM BOLEH DILANJUTKAN.</p>
+                        Status eksekusi sekarang tetap NO-GO (BELUM BOLEH DILANJUTKAN).</p>
                     </div>
                   ) : (
                     <p data-testid="gpt02-immutable-recovery-hold">
