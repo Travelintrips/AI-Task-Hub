@@ -8,7 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
 import {
-  MessageSquare, CheckCircle2, XCircle, AlertCircle, RefreshCw,
+  MessageSquare, CheckCircle2, XCircle, AlertCircle, Muat ulangCw,
   Clock, ArrowRightCircle, CheckCheck, Eye, ChevronDown, ChevronUp,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
@@ -291,8 +291,8 @@ export default function ConversationIntakePage() {
           <p className="text-sm text-muted-foreground">Pantau sesi pengumpulan data WhatsApp sebelum pekerjaan dibuat</p>
         </div>
         <Button variant="outline" size="sm" onClick={refresh} disabled={sessionsQ.isFetching}>
-          <RefreshCw className={`w-4 h-4 mr-2 ${sessionsQ.isFetching ? "animate-spin" : ""}`} />
-          Refresh
+          <Muat ulangCw className={`w-4 h-4 mr-2 ${sessionsQ.isFetching ? "animate-spin" : ""}`} />
+          Muat ulang
         </Button>
       </div>
 
