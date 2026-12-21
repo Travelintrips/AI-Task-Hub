@@ -68,6 +68,7 @@ B00106_SOURCE_MERGE = "B00106_SUCCESSOR_SOURCE_MERGE"
 B00106_REFRESH_CONSENT_PR = "B00106_REPLACEMENT_REFRESH_CONSENT_PR"
 B00106_REFRESH_CONSENT_HEAD = "B00106_REPLACEMENT_REFRESH_CONSENT_HEAD"
 B00106_REFRESH_DEADLINE = "B00106_REPLACEMENT_REFRESH_DEADLINE"
+B00106_REFRESH_DEPLOYED_SHA = "B00106_REPLACEMENT_REFRESH_DEPLOYED_SHA"
 B00106_REFRESH_ON = {
     "AI_TASK_DEV_B00106_ENABLED": "true",
     "AI_TASK_DEV_B00106_EXECUTE": "true",
@@ -80,7 +81,7 @@ B00106_REFRESH_ON = {
 }
 B00106_REFRESH_KEYS = frozenset(set(B00106_REFRESH_ON) | {
     B00106_SOURCE_MERGE, B00106_REFRESH_CONSENT_PR,
-    B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE,
+    B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE, B00106_REFRESH_DEPLOYED_SHA,
 })
 B00106_REFRESH_FIXED = {
     "kind": "CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1",
@@ -396,6 +397,7 @@ def b00106_refresh_transition(before, target, old_spec, new_spec, running, expec
         B00106_REFRESH_CONSENT_PR: str(new_spec["consentPrNumber"]) if new_spec else None,
         B00106_REFRESH_CONSENT_HEAD: new_spec["approvalHead"] if new_spec else None,
         B00106_REFRESH_DEADLINE: new_spec["statement"]["deadline"] if new_spec else None,
+        B00106_REFRESH_DEPLOYED_SHA: new_spec["statement"]["deployedSha"] if new_spec else None,
     }
     for key, value in consent_values.items():
         require(target.get(key) == value, "B00106_REFRESH_CONSENT_BINDING")
@@ -404,7 +406,8 @@ def b00106_refresh_transition(before, target, old_spec, new_spec, running, expec
         elif new_spec is None:
             old_value = (str(old_spec["consentPrNumber"]) if key == B00106_REFRESH_CONSENT_PR else
                          old_spec["approvalHead"] if key == B00106_REFRESH_CONSENT_HEAD else
-                         old_spec["statement"]["deadline"])
+                         old_spec["statement"]["deadline"] if key == B00106_REFRESH_DEADLINE else
+                         old_spec["statement"]["deployedSha"])
             require(before.get(key) == old_value, "B00106_REFRESH_PRIOR_CONSENT_CHANGED")
     if old_spec is not None and new_spec is None:
         require(all(before.get(k) == "true" for k in B00106_REFRESH_ON),
@@ -434,11 +437,12 @@ def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=froze
     require(all(after.get(k) == "false" and before.get(k) == "false" for k in JOB08_OFF),
             "HOLD_GLOBAL_WORKERS_NOT_OFF")
     if after.get(B00106_REFRESH_CONSENT_PR):
-        require(after.get(B00106_REFRESH_CONSENT_HEAD) and after.get(B00106_REFRESH_DEADLINE),
-                "B00106_REFRESH_CONSENT_ENV_REQUIRED")
+        require(after.get(B00106_REFRESH_CONSENT_HEAD) and after.get(B00106_REFRESH_DEADLINE)
+                and after.get(B00106_REFRESH_DEPLOYED_SHA), "B00106_REFRESH_CONSENT_ENV_REQUIRED")
     else:
         require(all(after.get(k) in (None, "") for k in (B00106_REFRESH_CONSENT_PR,
-                B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE)), "B00106_REFRESH_CONSENT_UNAPPROVED")
+                B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE, B00106_REFRESH_DEPLOYED_SHA)),
+                "B00106_REFRESH_CONSENT_UNAPPROVED")
     require(not any(("B00106" in k or "B00107" in k) and v.lower() == "true"
                     and k not in ({HOLD_MARKER, "B00106_GITHUB_APP_REVIEW_AUTH_ENABLED"} | allowed_on)
                     for k, v in after.items()), "HOLD_UNKNOWN_ACTIVE_FLAG")
