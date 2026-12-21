@@ -246,6 +246,7 @@ export async function readB00106AuthenticatedReplacementRefreshConsent({client,c
  const proof=Object.freeze({kind:'B00106_REPLACEMENT_REFRESH_CONSENT_READBACK',reservationReceiptId:reservation.receiptId,
   reservationSha256:reservation.reservationSha256,refreshProofSha256:p.refreshProofSha256,
   priorConfirmationRecordSha256:p.priorConfirmationRecordSha256,confirmationRecordSha256:p.priorConfirmationRecordSha256,
+  deployedSha:p.refreshDeployedSha,consentBaseSha:p.refreshConsentBaseSha,
   manifestSha256:p.authorizationManifestSha256,authorizationScope:p.authorizationScope,refreshConsumption:consumption,
   independentDbAuthenticated:true,reviewAuthenticated:true,reviewAuthenticatedAtReservation:true,grantsClaim:false,grantsExecution:false,grantsAck:false});
  authenticatedReplacementRefreshConsent.set(proof,{checkpoint,reviewEvidence,consumption});return proof;
@@ -261,7 +262,10 @@ export function requireAuthenticatedReplacementRefreshConsent(proof){
  const authority=authenticatedReplacementRefreshConsent.get(proof);if(!authority)fail('AUTHENTICATED_REFRESH_CONSENT_REQUIRED');
  const current=requireCurrentReplacementStateAuthorization(authority);
  if(current.reservation?.receiptId!==proof.reservationReceiptId||current.reservation?.reservationSha256!==proof.reservationSha256||
-  current.reservation?.payload?.refreshProofSha256!==proof.refreshProofSha256||proof.refreshConsumption?.independentReadback!==true)fail('REFRESH_CONSENT_CHANGED');
+  current.reservation?.payload?.refreshProofSha256!==proof.refreshProofSha256||
+  current.reservation?.payload?.refreshDeployedSha!==proof.deployedSha||
+  current.reservation?.payload?.refreshConsentBaseSha!==proof.consentBaseSha||
+  proof.refreshConsumption?.independentReadback!==true)fail('REFRESH_CONSENT_CHANGED');
  if(proof.reviewAuthenticated!==true||proof.reviewAuthenticatedAtReservation!==true||
   !sameRefreshConsumption(authority.consumption,proof.refreshConsumption)||
   authority.consumption?.independentReadback!==true)fail('REFRESH_CONSENT_LEDGER_CHANGED');
