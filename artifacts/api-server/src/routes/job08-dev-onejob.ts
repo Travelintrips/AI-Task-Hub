@@ -23,7 +23,7 @@ function scoped(req:Request,res:Response,next:NextFunction):void {
   next();
 }
 function owner(req:Request,res:Response,next:NextFunction):void {
-  if(req.query.companyId!=="default"||getCompanyIdForWrite(req)!=="default"||req.user?.role!=="super_admin"||
+  if(process.env.JOB08_DEV_GITHUB_OWNER_PROOF_SHA256!==undefined||req.query.companyId!=="default"||getCompanyIdForWrite(req)!=="default"||req.user?.role!=="super_admin"||
     !hasRecentVerifiedGpt02DevGoogleOperator(req.user)||
     (req.method==="POST"&&req.get("origin")!==ORIGIN)) {
     res.status(403).json({error:"JOB08_FRESH_GOOGLE_OWNER_AND_DEV_SCOPE_REQUIRED"});return;
@@ -157,7 +157,7 @@ router.post(base+"/receiver/ack",...receiverGuards,async(req,res)=>{
     const result=await usingDedicated("receiver",async client=>{
       const r=await client.query("SELECT job08_dev.source_snapshot($1::uuid) AS source",[jobId]);
       const source=r.rows[0]?.source;
-      const association=verifySourceSnapshot(source,jobId,hubTaskId,resultId,buildSha!,coreSha());
+      const association=verifySourceSnapshot(source,jobId,hubTaskId,resultId,buildSha!,coreSha(),process.env.JOB08_DEV_GITHUB_OWNER_PROOF_SHA256);
       const exit=verifySignedExit(source,process.env);
       const prior=(await client.query("SELECT job08_dev.read_receipt($1::uuid) AS receipt",[jobId])).rows[0]?.receipt;
       if(prior)return {receipt:receiptShape(prior,association),reused:true,...exit};
@@ -173,3 +173,4 @@ router.post(base+"/receiver/ack",...receiverGuards,async(req,res)=>{
   }catch(error){fail(res,error);}
 });
 export default router;
+

@@ -17,10 +17,16 @@ export const exactBody = (value, keys) => rec(value) && Object.keys(value).lengt
 export const taskId = value => (typeof value === 'number' || typeof value === 'string') && /^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value)) && Number(value) > 195;
 export const exactTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 
+// A different, reviewed GitHub Owner route cannot impersonate a Supabase UUID.
+export const GITHUB_OWNER_PREFIX='github-owner:343134351:';
+export function validHubApprover(value,proof) {
+  return proof===undefined ? typeof value==='string'&&UUID.test(value) :
+    typeof proof==='string'&&HEX64.test(proof)&&value===GITHUB_OWNER_PREFIX+proof;
+}
 export function configuredScope(env,hostname,buildSha) {
   const deadline=Date.parse(env.JOB08_DEV_ACTIVATION_DEADLINE??'');
   const now=Date.now();
-  return Number.isFinite(deadline) && deadline>now && deadline<=now+30*60_000 &&
+  return (env.JOB08_DEV_GITHUB_OWNER_PROOF_SHA256===undefined||HEX64.test(env.JOB08_DEV_GITHUB_OWNER_PROOF_SHA256)) && Number.isFinite(deadline) && deadline>now && deadline<=now+30*60_000 &&
     env.AI_TASK_DEV_B00106_ADMIN_HOLD==='true' && env.AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED==='false' &&
     hostname===HOST && env.NODE_ENV==='development' && env.APP_ENV==='development' &&
     env.PUBLIC_APP_BASE_URL===ORIGIN && env.SUPABASE_URL_DEV===`https://${PROJECT}.supabase.co` &&
@@ -58,9 +64,9 @@ export function verifiedDedicatedReceiver(env,header) {
   return timingSafeEqual(digest(expected),digest(header.slice(7)))?'VERIFIED':'DENIED';
 }
 
-export function assertSingleton(row,buildSha) {
+export function assertSingleton(row,buildSha,ownerProof) {
   guard(rec(row)&&row.purpose===PURPOSE&&UUID.test(row.job_id)&&taskId(row.hub_task_id)&&
-    SHA.test(row.hub_release_sha)&&row.hub_release_sha===buildSha&&HEX64.test(row.owner_approval_ref)&&UUID.test(row.approver)&&
+    SHA.test(row.hub_release_sha)&&row.hub_release_sha===buildSha&&HEX64.test(row.owner_approval_ref)&&validHubApprover(row.approver,ownerProof)&&
     exactTime(row.approval_deadline),'JOB08_BINDING_INVALID');
   return row;
 }
@@ -72,10 +78,10 @@ const equalTs = (a,b) => Number.isFinite(ts(a))&&ts(a)===ts(b);
 // Independently validate the private canonical database readback, never an
 // event/result/status supplied by a worker or caller. SQL rechecks its full
 // snapshot digest atomically when committing the ACK.
-export function verifySourceSnapshot(row,expectedJobId,expectedTaskId,expectedResultId,buildSha,coreSha) {
+export function verifySourceSnapshot(row,expectedJobId,expectedTaskId,expectedResultId,buildSha,coreSha,ownerProof) {
   guard(rec(row)&&row.purpose===PURPOSE&&row.job_id===expectedJobId&&UUID.test(expectedJobId)&&
     taskId(row.hub_task_id)&&Number(row.hub_task_id)===Number(expectedTaskId)&&row.hub_release_sha===buildSha&&SHA.test(buildSha)&&
-    UUID.test(row.hub_approver)&&typeof row.core_approver==='string'&&/^core-owner:[^\s]{1,128}$/.test(row.core_approver)&&row.core_release_sha===coreSha&&SHA.test(coreSha)&&
+    validHubApprover(row.hub_approver,ownerProof)&&row.approver===row.hub_approver&&typeof row.core_approver==='string'&&/^core-owner:[^\s]{1,128}$/.test(row.core_approver)&&row.core_release_sha===coreSha&&SHA.test(coreSha)&&
     UUID.test(row.task_id)&&UUID.test(row.command_id)&&row.task_id!==row.command_id&&HEX64.test(row.source_snapshot_sha256), 'JOB08_BINDING_INVALID');
   guard(row.source_state==='COMPLETED'&&row.fence===2&&row.manifest_a===53&&row.manifest_b===14&&row.manifest_result===67&&
     row.checkpoint_a===53&&row.result_value===67&&row.result_id===expectedResultId&&UUID.test(expectedResultId)&&
@@ -131,3 +137,4 @@ export function verifySignedExit(row,env) {
     ts(p.dbLeaseObservedAt)>=ts(p.oldLeaseUntil)&&ts(p.dbLeaseObservedAt)<=ts(row.recovery_at),'JOB08_EXIT_TIMELINE_INVALID');
   return {exitEvidenceRef:row.exit_evidence_ref,exitSignatureVerified:true};
 }
+

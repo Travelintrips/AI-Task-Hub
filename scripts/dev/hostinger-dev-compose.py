@@ -57,6 +57,7 @@ JOB08_DEV_HUB_DB_URL JOB08_DEV_RECEIVER_DB_URL JOB08_DEV_DB_CA_PEM
 JOB08_DEV_RECEIVER_TOKEN JOB08_DEV_EXIT_PUBLIC_KEY_PEM JOB08_DEV_EXIT_PUBLIC_KEY_SHA256
 JOB08_DEV_ACTIVATION_DEADLINE
 """.split())
+JOB08_GITHUB_KEY = "JOB08_DEV_GITHUB_OWNER_PROOF_SHA256"
 JOB08_OFF = frozenset(("AI_DISPATCHER_ENABLED", "AI_DEV_SAFE_WORKERS_ENABLED",
                        "AI_PRODUCTION_WORKERS_ALLOWED"))
 JOB08_UUID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
@@ -370,7 +371,8 @@ def check_core_off():
 
 
 def validate_job08_manifest(spec):
-    require(isinstance(spec, dict) and set(spec) == {"jobId", "coreReleaseSha", "deadline"}
+    require(isinstance(spec, dict) and set(spec) in ({"jobId", "coreReleaseSha", "deadline"}, {"jobId", "coreReleaseSha", "deadline", "githubOwnerProofSha256"})
+            and ("githubOwnerProofSha256" not in spec or (isinstance(spec["githubOwnerProofSha256"], str) and re.fullmatch(r"[a-f0-9]{64}", spec["githubOwnerProofSha256"])))
             and isinstance(spec["jobId"], str) and JOB08_UUID.fullmatch(spec["jobId"])
             and isinstance(spec["coreReleaseSha"], str) and SHA.fullmatch(spec["coreReleaseSha"])
             and isinstance(spec["deadline"], str)
@@ -384,7 +386,8 @@ def job08_env_binding(settings, spec, expected):
         require(not actual, "JOB08_UNAPPROVED_ENV")
         return
     validate_job08_manifest(spec)
-    require(actual == JOB08_KEYS and settings["JOB08_DEV_ENABLED"] == "true"
+    expected_keys = JOB08_KEYS | ({JOB08_GITHUB_KEY} if "githubOwnerProofSha256" in spec else set())
+    require(actual == expected_keys and settings.get(JOB08_GITHUB_KEY) == spec.get("githubOwnerProofSha256") and settings["JOB08_DEV_ENABLED"] == "true"
             and settings["JOB08_DEV_JOB_ID"] == spec["jobId"]
             and settings["JOB08_DEV_RELEASE_SHA"] == expected
             and settings["JOB08_DEV_CORE_RELEASE_SHA"] == spec["coreReleaseSha"]
@@ -444,7 +447,7 @@ def job08_transition(before, target, old_spec, new_spec, running, expected, core
     if new_spec is not None:
         validate_job08_credentials(target, expected)
         check_core_job08(core_id, new_spec)
-    return JOB08_KEYS | JOB08_OFF
+    return JOB08_KEYS | JOB08_OFF | ({JOB08_GITHUB_KEY} if JOB08_GITHUB_KEY in before or JOB08_GITHUB_KEY in target else set())
 
 
 def independent_hold_plan(expected, running, before, live, current, old, base, extra, built):
@@ -646,3 +649,4 @@ def main(args):
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
+
