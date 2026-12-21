@@ -367,7 +367,7 @@ export default function FleetFuelPage() {
             <div className="flex gap-2">
               <Select value={unitFilter || "all"} onValueChange={v => setUnitFilter(v === "all" ? "" : v)}>
                 <SelectTrigger className="w-52">
-                  <SelectValue placeholder="Filter unit..." />
+                  <SelectValue placeholder="Filter kendaraan..." />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">Semua unit</SelectItem>
