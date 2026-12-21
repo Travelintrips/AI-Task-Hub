@@ -612,6 +612,27 @@ class Planner(unittest.TestCase):
         with self.assertRaisesRegex(m.Hold, "B00106_DISABLE_ONLY_UNEXPECTED_ACTIVE"):
             m.b00106_disable_only_transition(before,target,spec,release,PRIOR,TARGET)
 
+    def test_hold_review_pins_approved_merge_and_requires_release_descendant(self):
+        data = {"prNumber":521, "candidateSha":"1"*40, "reviewedMergeSha":PRIOR}
+        with patch.object(m, "output", return_value=b"") as ancestry, \
+             patch.object(m.subprocess, "check_output", return_value=b"{}") as github_read:
+            m.verify_hold_review(data, TARGET)
+        ancestry.assert_called_once_with("git", "merge-base", "--is-ancestor", PRIOR, TARGET)
+        args = github_read.call_args.args[0]
+        self.assertEqual(args[-1], PRIOR)
+
+        with patch.object(m, "output", side_effect=subprocess.CalledProcessError(1, ["git"])):
+            with self.assertRaisesRegex(m.Hold, "HOLD_REVIEW_RELEASE_ANCESTRY"):
+                m.verify_hold_review(data, TARGET)
+
+        # Legacy manifests without a separate reviewed merge remain exact-SHA pinned.
+        exact = {"prNumber":521, "candidateSha":"1"*40}
+        with patch.object(m, "output", return_value=b"") as exact_ancestry, \
+             patch.object(m.subprocess, "check_output", return_value=b"{}") as exact_read:
+            m.verify_hold_review(exact, TARGET)
+        exact_ancestry.assert_called_once_with("git", "merge-base", "--is-ancestor", TARGET, TARGET)
+        self.assertEqual(exact_read.call_args.args[0][-1], TARGET)
+
     def test_hold_requires_auth_and_distinct_review(self):
         self.setup_hold()
         self.hold_review.side_effect=m.Hold("HOLD_REVIEW_UNAVAILABLE_OR_INVALID")
