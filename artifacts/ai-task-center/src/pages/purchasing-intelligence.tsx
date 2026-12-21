@@ -72,13 +72,13 @@ function StatusBadge({ status }: { status: string }) {
     pending: "bg-yellow-100 text-yellow-800",
   };
   const labels: Record<string, string> = {
-    draft: "Draft",
-    pending_review: "Pending Review",
-    submitted_for_approval: "Menunggu Approval",
+    draft: "Draf",
+    pending_review: "Menunggu Tinjauan",
+    submitted_for_approval: "Menunggu Persetujuan",
     approved: "Disetujui",
     rejected: "Ditolak",
     cancelled: "Dibatalkan",
-    pending: "Pending",
+    pending: "Menunggu",
   };
   return <Badge className={`text-xs ${cfg[status] ?? "bg-gray-100 text-gray-600"}`}>{labels[status] ?? status}</Badge>;
 }
@@ -98,7 +98,7 @@ function BudgetBar({ used, pending, allocated }: { used: number; pending: number
       </div>
       <div className="flex justify-between text-xs text-muted-foreground">
         <span>Terpakai: {usedPct.toFixed(0)}%</span>
-        <span>Pending: {pendingPct.toFixed(0)}%</span>
+        <span>Menunggu: {pendingPct.toFixed(0)}%</span>
         <span className={total > 100 ? "text-red-600 font-bold" : ""}>Total: {total.toFixed(0)}%</span>
       </div>
     </div>
@@ -344,7 +344,7 @@ function NewRequestDialog({ onCreated }: { onCreated: () => void }) {
                 <SelectContent>
                   <SelectItem value="normal">Normal</SelectItem>
                   <SelectItem value="urgent">Urgent</SelectItem>
-                  <SelectItem value="critical">Critical</SelectItem>
+                  <SelectItem value="critical">Kritis</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -851,7 +851,7 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
                   disabled={submitMut.isPending}
                   onClick={() => submitMut.mutate()}
                 >
-                  {submitMut.isPending ? "Mengajukan..." : "Ajukan untuk Approval"}
+                  {submitMut.isPending ? "Mengajukan..." : "Ajukan untuk Persetujuan"}
                 </Button>
               )}
 
@@ -996,7 +996,7 @@ export default function PurchasingIntelligencePage() {
           </Button>
           <Button variant="outline" size="sm" disabled={refreshBenchMut.isPending} onClick={() => refreshBenchMut.mutate()}>
             <RefreshCw className={`h-4 w-4 mr-1 ${refreshBenchMut.isPending ? "animate-spin" : ""}`} />
-            Refresh Benchmark
+            Perbarui Tolok Ukur
           </Button>
           <NewRequestDialog onCreated={() => qc.invalidateQueries({ queryKey: ["purchasing-requests"] })} />
         </div>
@@ -1004,18 +1004,18 @@ export default function PurchasingIntelligencePage() {
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="flex-wrap h-auto gap-1">
-          <TabsTrigger value="dashboard">Dashboard</TabsTrigger>
+          <TabsTrigger value="dashboard">Dasbor</TabsTrigger>
           <TabsTrigger value="requests">
             Requests {stats.total > 0 && <Badge className="ml-1 bg-primary text-white text-xs">{stats.total}</Badge>}
           </TabsTrigger>
           <TabsTrigger value="benchmark">
             Benchmark
-            {benchmarkData?.hasStale && <Badge className="ml-1 bg-yellow-500 text-white text-xs">Stale</Badge>}
+            {benchmarkData?.hasStale && <Badge className="ml-1 bg-yellow-500 text-white text-xs">Data lama</Badge>}
           </TabsTrigger>
           <TabsTrigger value="duplicates">
             Duplikat {duplicates.length > 0 && <Badge className="ml-1 bg-red-600 text-white text-xs">{duplicates.length}</Badge>}
           </TabsTrigger>
-          <TabsTrigger value="budget">Budget</TabsTrigger>
+          <TabsTrigger value="budget">Anggaran</TabsTrigger>
           <TabsTrigger value="approval">
             Approval {approvals.length > 0 && <Badge className="ml-1 bg-orange-600 text-white text-xs">{approvals.length}</Badge>}
           </TabsTrigger>
@@ -1027,10 +1027,10 @@ export default function PurchasingIntelligencePage() {
           {/* KPI Cards */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {[
-              { label: "Total Requests", value: stats.total, icon: ShoppingCart, color: "text-blue-600", bg: "bg-blue-50", onClick: () => setActiveTab("requests") },
-              { label: "Pending Review", value: stats.pending, icon: Clock, color: "text-yellow-600", bg: "bg-yellow-50", onClick: () => { setStatusFilter("pending_review"); setActiveTab("requests"); } },
-              { label: "Menunggu Approval", value: stats.pendingApprovals, icon: Shield, color: "text-purple-600", bg: "bg-purple-50", onClick: () => setActiveTab("approval") },
-              { label: "High/Critical Risk", value: stats.high, icon: AlertTriangle, color: "text-red-600", bg: "bg-red-50", onClick: () => { setRiskFilter("critical"); setActiveTab("requests"); } },
+              { label: "Total Permintaan", value: stats.total, icon: ShoppingCart, color: "text-blue-600", bg: "bg-blue-50", onClick: () => setActiveTab("requests") },
+              { label: "Menunggu Tinjauan", value: stats.pending, icon: Clock, color: "text-yellow-600", bg: "bg-yellow-50", onClick: () => { setStatusFilter("pending_review"); setActiveTab("requests"); } },
+              { label: "Menunggu Persetujuan", value: stats.pendingApprovals, icon: Shield, color: "text-purple-600", bg: "bg-purple-50", onClick: () => setActiveTab("approval") },
+              { label: "Risiko Tinggi/Kritis", value: stats.high, icon: AlertTriangle, color: "text-red-600", bg: "bg-red-50", onClick: () => { setRiskFilter("critical"); setActiveTab("requests"); } },
             ].map(s => (
               <Card key={s.label} className={`cursor-pointer hover:shadow-md transition-shadow ${s.value > 0 ? s.bg : ""}`} onClick={s.onClick}>
                 <CardContent className="pt-4">
@@ -1197,8 +1197,8 @@ export default function PurchasingIntelligencePage() {
                   <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">Semua Status</SelectItem>
-                    <SelectItem value="pending_review">Pending Review</SelectItem>
-                    <SelectItem value="submitted_for_approval">Menunggu Approval</SelectItem>
+                    <SelectItem value="pending_review">Menunggu Tinjauan</SelectItem>
+                    <SelectItem value="submitted_for_approval">Menunggu Persetujuan</SelectItem>
                     <SelectItem value="approved">Disetujui</SelectItem>
                     <SelectItem value="rejected">Ditolak</SelectItem>
                   </SelectContent>
@@ -1206,8 +1206,8 @@ export default function PurchasingIntelligencePage() {
                 <Select value={riskFilter} onValueChange={setRiskFilter}>
                   <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">Semua Risk</SelectItem>
-                    <SelectItem value="critical">Critical</SelectItem>
+                    <SelectItem value="all">Semua Risiko</SelectItem>
+                    <SelectItem value="critical">Kritis</SelectItem>
                     <SelectItem value="high">High</SelectItem>
                     <SelectItem value="medium">Medium</SelectItem>
                     <SelectItem value="low">Low</SelectItem>
@@ -1302,7 +1302,7 @@ export default function PurchasingIntelligencePage() {
                 onClick={() => refreshBenchMut.mutate()}
               >
                 <RefreshCw className={`h-4 w-4 mr-1 ${refreshBenchMut.isPending ? "animate-spin" : ""}`} />
-                {refreshBenchMut.isPending ? "Merefresh..." : "Refresh Sekarang"}
+                {refreshBenchMut.isPending ? "Memperbarui..." : "Perbarui Sekarang"}
               </Button>
             </div>
           </div>
@@ -1311,10 +1311,10 @@ export default function PurchasingIntelligencePage() {
           {showRefreshLog && refreshBenchMut.data && (
             <Card className="border-blue-200 bg-blue-50">
               <CardHeader className="pb-2">
-                <CardTitle className="text-sm">Log Refresh Terakhir</CardTitle>
+                <CardTitle className="text-sm">Catatan Pembaruan Terakhir</CardTitle>
               </CardHeader>
               <CardContent className="text-xs space-y-1">
-                <div>Direfresh: {new Date(refreshBenchMut.data.refreshedAt).toLocaleString("id-ID")}</div>
+                <div>Diperbarui: {new Date(refreshBenchMut.data.refreshedAt).toLocaleString("id-ID")}</div>
                 <div>Durasi: {refreshBenchMut.data.elapsedMs}ms</div>
                 <div>Entri diperbarui: {refreshBenchMut.data.refreshed}</div>
                 <div>Total sampel: {refreshBenchMut.data.totalSamples}</div>
@@ -1329,7 +1329,7 @@ export default function PurchasingIntelligencePage() {
             <div className="text-center py-12 text-muted-foreground">
               <BarChart3 className="h-10 w-10 mx-auto mb-3 opacity-20" />
               <div className="text-sm">Belum ada data benchmark</div>
-              <div className="text-xs mt-1">Klik "Refresh Sekarang" untuk menghitung dari data historis</div>
+              <div className="text-xs mt-1">Klik "Perbarui Sekarang" untuk menghitung dari data historis</div>
               <Button className="mt-3" size="sm" disabled={refreshBenchMut.isPending} onClick={() => refreshBenchMut.mutate()}>
                 <RefreshCw className="h-4 w-4 mr-1" />Hitung Benchmark
               </Button>
@@ -1361,7 +1361,7 @@ export default function PurchasingIntelligencePage() {
                       <td className="py-2 pr-3 text-right text-xs">{b.sampleCount ?? 0}</td>
                       <td className="py-2">
                         {b.isStale
-                          ? <Badge className="bg-yellow-100 text-yellow-800 text-xs border border-yellow-300">Stale</Badge>
+                          ? <Badge className="bg-yellow-100 text-yellow-800 text-xs border border-yellow-300">Data lama</Badge>
                           : <Badge className="bg-green-100 text-green-800 text-xs border border-green-300">✓ Fresh</Badge>
                         }
                       </td>
@@ -1433,7 +1433,7 @@ export default function PurchasingIntelligencePage() {
                   </div>
                   <div className="text-center">
                     <div className="font-bold text-yellow-700">Rp {fmt(budgetTotals.totalPending)}</div>
-                    <div className="text-muted-foreground">Pending</div>
+                    <div className="text-muted-foreground">Menunggu</div>
                   </div>
                   <div className="text-center">
                     <div className="font-bold text-gray-700">Rp {fmt(budgetTotals.totalAllocated)}</div>
