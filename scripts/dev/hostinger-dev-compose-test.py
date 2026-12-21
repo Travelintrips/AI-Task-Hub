@@ -525,7 +525,7 @@ class Planner(unittest.TestCase):
         self.app["environment"].update({k:"false" for k in m.JOB08_OFF})
         self.app["environment"][m.HOLD_MARKER] = "true"
         self.app["environment"][m.SOURCE] = HEAD
-        self.app["environment"][m.REVIEW+"PR"] = "555"
+        self.app["environment"][m.REVIEW+"PR"] = "517"
         self.app["environment"][m.REVIEW+"HEAD"] = HEAD
         self.app["environment"][m.REVIEW+"MERGE"] = PRIOR
         self.app["environment"][m.B00106_SOURCE_MERGE] = TARGET
