@@ -411,7 +411,51 @@ class Planner(unittest.TestCase):
 
     def test_independent_hold_release_binds_exact_b00106_refresh_consent(self):
         self.setup_hold()
-        statement={
+        prior_release = m.HOLD_ROOT / ("release-" + PRIOR) / "release.json"
+        prior_overlay = str(prior_release.with_name("compose-hold.yml"))
+        old = self.old["services"]["app"]
+        old["environment"][m.HOLD_MARKER] = "true"
+        old["environment"][m.REVIEW+"PR"] = "484"
+        old["image"] = "ai-task-hub:dev-hold-" + PRIOR[:12]
+        self.ct["Config"]["Env"] = ["=".join(kv) for kv in old["environment"].items()]
+        self.ct["Config"]["Image"] = old["image"]
+        self.labels[m.CONFIG+"project.config_files"] = ",".join(LOCAL + EXTRA + [prior_overlay])
+
+        authority = {n:m.digest(self.files[n]) for n in m.HOLD_AUTHORITY_FILES}
+        prior_manifest = {
+            "kind":"CST_DEV_INDEPENDENT_HOLD_RELEASE", "version":1, "environment":"CST-DEV",
+            "mergeSha":PRIOR, "candidateSha":HEAD, "prNumber":438, "priorMergeSha":NEW,
+            "priorImage":"ai-task-hub:dev-hold-" + PRIOR[:12],
+            "priorImageId":"sha256:" + "1"*64, "legacyAuthoritySha256":authority,
+            "grantsClaim":False, "grantsExecution":False, "grantsAck":False,
+            "ownerDecisionRef":"owner-dev-hold-prior",
+        }
+        target_release = m.HOLD_ROOT / ("release-" + TARGET) / "release.json"
+        target_manifest = json.dumps(self.manifest).encode()
+        prior_manifest_bytes = json.dumps(prior_manifest).encode()
+        def read_bytes(path):
+            if path == prior_release:
+                return prior_manifest_bytes
+            if path == target_release:
+                return target_manifest
+            return self.files[path.name]
+        m.Path.read_bytes.side_effect = read_bytes
+
+        self.new = copy.deepcopy(self.old)
+        self.app = self.new["services"]["app"]
+        self.app["image"] = "ai-task-hub:dev-hold-" + TARGET[:12]
+        self.app["environment"].update({k:"false" for k in m.HOLD_OFF})
+        self.app["environment"].update({k:"false" for k in m.JOB08_OFF})
+        self.app["environment"][m.HOLD_MARKER] = "true"
+        self.app["environment"][m.SOURCE] = HEAD
+        self.app["environment"][m.REVIEW+"PR"] = "484"
+        self.app["environment"][m.REVIEW+"HEAD"] = HEAD
+        self.app["environment"][m.REVIEW+"MERGE"] = PRIOR
+        self.app["environment"][m.B00106_SOURCE_MERGE] = TARGET
+        self.manifest["priorImage"] = old["image"]
+        self.manifest["priorImageId"] = self.ct["Image"]
+
+        statement = {
             **m.B00106_REFRESH_FIXED,
             "deployedSha":TARGET,
             "candidateSha":HEAD,
@@ -425,16 +469,33 @@ class Planner(unittest.TestCase):
             "deadline":"2026-12-21T16:30:00Z",
         }
         activation={"consentPrNumber":509,"approvalHead":"f"*40,"statement":statement}
-        self.manifest["b00106RefreshActivation"]=activation
-        self.files["release.json"]=json.dumps(self.manifest).encode()
         self.app["environment"].update(m.B00106_REFRESH_ON)
-        self.app["environment"][m.B00106_SOURCE_MERGE]=TARGET
         self.app["environment"].update({
             m.B00106_REFRESH_CONSENT_PR:"509",
             m.B00106_REFRESH_CONSENT_HEAD:"f"*40,
             m.B00106_REFRESH_DEADLINE:statement["deadline"],
         })
-        self.refresh_review=self.mock(m,"verify_b00106_refresh_review")
+        self.manifest["b00106RefreshActivation"] = activation
+        target_manifest = json.dumps(self.manifest).encode()
+        self.files["release.json"] = target_manifest
+        self.hold_final = str(m.HOLD_ROOT / ("release-" + TARGET) / "compose-hold.yml")
+        self.hold_review = self.mock(m,"verify_hold_review")
+        self.core = self.mock(m,"check_core_off",return_value="core-dev-id")
+        self.refresh_review = self.mock(m,"verify_b00106_refresh_review")
+
+        def command(*a):
+            if a[0]=="inspect": return [self.ct]
+            if a[0]=="image":
+                ident=("sha256:"+"2"*64) if a[-1]==self.app["image"] else self.rollback_id
+                return [{"Id":ident,"Config":{"User":"node","Env":[]}}]
+            self.assertEqual(a[0],"compose")
+            req=list(a[4:-3:2])
+            if req == BASE + EXTRA + [prior_overlay]:
+                return self.old
+            self.assertEqual(req,BASE+EXTRA+[self.hold_final])
+            return self.new
+        self.docker.side_effect = command
+
         before=self.run_plan()
         self.assertEqual(before[1:],EXTRA+[self.hold_final])
         self.assertEqual(before,self.run_plan(built=True))
