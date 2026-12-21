@@ -557,14 +557,24 @@ class Planner(unittest.TestCase):
         self.assertEqual(active, [])
 
     def test_hold_disable_only_rejects_any_additional_prior_active_flag(self):
-        self.setup_hold()
-        self.old["services"]["app"]["environment"]["B00106_FUTURE_EXECUTE_ENABLED"] = "true"
-        self.ct["Config"]["Env"] = ["=".join(kv) for kv in
-                                    self.old["services"]["app"]["environment"].items()]
-        # Without an explicit disable-only manifest, the legacy fail-closed
-        # prior-execution gate remains in force.
-        with self.assertRaisesRegex(m.Hold, "HOLD_PRIOR_EXECUTION_NOT_OFF"):
-            self.run_plan()
+        keys = sorted(m.B00106_DISABLE_ONLY_KEYS)
+        before = {k:"true" for k in keys}
+        before["B00106_FUTURE_EXECUTE_ENABLED"] = "true"
+        target = {k:"false" for k in keys}
+        target.update({k:"false" for k in m.JOB08_OFF})
+        target[m.B00106_SOURCE_MERGE] = TARGET
+        target["B00106_SUCCESSOR_OTP_HTTP_ENABLED"] = "false"
+        release = {"priorMergeSha":PRIOR,"mergeSha":TARGET,"priorImageId":"sha256:"+"1"*64}
+        spec = {
+            "kind":"CST_DEV_B00106_DISABLE_ONLY_V1",
+            "priorMergeSha":PRIOR,
+            "priorImageId":release["priorImageId"],
+            "keys":keys,
+            "priorTrueKeys":keys,
+            "ownerConsentRef":m.B00106_DISABLE_ONLY_CONSENT_REF,
+        }
+        with self.assertRaisesRegex(m.Hold, "B00106_DISABLE_ONLY_UNEXPECTED_ACTIVE"):
+            m.b00106_disable_only_transition(before,target,spec,release,PRIOR,TARGET)
 
     def test_hold_requires_auth_and_distinct_review(self):
         self.setup_hold()
