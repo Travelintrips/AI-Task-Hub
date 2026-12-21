@@ -217,9 +217,10 @@ export function requireAuthenticatedSuccessorConsent(proof){
 
 const authenticatedReplacementRefreshConsent=new WeakMap();
 export async function readB00106ReplacementRefreshReviewFromCheckpoint({checkpoint}={}){
- const e=process.env,m=checkpoint?.manifest,pr=Number(e.B00106_REPLACEMENT_REFRESH_CONSENT_PR),head=e.B00106_REPLACEMENT_REFRESH_CONSENT_HEAD,deadline=e.B00106_REPLACEMENT_REFRESH_DEADLINE,deployedSha=e.B00106_REPLACEMENT_REFRESH_DEPLOYED_SHA;
+ const e=process.env,m=checkpoint?.manifest,pr=Number(e.B00106_REPLACEMENT_REFRESH_CONSENT_PR),head=e.B00106_REPLACEMENT_REFRESH_CONSENT_HEAD,deadline=e.B00106_REPLACEMENT_REFRESH_DEADLINE,deployedSha=e.B00106_REPLACEMENT_REFRESH_DEPLOYED_SHA,consentBaseSha=e.B00106_REPLACEMENT_REFRESH_CONSENT_BASE_SHA;
  if(!m||!Number.isSafeInteger(pr)||pr<1||typeof head!=='string'||!/^[a-f0-9]{40}$/.test(head)||
-  typeof deadline!=='string'||typeof deployedSha!=='string'||!/^[a-f0-9]{40}$/.test(deployedSha))fail('REFRESH_CONSENT_PR_BINDING_REQUIRED');
+  typeof deadline!=='string'||typeof deployedSha!=='string'||!/^[a-f0-9]{40}$/.test(deployedSha)||
+  typeof consentBaseSha!=='string'||!/^[a-f0-9]{40}$/.test(consentBaseSha))fail('REFRESH_CONSENT_PR_BINDING_REQUIRED');
  const expected={kind:'CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1',purpose:'master483-job05-b00106',
   intent:'AUTHORIZE_ONE_BLOCKED_REPLACEMENT_AND_ONE_RECOVERY_TO_FINAL_ACK',
   authorizationScope:'ONE_RESERVATION_ONE_INITIAL_CLAIM_ONE_FAILURE_ONE_RECOVERY_CLAIM_ONE_SOLUTION_ONE_RESULT_ONE_FINAL_ACK_ONE_ACCEPTANCE',
@@ -230,7 +231,7 @@ export async function readB00106ReplacementRefreshReviewFromCheckpoint({checkpoi
   priorCandidateSha:'52390b9007385ae152372f51cb05b5a50bec763b',priorManifestSha256:'1a2ce3e57ab958b44a783f04508bb06d6be7e4daafbd3818c6c014eb1659c30a',
   priorConfirmationRecordSha256:'ad102d86005f14ce28e681caa903d4bfd4d7160cbd0912afa1f69272c84028db',
   priorHistoricalReceiptSha256:'d041e5e8f76ee5388f544eca96919de46fe329103eb377d094a2a596584fcbcb',
-  deployedSha,candidateSha:checkpoint.candidateSha,mergeSha:checkpoint.mergeSha,manifestSha256:checkpoint.manifestSha256,
+  deployedSha,consentBaseSha,candidateSha:checkpoint.candidateSha,mergeSha:checkpoint.mergeSha,manifestSha256:checkpoint.manifestSha256,
   exclusionSha256:m.exclusionSha256,reviewEvidenceSha256:m.reviewEvidenceSha256,parentHistorySha256:m.parentHistorySha256,
   archiveHistorySha256:m.archivedHistorySha256,predecessorAcceptanceSha256:m.predecessorAcceptanceSha256,deadline};
  return readB00106ReplacementRefreshReview({expected,prNumber:pr,approvalHead:head});
