@@ -325,7 +325,7 @@ def verify_review(target, expected):
 
 
 
-def validate_b00106_refresh_manifest(spec, expected):
+def validate_b00106_refresh_manifest(spec, expected, prior_merge_sha):
     require(isinstance(spec, dict) and set(spec) == {"consentPrNumber", "approvalHead", "statement"}
             and type(spec["consentPrNumber"]) is int and 1 <= spec["consentPrNumber"] <= 999999999
             and isinstance(spec["approvalHead"], str) and SHA.fullmatch(spec["approvalHead"]),
@@ -333,7 +333,7 @@ def validate_b00106_refresh_manifest(spec, expected):
     statement = spec["statement"]
     require(isinstance(statement, dict) and set(statement) == B00106_REFRESH_STATEMENT_KEYS
             and all(statement.get(k) == v for k, v in B00106_REFRESH_FIXED.items())
-            and statement.get("deployedSha") == expected
+            and statement.get("deployedSha") == prior_merge_sha
             and all(isinstance(statement.get(k), str) and SHA.fullmatch(statement[k])
                     for k in ("deployedSha", "candidateSha", "mergeSha"))
             and statement["candidateSha"] != statement["priorCandidateSha"]
@@ -348,7 +348,7 @@ def validate_b00106_refresh_manifest(spec, expected):
 
 
 def verify_b00106_refresh_review(data, expected):
-    spec = validate_b00106_refresh_manifest(data.get("b00106RefreshActivation"), expected)
+    spec = validate_b00106_refresh_manifest(data.get("b00106RefreshActivation"), expected, data["priorMergeSha"])
     js = """import {readFileSync} from 'node:fs';
             import {readB00106ReplacementRefreshReview} from
               './artifacts/api-server/src/lib/b00106-replacement-refresh-review.mjs';
@@ -376,7 +376,7 @@ def b00106_refresh_transition(before, target, old_spec, new_spec, running, expec
     elif new_spec is not None:
         require(running != expected, "B00106_REFRESH_NO_SAME_SHA_ACTIVATION")
     if new_spec is not None:
-        validate_b00106_refresh_manifest(new_spec, expected)
+        validate_b00106_refresh_manifest(new_spec, expected, running)
         statement = new_spec["statement"]
         require(statement["candidateSha"] == target.get(SOURCE)
                 and statement["mergeSha"] == target.get(REVIEW+"MERGE"),
@@ -512,7 +512,7 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
         validate_job08_manifest(data["job08Activation"])
     if "b00106RefreshActivation" in data:
         require("job08Activation" not in data, "HOLD_MULTIPLE_ACTIVATIONS")
-        validate_b00106_refresh_manifest(data["b00106RefreshActivation"], expected)
+        validate_b00106_refresh_manifest(data["b00106RefreshActivation"], expected, data["priorMergeSha"])
     return data, path, stamp, transition_stamp
 
 
