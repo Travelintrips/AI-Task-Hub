@@ -557,7 +557,8 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
         transition_stamp = verify_legacy_replacement_exclusion_backup(prior[field])
     allowed_shapes = (keys, keys | {"job08Activation"},
                       keys | {"b00106RefreshActivation"},
-                      keys | {"b00106DisableOnly"})
+                      keys | {"b00106DisableOnly"},
+                      keys | {"b00106DisableOnly", "reviewedMergeSha"})
     require(isinstance(data, dict) and set(data) in allowed_shapes
             and data["kind"] == "CST_DEV_INDEPENDENT_HOLD_RELEASE"
             and data["version"] == 1 and data["environment"] == "CST-DEV"
@@ -580,12 +581,22 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
         require("job08Activation" not in data and "b00106RefreshActivation" not in data,
                 "HOLD_MULTIPLE_ACTIVATIONS")
         validate_b00106_disable_only_manifest(data["b00106DisableOnly"], data)
+    if "reviewedMergeSha" in data:
+        require("b00106DisableOnly" in data and SHA.fullmatch(data["reviewedMergeSha"]),
+                "HOLD_REVIEWED_MERGE_SHA")
     return data, path, stamp, transition_stamp
 
 
 def verify_hold_review(data, expected):
-    # Reuse the scoped read-only GitHub App, not the B001-06 database observer.
-    # Both the independently reviewed candidate and exact merged SHA must pass.
+    # The approval remains pinned to the exact reviewed PR merge. A later
+    # planner-only descendant may carry the release forward, but must prove
+    # ancestry from that approved merge before using its review evidence.
+    reviewed_merge = data.get("reviewedMergeSha", expected)
+    require(SHA.fullmatch(reviewed_merge), "HOLD_REVIEW_MERGE_SHA")
+    try:
+        output("git", "merge-base", "--is-ancestor", reviewed_merge, expected)
+    except (OSError, subprocess.SubprocessError):
+        raise Hold("HOLD_REVIEW_RELEASE_ANCESTRY") from None
     js = """import { readIndependentDevHoldReview } from
             './artifacts/api-server/src/lib/b00106-recovery-github-review.mjs';
             const [number, candidateSha, expectedMergeSha] = process.argv.slice(1);
@@ -596,7 +607,7 @@ def verify_hold_review(data, expected):
         clean.update(AUTH_ENV, APP_ENV="development", NODE_ENV="development",
                      CREDENTIALS_DIRECTORY=AUTH_ROOT_DIR)
         subprocess.check_output(("node", "--input-type=module", "-e", js,
-            str(data["prNumber"]), data["candidateSha"], expected), env=clean,
+            str(data["prNumber"]), data["candidateSha"], reviewed_merge), env=clean,
             stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
     except (OSError, subprocess.SubprocessError):
         raise Hold("HOLD_REVIEW_UNAVAILABLE_OR_INVALID") from None
