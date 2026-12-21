@@ -85,6 +85,10 @@ B00106_REFRESH_KEYS = frozenset(set(B00106_REFRESH_ON) | {
     B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE, B00106_REFRESH_DEPLOYED_SHA,
     B00106_REFRESH_CONSENT_BASE_SHA,
 })
+# A one-release, disable-only transition. This is deliberately the exact set
+# already observed active on CST-DEV; it can never turn any flag on.
+B00106_DISABLE_ONLY_KEYS = frozenset(B00106_REFRESH_ON)
+B00106_DISABLE_ONLY_CONSENT_REF = "owner-chat-approval-2026-12-22"
 B00106_REFRESH_FIXED = {
     "kind": "CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1",
     "purpose": "master483-job05-b00106",
@@ -371,7 +375,7 @@ def verify_b00106_refresh_review(data, expected):
         raise Hold("B00106_REFRESH_OWNER_REVIEW_UNAVAILABLE_OR_INVALID") from None
 
 
-def b00106_refresh_transition(before, target, old_spec, new_spec, running, expected, prior_merge_sha=None):
+def b00106_refresh_transition(before, target, old_spec, new_spec, running, expected, prior_merge_sha=None, disable_only=False):
     if old_spec is not None and new_spec is not None:
         require(running == expected and old_spec == new_spec, "B00106_REFRESH_NO_REACTIVATION")
     elif old_spec is not None:
@@ -394,7 +398,9 @@ def b00106_refresh_transition(before, target, old_spec, new_spec, running, expec
         wanted = B00106_REFRESH_ON[key] if new_spec is not None else "false"
         require(target.get(key) == wanted, "B00106_REFRESH_ACTION_SCOPE")
         if old_spec is None:
-            require(before.get(key) in (None, "false"), "B00106_REFRESH_PRIOR_ACTION_ACTIVE")
+            require(before.get(key) in (None, "false") or
+                    (disable_only and key in B00106_DISABLE_ONLY_KEYS and before.get(key) == "true"),
+                    "B00106_REFRESH_PRIOR_ACTION_ACTIVE")
     consent_values = {
         B00106_REFRESH_CONSENT_PR: str(new_spec["consentPrNumber"]) if new_spec else None,
         B00106_REFRESH_CONSENT_HEAD: new_spec["approvalHead"] if new_spec else None,
@@ -486,6 +492,49 @@ def verify_legacy_replacement_exclusion_backup(expected_sha256):
     return stamp
 
 
+def validate_b00106_disable_only_manifest(spec, release):
+    expected = sorted(B00106_DISABLE_ONLY_KEYS)
+    require(isinstance(spec, dict)
+            and set(spec) == {"kind", "priorMergeSha", "priorImageId", "keys",
+                              "priorTrueKeys", "ownerConsentRef"}
+            and spec.get("kind") == "CST_DEV_B00106_DISABLE_ONLY_V1"
+            and spec.get("priorMergeSha") == release.get("priorMergeSha")
+            and spec.get("priorImageId") == release.get("priorImageId")
+            and spec.get("keys") == expected
+            and spec.get("priorTrueKeys") == expected
+            and spec.get("ownerConsentRef") == B00106_DISABLE_ONLY_CONSENT_REF,
+            "B00106_DISABLE_ONLY_MANIFEST")
+
+
+def b00106_disable_only_transition(before, target, spec, release, running, expected,
+                                   same_release=False):
+    if spec is None:
+        return frozenset()
+    validate_b00106_disable_only_manifest(spec, release)
+    keys = B00106_DISABLE_ONLY_KEYS
+    if same_release:
+        require(all(before.get(k) == "false" and target.get(k) == "false" for k in keys),
+                "B00106_DISABLE_ONLY_CURRENT")
+    else:
+        require(release.get("priorMergeSha") == running
+                and release.get("mergeSha") == expected
+                and all(before.get(k) == "true" for k in keys)
+                and all(target.get(k) == "false" for k in keys),
+                "B00106_DISABLE_ONLY_TRANSITION")
+        active = sorted(k for k, value in before.items()
+                        if ("B00106" in k or "B00107" in k)
+                        and value.lower() == "true"
+                        and k not in {HOLD_MARKER, "B00106_GITHUB_APP_REVIEW_AUTH_ENABLED"})
+        require(active == spec["priorTrueKeys"], "B00106_DISABLE_ONLY_UNEXPECTED_ACTIVE")
+        require(target.get(B00106_SOURCE_MERGE) == expected
+                and before.get(B00106_SOURCE_MERGE) in (None, running),
+                "B00106_DISABLE_ONLY_SOURCE_BINDING")
+    require(target.get("B00106_SUCCESSOR_OTP_HTTP_ENABLED") == "false"
+            and all(target.get(k) == "false" for k in JOB08_OFF),
+            "B00106_DISABLE_ONLY_GLOBAL_OR_OTP_GATE")
+    return keys
+
+
 def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False):
     path = HOLD_ROOT / ("release-" + expected) / "release.json"
     stamp = protected_hold(path)
@@ -506,8 +555,10 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
                 and re.fullmatch(r"[a-f0-9]{64}", prior[field]),
                 "HOLD_LEGACY_AUTHORITY_TRANSITION")
         transition_stamp = verify_legacy_replacement_exclusion_backup(prior[field])
-    require(isinstance(data, dict) and set(data) in (keys, keys | {"job08Activation"},
-            keys | {"b00106RefreshActivation"})
+    allowed_shapes = (keys, keys | {"job08Activation"},
+                      keys | {"b00106RefreshActivation"},
+                      keys | {"b00106DisableOnly"})
+    require(isinstance(data, dict) and set(data) in allowed_shapes
             and data["kind"] == "CST_DEV_INDEPENDENT_HOLD_RELEASE"
             and data["version"] == 1 and data["environment"] == "CST-DEV"
             and data["mergeSha"] == expected
@@ -522,8 +573,13 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
     if "job08Activation" in data:
         validate_job08_manifest(data["job08Activation"])
     if "b00106RefreshActivation" in data:
-        require("job08Activation" not in data, "HOLD_MULTIPLE_ACTIVATIONS")
+        require("job08Activation" not in data and "b00106DisableOnly" not in data,
+                "HOLD_MULTIPLE_ACTIVATIONS")
         validate_b00106_refresh_manifest(data["b00106RefreshActivation"], expected, data["priorMergeSha"])
+    if "b00106DisableOnly" in data:
+        require("job08Activation" not in data and "b00106RefreshActivation" not in data,
+                "HOLD_MULTIPLE_ACTIVATIONS")
+        validate_b00106_disable_only_manifest(data["b00106DisableOnly"], data)
     return data, path, stamp, transition_stamp
 
 
@@ -648,11 +704,6 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     require(held == hold_layer(extra[-1]), "HOLD_ACTIVE_LAYER")
     require(auth_state(before, old) and current["Config"].get("User") == "node"
             and live["Config"].get("User") == "node", "HOLD_AUTH_REQUIRED")
-    require(all(before.get(k) == "false" for k in (
-        "AI_TASK_DEV_B00106_EXECUTE", "AI_TASK_DEV_B00106_WORKER_EXECUTE",
-        "AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED", "B00106_SUCCESSOR_COORDINATOR_ENABLED",
-        "B00106_SUCCESSOR_RECEIVER_EXECUTE", "AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED")),
-        "HOLD_PRIOR_EXECUTION_NOT_OFF")
     authority = hold_authority(before)
     keys = auth_custody()
     core = check_core_off()
@@ -662,7 +713,19 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     old_authority_transition_stamp = None
     new_spec = manifest.get("job08Activation")
     new_b00106 = manifest.get("b00106RefreshActivation")
-    require(not (new_spec is not None and new_b00106 is not None), "HOLD_MULTIPLE_ACTIVATIONS")
+    new_disable = manifest.get("b00106DisableOnly")
+    require(not (new_spec is not None and new_b00106 is not None)
+            and not (new_disable is not None and (new_spec is not None or new_b00106 is not None)),
+            "HOLD_MULTIPLE_ACTIVATIONS")
+    if new_disable is None:
+        require(all(before.get(k) == "false" for k in (
+            "AI_TASK_DEV_B00106_EXECUTE", "AI_TASK_DEV_B00106_WORKER_EXECUTE",
+            "AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED", "B00106_SUCCESSOR_COORDINATOR_ENABLED",
+            "B00106_SUCCESSOR_RECEIVER_EXECUTE", "AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED")),
+            "HOLD_PRIOR_EXECUTION_NOT_OFF")
+    else:
+        require(held, "B00106_DISABLE_ONLY_PRIOR_HOLD_REQUIRED")
+        validate_b00106_disable_only_manifest(new_disable, manifest)
     require(held or new_spec is None, "JOB08_PRIOR_HOLD_REQUIRED")
     require(held or new_b00106 is None, "B00106_REFRESH_PRIOR_HOLD_REQUIRED")
     if held:
@@ -677,7 +740,9 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
         previous_overlay_stamp = protected_hold(previous_overlay)
         if running == expected:
             delta = job08_transition(before, before, old_spec, new_spec, running, expected, core)
-            b00106_delta = b00106_refresh_transition(before, before, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"])
+            b00106_delta = b00106_refresh_transition(before, before, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"], disable_only=new_disable is not None)
+            b00106_disable_only_transition(before, before, new_disable, manifest, running, expected,
+                                           same_release=True)
             validate_hold_env(before, before, delta, b00106_delta,
                               expected if before.get(B00106_SOURCE_MERGE) else None, running)
             verify_hold_review(manifest, expected)
@@ -724,7 +789,8 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     target = {**defaults, **new["environment"]}
     require(auth_state(target, new), "HOLD_AUTH_REQUIRED")
     delta = job08_transition(before, target, old_spec, new_spec, running, expected, core)
-    b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"])
+    b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"], disable_only=new_disable is not None)
+    disable_delta = b00106_disable_only_transition(before, target, new_disable, manifest, running, expected)
     validate_hold_env(before, target, delta, b00106_delta, expected, running)
     require(authority == hold_authority(target), "HOLD_AUTHORITY_CHANGED")
     verify_hold_review(manifest, expected)
@@ -739,7 +805,8 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
             "HOLD_EVIDENCE_CHANGED")
     ids = [protected(Path(f)) for f in extra]
     fingerprint = digest(json.dumps([ids, stamp, overlay_stamp, old_stamp, previous_overlay_stamp,
-                                     old_authority_transition_stamp, keys, authority, core]).encode())
+                                     old_authority_transition_stamp, keys, authority, core,
+                                     sorted(disable_delta)]).encode())
     return ["PRESERVE "+live["Id"]+" "+new["image"]+" "+fingerprint, *new_extra]
 
 
