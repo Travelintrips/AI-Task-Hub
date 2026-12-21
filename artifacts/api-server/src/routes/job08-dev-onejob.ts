@@ -127,7 +127,7 @@ router.post(base+"/register",...ownerGuards,async(req,res)=>{
       // Security-definer SQL owns atomic exact-task creation + singleton binding.
       // The caller cannot supply task id, title, scope, SHA, deadline or approval ref.
       const ref=randomBytes(32).toString("hex");
-      const deadline=new Date(Date.now()+10*60_000).toISOString();
+      const deadline=new Date(Math.min(Date.now()+10*60_000,Date.parse(process.env.JOB08_DEV_ACTIVATION_EXPIRES_AT!))).toISOString();
       const r=await client.query("SELECT job08_dev.register($1::uuid,$2::text,$3::text,$4::text,$5::timestamptz) AS registration",[configuredJobId(),ref,approver,buildSha,deadline]);
       const persisted=await singleton(client);
       if(!r.rows[0]?.registration||persisted===null)throw Error("JOB08_BINDING_INVALID");
