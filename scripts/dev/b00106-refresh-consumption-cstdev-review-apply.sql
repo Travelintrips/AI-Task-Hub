@@ -93,6 +93,64 @@ BEGIN
  OR e.payload->>'candidateSha' IS DISTINCT FROM r.candidate_sha
  OR e.payload->>'refreshProofDomain' IS DISTINCT FROM 'CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1'
  OR e.payload->>'mergeSha' IS DISTINCT FROM r.merge_sha
+ OR e.payload->>'refreshDeployedSha' !~ '^[a-f0-9]{40}
+ OR e.payload->>'refreshApprovalPr' IS DISTINCT FROM r.approval_pr::text
+ OR e.payload->>'refreshReviewId' IS DISTINCT FROM r.review_id::text
+ OR e.payload->>'refreshOwnerId' IS DISTINCT FROM r.owner_id::text
+ OR (e.payload->>'refreshReviewedAt')::timestamptz IS DISTINCT FROM r.reviewed_at
+ OR (e.payload->>'refreshDeadline')::timestamptz IS DISTINCT FROM r.deadline
+ OR e.payload->>'authorizationScope' IS DISTINCT FROM r.authorization_scope
+ OR e.payload->>'maxReservations' IS DISTINCT FROM r.max_reservations::text
+ OR e.payload->>'maxInitialClaims' IS DISTINCT FROM r.max_initial_claims::text
+ OR e.payload->>'maxFailures' IS DISTINCT FROM r.max_failures::text
+ OR e.payload->>'maxRecoveryClaims' IS DISTINCT FROM r.max_recovery_claims::text
+ OR e.payload->>'maxSolutions' IS DISTINCT FROM r.max_solutions::text
+ OR e.payload->>'maxResults' IS DISTINCT FROM r.max_results::text
+ OR e.payload->>'maxFinalAcks' IS DISTINCT FROM r.max_final_acks::text
+ OR e.payload->>'maxAcceptances' IS DISTINCT FROM r.max_acceptances::text
+ OR e.payload->>'globalWorkers' IS DISTINCT FROM 'false'
+ OR e.payload->>'productionChanges' IS DISTINCT FROM 'false'
+ OR e.payload->>'grantsClaim' IS DISTINCT FROM 'false' OR e.payload->>'grantsExecution' IS DISTINCT FROM 'false' OR e.payload->>'grantsAck' IS DISTINCT FROM 'false'
+ OR e.received_at<r.reviewed_at OR e.received_at>=r.deadline
+ OR abs(extract(epoch FROM(e.received_at-r.consumed_at)))>5
+ OR NOT EXISTS(SELECT 1 FROM ai_task_bridge.jobs WHERE id=r.replacement_id AND status='BLOCKED' AND owner IS NULL AND lease_token IS NULL AND lease_until IS NULL AND callback_id IS NULL AND result_verified_at IS NULL)
+ THEN RAISE EXCEPTION 'B00106 refresh: reservation binding mismatch'; END IF;
+ RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION ai_task_bridge.b00106_refresh_match() FROM PUBLIC,anon,authenticated,service_role,ai_task_b00106_owner_approval_reader_dev,ai_task_b00106_observer_dev;
+CREATE CONSTRAINT TRIGGER b00106_refresh_ledger_match AFTER INSERT ON ai_task_bridge.b00106_replacement_refresh_consumption DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ai_task_bridge.b00106_refresh_match();
+CREATE CONSTRAINT TRIGGER b00106_refresh_event_match AFTER INSERT ON ai_task_bridge.job_events DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.event_id='b00106-successor-replacement-reserved-v1:279452c5-0ba9-4ddc-8666-b4bd6aa58819' AND NEW.payload ? 'refreshProofSha256') EXECUTE FUNCTION ai_task_bridge.b00106_refresh_match();
+COMMIT;
+
+ OR e.payload->>'refreshConsentBaseSha' !~ '^[a-f0-9]{40}
+ OR e.payload->>'refreshApprovalPr' IS DISTINCT FROM r.approval_pr::text
+ OR e.payload->>'refreshReviewId' IS DISTINCT FROM r.review_id::text
+ OR e.payload->>'refreshOwnerId' IS DISTINCT FROM r.owner_id::text
+ OR (e.payload->>'refreshReviewedAt')::timestamptz IS DISTINCT FROM r.reviewed_at
+ OR (e.payload->>'refreshDeadline')::timestamptz IS DISTINCT FROM r.deadline
+ OR e.payload->>'authorizationScope' IS DISTINCT FROM r.authorization_scope
+ OR e.payload->>'maxReservations' IS DISTINCT FROM r.max_reservations::text
+ OR e.payload->>'maxInitialClaims' IS DISTINCT FROM r.max_initial_claims::text
+ OR e.payload->>'maxFailures' IS DISTINCT FROM r.max_failures::text
+ OR e.payload->>'maxRecoveryClaims' IS DISTINCT FROM r.max_recovery_claims::text
+ OR e.payload->>'maxSolutions' IS DISTINCT FROM r.max_solutions::text
+ OR e.payload->>'maxResults' IS DISTINCT FROM r.max_results::text
+ OR e.payload->>'maxFinalAcks' IS DISTINCT FROM r.max_final_acks::text
+ OR e.payload->>'maxAcceptances' IS DISTINCT FROM r.max_acceptances::text
+ OR e.payload->>'globalWorkers' IS DISTINCT FROM 'false'
+ OR e.payload->>'productionChanges' IS DISTINCT FROM 'false'
+ OR e.payload->>'grantsClaim' IS DISTINCT FROM 'false' OR e.payload->>'grantsExecution' IS DISTINCT FROM 'false' OR e.payload->>'grantsAck' IS DISTINCT FROM 'false'
+ OR e.received_at<r.reviewed_at OR e.received_at>=r.deadline
+ OR abs(extract(epoch FROM(e.received_at-r.consumed_at)))>5
+ OR NOT EXISTS(SELECT 1 FROM ai_task_bridge.jobs WHERE id=r.replacement_id AND status='BLOCKED' AND owner IS NULL AND lease_token IS NULL AND lease_until IS NULL AND callback_id IS NULL AND result_verified_at IS NULL)
+ THEN RAISE EXCEPTION 'B00106 refresh: reservation binding mismatch'; END IF;
+ RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION ai_task_bridge.b00106_refresh_match() FROM PUBLIC,anon,authenticated,service_role,ai_task_b00106_owner_approval_reader_dev,ai_task_b00106_observer_dev;
+CREATE CONSTRAINT TRIGGER b00106_refresh_ledger_match AFTER INSERT ON ai_task_bridge.b00106_replacement_refresh_consumption DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ai_task_bridge.b00106_refresh_match();
+CREATE CONSTRAINT TRIGGER b00106_refresh_event_match AFTER INSERT ON ai_task_bridge.job_events DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.event_id='b00106-successor-replacement-reserved-v1:279452c5-0ba9-4ddc-8666-b4bd6aa58819' AND NEW.payload ? 'refreshProofSha256') EXECUTE FUNCTION ai_task_bridge.b00106_refresh_match();
+COMMIT;
+
  OR e.payload->>'refreshApprovalHead' IS DISTINCT FROM r.approval_head
  OR e.payload->>'refreshApprovalPr' IS DISTINCT FROM r.approval_pr::text
  OR e.payload->>'refreshReviewId' IS DISTINCT FROM r.review_id::text
