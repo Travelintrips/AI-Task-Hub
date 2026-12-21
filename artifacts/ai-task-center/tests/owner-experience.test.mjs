@@ -6,6 +6,7 @@ const root = new URL("../", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), "utf8");
 const dashboard = read("src/pages/owner-dashboard.tsx");
 const board = read("src/pages/ai-task-board.tsx");
+const notificationsBell = read("src/components/notifications-bell.tsx");
 const layout = read("src/components/layout/app-layout.tsx");
 const detail = read("src/pages/ai-task-detail.tsx");
 const messages = read("src/pages/messages.tsx");
@@ -89,4 +90,23 @@ test("legacy work views and setup remain readable in Indonesian", () => {
   assert.ok(unifiedDashboard.includes("Ringkasan Pekerjaan"));
   assert.ok(unifiedDashboard.includes("Buat / Kelola Pekerjaan"));
   assert.ok(unifiedDashboard.includes("Tanda Terima (ACK) Terverifikasi"));
+});
+
+
+test("Owner summary and recent work use the same active/archive visibility as the work list", () => {
+  assert.match(dashboard, /fetch\\("\/api\\/ai-tasks\\/storage"/);
+  assert.match(dashboard, /storageMap\\.get\\(task\\.id\\) \\?\\? "active"/);
+  assert.match(dashboard, /storageQuery\\.isSuccess/);
+  assert.match(dashboard, /const keys = activeTasks\\.map/);
+  assert.match(dashboard, /\\[\\.\\.\\.activeTasks\\]/);
+  assert.match(board, /storageMap\\.get\\(t\\.id\\) \\?\\? "active"/);
+});
+
+test("notification bell uses Indonesian wording and relative-date locale", () => {
+  assert.match(notificationsBell, /import \\{ id \\} from "date-fns\\/locale"/);
+  assert.match(notificationsBell, /locale: id/);
+  assert.match(notificationsBell, /Pekerjaan baru dari WhatsApp/);
+  assert.match(notificationsBell, /Pekerjaan prioritas tinggi/);
+  assert.match(notificationsBell, /Pekerjaan #\\$\\{data\\.taskId\\}/);
+  assert.doesNotMatch(notificationsBell, /Task baru dari WhatsApp|Task prioritas tinggi/);
 });
