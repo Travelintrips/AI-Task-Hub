@@ -12,6 +12,7 @@ import {
 } from "@workspace/api-client-react";
 import { Task, TaskInputPriority, TaskInputStatus } from "@workspace/api-zod";
 import { format } from "date-fns";
+import { id as localeId } from "date-fns/locale";
 import { Link } from "wouter";
 
 import { Button } from "@/components/ui/button";
@@ -28,7 +29,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 
 const taskSchema = z.object({
-  title: z.string().min(1, "Title is required"),
+  title: z.string().min(1, "Judul pekerjaan wajib diisi."),
   description: z.string().optional(),
   priority: z.enum(["low", "medium", "high", "urgent"]),
   status: z.enum(["pending", "in_progress", "completed", "cancelled"]).optional(),
@@ -71,13 +72,13 @@ export default function Tasks() {
       { data: values as any },
       {
         onSuccess: () => {
-          toast({ title: "Task created successfully" });
+          toast({ title: "Pekerjaan berhasil dibuat" });
           queryClient.invalidateQueries({ queryKey: getListTasksQueryKey() });
           setIsCreateOpen(false);
           form.reset();
         },
         onError: () => {
-          toast({ title: "Failed to create task", variant: "destructive" });
+          toast({ title: "Gagal membuat pekerjaan", variant: "destructive" });
         },
       }
     );
@@ -86,14 +87,14 @@ export default function Tasks() {
   return (
     <div className="p-8 max-w-7xl mx-auto w-full space-y-6">
       <div className="flex justify-between items-center">
-        <h1 className="text-3xl font-bold tracking-tight">Tasks</h1>
+        <h1 className="text-3xl font-bold tracking-tight">Pekerjaan</h1>
         <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
           <DialogTrigger asChild>
-            <Button data-testid="button-create-task">Create Task</Button>
+            <Button data-testid="button-create-task">Buat Pekerjaan</Button>
           </DialogTrigger>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Create New Task</DialogTitle>
+              <DialogTitle>Buat Pekerjaan Baru</DialogTitle>
             </DialogHeader>
             <Form {...form}>
               <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
@@ -102,9 +103,9 @@ export default function Tasks() {
                   name="title"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Title</FormLabel>
+                      <FormLabel>Judul</FormLabel>
                       <FormControl>
-                        <Input placeholder="Task title" {...field} data-testid="input-task-title" />
+                        <Input placeholder="Judul pekerjaan" {...field} data-testid="input-task-title" />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -115,9 +116,9 @@ export default function Tasks() {
                   name="description"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Description</FormLabel>
+                      <FormLabel>Deskripsi</FormLabel>
                       <FormControl>
-                        <Input placeholder="Description" {...field} data-testid="input-task-description" />
+                        <Input placeholder="Keterangan pekerjaan" {...field} data-testid="input-task-description" />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -129,18 +130,18 @@ export default function Tasks() {
                     name="priority"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Priority</FormLabel>
+                        <FormLabel>Prioritas</FormLabel>
                         <Select onValueChange={field.onChange} defaultValue={field.value}>
                           <FormControl>
                             <SelectTrigger data-testid="select-task-priority">
-                              <SelectValue placeholder="Select priority" />
+                              <SelectValue placeholder="Pilih prioritas" />
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
-                            <SelectItem value="low">Low</SelectItem>
-                            <SelectItem value="medium">Medium</SelectItem>
-                            <SelectItem value="high">High</SelectItem>
-                            <SelectItem value="urgent">Urgent</SelectItem>
+                            <SelectItem value="low">Rendah</SelectItem>
+                            <SelectItem value="medium">Sedang</SelectItem>
+                            <SelectItem value="high">Tinggi</SelectItem>
+                            <SelectItem value="urgent">Mendesak</SelectItem>
                           </SelectContent>
                         </Select>
                         <FormMessage />
@@ -152,11 +153,11 @@ export default function Tasks() {
                     name="assigneeId"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Assignee</FormLabel>
+                        <FormLabel>Penanggung Jawab</FormLabel>
                         <Select onValueChange={field.onChange} defaultValue={field.value?.toString()}>
                           <FormControl>
                             <SelectTrigger data-testid="select-task-assignee">
-                              <SelectValue placeholder="Unassigned" />
+                              <SelectValue placeholder="Belum ditugaskan" />
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
@@ -173,7 +174,7 @@ export default function Tasks() {
                   />
                 </div>
                 <Button type="submit" className="w-full" disabled={createTask.isPending} data-testid="button-submit-task">
-                  {createTask.isPending ? "Creating..." : "Create Task"}
+                  {createTask.isPending ? "Membuat..." : "Buat Pekerjaan"}
                 </Button>
               </form>
             </Form>
@@ -184,14 +185,14 @@ export default function Tasks() {
       <div className="flex gap-4 items-center mb-6">
         <Select value={statusFilter} onValueChange={setStatusFilter}>
           <SelectTrigger className="w-[180px]" data-testid="select-filter-status">
-            <SelectValue placeholder="All Statuses" />
+            <SelectValue placeholder="Semua Status" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Statuses</SelectItem>
-            <SelectItem value="pending">Pending</SelectItem>
-            <SelectItem value="in_progress">In Progress</SelectItem>
-            <SelectItem value="completed">Completed</SelectItem>
-            <SelectItem value="cancelled">Cancelled</SelectItem>
+            <SelectItem value="all">Semua Status</SelectItem>
+            <SelectItem value="pending">Menunggu</SelectItem>
+            <SelectItem value="in_progress">Sedang dikerjakan</SelectItem>
+            <SelectItem value="completed">Selesai</SelectItem>
+            <SelectItem value="cancelled">Dibatalkan</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -201,12 +202,12 @@ export default function Tasks() {
           <TableHeader>
             <TableRow>
               <TableHead>ID</TableHead>
-              <TableHead>Title</TableHead>
+              <TableHead>Judul Pekerjaan</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead>Priority</TableHead>
-              <TableHead>Assignee</TableHead>
-              <TableHead>Created</TableHead>
-              <TableHead className="text-right">Action</TableHead>
+              <TableHead>Prioritas</TableHead>
+              <TableHead>Penanggung Jawab</TableHead>
+              <TableHead>Dibuat</TableHead>
+              <TableHead className="text-right">Tindakan</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -225,7 +226,7 @@ export default function Tasks() {
             ) : tasks?.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
-                  No tasks found.
+                  Belum ada pekerjaan.
                 </TableCell>
               </TableRow>
             ) : (
@@ -235,7 +236,7 @@ export default function Tasks() {
                   <TableCell className="font-medium">{task.title}</TableCell>
                   <TableCell>
                     <Badge variant={task.status === "completed" ? "default" : "secondary"}>
-                      {task.status.replace("_", " ")}
+                      {({ pending: "Menunggu", in_progress: "Sedang dikerjakan", completed: "Selesai", cancelled: "Dibatalkan" } as Record<string, string>)[task.status] ?? task.status}
                     </Badge>
                   </TableCell>
                   <TableCell>
@@ -243,13 +244,13 @@ export default function Tasks() {
                       {task.priority}
                     </Badge>
                   </TableCell>
-                  <TableCell>{task.assigneeName || <span className="text-muted-foreground italic">Unassigned</span>}</TableCell>
+                  <TableCell>{task.assigneeName || <span className="text-muted-foreground italic" >Belum ditugaskan</span>}</TableCell>
                   <TableCell className="text-muted-foreground text-sm">
-                    {format(new Date(task.createdAt), "MMM d, yyyy")}
+                    {format(new Date(task.createdAt), "d MMM yyyy", { locale: localeId })}
                   </TableCell>
                   <TableCell className="text-right">
                     <Button variant="ghost" size="sm" asChild>
-                      <Link href={`/tasks/${task.id}`} data-testid={`link-task-${task.id}`}>View</Link>
+                      <Link href={`/tasks/${task.id}`} data-testid={`link-task-${task.id}`}>Lihat</Link>
                     </Button>
                   </TableCell>
                 </TableRow>

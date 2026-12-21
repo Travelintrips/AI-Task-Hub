@@ -494,7 +494,7 @@ function AddTaskDialog({
             />
           </div>
 
-          {/* Customer */}
+          {/* Pelanggan */}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="customerName">Nama Pelanggan</Label>
@@ -553,7 +553,7 @@ function AddTaskDialog({
             <Label htmlFor="description">Deskripsi</Label>
             <Textarea
               id="description"
-              placeholder="Detail tambahan tentang task ini..."
+              placeholder="Keterangan tambahan tentang pekerjaan ini..."
               value={form.description}
               onChange={set("description")}
               rows={3}
@@ -594,6 +594,9 @@ export default function AiTaskBoard() {
   const initialParams = useMemo(() => new URLSearchParams(window.location.search), []);
   const initialStatus = initialParams.get("status");
   const initialView = initialParams.get("view");
+  const requestedOwnerFilter = initialParams.get("ownerFilter");
+  const validOwnerFilters = ["all", "fresh", "working", "completed", "attention"] as const;
+  type OwnerFilter = typeof validOwnerFilters[number];
 
   const [search, setSearch]           = useState("");
   const [debouncedSearch, setDebounced] = useState("");
@@ -602,6 +605,9 @@ export default function AiTaskBoard() {
   const [priorityFilter, setPriority] = useState("all");
   const [statusFilter,   setStatus]   = useState(
     initialStatus && (STATUSES as readonly string[]).includes(initialStatus) ? initialStatus : "all",
+  );
+  const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>(
+    validOwnerFilters.includes(requestedOwnerFilter as OwnerFilter) ? requestedOwnerFilter as OwnerFilter : "all",
   );
   const [dateFrom,       setDateFrom] = useState("");
   const [dateTo,         setDateTo]   = useState("");
@@ -668,6 +674,17 @@ export default function AiTaskBoard() {
     if (initialView === "active" && storageView === "active") {
       result = result.filter((t) => !["Completed", "Cancelled"].includes(normalizeStatus(t.status)));
     }
+    if (ownerFilter !== "all") {
+      const statusGroups: Record<Exclude<OwnerFilter, "all">, string[]> = {
+        fresh: ["new", "new_inquiry", "pending"],
+        working: ["assigned", "in_progress", "processing", "waiting_customer", "waiting_vendor"],
+        completed: ["completed", "done", "paid"],
+        attention: ["failed", "blocked", "error", "needs_attention"],
+      };
+      result = result.filter((task) => statusGroups[ownerFilter].includes(
+        task.status.trim().toLowerCase().replace(/[\s-]+/g, "_"),
+      ));
+    }
     if (statusFilter !== "all") {
       result = result.filter((t) => normalizeStatus(t.status) === statusFilter);
     }
@@ -683,7 +700,7 @@ export default function AiTaskBoard() {
       );
     }
     return result;
-  }, [allTasks, debouncedSearch, statusFilter, initialView, storageView, storageMap, storageUnavailable, storageLoading]);
+  }, [allTasks, debouncedSearch, statusFilter, ownerFilter, initialView, storageView, storageMap, storageUnavailable, storageLoading]);
 
   const selectedNotCompleted = storageView === "active" ? selectedIds.filter(id => { const task = allTasks.find(t=>t.id===id); return !task || !canArchiveTask(task, executionMapData?.byTask[String(id)]); }).length : 0;
 
@@ -698,10 +715,17 @@ export default function AiTaskBoard() {
 
   function resetAllFilters() {
     setCategory("all"); setDivision("all"); setPriority("all");
-    setDateFrom(""); setDateTo(""); setStatus("all"); setSearch("");
+    setDateFrom(""); setDateTo(""); setStatus("all"); setOwnerFilter("all"); setSearch("");
   }
 
-  const hasFilters = activeServerFilters.length > 0 || statusFilter !== "all" || initialView === "active" || search;
+  const hasFilters = activeServerFilters.length > 0 || statusFilter !== "all" || ownerFilter !== "all" || initialView === "active" || search;
+  const ownerFilterLabels: Record<OwnerFilter, string> = {
+    all: "Semua pekerjaan",
+    fresh: "Baru masuk",
+    working: "Sedang dikerjakan",
+    completed: "Sudah selesai",
+    attention: "Perlu perhatian",
+  };
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -738,7 +762,7 @@ export default function AiTaskBoard() {
           ))}
           <label className="flex items-center gap-1 text-xs text-gray-600"><input type="checkbox" checked={filtered.length>0 && filtered.every(t=>selectedIds.includes(t.id))} onChange={e=>setSelectedIds(e.target.checked?filtered.map(t=>t.id):[])} /> Pilih Semua</label>
           {storageUnavailable && <span role="alert" className="text-xs text-red-600">Arsip belum tersedia. Pekerjaan disembunyikan sementara agar tidak terjadi kesalahan.</span>}
-          {storageLoading && <span className="text-xs text-gray-500">Memuat status arsip…</span>}
+          {storageLoading && <span className="text-xs text-gray-500">Memuat informasi arsip…</span>}
           <span className="text-xs text-gray-500">{selectedIds.length} dipilih</span>
           {selectedNotCompleted>0 && <span role="status" className="text-xs text-amber-700">{selectedNotCompleted} pekerjaan belum selesai dan diverifikasi; belum dapat diarsipkan atau dipindahkan</span>}
           {storageView==="active" ? <>
@@ -748,11 +772,15 @@ export default function AiTaskBoard() {
           {storageError && <span role="alert" className="text-xs text-red-600">{storageError}</span>}
         </div>
         {/* Status summary cards */}
-        <StatusCards tasks={allTasks} activeFilter={statusFilter} onFilter={setStatus} />
+        <StatusCards
+          tasks={allTasks}
+          activeFilter={statusFilter}
+          onFilter={(nextStatus) => { setStatus(nextStatus); setOwnerFilter("all"); }}
+        />
 
         <BridgeJobVisibility location="ai-tasks" />
 
-        {/* Search + Filter bar */}
+        {/* Pencarian dan penyaringan */}
         <label className="flex items-center gap-2 text-xs text-gray-600">
           <input type="checkbox" checked={showTechnicalDetails} onChange={(event) => setShowTechnicalDetails(event.target.checked)} />
           Tampilkan informasi tambahan
@@ -778,7 +806,7 @@ export default function AiTaskBoard() {
             )}
           </div>
 
-          {/* Filter dropdown */}
+          {/* Pilihan penyaringan */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -885,7 +913,7 @@ export default function AiTaskBoard() {
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* Reset semua */}
+          {/* Hapus semua penyaringan */}
           {hasFilters && (
             <Button variant="ghost" size="sm" className="h-8 text-xs text-gray-500 gap-1" onClick={resetAllFilters}>
               <X className="w-3 h-3" /> Hapus Semua
@@ -893,9 +921,12 @@ export default function AiTaskBoard() {
           )}
         </div>
 
-        {/* Active filter badges */}
-        {(activeServerFilters.length > 0 || statusFilter !== "all") && (
+        {/* Penanda penyaringan aktif */}
+        {(activeServerFilters.length > 0 || statusFilter !== "all" || ownerFilter !== "all") && (
           <div className="flex flex-wrap gap-1.5 -mt-1">
+            {ownerFilter !== "all" && (
+              <FilterBadge label={"Ringkasan: " + ownerFilterLabels[ownerFilter]} onRemove={() => setOwnerFilter("all")} />
+            )}
             {initialView === "active" && (
               <FilterBadge
                 label="Tampilan: Pekerjaan Aktif"
@@ -929,7 +960,7 @@ export default function AiTaskBoard() {
         )}
       </div>
 
-      {/* ── Table ── */}
+      {/* ── Daftar pekerjaan ── */}
       <div className="flex-1 overflow-auto">
         <table className={`w-full text-left border-collapse ${showTechnicalDetails ? "min-w-[1120px]" : "min-w-[760px]"}`}>
           <thead className="sticky top-0 z-10 bg-gray-50 border-b border-gray-200">
@@ -980,7 +1011,7 @@ export default function AiTaskBoard() {
         </table>
       </div>
 
-      {/* ── Add Task Dialog ── */}
+      {/* ── Formulir pekerjaan baru ── */}
       <AddTaskDialog
         open={addOpen}
         onClose={() => setAddOpen(false)}

@@ -84,16 +84,16 @@ async function apiFetch(path: string, init?: RequestInit) {
 // ─── Intent badge mapping ─────────────────────────────────────────────────
 
 const INTENT_CONFIG: Record<string, { label: string; color: string }> = {
-  import:             { label: "Import",       color: "bg-blue-100 text-blue-700 border-blue-200" },
-  export:             { label: "Export",       color: "bg-indigo-100 text-indigo-700 border-indigo-200" },
-  trucking:           { label: "Trucking",     color: "bg-amber-100 text-amber-700 border-amber-200" },
+  import:             { label: "Impor",       color: "bg-blue-100 text-blue-700 border-blue-200" },
+  export:             { label: "Ekspor",       color: "bg-indigo-100 text-indigo-700 border-indigo-200" },
+  trucking:           { label: "Angkutan Truk",     color: "bg-amber-100 text-amber-700 border-amber-200" },
   customs:            { label: "Bea Cukai",    color: "bg-red-100 text-red-700 border-red-200" },
   warehouse:          { label: "Gudang",       color: "bg-teal-100 text-teal-700 border-teal-200" },
-  freight:            { label: "Freight",      color: "bg-purple-100 text-purple-700 border-purple-200" },
+  freight:            { label: "Pengiriman",      color: "bg-purple-100 text-purple-700 border-purple-200" },
   general_inquiry:    { label: "Umum",         color: "bg-gray-100 text-gray-600 border-gray-200" },
   complaint:          { label: "Komplain",     color: "bg-red-100 text-red-700 border-red-200" },
-  finance:            { label: "Finance",      color: "bg-green-100 text-green-700 border-green-200" },
-  voice_note:         { label: "Voice Note",   color: "bg-orange-100 text-orange-700 border-orange-200" },
+  finance:            { label: "Keuangan",      color: "bg-green-100 text-green-700 border-green-200" },
+  voice_note:         { label: "Pesan Suara",   color: "bg-orange-100 text-orange-700 border-orange-200" },
   attachment_submission: { label: "Dokumen",   color: "bg-sky-100 text-sky-700 border-sky-200" },
 };
 
@@ -245,10 +245,10 @@ export default function Messages() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
             <Inbox className="h-6 w-6 text-green-600" />
-            WhatsApp Inbox
+            Kotak Pesan WhatsApp
           </h1>
           <p className="text-sm text-gray-500 mt-0.5">
-            Pesan masuk dari customer via Fonnte / WhatsApp Business
+            Pesan masuk dari pelanggan melalui Fonnte / WhatsApp Business
           </p>
         </div>
         <Button
@@ -259,7 +259,7 @@ export default function Messages() {
           disabled={isFetching}
         >
           <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
-          Refresh
+          Muat Ulang
         </Button>
       </div>
 
@@ -268,8 +268,8 @@ export default function Messages() {
         {[
           { label: "Total Pesan",   value: total,    icon: MessageSquare, color: "text-gray-700" },
           { label: "Belum Dibaca",  value: unread,   icon: AlertCircle,   color: "text-amber-600" },
-          { label: "Diproses AI",   value: aiDone,   icon: Bot,           color: "text-blue-600" },
-          { label: "Ada Task",      value: withTask, icon: FileText,      color: "text-green-600" },
+          { label: "Diproses Asisten AI",   value: aiDone,   icon: Bot,           color: "text-blue-600" },
+          { label: "Ada Pekerjaan",      value: withTask, icon: FileText,      color: "text-green-600" },
         ].map((s) => (
           <div key={s.label} className="bg-white border rounded-xl p-3 flex items-center gap-3">
             <s.icon className={`h-5 w-5 shrink-0 ${s.color}`} />
@@ -287,7 +287,7 @@ export default function Messages() {
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
           <Input
             className="pl-8 h-9 text-sm"
-            placeholder="Cari nama, nomor, atau intent…"
+            placeholder="Cari nama, nomor, atau maksud pesan…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -298,8 +298,8 @@ export default function Messages() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Semua Pesan</SelectItem>
-            <SelectItem value="unread">Belum Diproses</SelectItem>
-            <SelectItem value="processed">Sudah Diproses</SelectItem>
+            <SelectItem value="unread">Belum Ditangani</SelectItem>
+            <SelectItem value="processed">Sudah Ditangani</SelectItem>
           </SelectContent>
         </Select>
         <span className="text-sm text-gray-400">{filtered.length} pesan</span>
@@ -325,7 +325,7 @@ export default function Messages() {
             <p className="text-gray-400 text-sm mt-1">
               {search
                 ? "Coba ubah kata kunci pencarian"
-                : "Belum ada pesan WhatsApp masuk. Pastikan Fonnte webhook sudah dikonfigurasi di halaman Webhook Setup."}
+                : "Belum ada pesan WhatsApp masuk. Pastikan sambungan Fonnte sudah diatur pada menu Koneksi Sistem."}
             </p>
           </div>
         ) : (
@@ -350,7 +350,7 @@ export default function Messages() {
                   {/* Row 1: name + type icon + timestamp */}
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-semibold text-sm text-gray-900">
-                      {msg.senderName ?? msg.from ?? "Unknown"}
+                      {msg.senderName ?? msg.from ?? "Tidak dikenal"}
                     </span>
                     <span className="text-base leading-none" title={msg.messageType ?? "text"}>
                       {msgTypeIcon(msg.messageType)}
@@ -387,12 +387,12 @@ export default function Messages() {
                           className="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 hover:underline"
                         >
                           <ArrowUpRight className="h-3 w-3" />
-                          Lihat Task #{msg.taskId}
+                          Lihat Pekerjaan #{msg.taskId}
                         </Link>
                       )}
                       {msg.aiProcessed && !msg.detectedIntent && (
                         <span className="text-xs text-gray-400 flex items-center gap-1">
-                          <CheckCircle2 className="h-3 w-3" /> AI Selesai
+                          <CheckCircle2 className="h-3 w-3" /> Selesai diproses AI
                         </span>
                       )}
                     </div>
@@ -480,7 +480,7 @@ export default function Messages() {
               {/* Preview bubble */}
               {replyMsg.trim() && (
                 <div className="space-y-1">
-                  <p className="text-xs font-medium text-gray-500">Preview</p>
+                  <p className="text-xs font-medium text-gray-500">Pratinjau</p>
                   <div className="bg-[#DCF8C6] rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-sm text-gray-800 whitespace-pre-wrap shadow-sm border border-green-200">
                     {replyMsg}
                   </div>
@@ -488,7 +488,7 @@ export default function Messages() {
               )}
 
               <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-700">
-                ⚠️ Balasan dikirim via <strong>Fonnte</strong>. Pastikan <code>FONNTE_TOKEN</code> sudah disetel.
+                ⚠️ Balasan dikirim melalui layanan WhatsApp yang terhubung. Jika gagal, hubungi administrator.
               </div>
             </div>
           )}

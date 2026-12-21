@@ -8,6 +8,7 @@ import {
   useDeleteDocument
 } from "@workspace/api-client-react";
 import { format } from "date-fns";
+import { id as localeId } from "date-fns/locale";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,6 +19,16 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Upload, FileText, Activity, AlertCircle, Trash2 } from "lucide-react";
 import { Link } from "wouter";
+
+function documentStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    pending: "Menunggu pemeriksaan",
+    auditing: "Sedang diperiksa",
+    audited: "Sudah diperiksa",
+    error: "Gagal diperiksa",
+  };
+  return labels[status.toLowerCase()] ?? "Belum diketahui";
+}
 
 export default function Documents() {
   const { toast } = useToast();
@@ -54,12 +65,12 @@ export default function Documents() {
       },
       {
         onSuccess: () => {
-          toast({ title: "Document uploaded" });
+          toast({ title: "Dokumen berhasil diunggah" });
           queryClient.invalidateQueries({ queryKey: getListDocumentsQueryKey() });
           setIsUploadOpen(false);
           setFilename("");
         },
-        onError: () => toast({ title: "Failed to upload document", variant: "destructive" })
+        onError: () => toast({ title: "Gagal mengunggah dokumen", variant: "destructive" })
       }
     );
   };
@@ -69,24 +80,24 @@ export default function Documents() {
       { id },
       {
         onSuccess: () => {
-          toast({ title: "Audit completed" });
+          toast({ title: "Pemeriksaan dokumen selesai" });
           queryClient.invalidateQueries({ queryKey: getListDocumentsQueryKey() });
         },
-        onError: () => toast({ title: "Failed to audit document", variant: "destructive" })
+        onError: () => toast({ title: "Gagal memeriksa dokumen", variant: "destructive" })
       }
     );
   };
 
   const handleDelete = (id: number) => {
-    if (confirm("Are you sure you want to delete this document?")) {
+    if (confirm("Yakin ingin menghapus dokumen ini?")) {
       deleteDocument.mutate(
         { id },
         {
           onSuccess: () => {
-            toast({ title: "Document deleted" });
+            toast({ title: "Dokumen berhasil dihapus" });
             queryClient.invalidateQueries({ queryKey: getListDocumentsQueryKey() });
           },
-          onError: () => toast({ title: "Failed to delete document", variant: "destructive" })
+          onError: () => toast({ title: "Gagal menghapus dokumen", variant: "destructive" })
         }
       );
     }
@@ -95,29 +106,29 @@ export default function Documents() {
   return (
     <div className="p-8 max-w-7xl mx-auto w-full space-y-6">
       <div className="flex justify-between items-center">
-        <h1 className="text-3xl font-bold tracking-tight">Document Audit</h1>
+        <h1 className="text-3xl font-bold tracking-tight">Pemeriksaan Dokumen</h1>
         <Dialog open={isUploadOpen} onOpenChange={setIsUploadOpen}>
           <DialogTrigger asChild>
             <Button data-testid="button-upload-doc">
-              <Upload className="h-4 w-4 mr-2" /> Upload Document
+              <Upload className="h-4 w-4 mr-2" /> Unggah Dokumen
             </Button>
           </DialogTrigger>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Upload Document</DialogTitle>
+              <DialogTitle>Unggah Dokumen</DialogTitle>
             </DialogHeader>
             <div className="space-y-4 pt-4">
               <div className="space-y-2">
-                <label className="text-sm font-medium">Filename</label>
+                <label className="text-sm font-medium">Nama berkas</label>
                 <Input 
-                  placeholder="e.g. invoice-123.pdf" 
+                  placeholder="contoh: invoice-123.pdf"
                   value={filename}
                   onChange={(e) => setFilename(e.target.value)}
                   data-testid="input-doc-filename"
                 />
               </div>
               <Button onClick={handleUploadMock} disabled={uploadDocument.isPending || !filename.trim()} className="w-full">
-                {uploadDocument.isPending ? "Uploading..." : "Simulate Upload"}
+                {uploadDocument.isPending ? "Mengunggah..." : "Simulasikan Unggah"}
               </Button>
             </div>
           </DialogContent>
@@ -128,11 +139,11 @@ export default function Documents() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Filename</TableHead>
+              <TableHead>Nama Berkas</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead>Score</TableHead>
-              <TableHead>Uploaded</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
+              <TableHead>Nilai Pemeriksaan</TableHead>
+              <TableHead>Waktu Unggah</TableHead>
+              <TableHead className="text-right">Tindakan</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -149,7 +160,7 @@ export default function Documents() {
             ) : documents?.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={5} className="h-24 text-center text-muted-foreground">
-                  No documents found.
+                  Tidak ada dokumen.
                 </TableCell>
               </TableRow>
             ) : (
@@ -165,7 +176,7 @@ export default function Documents() {
                       doc.status === 'error' ? 'destructive' : 
                       doc.status === 'auditing' ? 'secondary' : 'outline'
                     }>
-                      {doc.status}
+                      {documentStatusLabel(doc.status)}
                     </Badge>
                   </TableCell>
                   <TableCell>
@@ -178,7 +189,7 @@ export default function Documents() {
                     )}
                   </TableCell>
                   <TableCell className="text-muted-foreground text-sm">
-                    {format(new Date(doc.createdAt), "MMM d, yyyy")}
+                    {format(new Date(doc.createdAt), "d MMM yyyy", { locale: localeId })}
                   </TableCell>
                   <TableCell className="text-right space-x-2">
                     {doc.status === "pending" && (
@@ -189,12 +200,12 @@ export default function Documents() {
                         disabled={auditDocument.isPending}
                         data-testid={`button-audit-doc-${doc.id}`}
                       >
-                        <Activity className="h-4 w-4 mr-2" /> Audit
+                        <Activity className="h-4 w-4 mr-2" /> Periksa
                       </Button>
                     )}
                     {doc.taskId && (
                       <Button variant="ghost" size="sm" asChild>
-                        <Link href={`/tasks/${doc.taskId}`}>Task #{doc.taskId}</Link>
+                        <Link href={`/tasks/${doc.taskId}`}>Pekerjaan #{doc.taskId}</Link>
                       </Button>
                     )}
                     <Button variant="ghost" size="icon" onClick={() => handleDelete(doc.id)} className="text-destructive hover:bg-destructive/10">

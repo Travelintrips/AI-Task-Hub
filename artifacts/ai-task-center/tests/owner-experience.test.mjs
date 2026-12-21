@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const root = new URL("../", import.meta.url);
+const read = (path) => readFileSync(new URL(path, root), "utf8");
+const dashboard = read("src/pages/owner-dashboard.tsx");
+const board = read("src/pages/ai-task-board.tsx");
+const layout = read("src/components/layout/app-layout.tsx");
+const detail = read("src/pages/ai-task-detail.tsx");
+const messages = read("src/pages/messages.tsx");
+const documents = read("src/pages/documents.tsx");
+const team = read("src/pages/team.tsx");
+const login = read("src/pages/login.tsx");
+const html = read("index.html");
+const legacyDashboard = read("src/pages/dashboard.tsx");
+const legacyTasks = read("src/pages/tasks.tsx");
+const setup = read("src/pages/setup.tsx");
+const unifiedDashboard = read("src/pages/unified-dashboard.tsx");
+
+test("five Owner summary cards are keyboard-accessible links to matching work filters", () => {
+  for (const filter of ["all", "fresh", "working", "completed", "attention"]) {
+    assert.ok(dashboard.includes('href="/ai-tasks?ownerFilter=' + filter + '"'));
+  }
+  assert.ok(dashboard.includes('aria-label={title + ": " + count + " pekerjaan. Buka daftar pekerjaan."}'));
+  assert.match(dashboard, /focus-visible:ring-2/);
+  assert.match(dashboard, /group-hover:border-blue-300/);
+});
+
+test("work list applies each Owner summary filter and can clear it", () => {
+  assert.match(board, /const requestedOwnerFilter = initialParams\.get\("ownerFilter"\)/);
+  assert.match(board, /ownerFilter !== "all"/);
+
+
+
+  assert.match(board, /fresh: \["new", "new_inquiry", "pending"\]/);
+  assert.match(board, /working: \["assigned", "in_progress", "processing", "waiting_customer", "waiting_vendor"\]/);
+  assert.match(board, /completed: \["completed", "done", "paid"\]/);
+  assert.match(board, /attention: \["failed", "blocked", "error", "needs_attention"\]/);
+  assert.match(board, /setOwnerFilter\("all"\)/);
+  assert.match(board, /Ringkasan: " \+ ownerFilterLabels\[ownerFilter\]/);
+});
+
+test("Owner-facing navigation and browser metadata use Indonesian labels", () => {
+  for (const label of ["Beranda", "Pekerjaan", "Pesan Masuk", "Dokumen", "Tim", "Menu lainnya"]) {
+    assert.ok(layout.includes(label), "missing navigation label: " + label);
+  }
+  assert.match(html, /<html lang="id">/);
+  assert.match(html, /AI Task — Pusat Pekerjaan/);
+  assert.match(login, /Kata sandi/);
+});
+
+test("common work, message, document and team actions are translated", () => {
+  for (const phrase of ["Daftar Pekerjaan", "Buat Pekerjaan", "Muat Ulang", "Perlu perhatian"]) {
+    assert.ok(board.includes(phrase), "missing work-list phrase: " + phrase);
+  }
+  for (const phrase of ["Kotak Pesan WhatsApp", "Muat Ulang", "Lihat Pekerjaan #"]) {
+    assert.ok(messages.includes(phrase), "missing message phrase: " + phrase);
+  }
+  for (const phrase of ["Pemeriksaan Dokumen", "Unggah Dokumen", "Nama Berkas", "Nilai Pemeriksaan"]) {
+    assert.ok(documents.includes(phrase), "missing document phrase: " + phrase);
+  }
+  assert.match(documents, /documentStatusLabel\(doc\.status\)/);
+  for (const phrase of ["Anggota Tim", "Koordinator Impor", "Pengawas"]) {
+    assert.ok(team.includes(phrase), "missing team phrase: " + phrase);
+  }
+});
+
+test("work detail common actions and statuses use Indonesian wording", () => {
+  for (const phrase of ["Kembali", "Penanggung Jawab", "Batas waktu", "Dokumen", "Unggah", "Pratinjau", "Riwayat Aktivitas"]) {
+    assert.ok(detail.includes(phrase), "missing detail phrase: " + phrase);
+  }
+  assert.match(detail, /failed: "Gagal"/);
+  assert.match(detail, /blocked: "Terhambat"/);
+  assert.ok(team.includes("Anggota tim yang dapat menerima pembagian pekerjaan dari asisten AI"));
+  assert.ok(messages.includes("Pastikan sambungan Fonnte sudah diatur pada menu Koneksi Sistem."));
+});
+
+
+test("legacy work views and setup remain readable in Indonesian", () => {
+  for (const phrase of ["Nomor Pekerjaan", "Baru masuk", "Menunggu dokumen", "Tinggi", "Lulus"]) {
+    assert.ok(legacyDashboard.includes(phrase), "missing legacy dashboard phrase: " + phrase);
+  }
+  for (const phrase of ["Pekerjaan", "Buat Pekerjaan Baru", "Judul Pekerjaan", "Penanggung Jawab", "Selesai"]) {
+    assert.ok(legacyTasks.includes(phrase), "missing legacy work phrase: " + phrase);
+  }
+  assert.ok(setup.includes("Pengaturan awal sudah selesai"));
+  assert.ok(setup.includes("AI Task — Pusat Pekerjaan"));
+  assert.ok(unifiedDashboard.includes("Ringkasan Pekerjaan"));
+  assert.ok(unifiedDashboard.includes("Buat / Kelola Pekerjaan"));
+  assert.ok(unifiedDashboard.includes("Tanda Terima (ACK) Terverifikasi"));
+});

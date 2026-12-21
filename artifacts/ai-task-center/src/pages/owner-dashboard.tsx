@@ -106,12 +106,14 @@ function SummaryCard({
   count,
   description,
   icon: Icon,
+  href,
   tone = "blue",
 }: {
   title: string;
   count: number;
   description: string;
   icon: typeof BriefcaseBusiness;
+  href: string;
   tone?: "blue" | "green" | "amber" | "red" | "slate";
 }) {
   const tones = {
@@ -122,18 +124,25 @@ function SummaryCard({
     slate: "bg-slate-100 text-slate-700",
   };
   return (
-    <Card className="border-slate-200 shadow-sm">
-      <CardContent className="flex items-center gap-3 p-4 sm:p-5">
-        <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tones[tone]}`}>
-          <Icon className="h-5 w-5" />
-        </div>
-        <div className="min-w-0">
-          <p className="text-sm text-muted-foreground">{title}</p>
-          <p className="text-2xl font-semibold tabular-nums">{count}</p>
-          <p className="text-xs text-muted-foreground">{description}</p>
-        </div>
-      </CardContent>
-    </Card>
+    <Link
+      href={href}
+      aria-label={title + ": " + count + " pekerjaan. Buka daftar pekerjaan."}
+      className="group block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+    >
+      <Card className="h-full border-slate-200 shadow-sm transition-all group-hover:-translate-y-0.5 group-hover:border-blue-300 group-hover:shadow-md group-focus-visible:border-blue-500">
+        <CardContent className="relative flex h-full items-center gap-3 p-4 sm:p-5">
+          <div className={"flex h-11 w-11 shrink-0 items-center justify-center rounded-xl " + tones[tone]}>
+            <Icon className="h-5 w-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm text-muted-foreground">{title}</p>
+            <p className="text-2xl font-semibold tabular-nums">{count}</p>
+            <p className="text-xs text-muted-foreground">{description}</p>
+          </div>
+          <ArrowRight className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-1 group-hover:text-blue-600" aria-hidden="true" />
+        </CardContent>
+      </Card>
+    </Link>
   );
 }
 
@@ -154,7 +163,7 @@ export default function OwnerDashboard() {
       fresh: keys.filter((key) => ["new", "new_inquiry", "pending"].includes(key)).length,
       working: keys.filter((key) => ["assigned", "in_progress", "processing", "waiting_customer", "waiting_vendor"].includes(key)).length,
       completed: keys.filter((key) => ["completed", "done", "paid"].includes(key)).length,
-      attention: keys.filter((key) => ["failed", "blocked"].includes(key)).length,
+      attention: keys.filter((key) => ["failed", "blocked", "error", "needs_attention"].includes(key)).length,
     };
   }, [tasks]);
 
@@ -163,7 +172,7 @@ export default function OwnerDashboard() {
     [tasks],
   );
 
-  const firstName = user?.name?.trim().split(/\\s+/)[0] || "Owner";
+  const firstName = user?.name?.trim().split(/\s+/)[0] || "Owner";
 
   return (
     <div className="min-h-full bg-slate-50/70">
@@ -184,11 +193,11 @@ export default function OwnerDashboard() {
         </section>
 
         <section aria-label="Ringkasan pekerjaan" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <SummaryCard title="Semua pekerjaan" count={summary.total} description="Tercatat di sistem" icon={BriefcaseBusiness} />
-          <SummaryCard title="Baru masuk" count={summary.fresh} description="Belum mulai dikerjakan" icon={Clock3} tone="blue" />
-          <SummaryCard title="Sedang dikerjakan" count={summary.working} description="Dalam penanganan" icon={RefreshCw} tone="amber" />
-          <SummaryCard title="Sudah selesai" count={summary.completed} description="Pekerjaan dituntaskan" icon={CheckCircle2} tone="green" />
-          <SummaryCard title="Perlu perhatian" count={summary.attention} description="Ada kendala yang perlu dicek" icon={AlertCircle} tone="red" />
+          <SummaryCard title="Semua pekerjaan" count={summary.total} description="Tercatat di sistem" icon={BriefcaseBusiness} href="/ai-tasks?ownerFilter=all" />
+          <SummaryCard title="Baru masuk" count={summary.fresh} description="Belum mulai dikerjakan" icon={Clock3} href="/ai-tasks?ownerFilter=fresh" tone="blue" />
+          <SummaryCard title="Sedang dikerjakan" count={summary.working} description="Dalam penanganan" icon={RefreshCw} href="/ai-tasks?ownerFilter=working" tone="amber" />
+          <SummaryCard title="Sudah selesai" count={summary.completed} description="Pekerjaan dituntaskan" icon={CheckCircle2} href="/ai-tasks?ownerFilter=completed" tone="green" />
+          <SummaryCard title="Perlu perhatian" count={summary.attention} description="Ada kendala yang perlu dicek" icon={AlertCircle} href="/ai-tasks?ownerFilter=attention" tone="red" />
         </section>
 
         <section className="grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(280px,0.8fr)]">
