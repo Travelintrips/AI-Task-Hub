@@ -497,6 +497,8 @@ export async function requireDurableReplacementRefreshConsentLive(client,plan,re
  if(current.reservation?.reservationSha256!==plan.reservationSha256||current.reservation?.receiptId!==reservation.id||
   consent.reservationSha256!==plan.reservationSha256||consent.reservationReceiptId!==reservation.id||
   consent.refreshProofSha256!==plan.payload.refreshProofSha256||
+  consent.deployedSha!==plan.payload.refreshDeployedSha||
+  consent.consentBaseSha!==plan.payload.refreshConsentBaseSha||
   consent.priorConfirmationRecordSha256!==plan.payload.priorConfirmationRecordSha256||
   consent.refreshConsumption?.independentReadback!==true)
   deny('REPLACEMENT_REFRESH_LEDGER_OR_STATE_CHANGED');
