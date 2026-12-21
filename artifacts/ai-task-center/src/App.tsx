@@ -16,6 +16,7 @@ import VpsStoragePage from "@/pages/vps-storage";
 import { isVpsStorageDevHost } from "@/lib/vps-storage-dev-host";
 import AiTaskDetail from "@/pages/ai-task-detail";
 import Gpt02OwnerApprovalPage from "@/pages/gpt02-owner-approval";
+import Job08OwnerApproval from "@/pages/job08-owner-approval";
 import B00106OwnerOtpPage from "@/pages/b00106-owner-otp";
 import Issue1947Phase0PreconsentPage from "@/pages/issue1947-phase0-preconsent";
 import Messages from "@/pages/messages";
@@ -132,6 +133,7 @@ function AppRouter() {
         <Route path="/ai-tasks" component={AiTaskBoard} />
         <Route path="/vps-storage">{() => isVpsStorageDevHost() ? <VpsStoragePage /> : <NotFound />}</Route>
         <Route path="/ai-tasks/:id" component={AiTaskDetail} />
+        <Route path="/job08-approval">{() => window.location.origin === "https://dev-ai-task.cstlogistic.co.id" ? <Job08OwnerApproval /> : <NotFound />}</Route>
         <Route path="/gpt02-owner-approval" component={Gpt02OwnerApprovalPage} />
         <Route path="/gpt02/b00106-owner-otp" component={B00106OwnerOtpPage} />
         <Route path="/issue1947/phase0-preconsent" component={Issue1947Phase0PreconsentPage} />
@@ -263,3 +265,4 @@ function App() {
 }
 
 export default App;
+
