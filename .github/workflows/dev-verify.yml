@@ -651,6 +651,8 @@ jobs:
             scripts/dev/b00106-replacement-archive-reader.test.mjs \
             artifacts/api-server/src/lib/b00106-blocked-reservation-flow.test.mjs \
             scripts/dev/b00106-replacement-archive-integration.test.mjs
+      - name: Verify source-only B001-06 replacement authorization refresh evidence
+        run: node --test artifacts/api-server/src/lib/b00106-replacement-refresh-review.test.mjs
       - name: Verify expired B001-06 initial reconciliation candidate on disposable PG17
         run: |
           docker pull --quiet postgres:17-alpine
