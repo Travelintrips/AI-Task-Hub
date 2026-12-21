@@ -599,7 +599,7 @@ function ValidationReport() {
       <Card>
         <CardHeader className="pb-2 flex-row items-center justify-between">
           <CardTitle className="text-sm">Checklist Validasi</CardTitle>
-          <Button variant="ghost" size="sm" onClick={() => refetch()}><RefreshCw className="h-3.5 w-3.5 mr-1" />Refresh</Button>
+          <Button variant="ghost" size="sm" onClick={() => refetch()}><RefreshCw className="h-3.5 w-3.5 mr-1" />Muat ulang</Button>
         </CardHeader>
         <CardContent className="space-y-2">
           {checks.map((c) => (
