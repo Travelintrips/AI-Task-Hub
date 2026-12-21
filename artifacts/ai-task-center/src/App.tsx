@@ -9,6 +9,7 @@ import { AuthProvider, useAuth } from "@/contexts/auth-context";
 
 import LegacyDashboard from "@/pages/dashboard";
 import UnifiedDashboard from "@/pages/unified-dashboard";
+import OwnerDashboard from "@/pages/owner-dashboard";
 import Tasks from "@/pages/tasks";
 import TaskDetail from "@/pages/task-detail";
 import AiTaskBoard from "@/pages/ai-task-board";
@@ -126,7 +127,8 @@ function AppRouter() {
   return (
     <AppLayout>
       <Switch>
-        <Route path="/" component={UnifiedDashboard} />
+        <Route path="/" component={OwnerDashboard} />
+        <Route path="/dashboard/teknis" component={UnifiedDashboard} />
         <Route path="/dashboard/legacy" component={LegacyDashboard} />
         <Route path="/tasks">{() => { window.location.replace("/ai-tasks"); return null; }}</Route>
         <Route path="/tasks/:id">{(params) => { window.location.replace(`/ai-tasks/${params.id}`); return null; }}</Route>
