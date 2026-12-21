@@ -94,19 +94,20 @@ test("legacy work views and setup remain readable in Indonesian", () => {
 
 
 test("Owner summary and recent work use the same active/archive visibility as the work list", () => {
-  assert.match(dashboard, /fetch\\("\/api\\/ai-tasks\\/storage"/);
-  assert.match(dashboard, /storageMap\\.get\\(task\\.id\\) \\?\\? "active"/);
-  assert.match(dashboard, /storageQuery\\.isSuccess/);
-  assert.match(dashboard, /const keys = activeTasks\\.map/);
-  assert.match(dashboard, /\\[\\.\\.\\.activeTasks\\]/);
-  assert.match(board, /storageMap\\.get\\(t\\.id\\) \\?\\? "active"/);
+  assert.ok(dashboard.includes('fetch("/api/ai-tasks/storage"'));
+  assert.ok(dashboard.includes('storageMap.get(task.id) ?? "active"'));
+  assert.ok(dashboard.includes("storageQuery.isSuccess"));
+  assert.ok(dashboard.includes("const keys = activeTasks.map"));
+  assert.ok(dashboard.includes("[...activeTasks].sort"));
+  assert.ok(board.includes('storageMap.get(t.id) ?? "active"'));
 });
 
 test("notification bell uses Indonesian wording and relative-date locale", () => {
-  assert.match(notificationsBell, /import \\{ id \\} from "date-fns\\/locale"/);
-  assert.match(notificationsBell, /locale: id/);
-  assert.match(notificationsBell, /Pekerjaan baru dari WhatsApp/);
-  assert.match(notificationsBell, /Pekerjaan prioritas tinggi/);
-  assert.match(notificationsBell, /Pekerjaan #\\$\\{data\\.taskId\\}/);
-  assert.doesNotMatch(notificationsBell, /Task baru dari WhatsApp|Task prioritas tinggi/);
+  assert.ok(notificationsBell.includes('import { id } from "date-fns/locale"'));
+  assert.ok(notificationsBell.includes("locale: id"));
+  assert.ok(notificationsBell.includes("Pekerjaan baru dari WhatsApp"));
+  assert.ok(notificationsBell.includes("Pekerjaan prioritas tinggi"));
+  assert.ok(notificationsBell.includes("Pekerjaan #${data.taskId}"));
+  assert.ok(!notificationsBell.includes("Task baru dari WhatsApp"));
+  assert.ok(!notificationsBell.includes("Task prioritas tinggi"));
 });
