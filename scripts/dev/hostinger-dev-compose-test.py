@@ -531,6 +531,19 @@ class Planner(unittest.TestCase):
         self.app["environment"][m.B00106_SOURCE_MERGE] = TARGET
         self.files["release.json"] = target_manifest_bytes
         self.hold_final = str(m.HOLD_ROOT / ("release-" + TARGET) / "compose-hold.yml")
+        def command(*a):
+            if a[0] == "inspect":
+                return [self.ct]
+            if a[0] == "image":
+                ident = ("sha256:" + "2"*64) if a[-1] == self.app["image"] else self.rollback_id
+                return [{"Id":ident,"Config":{"User":"node","Env":[]}}]
+            self.assertEqual(a[0], "compose")
+            req = list(a[4:-3:2])
+            if req == BASE + EXTRA + [prior_overlay]:
+                return self.old
+            self.assertEqual(req, BASE + EXTRA + [self.hold_final])
+            return self.new
+        self.docker.side_effect = command
 
         first = self.run_plan()
         self.assertEqual(first[1:], EXTRA + [self.hold_final])
