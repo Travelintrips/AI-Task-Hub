@@ -240,7 +240,7 @@ function SignalTimeline({ signals }: { signals: any[] }) {
     price_benchmark: "Benchmark Harga",
     duplicate_detected: "Duplikat",
     supplier_risk: "Risiko Vendor",
-    budget_impact: "Dampak Budget",
+    budget_impact: "Dampak Anggaran",
     margin_impact: "Dampak Margin",
     composite: "Evaluasi Komprehensif",
     approval_granted: "Keputusan: Disetujui",
@@ -548,7 +548,7 @@ function ApproveRejectPanel({ approvalId, onDecided }: { approvalId: number; onD
         onClick={() => setShowForm(v => !v)}
       >
         {showForm ? <ChevronUp className="h-3 w-3 mr-1" /> : <ChevronDown className="h-3 w-3 mr-1" />}
-        {showForm ? "Tutup Panel Keputusan" : "Buat Keputusan Approval"}
+        {showForm ? "Tutup Panel Keputusan" : "Buat Keputusan Persetujuan"}
       </Button>
 
       {showForm && (
@@ -696,7 +696,7 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
           </Card>
           <Card className="col-span-1">
             <CardContent className="pt-3 pb-3">
-              <div className="text-xs text-muted-foreground mb-1">Budget Impact</div>
+              <div className="text-xs text-muted-foreground mb-1">Dampak Anggaran</div>
               {lpr.aiBudgetImpactPct != null
                 ? (
                   <div className="space-y-1">
@@ -733,9 +733,9 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
       <Tabs defaultValue="intel">
         <TabsList className="w-full">
           <TabsTrigger value="intel" className="flex-1 text-xs">AI Signals</TabsTrigger>
-          <TabsTrigger value="budget" className="flex-1 text-xs">Budget</TabsTrigger>
+          <TabsTrigger value="budget" className="flex-1 text-xs">Anggaran</TabsTrigger>
           <TabsTrigger value="margin" className="flex-1 text-xs">Margin</TabsTrigger>
-          <TabsTrigger value="approval" className="flex-1 text-xs">Approval</TabsTrigger>
+          <TabsTrigger value="approval" className="flex-1 text-xs">Persetujuan</TabsTrigger>
         </TabsList>
 
         {/* AI Signals Tab */}
@@ -1078,7 +1078,7 @@ export default function PurchasingIntelligencePage() {
                     <div className={`text-2xl font-bold ${(stats.budgetUtilization ?? 0) > 90 ? "text-red-600" : (stats.budgetUtilization ?? 0) > 70 ? "text-orange-600" : "text-green-700"}`}>
                       {stats.budgetUtilization != null ? `${stats.budgetUtilization}%` : "—"}
                     </div>
-                    <div className="text-xs text-muted-foreground">Budget Utilisasi</div>
+                    <div className="text-xs text-muted-foreground">Pemanfaatan Anggaran</div>
                   </div>
                 </div>
               </CardContent>
@@ -1122,7 +1122,7 @@ export default function PurchasingIntelligencePage() {
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm flex items-center gap-2">
                   <Shield className="h-4 w-4 text-purple-500" />
-                  Menunggu Approval
+                  Menunggu Persetujuan
                   {approvals.length > 0 && <Badge className="bg-orange-100 text-orange-800 ml-auto">{approvals.length}</Badge>}
                 </CardTitle>
               </CardHeader>
@@ -1159,7 +1159,7 @@ export default function PurchasingIntelligencePage() {
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm flex items-center gap-2">
                   <BarChart3 className="h-4 w-4 text-blue-500" />
-                  Budget per Kategori
+                  Anggaran per Kategori
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
