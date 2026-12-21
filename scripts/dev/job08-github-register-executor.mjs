@@ -5,6 +5,8 @@ import {createRequire} from 'node:module';
 const err=()=>{throw Error('JOB08_GITHUB_REGISTER_HOLD')};
 const input=JSON.parse(readFileSync(0,'utf8'));
 const keys=['contractSource','proofSha256','jobId','coreSha','hubSha','activationDeadline','reference'];
+const renewal=input?.mode==='RENEW_196';
+if(renewal)keys.push('mode');
 if(!input||Object.keys(input).sort().join(',')!==keys.sort().join(','))err();
 const m=await import('data:text/javascript;base64,'+Buffer.from(input.contractSource).toString('base64'));
 const {configuredScope,dedicatedDbConfig,assertSingleton,HEX64,GITHUB_OWNER_PREFIX}=m;
@@ -41,16 +43,23 @@ try{
       AND (pg_catalog.has_function_privilege(current_user,'job08_dev.read_receipt(uuid)','EXECUTE')=(NOT $4::boolean)) AS allowed`,['job08_dev_hub_login','job08_dev_hub','job08_dev_receiver',true]);
  if(r.rows.length!==1||r.rows[0].allowed!==true)err();
  const prior=(await client.query("SELECT job08_dev.read_singleton() AS receipt")).rows[0]?.receipt;
- if(prior!==null)err(); // no replay, no retry, no existing task adoption
+ if(!renewal){if(prior!==null)err();} // original registration remains singleton-only
+ if(renewal){
+  if(input.jobId!=='a8faaa0d-a9ec-4425-b9eb-b222f2984061'||!prior||prior.job_id!==input.jobId||Number(prior.hub_task_id)!==196||
+    prior.source_state!=='RESERVED'||prior.hub_approver!=='github-owner:343134351:aee1cbdd511834e48e47b508b146d3c29996e3cb4afccc0b8ef69a479e491a3e'||
+    prior.hub_release_sha!=='80d664d09f103aa241cd68e6f447616d2b764abd'||!Number.isFinite(Date.parse(prior.approval_deadline))||Date.parse(prior.approval_deadline)>Date.now())err();
+  const acl=(await client.query("SELECT pg_catalog.has_function_privilege(current_user,'job08_dev.renew_expired_196(uuid,text,text,text,timestamptz)','EXECUTE') AND NOT pg_catalog.has_table_privilege(current_user,'job08_dev.renewal_audit','SELECT,INSERT,UPDATE,DELETE,TRUNCATE') AS allowed")).rows;
+  if(acl.length!==1||acl[0].allowed!==true)err();
+ }
  const remaining=Date.parse(input.activationDeadline)-Date.now();
  if(remaining<=120000||remaining>30*60_000)err();
  const deadline=new Date(Math.min(Date.now()+10*60_000,Date.parse(input.activationDeadline))).toISOString();
  const approver=GITHUB_OWNER_PREFIX+input.proofSha256;
- const result=await client.query("SELECT job08_dev.register($1::uuid,$2::text,$3::text,$4::text,$5::timestamptz) AS registration",[input.jobId,input.reference,approver,build,deadline]);
+ const result=await client.query(renewal?"SELECT job08_dev.renew_expired_196($1::uuid,$2::text,$3::text,$4::text,$5::timestamptz) AS registration":"SELECT job08_dev.register($1::uuid,$2::text,$3::text,$4::text,$5::timestamptz) AS registration",[input.jobId,input.reference,approver,build,deadline]);
  const persisted=assertSingleton((await client.query("SELECT job08_dev.read_singleton() AS receipt")).rows[0]?.receipt,build,input.proofSha256);
  if(!result.rows[0]?.registration||persisted.job_id!==input.jobId||persisted.owner_approval_ref!==input.reference||
  persisted.hub_approver!==approver||persisted.approver!==approver||persisted.source_state!=='RESERVED'||
- result.rows[0].registration.job_id!==input.jobId)err();
+ result.rows[0].registration.job_id!==input.jobId||(renewal&&Number(persisted.hub_task_id)!==196))err();
  console.log(JSON.stringify({jobId:persisted.job_id,hubTaskId:Number(persisted.hub_task_id),approvalDeadline:persisted.approval_deadline,sourceState:persisted.source_state,proofSha256:input.proofSha256}));
 }catch{console.error('JOB08_GITHUB_REGISTER_HOLD_RECONCILE_NO_RETRY');process.exitCode=1;}
 finally{await client.end().catch(()=>{});}
