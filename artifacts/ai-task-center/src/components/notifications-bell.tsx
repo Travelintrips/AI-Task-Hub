@@ -5,6 +5,7 @@ import {
   TrendingUp, Clock, ShieldCheck,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
+import { id } from "date-fns/locale";
 import {
   Popover,
   PopoverContent,
@@ -79,11 +80,11 @@ export function NotificationsBell() {
     new_task: (data) => {
       invalidateNotifs();
       const priority = String(data.priority ?? "");
-      const title    = String(data.title ?? "Task baru");
+      const title    = String(data.title ?? "Pekerjaan baru");
       toast({
         title: priority.toLowerCase() === "high"
-          ? "🔴 Task prioritas tinggi!"
-          : "💬 Task baru dari WhatsApp",
+          ? "🔴 Pekerjaan prioritas tinggi!"
+          : "💬 Pekerjaan baru dari WhatsApp",
         description: title.length > 80 ? title.slice(0, 77) + "…" : title,
       });
     },
@@ -97,7 +98,7 @@ export function NotificationsBell() {
       };
       toast({
         title: "Audit dokumen selesai",
-        description: `Task #${data.taskId} — ${statusLabel[status] ?? status}`,
+        description: `Pekerjaan #${data.taskId} — ${statusLabel[status] ?? status}`,
       });
     },
   });
@@ -185,7 +186,7 @@ export function NotificationsBell() {
                 </p>
                 <p className="text-[11px] text-gray-500 mt-0.5 leading-snug line-clamp-2">{n.body}</p>
                 <p className="text-[10px] text-gray-400 mt-1">
-                  {formatDistanceToNow(new Date(n.createdAt), { addSuffix: true })}
+                  {formatDistanceToNow(new Date(n.createdAt), { addSuffix: true, locale: id })}
                 </p>
               </div>
               {!n.isRead && (

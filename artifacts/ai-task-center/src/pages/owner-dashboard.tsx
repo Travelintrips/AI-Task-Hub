@@ -30,6 +30,11 @@ type OwnerTask = {
   updatedAt: string;
 };
 
+type OwnerTaskStorage = {
+  task_id: number;
+  location: "active" | "archive" | "trash";
+};
+
 const STATUS_LABELS: Record<string, string> = {
   new_inquiry: "Baru masuk",
   new: "Baru masuk",
@@ -101,6 +106,15 @@ async function fetchOwnerTasks(): Promise<OwnerTask[]> {
   return response.json() as Promise<OwnerTask[]>;
 }
 
+async function fetchOwnerTaskStorage(): Promise<OwnerTaskStorage[]> {
+  const token = getStoredToken();
+  const response = await fetch("/api/ai-tasks/storage", {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) throw new Error("Status penyimpanan pekerjaan belum dapat dimuat.");
+  return response.json() as Promise<OwnerTaskStorage[]>;
+}
+
 function SummaryCard({
   title,
   count,
@@ -155,21 +169,37 @@ export default function OwnerDashboard() {
     refetchOnWindowFocus: false,
   });
 
+  const storageQuery = useQuery({
+    queryKey: ["owner-dashboard", "storage"],
+    queryFn: fetchOwnerTaskStorage,
+    retry: 1,
+    refetchOnWindowFocus: false,
+  });
+
   const tasks = tasksQuery.data ?? [];
+  const storageMap = useMemo(
+    () => new Map((storageQuery.data ?? []).map((item) => [item.task_id, item.location])),
+    [storageQuery.data],
+  );
+  const activeTasks = useMemo(() => {
+    if (!storageQuery.isSuccess) return [];
+    return tasks.filter((task) => (storageMap.get(task.id) ?? "active") === "active");
+  }, [tasks, storageMap, storageQuery.isSuccess]);
+
   const summary = useMemo(() => {
-    const keys = tasks.map((task) => statusKey(task.status));
+    const keys = activeTasks.map((task) => statusKey(task.status));
     return {
-      total: tasks.length,
+      total: activeTasks.length,
       fresh: keys.filter((key) => ["new", "new_inquiry", "pending"].includes(key)).length,
       working: keys.filter((key) => ["assigned", "in_progress", "processing", "waiting_customer", "waiting_vendor"].includes(key)).length,
       completed: keys.filter((key) => ["completed", "done", "paid"].includes(key)).length,
       attention: keys.filter((key) => ["failed", "blocked", "error", "needs_attention"].includes(key)).length,
     };
-  }, [tasks]);
+  }, [activeTasks]);
 
   const recentTasks = useMemo(
-    () => [...tasks].sort((a, b) => Date.parse(b.updatedAt || b.createdAt) - Date.parse(a.updatedAt || a.createdAt)).slice(0, 6),
-    [tasks],
+    () => [...activeTasks].sort((a, b) => Date.parse(b.updatedAt || b.createdAt) - Date.parse(a.updatedAt || a.createdAt)).slice(0, 6),
+    [activeTasks],
   );
 
   const firstName = user?.name?.trim().split(/\s+/)[0] || "Owner";
@@ -193,7 +223,7 @@ export default function OwnerDashboard() {
         </section>
 
         <section aria-label="Ringkasan pekerjaan" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <SummaryCard title="Semua pekerjaan" count={summary.total} description="Tercatat di sistem" icon={BriefcaseBusiness} href="/ai-tasks?ownerFilter=all" />
+          <SummaryCard title="Semua pekerjaan" count={summary.total} description="Dalam daftar aktif" icon={BriefcaseBusiness} href="/ai-tasks?ownerFilter=all" />
           <SummaryCard title="Baru masuk" count={summary.fresh} description="Belum mulai dikerjakan" icon={Clock3} href="/ai-tasks?ownerFilter=fresh" tone="blue" />
           <SummaryCard title="Sedang dikerjakan" count={summary.working} description="Dalam penanganan" icon={RefreshCw} href="/ai-tasks?ownerFilter=working" tone="amber" />
           <SummaryCard title="Sudah selesai" count={summary.completed} description="Pekerjaan dituntaskan" icon={CheckCircle2} href="/ai-tasks?ownerFilter=completed" tone="green" />
@@ -212,13 +242,17 @@ export default function OwnerDashboard() {
               </Button>
             </CardHeader>
             <CardContent>
-              {tasksQuery.isLoading ? (
+              {tasksQuery.isLoading || storageQuery.isLoading ? (
                 <p className="py-8 text-center text-sm text-muted-foreground">Memuat daftar pekerjaan…</p>
-              ) : tasksQuery.isError ? (
+              ) : tasksQuery.isError || storageQuery.isError ? (
                 <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-                  {tasksQuery.error instanceof Error ? tasksQuery.error.message : "Daftar pekerjaan belum dapat dimuat."}
+                  {tasksQuery.error instanceof Error
+                    ? tasksQuery.error.message
+                    : storageQuery.error instanceof Error
+                      ? storageQuery.error.message
+                      : "Ringkasan pekerjaan belum dapat dimuat."}
                   <div className="mt-3">
-                    <Button variant="outline" size="sm" onClick={() => void tasksQuery.refetch()}>Coba lagi</Button>
+                    <Button variant="outline" size="sm" onClick={() => { void tasksQuery.refetch(); void storageQuery.refetch(); }}>Coba lagi</Button>
                   </div>
                 </div>
               ) : recentTasks.length === 0 ? (
