@@ -5,6 +5,12 @@ import {inspectExistingSuccessorDevDsn,connectSuccessorRuntimeWriter} from './b0
 import {isB00106SuccessorLiveEnabled,isB00106SuccessorLifecycleEnabled,successorReleaseConfigured,successorReleaseRequested} from './b00106-successor-runtime-gate.mjs';
 import {requireB00106SuccessorHostCheckpoint} from './b00106-successor-checkpoint-client.mjs';
 
+// This file exercises an explicit test-only fixture seam; set its guard context
+// rather than depending on the developer shell or a particular Node test runner.
+process.env.NODE_ENV='test';
+process.env.APP_ENV='development';
+process.env.NODE_TEST_CONTEXT='child-v8';
+
 test('release hold blocks all live successor operations including OTP',async()=>{
  assert.equal(isB00106SuccessorLiveEnabled(),false);
  assert.equal(isB00106SuccessorLifecycleEnabled(),false);
