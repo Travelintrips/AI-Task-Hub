@@ -37,6 +37,47 @@ export function inspectReplacementReservationCandidate({scope,archive,reviewEvid
 
 // Pure exact persisted-event binding shared by the real root readback.
 // This is not a ledger proof or an admission capability.
+export function inspectPersistedReplacementRefreshReservation({manifest,manifestSha256,event,refreshConsumption}={}){
+ const identity=replacementIdentity(),p=event?.payload;
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const stamp=x=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString()===x;
+ const scope={authorizationScope:'ONE_RESERVATION_ONE_INITIAL_CLAIM_ONE_FAILURE_ONE_RECOVERY_CLAIM_ONE_SOLUTION_ONE_RESULT_ONE_FINAL_ACK_ONE_ACCEPTANCE',
+  maxReservations:1,maxInitialClaims:1,maxFailures:1,maxRecoveryClaims:1,maxSolutions:1,maxResults:1,maxFinalAcks:1,maxAcceptances:1,globalWorkers:false,productionChanges:false};
+ if(manifest?.kind!=='B00106_REPLACEMENT_AUTHORIZATION_MANIFEST'||manifest.action!==REPLACEMENT_ACTION||
+  !Object.entries(identity).every(([k,v])=>manifest[k]===v)||evidenceHash(manifest)!==manifestSha256||
+  !p||event.kind!==SUCCESSOR_EVENT_KIND||event.eventId!==identity.reservationEventId||event.sender!=='cst-dev-successor-producer'||
+  !/^[0-9a-f-]{36}$/.test(event.id??'')||!stamp(event.receivedAt)||p.version!==2||p.scope!=='CST-DEV-B00106-REPLACEMENT-REFRESH'||
+  p.refreshProofDomain!=='CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1'||!hex(p.refreshProofSha256)||
+  p.authorizationManifestSha256!==manifestSha256||p.priorConfirmationRecordSha256!=='ad102d86005f14ce28e681caa903d4bfd4d7160cbd0912afa1f69272c84028db'||
+  p.candidateSha!==manifest.candidateSha||p.exclusionSha256!==manifest.exclusionSha256||!/^([a-f0-9]{40})$/.test(p.mergeSha??'')||
+  p.refreshApprovalHead===p.candidateSha||p.refreshApprovalHead===p.mergeSha||!Number.isSafeInteger(p.refreshApprovalPr)||p.refreshApprovalPr<1||
+  !Number.isSafeInteger(p.refreshReviewId)||p.refreshReviewId<1||p.refreshOwnerId!==343134351||
+  !stamp(p.refreshReviewedAt)||!stamp(p.refreshDeadline)||Date.parse(p.refreshDeadline)<=Date.parse(p.refreshReviewedAt)||
+  Date.parse(p.refreshDeadline)>Date.parse(p.refreshReviewedAt)+30*60000||Date.parse(event.receivedAt)<Date.parse(p.refreshReviewedAt)||
+  Date.parse(event.receivedAt)>=Date.parse(p.refreshDeadline)||Object.entries(scope).some(([k,v])=>p[k]!==v)||
+  p.grantsClaim!==false||p.grantsExecution!==false||p.grantsAck!==false||p.parentRowSha256!==manifest.parentRowSha256||
+  p.historySha256!==manifest.parentHistorySha256||p.oldFenceSha256!==manifest.parentFenceSha256)deny('PERSISTED_REFRESH_RESERVATION_REQUIRED');
+ const expected={...manifest,...identity,kind:SUCCESSOR_EVENT_KIND,version:2,scope:'CST-DEV-B00106-REPLACEMENT-REFRESH',
+  refreshProofDomain:p.refreshProofDomain,refreshProofSha256:p.refreshProofSha256,refreshReviewedAt:p.refreshReviewedAt,refreshDeadline:p.refreshDeadline,
+  refreshApprovalHead:p.refreshApprovalHead,refreshApprovalPr:p.refreshApprovalPr,refreshReviewId:p.refreshReviewId,refreshOwnerId:p.refreshOwnerId,
+  mergeSha:p.mergeSha,authorizationManifestSha256:manifestSha256,priorConfirmationRecordSha256:p.priorConfirmationRecordSha256,
+  ...scope,parentRowSha256:manifest.parentRowSha256,historySha256:manifest.parentHistorySha256,oldFenceSha256:manifest.parentFenceSha256,
+  grantsClaim:false,grantsExecution:false,grantsAck:false};
+ if(!same(expected,p))deny('PERSISTED_REFRESH_MANIFEST_CHANGED');
+ const c=refreshConsumption;
+ if(!c||c.replacementId!==identity.bridgeJobId||c.receiptId!==event.id||c.proofSha256!==p.refreshProofSha256||
+  c.manifestSha256!==manifestSha256||c.priorConfirmationRecordSha256!==p.priorConfirmationRecordSha256||c.candidateSha!==p.candidateSha||
+  c.mergeSha!==p.mergeSha||c.approvalHead!==p.refreshApprovalHead||c.approvalPr!==p.refreshApprovalPr||String(c.reviewId)!==String(p.refreshReviewId)||
+  c.ownerId!==p.refreshOwnerId||new Date(c.reviewedAt).toISOString()!==p.refreshReviewedAt||new Date(c.deadline).toISOString()!==p.refreshDeadline||
+  Object.entries(scope).some(([k,v])=>c[k]!==v)||c.independentReadback!==true||
+  !Number.isFinite(Date.parse(c.consumedAt))||Date.parse(c.consumedAt)<Date.parse(p.refreshReviewedAt)||
+  Date.parse(c.consumedAt)>Date.parse(p.refreshReviewedAt)+600000||Date.parse(c.consumedAt)>=Date.parse(p.refreshDeadline)||
+  Math.abs(Date.parse(event.receivedAt)-Date.parse(c.consumedAt))>5000||c.grantsClaim!==false||c.grantsExecution!==false||c.grantsAck!==false)
+  deny('INDEPENDENT_REFRESH_LEDGER_READBACK_REQUIRED');
+ return Object.freeze({identity,payload:Object.freeze(expected),reservationSha256:evidenceHash(expected),receiptId:event.id,
+  refreshConsumption,grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsAck:false});
+}
+
 export function inspectPersistedReplacementReservation({manifest,manifestSha256,event}={}){
  const identity=replacementIdentity(),p=event?.payload;
  const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);

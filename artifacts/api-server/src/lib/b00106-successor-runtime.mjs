@@ -5,7 +5,7 @@ import {isB00106SuccessorLifecycleEnabled,isB00106SuccessorExecutionEnabled} fro
 import {b006Admission} from './b00106-openai-solution.mjs';
 import {connectSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
 import {deriveSuccessorManifest,requireCurrentSuccessorAuthorization,readB00106SuccessorReceiverProof,readB00106ReplacementReceiverProof,readB00106ReplacementStateHostCheckpoint,requireCurrentReplacementStateAuthorization} from './b00106-successor-checkpoint-client.mjs';
-import {readB00106AuthenticatedSuccessorConsent,readB00106AuthenticatedReplacementConsent} from './b00106-recovery-consent-readback.mjs';
+import {readB00106AuthenticatedSuccessorConsent,readB00106AuthenticatedReplacementRefreshConsent} from './b00106-recovery-consent-readback.mjs';
 import {createSuccessorLifecycleRuntime,createReplacementLifecycleRuntime} from './b00106-successor-lifecycle.mjs';
 
 const dataOperations=Object.freeze({failure:'recordFailure',plan:'recordSolution',result:'recordResult'});
@@ -43,18 +43,20 @@ async function execute(action,input){
  let writer,reader;
  try{
   writer=await connectSuccessorRuntimeWriter();
-  if(action==='claim-initial')reader=await p.withReader();
+  if(action==='claim-initial'||replacement)reader=await p.withReader();
   const reviewEvidence=await p.readCurrentReview();
   const receiverProof=action==='complete'?await (replacement?readB00106ReplacementReceiverProof:readB00106SuccessorReceiverProof)():null;
   const checkpoint=await (replacement?readB00106ReplacementStateHostCheckpoint():p.readCurrentSnapshot());
   const authorizationManifest=replacement?checkpoint.manifest:deriveSuccessorManifest(checkpoint,reviewEvidence);
   const authority={checkpoint,reviewEvidence,authorizationManifest};
   if(replacement)requireCurrentReplacementStateAuthorization(authority);else requireCurrentSuccessorAuthorization(authority);
-  let consentReadback;
-  if(reader)consentReadback=await (replacement?readB00106AuthenticatedReplacementConsent({client:reader,...authority,forClaim:true}):
-   readB00106AuthenticatedSuccessorConsent({client:reader,...authority}));
+  let consentReadback,refreshConsentReadback;
+  if(reader){
+   if(replacement)refreshConsentReadback=await readB00106AuthenticatedReplacementRefreshConsent({client:reader,checkpoint,reviewEvidence});
+   else consentReadback=await readB00106AuthenticatedSuccessorConsent({client:reader,...authority});
+  }
   if(replacement?!checkpoint.reservation:!checkpoint.successor)deny('RESERVATION_REQUIRED');
-  const runtime=(replacement?createReplacementLifecycleRuntime:createSuccessorLifecycleRuntime)({client:writer,config,consentReadback,authority});
+  const runtime=(replacement?createReplacementLifecycleRuntime:createSuccessorLifecycleRuntime)({client:writer,config,consentReadback,refreshConsentReadback,authority});
   if(action==='complete')return await runtime.complete(receiverProof);
   if(Object.hasOwn(dataOperations,action))return await runtime[dataOperations[action]](input);
   return await runtime[noInputOperations[action]]();

@@ -283,8 +283,14 @@ async function readArchive(expanded,operationalRoot=null){
    // No review object, receipt payload, or root-only bytes escape this path.
    let replacementReservation;
    if(persisted){
-    const {inspectPersistedReplacementReservation}=await import('../../artifacts/api-server/src/lib/b00106-replacement-reservation.mjs');
-    replacementReservation=inspectPersistedReplacementReservation({manifest:proposal.manifest,
+    const reservationModule=await import('../../artifacts/api-server/src/lib/b00106-replacement-reservation.mjs');
+    if(persisted.event.payload?.version===2){
+     const {readRefreshConsumptionInTransaction,refreshConsumptionExpectedFromReservation}=await import('../../artifacts/api-server/src/lib/b00106-refresh-consumption.mjs');
+     const expected=refreshConsumptionExpectedFromReservation(persisted.event);
+     const refreshConsumption=await readRefreshConsumptionInTransaction({client,expected,principalRole:'ai_task_b00106_observer_dev'});
+     replacementReservation=reservationModule.inspectPersistedReplacementRefreshReservation({manifest:proposal.manifest,
+      manifestSha256:proposal.manifestSha256,event:persisted.event,refreshConsumption});
+    }else replacementReservation=reservationModule.inspectPersistedReplacementReservation({manifest:proposal.manifest,
      manifestSha256:proposal.manifestSha256,event:persisted.event});
    }
    operational={rootPlan,rootPlanCustodyVerified:true,ackEventScopeVerified:true,

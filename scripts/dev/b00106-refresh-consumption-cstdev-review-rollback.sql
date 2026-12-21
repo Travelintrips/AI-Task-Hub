@@ -19,4 +19,5 @@ DROP TRIGGER b00106_refresh_event_match ON ai_task_bridge.job_events;
 DROP TABLE ai_task_bridge.b00106_replacement_refresh_consumption;
 DROP FUNCTION ai_task_bridge.b00106_refresh_immutable();
 DROP FUNCTION ai_task_bridge.b00106_refresh_match();
+DO $observer_restore$ BEGIN IF current_database()='postgres' THEN EXECUTE format('ALTER ROLE %I VALID UNTIL %L','ai_task_b00106_observer_dev','2026-12-20 10:18:08.507771+00'::timestamptz); END IF; END $observer_restore$;
 COMMIT;

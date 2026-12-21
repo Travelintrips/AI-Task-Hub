@@ -65,3 +65,19 @@ test('failed read closes client and preserves original error',async()=>{
  await assert.rejects(withClosedClient(async()=>({end:async()=>{closes++}}),async()=>{throw e}),e);
  assert.equal(closes,1);
 });
+
+test('one-shot writer receives the exact observation used to validate current authorization',async()=>{
+ const observation={checkpoint:{replacementAbsenceVerified:true},authority:{checkpoint:{replacementAbsenceVerified:true},reviewEvidence:{headSha:'a'.repeat(40)}}};
+ const calls=[];
+ const result=await run({
+  reserve:true,observe:async()=>observation,
+  match:(seen,expected)=>{calls.push(['match',seen,expected]);return proof;},
+  readConsent:async()=>({kind:'fresh-owner-proof'}),
+  writeOnce:async(consent,seen)=>{calls.push(['write',consent,seen]);return committed;}
+ });
+ assert.equal(result,proof);
+ assert.equal(calls[0][0],'write');
+ assert.equal(calls[0][1].kind,'fresh-owner-proof');
+ assert.equal(calls[0][2],observation);
+ assert.equal(calls[1][0],'match');
+});

@@ -7,7 +7,10 @@ const OWNER_ID=343134351, OWNER_LOGIN='bizportal';
 const fixed=Object.freeze({
  kind:'CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1',
  purpose:'master483-job05-b00106',
- intent:'AUTHORIZE_ONE_BLOCKED_REPLACEMENT_RESERVATION_ONLY',
+ intent:'AUTHORIZE_ONE_BLOCKED_REPLACEMENT_AND_ONE_RECOVERY_TO_FINAL_ACK',
+ authorizationScope:'ONE_RESERVATION_ONE_INITIAL_CLAIM_ONE_FAILURE_ONE_RECOVERY_CLAIM_ONE_SOLUTION_ONE_RESULT_ONE_FINAL_ACK_ONE_ACCEPTANCE',
+ maxReservations:1,maxInitialClaims:1,maxFailures:1,maxRecoveryClaims:1,maxSolutions:1,maxResults:1,maxFinalAcks:1,maxAcceptances:1,
+ globalWorkers:false,productionChanges:false,
  environment:'CST-DEV',projectRef:'xssrfshdrtdfupgqwfdw',
  batchId:'cca69bba-0582-474b-aec8-1c478afbf09e',jobKey:'B001-06',
  parentJobId:'978fd789-c82f-487a-8a6c-ba5039f0bf5c',
