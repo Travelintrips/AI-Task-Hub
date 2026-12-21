@@ -145,7 +145,7 @@ export default function FleetDashboardPage() {
       toast({ title: "Risk scores diperbarui" });
       qc.invalidateQueries({ queryKey: ["fleet-risk-scores"] });
     },
-    onError: () => toast({ title: "Gagal refresh risk", variant: "destructive" }),
+    onError: () => toast({ title: "Gagal memperbarui risiko", variant: "destructive" }),
   });
 
   const sendReport = useMutation({
@@ -229,7 +229,7 @@ export default function FleetDashboardPage() {
             {risks.isLoading && <div className="text-sm text-muted-foreground">Memuat...</div>}
             {!risks.isLoading && riskData.length === 0 && (
               <div className="text-sm text-muted-foreground text-center py-4">
-                Belum ada data risiko. Klik "Refresh Risk" untuk menghitung.
+                Belum ada data risiko. Klik "Perbarui Risiko" untuk menghitung.
               </div>
             )}
             {riskData.slice(0, 8).map((r) => (
