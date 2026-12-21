@@ -7,6 +7,7 @@ from io import StringIO
 import json
 from pathlib import Path
 import subprocess
+import stat
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -365,6 +366,82 @@ class Planner(unittest.TestCase):
         self.run_plan()
         self.files["replacement-exclusion.json"]+=b"changed"
         with self.assertRaisesRegex(m.Hold,"HOLD_MANIFEST_BINDING"): self.run_plan()
+
+    def test_hold_manifest_allows_prior_exclusion_only_with_exact_root_backup(self):
+        self.setup_hold()
+        old_authority = {n:m.digest(self.files[n]) for n in m.HOLD_AUTHORITY_FILES}
+        backup_bytes = self.files["replacement-exclusion.json"]
+        self.files["replacement-exclusion.json"] = b"fresh audited replacement exclusion"
+        current_authority = {n:m.digest(self.files[n]) for n in m.HOLD_AUTHORITY_FILES}
+        old_manifest = {**self.manifest, "mergeSha":PRIOR, "candidateSha":HEAD,
+                        "priorMergeSha":"0"*40, "legacyAuthoritySha256":old_authority}
+        new_manifest = {**self.manifest, "legacyAuthoritySha256":current_authority}
+        backup = m.LEGACY_REPLACEMENT_EXCLUSION_BACKUP
+        prior_path = m.HOLD_ROOT / ("release-" + PRIOR) / "release.json"
+        target_path = m.HOLD_ROOT / ("release-" + TARGET) / "release.json"
+        def read_bytes(path):
+            if path == backup:
+                return backup_bytes
+            if path == prior_path:
+                return json.dumps(old_manifest).encode()
+            if path == target_path:
+                return json.dumps(new_manifest).encode()
+            return self.files[path.name]
+        m.Path.read_bytes.side_effect = read_bytes
+        m.protected_hold.return_value = (11,12,13,14,15)
+        original_lstat = Path.lstat
+        def lstat(path):
+            if path == backup:
+                return os.stat_result((stat.S_IFREG | 0o400, 123, 1, 1, 0, 0,
+                                       len(backup_bytes), 0, 0, 0))
+            return original_lstat(path)
+        self.mock(m.Path, "lstat", autospec=True, side_effect=lstat)
+
+        prior, _, _, transition_stamp = m.hold_manifest(
+            PRIOR, current_authority, allow_legacy_replacement_exclusion=True)
+        self.assertEqual(prior["legacyAuthoritySha256"], old_authority)
+        self.assertIsNotNone(transition_stamp)
+        with self.assertRaisesRegex(m.Hold, "HOLD_MANIFEST_BINDING"):
+            m.hold_manifest(PRIOR, current_authority)
+        current, _, _, no_transition = m.hold_manifest(TARGET, current_authority)
+        self.assertEqual(current["legacyAuthoritySha256"], current_authority)
+        self.assertIsNone(no_transition)
+
+    def test_hold_manifest_rejects_changed_or_writable_legacy_backup(self):
+        self.setup_hold()
+        old_authority = {n:m.digest(self.files[n]) for n in m.HOLD_AUTHORITY_FILES}
+        current_bytes = b"fresh audited replacement exclusion"
+        backup_bytes = b"tampered prior bytes"
+        self.files["replacement-exclusion.json"] = current_bytes
+        current_authority = {n:m.digest(self.files[n]) for n in m.HOLD_AUTHORITY_FILES}
+        old_manifest = {**self.manifest, "mergeSha":PRIOR, "candidateSha":HEAD,
+                        "priorMergeSha":"0"*40, "legacyAuthoritySha256":old_authority}
+        backup = m.LEGACY_REPLACEMENT_EXCLUSION_BACKUP
+        prior_path = m.HOLD_ROOT / ("release-" + PRIOR) / "release.json"
+        m.Path.read_bytes.side_effect=lambda path: backup_bytes if path == backup else (
+            json.dumps(old_manifest).encode() if path == prior_path else self.files[path.name])
+        m.protected_hold.return_value = (11,12,13,14,15)
+        original_lstat = Path.lstat
+        def lstat(path):
+            if path == backup:
+                return os.stat_result((stat.S_IFREG | 0o400, 123, 1, 1, 0, 0,
+                                       len(backup_bytes), 0, 0, 0))
+            return original_lstat(path)
+        self.mock(m.Path, "lstat", autospec=True, side_effect=lstat)
+        with self.assertRaisesRegex(m.Hold, "HOLD_LEGACY_EXCLUSION_BACKUP_DIGEST"):
+            m.hold_manifest(PRIOR, current_authority, allow_legacy_replacement_exclusion=True)
+
+        backup_bytes = self.files["replacement-exclusion.json"]
+        def writable_lstat(path):
+            if path == backup:
+                return os.stat_result((stat.S_IFREG | 0o600, 123, 1, 1, 0, 0,
+                                       len(backup_bytes), 0, 0, 0))
+            return original_lstat(path)
+        m.Path.lstat.side_effect=writable_lstat
+        m.Path.read_bytes.side_effect=lambda path: backup_bytes if path == backup else (
+            json.dumps(old_manifest).encode() if path == prior_path else self.files[path.name])
+        with self.assertRaisesRegex(m.Hold, "HOLD_LEGACY_EXCLUSION_BACKUP_CUSTODY"):
+            m.hold_manifest(PRIOR, current_authority, allow_legacy_replacement_exclusion=True)
 
     def test_hold_denies_stale_prior_or_authorization(self):
         self.setup_hold()

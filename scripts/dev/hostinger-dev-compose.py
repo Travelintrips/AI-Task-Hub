@@ -21,6 +21,8 @@ VERSION_KEYS = {SOURCE, REVIEW + "PR", REVIEW + "HEAD", REVIEW + "MERGE",
 OVERLAY = re.compile(r"staged-[a-f0-9]{8}/compose-(?:successor-staged|preserve-core-network|successor-owner-ready|hotfix)\.yml")
 SHA = re.compile("[0-9a-f]{40}")
 HOLD_ROOT = Path("/etc/ai-task/dev-independent-release")
+# Exact one-time backup of the exclusion receipt before the fresh admin readback.
+LEGACY_REPLACEMENT_EXCLUSION_BACKUP = ROOT / "replacement-exclusion.json.backup.20261221T183354Z"
 HOLD_LAYER = re.compile(r"release-[a-f0-9]{40}/compose-hold\.yml")
 HOLD_MARKER = "AI_TASK_DEV_B00106_ADMIN_HOLD"
 # Only narrow, explicitly OFF action switches may change. Preserve authentication,
@@ -458,7 +460,22 @@ def hold_authority(target):
     return result
 
 
-def hold_manifest(expected, authority):
+def verify_legacy_replacement_exclusion_backup(expected_sha256):
+    # This is deliberately limited to the one exact historical backup created
+    # before the active HOLD layer was advanced. It cannot authorize the new
+    # release: the new manifest must still bind the current authority map.
+    path = LEGACY_REPLACEMENT_EXCLUSION_BACKUP
+    stamp = protected(path)
+    s = path.lstat()
+    require(stat.S_ISREG(s.st_mode) and s.st_uid == 0 and s.st_nlink == 1
+            and stat.S_IMODE(s.st_mode) == 0o400, "HOLD_LEGACY_EXCLUSION_BACKUP_CUSTODY")
+    raw = path.read_bytes()
+    require(stamp == protected(path) and digest(raw) == expected_sha256,
+            "HOLD_LEGACY_EXCLUSION_BACKUP_DIGEST")
+    return stamp
+
+
+def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False):
     path = HOLD_ROOT / ("release-" + expected) / "release.json"
     stamp = protected_hold(path)
     raw = path.read_bytes()
@@ -467,6 +484,17 @@ def hold_manifest(expected, authority):
     keys = {"kind", "version", "environment", "mergeSha", "candidateSha", "prNumber",
             "priorMergeSha", "priorImage", "priorImageId", "legacyAuthoritySha256",
             "grantsClaim", "grantsExecution", "grantsAck", "ownerDecisionRef"}
+    transition_stamp = None
+    authority_matches = isinstance(data, dict) and data.get("legacyAuthoritySha256") == authority
+    if not authority_matches and allow_legacy_replacement_exclusion:
+        prior = data.get("legacyAuthoritySha256") if isinstance(data, dict) else None
+        field = "replacement-exclusion.json"
+        require(isinstance(prior, dict) and set(prior) == set(authority)
+                and all(prior[k] == authority[k] for k in authority if k != field)
+                and isinstance(prior.get(field), str)
+                and re.fullmatch(r"[a-f0-9]{64}", prior[field]),
+                "HOLD_LEGACY_AUTHORITY_TRANSITION")
+        transition_stamp = verify_legacy_replacement_exclusion_backup(prior[field])
     require(isinstance(data, dict) and set(data) in (keys, keys | {"job08Activation"},
             keys | {"b00106RefreshActivation"})
             and data["kind"] == "CST_DEV_INDEPENDENT_HOLD_RELEASE"
@@ -479,13 +507,13 @@ def hold_manifest(expected, authority):
             and re.fullmatch(r"sha256:[a-f0-9]{64}", data["priorImageId"])
             and re.fullmatch(r"[A-Za-z0-9_.:-]{12,180}", data["ownerDecisionRef"])
             and all(data[k] is False for k in ("grantsClaim", "grantsExecution", "grantsAck"))
-            and data["legacyAuthoritySha256"] == authority, "HOLD_MANIFEST_BINDING")
+            and (authority_matches or transition_stamp is not None), "HOLD_MANIFEST_BINDING")
     if "job08Activation" in data:
         validate_job08_manifest(data["job08Activation"])
     if "b00106RefreshActivation" in data:
         require("job08Activation" not in data, "HOLD_MULTIPLE_ACTIVATIONS")
         validate_b00106_refresh_manifest(data["b00106RefreshActivation"], expected)
-    return data, path, stamp
+    return data, path, stamp, transition_stamp
 
 
 def verify_hold_review(data, expected):
@@ -617,16 +645,18 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     authority = hold_authority(before)
     keys = auth_custody()
     core = check_core_off()
-    manifest, path, stamp = hold_manifest(expected, authority)
+    manifest, path, stamp, _ = hold_manifest(expected, authority)
     old_spec = None
     old_b00106 = None
+    old_authority_transition_stamp = None
     new_spec = manifest.get("job08Activation")
     new_b00106 = manifest.get("b00106RefreshActivation")
     require(not (new_spec is not None and new_b00106 is not None), "HOLD_MULTIPLE_ACTIVATIONS")
     require(held or new_spec is None, "JOB08_PRIOR_HOLD_REQUIRED")
     require(held or new_b00106 is None, "B00106_REFRESH_PRIOR_HOLD_REQUIRED")
     if held:
-        old_manifest, old_path, old_stamp = hold_manifest(running, authority)
+        old_manifest, old_path, old_stamp, old_authority_transition_stamp = hold_manifest(
+            running, authority, allow_legacy_replacement_exclusion=True)
         require(extra[-1] == str(old_path.with_name("compose-hold.yml"))
                 and old["image"] == "ai-task-hub:dev-hold-" + running[:12],
                 "HOLD_ACTIVE_BINDING")
@@ -644,7 +674,9 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
                 verify_b00106_refresh_review(manifest, expected)
             require(keys == auth_custody() and authority == hold_authority(before)
                     and core == check_core_off() and stamp == protected_hold(path)
-                    and previous_overlay_stamp == protected_hold(previous_overlay),
+                    and previous_overlay_stamp == protected_hold(previous_overlay)
+                    and (old_authority_transition_stamp is None or
+                         old_authority_transition_stamp == protected(LEGACY_REPLACEMENT_EXCLUSION_BACKUP)),
                     "HOLD_EVIDENCE_CHANGED")
             return ["CURRENT"]
         extra = extra[:-1]
@@ -690,10 +722,13 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     require(keys == auth_custody() and authority == hold_authority(before)
             and core == check_core_off() and stamp == protected_hold(path) and overlay_stamp == protected_hold(nxt)
             and (old_path is None or old_stamp == protected_hold(old_path))
-            and (previous_overlay is None or previous_overlay_stamp == protected_hold(previous_overlay)),
+            and (previous_overlay is None or previous_overlay_stamp == protected_hold(previous_overlay))
+            and (old_authority_transition_stamp is None or
+                 old_authority_transition_stamp == protected(LEGACY_REPLACEMENT_EXCLUSION_BACKUP)),
             "HOLD_EVIDENCE_CHANGED")
     ids = [protected(Path(f)) for f in extra]
-    fingerprint = digest(json.dumps([ids, stamp, overlay_stamp, old_stamp, previous_overlay_stamp, keys, authority, core]).encode())
+    fingerprint = digest(json.dumps([ids, stamp, overlay_stamp, old_stamp, previous_overlay_stamp,
+                                     old_authority_transition_stamp, keys, authority, core]).encode())
     return ["PRESERVE "+live["Id"]+" "+new["image"]+" "+fingerprint, *new_extra]
 
 
