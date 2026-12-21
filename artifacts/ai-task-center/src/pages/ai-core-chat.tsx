@@ -339,7 +339,7 @@ export default function AiCoreChatPage() {
                           : ["failed", "blocked", "cancelled"].includes(execution.status)
                             ? <span className="text-red-400" aria-label="Job terhenti">●</span>
                             : <Loader2 className="h-4 w-4 animate-spin text-blue-400" />}
-                        Job: {execution.status}
+                        Pekerjaan: {execution.status}
                       </span>
                       <span className="tabular-nums text-blue-300">{Math.max(0, Math.min(100, execution.progress))}%</span>
                     </div>
@@ -347,13 +347,13 @@ export default function AiCoreChatPage() {
                       <div className="h-full rounded-full bg-blue-500 transition-all duration-500" style={{ width: `${Math.max(0, Math.min(100, execution.progress))}%` }} />
                     </div>
                     <div className="mt-3 flex flex-wrap gap-3 text-xs text-slate-400">
-                      <span>Worker: {execution.workerId ?? execution.assignedClientId ?? "menunggu assignment"}</span>
+                      <span>Pekerja: {execution.workerId ?? execution.assignedClientId ?? "menunggu assignment"}</span>
                       <span>{executionData?.events?.length ?? 0} aktivitas</span>
                     </div>
                     {executionData?.events?.length ? (
                       <p className="mt-2 text-xs text-slate-300">Terakhir: {executionData.events[executionData.events.length - 1]?.message ?? executionData.events[executionData.events.length - 1]?.eventType}</p>
                     ) : null}
-                    {verified && execution.status === "completed" && <p className="mt-2 flex items-center gap-1 text-xs text-emerald-400"><ShieldCheck className="h-3.5 w-3.5" /> Callback, attestation, dan final ACK terverifikasi</p>}
+                    {verified && execution.status === "completed" && <p className="mt-2 flex items-center gap-1 text-xs text-emerald-400"><ShieldCheck className="h-3.5 w-3.5" /> Panggilan balik, pengesahan, dan tanda terima akhir terverifikasi</p>}
                     {executionRefreshing && <span className="mt-2 block text-xs text-slate-500">Memperbarui status…</span>}
                   </div>
                 </div>
