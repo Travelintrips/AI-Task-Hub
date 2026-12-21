@@ -805,6 +805,7 @@ class B00106RefreshActivation(unittest.TestCase):
         self.statement = {
             **m.B00106_REFRESH_FIXED,
             "deployedSha": PRIOR,
+            "consentBaseSha": NEW,
             "candidateSha": HEAD,
             "mergeSha": PRIOR,
             "manifestSha256": "1"*64,
