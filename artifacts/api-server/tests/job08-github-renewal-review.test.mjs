@@ -11,3 +11,18 @@ test('renewal proof binds exact existing job, task and prior proof; evidence onl
 test('renewal rejects old registration consent, different job, task or prior proof',()=>{for(const patch of [{intent:'REGISTER_EXACTLY_ONE_JOB08_DEV_NO_MODEL'},{kind:'CST_DEV_JOB08_GITHUB_OWNER_CONSENT_V1'},{hubTaskId:197},{jobId:'abbe9d76-f120-4e07-8668-abe5f54162ff'},{priorProofSha256:'0'.repeat(64)}]) {const x={...expected,...patch};assert.throws(()=>f({expected:x,reviews:[{...review,body:JSON.stringify(x)}]}));assert.throws(()=>f({reviews:[{...review,body:JSON.stringify(x)}]}));}});
 test('renewal is fresh, exact head, distinct Owner approval; no blank review or comment',()=>{for(const patch of [{body:''},{state:'COMMENTED'},{submitted_at:'2026-12-21T09:49:59Z'},{commit_id:'d'.repeat(40)},{user:{...owner,id:99}}])assert.throws(()=>f({reviews:[{...review,...patch}]}));assert.throws(()=>f({pr:{...pr,user:owner}}));});
 test('renewal change request, merged consent, or expiry fails closed',()=>{assert.throws(()=>f({reviews:[review,{...review,id:1235,state:'CHANGES_REQUESTED',submitted_at:'2026-12-21T09:59:30Z'}]}));assert.throws(()=>f({pr:{...pr,state:'closed',merged:true}}));assert.throws(()=>f({now:Date.parse('2026-12-21T10:19:30Z')}));});
+
+test('renewal uses a different custody marker and preserves prior evidence',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const read=p=>readFileSync(new URL('../../../scripts/dev/'+p,import.meta.url),'utf8');
+ const root=read('job08-github-renew-196.mjs'), child=read('job08-github-register-executor.mjs'), sql=read('job08-renew-expired-196-DEV-only.sql');
+ assert.match(root,/github-registration-result\.json/);
+ assert.match(root,/!existsSync\(ROOT\+'\/one-launch\.marker'\)/);
+ assert.ok(root.indexOf("createPrivate(ROOT+'/github-renewal-196.marker'")<root.indexOf("spawnSync('docker'"));
+ assert.doesNotMatch(root,/createPrivate\(ROOT\+'\/github-registration/);
+ assert.match(child,/if\(!renewal\)\{if\(prior!==null\)err\(\);\}/);
+ assert.match(child,/renew_expired_196\(\$1::uuid,\$2::text,\$3::text,\$4::text,\$5::timestamptz\)/);
+ for(const table of ['source_task','source_command','source_event','hub_ack'])assert.ok(sql.includes('EXISTS(SELECT 1 FROM job08_dev.'+table+' WHERE job_id=p_job_id)'));
+ assert.match(sql,/7637214177080662943/);
+ assert.doesNotMatch(sql,/INSERT INTO public\.ai_tasks|DELETE FROM job08_dev\.reservation/);
+});
