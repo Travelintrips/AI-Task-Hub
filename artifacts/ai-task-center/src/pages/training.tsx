@@ -138,7 +138,7 @@ function CorrectionQueueTab() {
         <div className="flex items-center gap-3">
           <h3 className="font-semibold">Antrian Koreksi</h3>
           {(pendingCount?.count ?? 0) > 0 && (
-            <Badge className="bg-red-100 text-red-800">{pendingCount?.count} pending</Badge>
+            <Badge className="bg-red-100 text-red-800">{pendingCount?.count} menunggu</Badge>
           )}
         </div>
         <div className="flex gap-2">
@@ -154,15 +154,15 @@ function CorrectionQueueTab() {
           <SelectTrigger className="w-44"><SelectValue placeholder="Status" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Semua Status</SelectItem>
-            <SelectItem value="pending">Pending</SelectItem>
+            <SelectItem value="pending">Menunggu</SelectItem>
             <SelectItem value="exported_to_dataset">Diekspor</SelectItem>
-            <SelectItem value="archived">Archived</SelectItem>
+            <SelectItem value="archived">Diarsipkan</SelectItem>
           </SelectContent>
         </Select>
         <Select value={fieldFilter} onValueChange={setFieldFilter}>
           <SelectTrigger className="w-44"><SelectValue placeholder="Field" /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Semua Field</SelectItem>
+            <SelectItem value="all">Semua Kolom</SelectItem>
             <SelectItem value="intent">Intent</SelectItem>
             <SelectItem value="routing_role">Routing</SelectItem>
             <SelectItem value="priority">Prioritas</SelectItem>
@@ -388,7 +388,7 @@ function AccuracyTab() {
             </SelectContent>
           </Select>
           <Button size="sm" variant="outline" onClick={() => refetch()}>
-            <RefreshCw className="h-3.5 w-3.5 mr-1.5" />Refresh
+            <RefreshCw className="h-3.5 w-3.5 mr-1.5" />Muat ulang
           </Button>
         </div>
         {user?.role === "super_admin" && (
@@ -401,11 +401,11 @@ function AccuracyTab() {
       {isLoading ? <p className="text-muted-foreground text-sm">Memuat...</p> : summary && (
         <>
           <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
-            <MetricCard label="Intent Accuracy" value={fmt(summary.intentAccuracy)} />
-            <MetricCard label="Routing Accuracy" value={fmt(summary.routingAccuracy)} />
+            <MetricCard label="Akurasi Maksud" value={fmt(summary.intentAccuracy)} />
+            <MetricCard label="Akurasi Pengarahan" value={fmt(summary.routingAccuracy)} />
             <MetricCard label="Approval Accuracy" value={fmt(summary.approvalAccuracy)} />
-            <MetricCard label="Fallback Rate" value={fmt(summary.fallbackRate)} />
-            <MetricCard label="Correction Rate" value={fmt(summary.correctionRate)} />
+            <MetricCard label="Tingkat Pengalihan" value={fmt(summary.fallbackRate)} />
+            <MetricCard label="Tingkat Koreksi" value={fmt(summary.correctionRate)} />
             <MetricCard label="Total Prediksi" value={summary.totalPredictions} />
           </div>
 
@@ -480,7 +480,7 @@ function PromptVersionsTab() {
   const archiveMut = useMutation({
     mutationFn: (id: number) => apiPost<PromptVersion>(`/training/prompt-versions/${id}/archive`),
     onSuccess: () => { toast({ title: "Prompt diarsipkan" }); qc.invalidateQueries({ queryKey: ["prompt-versions"] }); },
-    onError: (e) => toast({ title: "Gagal archive", description: e.message, variant: "destructive" }),
+    onError: (e) => toast({ title: "Gagal mengarsipkan", description: e.message, variant: "destructive" }),
   });
 
   const testMut = useMutation({
@@ -757,8 +757,8 @@ function PerformanceTab() {
 
   const rebuildMut = useMutation({
     mutationFn: () => apiPost("/training/performance/rebuild", { date: new Date().toISOString().slice(0, 10) }),
-    onSuccess: () => { toast({ title: "Rebuild selesai" }); qc.invalidateQueries({ queryKey: ["training-perf-summary"] }); },
-    onError: (e) => toast({ title: "Gagal rebuild", description: e.message, variant: "destructive" }),
+    onSuccess: () => { toast({ title: "Penyusunan ulang selesai" }); qc.invalidateQueries({ queryKey: ["training-perf-summary"] }); },
+    onError: (e) => toast({ title: "Gagal menyusun ulang", description: e.message, variant: "destructive" }),
   });
 
   const fmt = (v: number | null | undefined) => v !== null && v !== undefined ? `${Number(v).toFixed(1)}%` : "—";
@@ -770,9 +770,9 @@ function PerformanceTab() {
           <h4 className="text-sm font-semibold text-muted-foreground">7 Hari Terakhir</h4>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <MetricCard label="Total Prediksi" value={summary.last7Days.totalPredictions} />
-            <MetricCard label="Fallback Rate" value={fmt(summary.last7Days.fallbackRate)} />
-            <MetricCard label="Correction Rate" value={fmt(summary.last7Days.correctionRate)} />
-            <MetricCard label="Avg Latency" value={summary.last7Days.avgLlmLatencyMs !== null ? `${summary.last7Days.avgLlmLatencyMs}ms` : "—"} />
+            <MetricCard label="Tingkat Pengalihan" value={fmt(summary.last7Days.fallbackRate)} />
+            <MetricCard label="Tingkat Koreksi" value={fmt(summary.last7Days.correctionRate)} />
+            <MetricCard label="Rata-rata Latensi" value={summary.last7Days.avgLlmLatencyMs !== null ? `${summary.last7Days.avgLlmLatencyMs}ms` : "—"} />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <MetricCard label="Total Prediksi (30 hari)" value={summary.last30Days.totalPredictions} />
@@ -782,11 +782,11 @@ function PerformanceTab() {
       )}
 
       <div className="flex items-center justify-between">
-        <h4 className="text-sm font-semibold">Prediction Logs</h4>
+        <h4 className="text-sm font-semibold">Log Prediksi</h4>
         <div className="flex gap-2">
           <Input
             className="w-40 h-8 text-sm"
-            placeholder="Filter intent..."
+            placeholder="Filter jenis permintaan..."
             value={intentFilter}
             onChange={(e) => setIntentFilter(e.target.value)}
           />
@@ -800,7 +800,7 @@ function PerformanceTab() {
           </Select>
           {user?.role === "super_admin" && (
             <Button size="sm" variant="outline" onClick={() => rebuildMut.mutate()} disabled={rebuildMut.isPending}>
-              <RefreshCw className="h-3.5 w-3.5 mr-1" />Rebuild
+              <RefreshCw className="h-3.5 w-3.5 mr-1" />Bangun ulang
             </Button>
           )}
         </div>
