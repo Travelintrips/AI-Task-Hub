@@ -59,14 +59,14 @@ export default function ReportsPage() {
         <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center gap-2"><Label className="text-sm">Dari:</Label><Input type="date" className="h-8 w-36 text-sm" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
           <div className="flex items-center gap-2"><Label className="text-sm">Sampai:</Label><Input type="date" className="h-8 w-36 text-sm" value={to} onChange={(e) => setTo(e.target.value)} /></div>
-          <Button variant="outline" size="sm" onClick={refresh}><RefreshCw className="h-4 w-4 mr-2" />Refresh</Button>
+          <Button variant="outline" size="sm" onClick={refresh}><RefreshCw className="h-4 w-4 mr-2" />Muat ulang</Button>
         </div>
       </div>
 
       {(ovError || teamError || aiError || customerError) && (
         <div className="flex items-center gap-2 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           <AlertCircle className="h-4 w-4 shrink-0" />
-          Sebagian data laporan gagal dimuat. Silakan tekan Refresh untuk mencoba lagi.
+          Sebagian data laporan gagal dimuat. Silakan tekan Muat ulang untuk mencoba lagi.
         </div>
       )}
 
@@ -79,7 +79,7 @@ export default function ReportsPage() {
             <>
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <StatCard icon={TrendingUp} label="Total Inquiry" value={overview.totalInquiry} color="bg-blue-500" />
-                <StatCard icon={CheckCircle} label="Task Selesai" value={overview.completedTask} color="bg-green-500" />
+                <StatCard icon={CheckCircle} label="Pekerjaan Selesai" value={overview.completedTask} color="bg-green-500" />
                 <StatCard icon={AlertTriangle} label="Task Overdue" value={overview.overdueTask} color="bg-red-500" />
                 <StatCard icon={BarChart2} label="SLA Compliance" value={overview.slaCompliance === null ? "N/A" : `${overview.slaCompliance}%`} sub={overview.slaCompliance === null ? "Belum ada task untuk dinilai" : undefined} color="bg-violet-500" />
               </div>
@@ -171,7 +171,7 @@ export default function ReportsPage() {
         <TabsContent value="ai" className="mt-4">
           {ai && (
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <StatCard icon={Brain} label="Task Dibuat AI" value={ai.aiCreatedTasks} color="bg-violet-500" />
+              <StatCard icon={Brain} label="Pekerjaan Dibuat AI" value={ai.aiCreatedTasks} color="bg-violet-500" />
               <StatCard icon={BarChart2} label="AI Summary Generated" value={ai.aiSummaryGenerated} color="bg-blue-500" />
               <StatCard icon={TrendingUp} label="Follow-Up Terkirim" value={ai.aiFollowUpSent} color="bg-amber-500" />
               <StatCard icon={CheckCircle} label="Follow-Up Berhasil" value={ai.aiFollowUpSuccess} color="bg-green-500" />

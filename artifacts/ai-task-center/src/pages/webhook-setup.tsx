@@ -137,9 +137,9 @@ export default function WebhookSetup() {
         </StepCard>
 
         {/* Step 2 */}
-        <StepCard step={2} title="Login ke Dashboard Fonnte">
+        <StepCard step={2} title="Masuk ke Dasbor Fonnte">
           <p className="text-muted-foreground">
-            Buka dashboard Fonnte dan masuk ke pengaturan webhook perangkat Anda.
+            Buka dasbor Fonnte dan masuk ke pengaturan webhook perangkat Anda.
           </p>
           <Button variant="outline" size="sm" className="gap-2" asChild>
             <a
@@ -148,7 +148,7 @@ export default function WebhookSetup() {
               rel="noopener noreferrer"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              Buka Dashboard Fonnte
+              Buka Dasbor Fonnte
             </a>
           </Button>
           <ol className="list-none space-y-2 mt-2">

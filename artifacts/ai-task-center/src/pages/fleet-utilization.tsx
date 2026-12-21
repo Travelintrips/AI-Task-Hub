@@ -167,7 +167,7 @@ function AddTripDialog({ units, drivers }: { units: FleetUnit[]; drivers: FleetD
             </Select>
           </div>
           <Button onClick={handleSubmit} disabled={mutation.isPending} className="w-full">
-            {mutation.isPending ? "Menyimpan..." : "Buat Trip"}
+            {mutation.isPending ? "Menyimpan..." : "Buat Perjalanan"}
           </Button>
         </div>
       </DialogContent>
@@ -232,7 +232,7 @@ function UpdateTripDialog({ trip }: { trip: UtilizationTrip }) {
             <div><Label>Alasan Batal</Label><Input value={form.cancelReason} onChange={e => setForm(f => ({ ...f, cancelReason: e.target.value }))} /></div>
           )}
           <Button onClick={handleSubmit} disabled={mutation.isPending} className="w-full">
-            {mutation.isPending ? "Menyimpan..." : "Update Trip"}
+            {mutation.isPending ? "Menyimpan..." : "Perbarui Perjalanan"}
           </Button>
         </div>
       </DialogContent>
@@ -351,7 +351,7 @@ export default function FleetUtilizationPage() {
               <Card><CardContent className="py-12 text-center">
                 <Navigation className="h-10 w-10 mx-auto text-muted-foreground mb-3" />
                 <p className="text-muted-foreground">Belum ada trip log</p>
-                <p className="text-sm text-muted-foreground mt-1">Klik "Buat Trip" untuk memulai</p>
+                <p className="text-sm text-muted-foreground mt-1">Klik "Buat Perjalanan" untuk memulai</p>
               </CardContent></Card>
             ) : (
               <div className="space-y-2">

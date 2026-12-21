@@ -74,7 +74,7 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.
   collecting:     { label: "Collecting",       color: "bg-blue-100 text-blue-800",    icon: MessageSquare },
   form_sent:      { label: "Form Dikirim",     color: "bg-purple-100 text-purple-800", icon: MessageSquare },
   ready_for_task: { label: "Siap Buat Task",   color: "bg-green-100 text-green-800",  icon: CheckCircle2 },
-  submitted:      { label: "Task Dibuat",      color: "bg-gray-100 text-gray-800",    icon: CheckCircle2 },
+  submitted:      { label: "Pekerjaan Dibuat",      color: "bg-gray-100 text-gray-800",    icon: CheckCircle2 },
   cancelled:      { label: "Dibatalkan",       color: "bg-red-100 text-red-800",      icon: XCircle },
   expired:        { label: "Kedaluwarsa",      color: "bg-yellow-100 text-yellow-800", icon: AlertCircle },
 };
@@ -389,11 +389,11 @@ export default function IntakeSessionsPage() {
         <div>
           <h1 className="text-2xl font-bold">AI Intake Sessions</h1>
           <p className="text-muted-foreground text-sm mt-0.5">
-            Percakapan pengumpulan data sebelum task dibuat
+            Percakapan pengumpulan data sebelum pekerjaan dibuat
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => refetch()}>
-          <RefreshCw className="w-4 h-4 mr-2" /> Refresh
+          <RefreshCw className="w-4 h-4 mr-2" /> Muat ulang
         </Button>
       </div>
 
@@ -418,14 +418,14 @@ export default function IntakeSessionsPage() {
       <div className="flex gap-3 flex-wrap">
         <Select value={statusFilter || "all"} onValueChange={v => setStatusFilter(v === "all" ? "" : v)}>
           <SelectTrigger className="w-52">
-            <SelectValue placeholder="Filter Status" />
+            <SelectValue placeholder="Filter status" />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="collecting,form_sent,ready_for_task">Aktif</SelectItem>
             <SelectItem value="collecting">Sedang Mengumpulkan</SelectItem>
             <SelectItem value="form_sent">Form Dikirim</SelectItem>
             <SelectItem value="ready_for_task">Siap Buat Task</SelectItem>
-            <SelectItem value="submitted">Task Dibuat</SelectItem>
+            <SelectItem value="submitted">Pekerjaan Dibuat</SelectItem>
             <SelectItem value="cancelled">Dibatalkan</SelectItem>
             <SelectItem value="expired">Kedaluwarsa</SelectItem>
             <SelectItem value="all">Semua</SelectItem>
