@@ -992,7 +992,7 @@ export default function PurchasingIntelligencePage() {
         <div className="flex gap-2 flex-wrap">
           <Button variant="outline" size="sm" disabled={ingestMut.isPending} onClick={() => ingestMut.mutate()}>
             <Activity className={`h-4 w-4 mr-1 ${ingestMut.isPending ? "animate-spin" : ""}`} />
-            Ingest Signals
+            Ambil Sinyal
           </Button>
           <Button variant="outline" size="sm" disabled={refreshBenchMut.isPending} onClick={() => refreshBenchMut.mutate()}>
             <RefreshCw className={`h-4 w-4 mr-1 ${refreshBenchMut.isPending ? "animate-spin" : ""}`} />
@@ -1006,10 +1006,10 @@ export default function PurchasingIntelligencePage() {
         <TabsList className="flex-wrap h-auto gap-1">
           <TabsTrigger value="dashboard">Dasbor</TabsTrigger>
           <TabsTrigger value="requests">
-            Requests {stats.total > 0 && <Badge className="ml-1 bg-primary text-white text-xs">{stats.total}</Badge>}
+            Permintaan {stats.total > 0 && <Badge className="ml-1 bg-primary text-white text-xs">{stats.total}</Badge>}
           </TabsTrigger>
           <TabsTrigger value="benchmark">
-            Benchmark
+            Tolok Ukur
             {benchmarkData?.hasStale && <Badge className="ml-1 bg-yellow-500 text-white text-xs">Data lama</Badge>}
           </TabsTrigger>
           <TabsTrigger value="duplicates">
@@ -1017,7 +1017,7 @@ export default function PurchasingIntelligencePage() {
           </TabsTrigger>
           <TabsTrigger value="budget">Anggaran</TabsTrigger>
           <TabsTrigger value="approval">
-            Approval {approvals.length > 0 && <Badge className="ml-1 bg-orange-600 text-white text-xs">{approvals.length}</Badge>}
+            Persetujuan {approvals.length > 0 && <Badge className="ml-1 bg-orange-600 text-white text-xs">{approvals.length}</Badge>}
           </TabsTrigger>
           <TabsTrigger value="contract">Kontrak</TabsTrigger>
         </TabsList>
@@ -1294,7 +1294,7 @@ export default function PurchasingIntelligencePage() {
                 onClick={() => setShowRefreshLog(v => !v)}
               >
                 <Info className="h-3 w-3 mr-1" />
-                {showRefreshLog ? "Sembunyikan Log" : "Lihat Log Refresh"}
+                {showRefreshLog ? "Sembunyikan Log" : "Lihat Catatan Pembaruan"}
               </Button>
               <Button
                 size="sm"
@@ -1331,7 +1331,7 @@ export default function PurchasingIntelligencePage() {
               <div className="text-sm">Belum ada data benchmark</div>
               <div className="text-xs mt-1">Klik "Perbarui Sekarang" untuk menghitung dari data historis</div>
               <Button className="mt-3" size="sm" disabled={refreshBenchMut.isPending} onClick={() => refreshBenchMut.mutate()}>
-                <RefreshCw className="h-4 w-4 mr-1" />Hitung Benchmark
+                <RefreshCw className="h-4 w-4 mr-1" />Hitung Tolok Ukur
               </Button>
             </div>
           ) : (
