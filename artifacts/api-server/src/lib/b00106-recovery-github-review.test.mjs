@@ -200,14 +200,24 @@ import {inspectIndependentDevMergeChecks} from './b00106-recovery-github-review.
 test('independent HOLD requires exact merge CI separately from candidate CI',()=>{
  const x=fixture();const merge=x.pr.merge_commit_sha;
  assert.throws(()=>inspectIndependentDevMergeChecks(merge,x.checks),/DEV_HOLD_MERGE_CI_NOT_PASS/);
- const c=structuredClone(x.checks);for(const item of c.check_runs)item.head_sha=merge;
+ const c=structuredClone(x.checks);for(const [i,item] of c.check_runs.entries()){
+  item.head_sha=merge;item.id=100+i;item.started_at='2026-12-13T10:00:00Z';
+ }
  assert.equal(inspectIndependentDevMergeChecks(merge,c),true);
+ const superseded=structuredClone(c);
+ superseded.check_runs[0].conclusion='cancelled';
+ superseded.check_runs[0].started_at='2026-12-13T10:00:00Z';
+ superseded.check_runs.push({...c.check_runs[0],id:200,started_at:'2026-12-13T10:01:00Z'});
+ superseded.total_count++;
+ assert.equal(inspectIndependentDevMergeChecks(merge,superseded),true);
  for(const change of [
-  v=>v.check_runs[0].conclusion='failure',
+  v=>v.check_runs[1].conclusion='failure',
   v=>v.check_runs[1].status='in_progress',
-  v=>v.check_runs[0].app.slug='third-party',
+  v=>v.check_runs.forEach(c=>c.app.slug='third-party'),
+  v=>v.check_runs.forEach(c=>c.head_sha='c'.repeat(40)),
   v=>v.check_runs.pop(),
-  v=>{v.check_runs.push(v.check_runs[0]);v.total_count++}
+  v=>{v.check_runs.push({...v.check_runs[0],id:201,started_at:'2026-12-13T10:02:00Z',conclusion:'failure'});v.total_count++},
+  v=>{v.check_runs[0].started_at='invalid'}
  ]){const altered=structuredClone(c);change(altered);
   assert.throws(()=>inspectIndependentDevMergeChecks(merge,altered),/DEV_HOLD_MERGE_/);
  }
