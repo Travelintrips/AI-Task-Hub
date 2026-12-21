@@ -9,7 +9,7 @@ import {SUCCESSOR_ACTION,successorAuthorizationManifest,inspectSuccessorParentFa
  from './b00106-successor-reservation.mjs';
 import {PARENT_GUARD_SOURCE_SHA} from './b00106-parent-database-fence.mjs';
 import {evidenceHash,b006Admission} from './b00106-openai-solution.mjs';
-import {successorReviewSettings,isB00106SuccessorLiveEnabled,isB00106ReplacementOtpLiveEnabled,isB00106ReplacementLiveEnabled} from './b00106-successor-runtime-gate.mjs';
+import {successorReviewSettings,isB00106SuccessorLiveEnabled,isB00106ReplacementOtpLiveEnabled,isB00106ReplacementLiveEnabled,isB00106ReplacementRefreshLiveEnabled} from './b00106-successor-runtime-gate.mjs';
 import {requireB00106RecoveryGithubReview} from './b00106-recovery-github-review.mjs';
 import {REPLACEMENT_ID,REPLACEMENT_ACTION,REPLACEMENT_SCOPE_SHA256,replacementIdentity} from './b00106-replacement-generation.mjs';
 const SOCKET='/run/cst-b00106-recovery/read.sock';
@@ -250,7 +250,7 @@ export function inspectReplacementBlockedReservationCheckpoint(p,now=Date.now())
  return inspectReplacementCheckpoint(p,now,p?.replacementAbsenceVerified===false,true);
 }
 export async function readB00106ReplacementBlockedReservationCheckpoint(){
- if(arguments.length!==0||!isB00106ReplacementOtpLiveEnabled())deny('BLOCKED_RESERVATION_DEFAULT_OFF');
+ if(arguments.length!==0||!isB00106ReplacementRefreshLiveEnabled())deny('BLOCKED_RESERVATION_DEFAULT_OFF');
  await secureSocket();
  const p=inspectReplacementBlockedReservationCheckpoint(await read('/v1/replacement-blocked-reservation'));
  const settings=successorReviewSettings(),config=b006Admission(process.env);
@@ -259,7 +259,7 @@ export async function readB00106ReplacementBlockedReservationCheckpoint(){
  replacementReservationAdmitted.add(p);return p;
 }
 export function requireCurrentBlockedReservationAuthorization({checkpoint,reviewEvidence,now=Date.now()}={}){
- if(!isB00106ReplacementOtpLiveEnabled()||!replacementReservationAdmitted.has(checkpoint)||
+ if(!isB00106ReplacementRefreshLiveEnabled()||!replacementReservationAdmitted.has(checkpoint)||
   Math.abs(now-Date.parse(checkpoint.dbObservedAt))>5000)deny('AUTHENTICATED_BLOCKED_RESERVATION_REQUIRED');
  const settings=successorReviewSettings(),review=requireB00106RecoveryGithubReview(reviewEvidence,{...settings,now});
  const config=b006Admission(process.env);
