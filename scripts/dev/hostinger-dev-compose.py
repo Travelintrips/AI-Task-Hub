@@ -369,7 +369,7 @@ def verify_b00106_refresh_review(data, expected):
         raise Hold("B00106_REFRESH_OWNER_REVIEW_UNAVAILABLE_OR_INVALID") from None
 
 
-def b00106_refresh_transition(before, target, old_spec, new_spec, running, expected):
+def b00106_refresh_transition(before, target, old_spec, new_spec, running, expected, prior_merge_sha=None):
     if old_spec is not None and new_spec is not None:
         require(running == expected and old_spec == new_spec, "B00106_REFRESH_NO_REACTIVATION")
     elif old_spec is not None:
@@ -377,7 +377,7 @@ def b00106_refresh_transition(before, target, old_spec, new_spec, running, expec
     elif new_spec is not None:
         require(running != expected, "B00106_REFRESH_NO_SAME_SHA_ACTIVATION")
     if new_spec is not None:
-        validate_b00106_refresh_manifest(new_spec, expected, running)
+        validate_b00106_refresh_manifest(new_spec, expected, prior_merge_sha or running)
         statement = new_spec["statement"]
         require(statement["candidateSha"] == target.get(SOURCE)
                 and statement["mergeSha"] == target.get(REVIEW+"MERGE"),
@@ -670,7 +670,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
         previous_overlay_stamp = protected_hold(previous_overlay)
         if running == expected:
             delta = job08_transition(before, before, old_spec, new_spec, running, expected, core)
-            b00106_delta = b00106_refresh_transition(before, before, old_b00106, new_b00106, running, expected)
+            b00106_delta = b00106_refresh_transition(before, before, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"])
             validate_hold_env(before, before, delta, b00106_delta,
                               expected if before.get(B00106_SOURCE_MERGE) else None, running)
             verify_hold_review(manifest, expected)
@@ -717,7 +717,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     target = {**defaults, **new["environment"]}
     require(auth_state(target, new), "HOLD_AUTH_REQUIRED")
     delta = job08_transition(before, target, old_spec, new_spec, running, expected, core)
-    b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected)
+    b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"])
     validate_hold_env(before, target, delta, b00106_delta, expected, running)
     require(authority == hold_authority(target), "HOLD_AUTHORITY_CHANGED")
     verify_hold_review(manifest, expected)
