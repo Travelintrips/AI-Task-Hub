@@ -161,9 +161,9 @@ export default function BridgeJobsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold flex items-center gap-2"><Network className="h-6 w-6" /> Unified Job Registry</h1>
-          <p className="text-sm text-muted-foreground">Pekerjaan AI Core, ChatGPT dan OpenClaw, dibaca saat dibuka atau saat Refresh.</p>
+          <p className="text-sm text-muted-foreground">Pekerjaan AI Core, ChatGPT dan OpenClaw, dibaca saat dibuka atau saat dimuat ulang.</p>
           <p className="text-xs text-muted-foreground mt-1">
-            <Link href="/" className="text-blue-700 hover:underline">Dashboard</Link>
+            <Link href="/" className="text-blue-700 hover:underline">Dasbor</Link>
             {" · "}
             <Link href="/ai-tasks" className="text-blue-700 hover:underline">AI Tasks</Link>
             {" · "}
@@ -174,7 +174,7 @@ export default function BridgeJobsPage() {
           void jobs.refetch();
           void sessions.refetch();
           if (selectedJobId) void events.refetch();
-        }}><RefreshCw className="h-4 w-4 mr-2" /> Refresh</Button>
+        }}><RefreshCw className="h-4 w-4 mr-2" /> Muat ulang</Button>
       </div>
 
       {(jobs.isError || sessions.isError) && (
