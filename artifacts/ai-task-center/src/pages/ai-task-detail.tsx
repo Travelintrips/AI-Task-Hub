@@ -1891,7 +1891,7 @@ export default function AiTaskDetail() {
                   ? "Bukti Google pada sesi aplikasi masih berlaku untuk pemeriksaan identitas."
                   : "Bukti Google baru belum terverifikasi pada sesi aplikasi. Akses baca-saja tetap tersedia."}</p>
               {googleSessionReadiness?.googleProofStatus==="SIGNED_SESSION_GOOGLE_CLAIMS_ABSENT" &&
-                <p data-testid="gpt02-google-proof-missing">Sesi aplikasi belum memiliki bukti masuk melalui Google. Periksa balasan ke AI Task; masuk ke Google saja belum membuktikan sesi aplikasi.</p>}
+                <p data-testid="gpt02-google-proof-missing">Sesi aplikasi belum memiliki klaim bukti Google (bukti masuk melalui Google). Periksa balasan ke AI Task; masuk ke Google saja belum membuktikan sesi aplikasi.</p>}
               {googleSessionReadiness?.googleProofStatus==="SIGNED_SESSION_GOOGLE_PROOF_EXPIRED" &&
                 <p data-testid="gpt02-google-proof-expired">Klaim Google pada sesi aplikasi ada, tetapi sudah melewati batas 10 menit. Login baru diperlukan hanya ketika hendak menugaskan PIC.</p>}
               {googleSessionReadiness?.googleProofStatus==="SIGNED_SESSION_GOOGLE_PROOF_INVALID" &&
