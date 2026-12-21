@@ -21,7 +21,7 @@ const fixed=Object.freeze({
  priorConfirmationRecordSha256:'ad102d86005f14ce28e681caa903d4bfd4d7160cbd0912afa1f69272c84028db',
  priorHistoricalReceiptSha256:'d041e5e8f76ee5388f544eca96919de46fe329103eb377d094a2a596584fcbcb'
 });
-const dynamic=['deployedSha','candidateSha','mergeSha','manifestSha256','exclusionSha256','reviewEvidenceSha256',
+const dynamic=['deployedSha','consentBaseSha','candidateSha','mergeSha','manifestSha256','exclusionSha256','reviewEvidenceSha256',
  'parentHistorySha256','archiveHistorySha256','predecessorAcceptanceSha256','deadline'];
 const KEYS=[...Object.keys(fixed),...dynamic];
 const sha=(x,n)=>typeof x==='string'&&x.length===n&&/^[a-f0-9]+$/.test(x);
@@ -31,7 +31,7 @@ const need=(ok,code)=>{if(!ok)throw Error('B00106_REPLACEMENT_REFRESH_'+code)};
 const iso=x=>typeof x==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(x)&&Number.isFinite(Date.parse(x));
 export function replacementRefreshStatement(input,now=Date.now()){
  need(exact(input,KEYS)&&Object.entries(fixed).every(([k,v])=>input[k]===v),'FIXED_SCOPE');
- need(sha(input.deployedSha,40)&&sha(input.candidateSha,40)&&sha(input.mergeSha,40)&&
+ need(sha(input.deployedSha,40)&&sha(input.consentBaseSha,40)&&sha(input.candidateSha,40)&&sha(input.mergeSha,40)&&
   input.candidateSha!==fixed.priorCandidateSha&&input.candidateSha!==input.mergeSha,'RELEASE_BINDING');
  need(dynamic.filter(k=>k.endsWith('Sha256')).every(k=>sha(input[k],64))&&input.manifestSha256!==fixed.priorManifestSha256,'FRESH_MANIFEST');
  need(iso(input.deadline)&&Date.parse(input.deadline)>now+120000&&Date.parse(input.deadline)<=now+30*60000,'WINDOW');
@@ -42,13 +42,18 @@ const sameBody=(body,want)=>{
  try{if(typeof body!=='string'||body.length>4096)return false;const pairs=body.match(/"(?:[^"\\]|\\.)*"\s*:/g)??[];if(pairs.length!==KEYS.length)return false;const x=JSON.parse(body);return exact(x,KEYS)&&KEYS.every(k=>x[k]===want[k]);}catch{return false;}
 };
 // Pure structural review. Caller-supplied PR/reviews are not authenticated.
-export function inspectB00106ReplacementRefreshReview({expected,prNumber,approvalHead,pr,reviews,now=Date.now()}={}){
+export function inspectB00106ReplacementRefreshReview({expected,prNumber,approvalHead,pr,reviews,ancestry,now=Date.now()}={}){
  const want=replacementRefreshStatement(expected,now);
  need(id(prNumber)&&sha(approvalHead,40)&&approvalHead!==want.candidateSha&&approvalHead!==want.mergeSha&&
  pr?.number===prNumber&&pr.state==='open'&&pr.draft===false&&pr.merged===false&&
- pr.base?.repo?.full_name===REPO&&pr.base.ref==='develop'&&pr.base.sha===want.deployedSha&&
+ pr.base?.repo?.full_name===REPO&&pr.base.ref==='develop'&&pr.base.sha===want.consentBaseSha&&
  pr.head?.repo?.full_name===REPO&&pr.head.sha===approvalHead&&id(pr.user?.id)&&
  pr.user.id!==OWNER_ID&&pr.user.login?.toLowerCase()!==OWNER_LOGIN,'CONSENT_PR_BINDING');
+ need(ancestry&&['ahead','identical'].includes(ancestry.status)&&
+  ancestry.base_commit?.sha===want.deployedSha&&ancestry.head_commit?.sha===want.consentBaseSha&&
+  ancestry.merge_base_commit?.sha===want.deployedSha&&
+  (ancestry.status==='ahead'?ancestry.ahead_by>0:want.deployedSha===want.consentBaseSha),
+  'PREDECESSOR_ANCESTRY');
  need(Array.isArray(reviews)&&reviews.length>0&&reviews.length<=100,'REVIEW_LIST');
  const latest=new Map();
  for(const r of reviews){
@@ -86,8 +91,10 @@ export async function readB00106ReplacementRefreshReview({expected,prNumber,appr
  replacementRefreshStatement(expected);need(id(prNumber)&&sha(approvalHead,40),'INPUT');
  const {readB00106GithubAppReviewToken}=await import('./b00106-github-app-review-auth.mjs');
  const token=await readB00106GithubAppReviewToken();need(typeof token==='string'&&token.length>=20,'AUTHENTICATED_READ_REQUIRED');
- const [pr,reviews]=await Promise.all([get('/pulls/'+prNumber,token),get('/pulls/'+prNumber+'/reviews?per_page=100',token)]);
- const proof=inspectB00106ReplacementRefreshReview({expected,prNumber,approvalHead,pr,reviews});
+ const [pr,reviews,ancestry]=await Promise.all([
+  get('/pulls/'+prNumber,token),get('/pulls/'+prNumber+'/reviews?per_page=100',token),
+  get('/compare/'+expected.deployedSha+'...'+expected.consentBaseSha,token)]);
+ const proof=inspectB00106ReplacementRefreshReview({expected,prNumber,approvalHead,pr,reviews,ancestry});
  const result=Object.freeze({...proof,githubReadAuthenticated:true});
  authenticatedRefreshReviews.add(result);return result;
 }
