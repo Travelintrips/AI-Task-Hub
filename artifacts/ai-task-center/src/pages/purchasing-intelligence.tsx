@@ -172,9 +172,9 @@ function PriceDeviationBar({ deviation, p25, p75, median, actual }: {
   );
 }
 
-// ── Approval Status Tracker ───────────────────────────────────────────────────
+// ── Persetujuan Status Tracker ───────────────────────────────────────────────────
 
-function ApprovalStatusTracker({ status, approvedBy, approvedAt, rejectedBy, rejectedAt, rejectedReason }: {
+function PersetujuanStatusTracker({ status, approvedBy, approvedAt, rejectedBy, rejectedAt, rejectedReason }: {
   status: string; approvedBy?: string | null; approvedAt?: string | null;
   rejectedBy?: string | null; rejectedAt?: string | null; rejectedReason?: string | null;
 }) {
@@ -237,7 +237,7 @@ function SignalTimeline({ signals }: { signals: any[] }) {
     critical: <Zap className="h-4 w-4 text-red-500" />,
   };
   const typeLabel: Record<string, string> = {
-    price_benchmark: "Benchmark Harga",
+    price_benchmark: "Tolok Ukur Harga",
     duplicate_detected: "Duplikat",
     supplier_risk: "Risiko Vendor",
     budget_impact: "Dampak Anggaran",
@@ -765,11 +765,11 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
           <SignalTimeline signals={signals.filter(s => s.signalType !== "composite")} />
         </TabsContent>
 
-        {/* Budget Tab */}
+        {/* Tab Anggaran */}
         <TabsContent value="budget" className="mt-3">
           {budget ? (
             <Card>
-              <CardHeader className="pb-2"><CardTitle className="text-sm">Dampak Budget</CardTitle></CardHeader>
+              <CardHeader className="pb-2"><CardTitle className="text-sm">Dampak Anggaran</CardTitle></CardHeader>
               <CardContent className="space-y-3">
                 <BudgetBar
                   used={(budget.data as any)?.budgetUsed ?? 0}
@@ -807,12 +807,12 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
           ) : <div className="text-center text-muted-foreground py-6 text-sm">Memuat data margin...</div>}
         </TabsContent>
 
-        {/* Approval Tab */}
+        {/* Persetujuan Tab */}
         <TabsContent value="approval" className="mt-3">
           {advice ? (
             <div className="space-y-4">
               {/* Status Tracker */}
-              <ApprovalStatusTracker
+              <PersetujuanStatusTracker
                 status={lpr.status}
                 approvedBy={advice.approvedBy ?? lpr.approvedBy}
                 approvedAt={advice.approvedAt ?? lpr.approvedAt}
@@ -822,10 +822,10 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
               />
 
               {/* AI Recommendation */}
-              <Card className={advice.requiresApproval ? "border-orange-300 bg-orange-50" : "border-green-200 bg-green-50"}>
+              <Card className={advice.requiresPersetujuan ? "border-orange-300 bg-orange-50" : "border-green-200 bg-green-50"}>
                 <CardContent className="pt-4 space-y-2">
                   <div className="flex items-center gap-2">
-                    {advice.requiresApproval
+                    {advice.requiresPersetujuan
                       ? <AlertTriangle className="h-4 w-4 text-orange-600" />
                       : <CheckCircle className="h-4 w-4 text-green-600" />}
                     <span className="font-medium text-sm">{advice.recommendation}</span>
@@ -833,19 +833,19 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
                   {advice.approvalLevel && (
                     <div className="text-xs text-muted-foreground">Level approval: <strong>{advice.approvalLevel}</strong></div>
                   )}
-                  {advice.existingApproval && (
+                  {advice.existingPersetujuan && (
                     <div className="text-xs bg-white rounded border p-2 space-y-1">
-                      <div>Status Supabase: <StatusBadge status={String(advice.existingApproval.status)} /></div>
-                      {advice.existingApproval.note && (
-                        <div className="text-muted-foreground">Catatan approver: <span className="text-foreground">{String(advice.existingApproval.note)}</span></div>
+                      <div>Status Supabase: <StatusBadge status={String(advice.existingPersetujuan.status)} /></div>
+                      {advice.existingPersetujuan.note && (
+                        <div className="text-muted-foreground">Catatan approver: <span className="text-foreground">{String(advice.existingPersetujuan.note)}</span></div>
                       )}
                     </div>
                   )}
                 </CardContent>
               </Card>
 
-              {/* Submit for Approval Button */}
-              {advice.requiresApproval && !advice.existingApprovalId && lpr.status === "pending_review" && (
+              {/* Submit for Persetujuan Button */}
+              {advice.requiresPersetujuan && !advice.existingPersetujuanId && lpr.status === "pending_review" && (
                 <Button
                   className="w-full"
                   disabled={submitMut.isPending}
@@ -856,9 +856,9 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
               )}
 
               {/* Admin Approve/Reject Panel */}
-              {advice.existingApprovalId && advice.existingApproval?.status === "pending" && (
+              {advice.existingPersetujuanId && advice.existingPersetujuan?.status === "pending" && (
                 <ApproveRejectPanel
-                  approvalId={advice.existingApprovalId}
+                  approvalId={advice.existingPersetujuanId}
                   onDecided={() => {
                     refetchAdvice();
                     qc.invalidateQueries({ queryKey: ["purchasing-request", requestId] });
@@ -937,7 +937,7 @@ export default function PurchasingIntelligencePage() {
   const refreshBenchMut = useMutation({
     mutationFn: () => apiFetch("/purchasing/benchmark/refresh", { method: "POST" }),
     onSuccess: (d) => {
-      toast({ title: `✅ Benchmark diperbarui`, description: `${d.refreshed ?? 0} entri · ${(d.categoriesUpdated ?? []).length} kategori` });
+      toast({ title: `✅ Tolok Ukur diperbarui`, description: `${d.refreshed ?? 0} entri · ${(d.categoriesUpdated ?? []).length} kategori` });
       setShowRefreshLog(true);
       qc.invalidateQueries({ queryKey: ["purchasing-benchmarks"] });
     },
@@ -961,7 +961,7 @@ export default function PurchasingIntelligencePage() {
   const benchmarks: any[] = benchmarkData?.benchmarks ?? [];
   const budgetCategories: any[] = budgetData?.categories ?? [];
   const budgetTotals = budgetData?.totals;
-  const approvals: any[] = approvalsData?.approvalRequests ?? [];
+  const approvals: any[] = approvalsData?.approvalPermintaan ?? [];
   const contractRates: any[] = contractRatesData?.contractRates ?? [];
 
   // Dashboard stats
@@ -971,7 +971,7 @@ export default function PurchasingIntelligencePage() {
     high: requests.filter(r => r.aiRiskTier === "high" || r.aiRiskTier === "critical").length,
     critical: requests.filter(r => r.aiRiskTier === "critical").length,
     duplicates: duplicates.length,
-    pendingApprovals: approvals.length,
+    pendingPersetujuans: approvals.length,
     budgetUtilization: budgetTotals
       ? Math.round((budgetTotals.totalUsed / (budgetTotals.totalAllocated || 1)) * 100)
       : null,
@@ -1029,7 +1029,7 @@ export default function PurchasingIntelligencePage() {
             {[
               { label: "Total Permintaan", value: stats.total, icon: ShoppingCart, color: "text-blue-600", bg: "bg-blue-50", onClick: () => setActiveTab("requests") },
               { label: "Menunggu Tinjauan", value: stats.pending, icon: Clock, color: "text-yellow-600", bg: "bg-yellow-50", onClick: () => { setStatusFilter("pending_review"); setActiveTab("requests"); } },
-              { label: "Menunggu Persetujuan", value: stats.pendingApprovals, icon: Shield, color: "text-purple-600", bg: "bg-purple-50", onClick: () => setActiveTab("approval") },
+              { label: "Menunggu Persetujuan", value: stats.pendingPersetujuans, icon: Shield, color: "text-purple-600", bg: "bg-purple-50", onClick: () => setActiveTab("approval") },
               { label: "Risiko Tinggi/Kritis", value: stats.high, icon: AlertTriangle, color: "text-red-600", bg: "bg-red-50", onClick: () => { setRiskFilter("critical"); setActiveTab("requests"); } },
             ].map(s => (
               <Card key={s.label} className={`cursor-pointer hover:shadow-md transition-shadow ${s.value > 0 ? s.bg : ""}`} onClick={s.onClick}>
@@ -1117,7 +1117,7 @@ export default function PurchasingIntelligencePage() {
               </CardContent>
             </Card>
 
-            {/* Pending Approvals List */}
+            {/* Pending Persetujuans List */}
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm flex items-center gap-2">
@@ -1153,7 +1153,7 @@ export default function PurchasingIntelligencePage() {
             </Card>
           </div>
 
-          {/* Budget Utilization per Category */}
+          {/* Pemanfaatan Anggaran per Kategori */}
           {budgetCategories.length > 0 && (
             <Card>
               <CardHeader className="pb-2">
@@ -1181,7 +1181,7 @@ export default function PurchasingIntelligencePage() {
           )}
         </TabsContent>
 
-        {/* ── Requests ── */}
+        {/* ── Permintaan ── */}
         <TabsContent value="requests" className="mt-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Left: List */}
@@ -1273,7 +1273,7 @@ export default function PurchasingIntelligencePage() {
           </div>
         </TabsContent>
 
-        {/* ── Benchmark ── */}
+        {/* ── Tolok Ukur ── */}
         <TabsContent value="benchmark" className="mt-4 space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <div className="text-sm text-muted-foreground">
@@ -1419,7 +1419,7 @@ export default function PurchasingIntelligencePage() {
         <TabsContent value="budget" className="mt-4 space-y-4">
           {budgetTotals && (
             <Card>
-              <CardHeader className="pb-2"><CardTitle className="text-sm">Ringkasan Budget Total</CardTitle></CardHeader>
+              <CardHeader className="pb-2"><CardTitle className="text-sm">Ringkasan Total Anggaran</CardTitle></CardHeader>
               <CardContent className="space-y-3">
                 <BudgetBar
                   used={budgetTotals.totalUsed ?? 0}
@@ -1471,7 +1471,7 @@ export default function PurchasingIntelligencePage() {
           )}
         </TabsContent>
 
-        {/* ── Approval ── */}
+        {/* ── Persetujuan ── */}
         <TabsContent value="approval" className="mt-4 space-y-4">
           <div className="flex items-center justify-between">
             <div className="text-sm text-muted-foreground">{approvals.length} menunggu keputusan</div>
