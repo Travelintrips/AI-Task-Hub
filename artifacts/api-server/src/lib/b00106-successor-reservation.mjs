@@ -401,6 +401,26 @@ export async function reserveReplacementFromAuthenticatedConsent({client,readbac
   parentRowSha256:m.parentRowSha256,historySha256:m.parentHistorySha256,oldFenceSha256:m.parentFenceSha256,
   grantsClaim:false,grantsExecution:false,grantsAck:false});
  const plan=Object.freeze({identity,payload,reservationSha256:evidenceHash(payload)});
+ return writeLockedReplacement({client,plan,beforeInsert:async()=>{await verifyConfirmedLedger(client,plan,readback,true);requireAuthenticatedReplacementConsent(readback)}});
+}
+
+// New distinct consent domain: never relabel historical OTP fields. Unmounted
+// until the reviewed checkpoint, lifecycle and independent receiver accept
+// this exact new persisted event and the authenticated consumption readback.
+export async function reserveReplacementFromAuthenticatedRefresh({client,proof,authority}={}){
+ requireSuccessorRuntimeWriter(client);
+ const {requireAuthenticatedReplacementRefreshReview}=await import('./b00106-replacement-refresh-review.mjs');
+ const {requireCurrentBlockedReservationAuthorization}=await import('./b00106-successor-checkpoint-client.mjs');
+ const {inspectRefreshManifestBinding,appendRefreshConsumptionInReservation}=await import('./b00106-refresh-consumption.mjs');
+ const p=requireAuthenticatedReplacementRefreshReview(proof),current=requireCurrentBlockedReservationAuthorization(authority);
+ const binding=inspectRefreshManifestBinding(p.statement,current),identity=replacementIdentity();
+ const payload=Object.freeze({...current.manifest,...identity,...binding,kind:SUCCESSOR_EVENT_KIND,version:2,scope:'CST-DEV-B00106-REPLACEMENT-REFRESH',refreshProofSha256:p.proofSha256,refreshReviewedAt:p.reviewedAt,refreshDeadline:p.statement.deadline,parentRowSha256:current.manifest.parentRowSha256,historySha256:current.manifest.parentHistorySha256,oldFenceSha256:current.manifest.parentFenceSha256});
+ const plan=Object.freeze({identity,payload,reservationSha256:evidenceHash(payload)});
+ return writeLockedReplacement({client,plan,beforeInsert:async()=>{requireAuthenticatedReplacementRefreshReview(proof);requireCurrentBlockedReservationAuthorization(authority)},afterInsert:async receiptId=>appendRefreshConsumptionInReservation({client,proof,authority,receiptId})});
+}
+
+async function writeLockedReplacement({client,plan,beforeInsert,afterInsert}){
+ const {identity,payload}=plan,m=payload;
  let begun=false,committing=false;
  try{
   await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');begun=true;
@@ -432,17 +452,18 @@ export async function reserveReplacementFromAuthenticatedConsent({client,readbac
    (SELECT count(*)::int FROM ai_task_bridge.job_events WHERE event_id=$5 OR job_id=$2::uuid) AS events`,
    [REPLACEMENT_ARCHIVED_ID,REPLACEMENT_ID,REPLACEMENT_KEY,identity.externalId,REPLACEMENT_EVENT_ID]);
   if(collisions.rowCount!==1||Object.values(collisions.rows[0]).some(n=>n!==0))deny('REPLACEMENT_COLLISION_OR_SESSION');
-  await verifyConfirmedLedger(client,plan,readback,true);
-  requireAuthenticatedReplacementConsent(readback);
+  await beforeInsert();
   const r=await client.query(SUCCESSOR_INSERT_SQL,[identity.bridgeJobId,identity.externalId,identity.idempotencyKey,
    identity.reservationEventId,JSON.stringify(payload)]);
   const receiptId=row(r,'receiptId');
-  if(!uuid(receiptId)||r.rows[0].successorId!==REPLACEMENT_ID||clock(r.rows[0].receivedAt)<clock(payload.confirmedAt))
+  if(!uuid(receiptId)||r.rows[0].successorId!==REPLACEMENT_ID||clock(r.rows[0].receivedAt)<clock(payload.refreshReviewedAt??payload.confirmedAt))
    deny('REPLACEMENT_INSERT_RECEIPT_INVALID');
+  if(afterInsert)await afterInsert(receiptId);
   committing=true;await client.query('COMMIT');begun=false;
   // This local write receipt is NOT an independently verified reservation.
   return Object.freeze({kind:'B00106_REPLACEMENT_RESERVATION_COMMITTED',successorId:REPLACEMENT_ID,receiptId,
    reservationSha256:plan.reservationSha256,independentReservationVerified:false,
+   ...(afterInsert?{proofSha256:payload.refreshProofSha256}:{}),
    grantsClaim:false,grantsExecution:false,grantsAck:false});
  }catch(e){
   if(committing)deny('REPLACEMENT_COMMIT_OUTCOME_UNCERTAIN_NO_RETRY');
