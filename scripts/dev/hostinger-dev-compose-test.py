@@ -313,8 +313,9 @@ class Planner(unittest.TestCase):
         old=self.old["services"]["app"]
         old["environment"].update(m.AUTH_ENV)
         old["environment"].update({k:"false" for k in m.HOLD_OFF})
-        old["environment"]["B00106_SUCCESSOR_RELEASE_ENABLED"]="true"
+        old["environment"]["B00106_SUCCESSOR_RELEASE_ENABLED"]="false"
         old["environment"]["B00106_OWNER_OTP_ISSUE_ENABLED"]="true"
+        old["environment"].update({k:"false" for k in m.JOB08_OFF})
         old["volumes"].append(copy.deepcopy(m.AUTH_MOUNT))
         self.ct["Config"]["Env"]=["=".join(kv) for kv in old["environment"].items()]
         self.ct["Mounts"].append({"Type":"bind","Source":m.AUTH_SOURCE,"Destination":m.AUTH_TARGET,"RW":False})
@@ -323,6 +324,8 @@ class Planner(unittest.TestCase):
         self.app=self.new["services"]["app"]
         self.app["image"]="ai-task-hub:dev-hold-"+TARGET[:12]
         self.app["environment"].update({k:"false" for k in m.HOLD_OFF})
+        self.app["environment"].update({k:"false" for k in m.JOB08_OFF})
+        self.app["environment"][m.B00106_SOURCE_MERGE]=TARGET
         self.app["environment"][m.HOLD_MARKER]="true"
         self.manifest={"kind":"CST_DEV_INDEPENDENT_HOLD_RELEASE","version":1,"environment":"CST-DEV",
             "mergeSha":TARGET,"candidateSha":NEW,"prNumber":555,"priorMergeSha":PRIOR,
@@ -406,6 +409,103 @@ class Planner(unittest.TestCase):
         self.rollback_id="sha256:"+"4"*64
         with self.assertRaisesRegex(m.Hold,"ROLLBACK_IMAGE"): self.run_plan()
 
+    def test_independent_hold_release_binds_exact_b00106_refresh_consent(self):
+        self.setup_hold()
+        prior_release = m.HOLD_ROOT / ("release-" + PRIOR) / "release.json"
+        prior_overlay = str(prior_release.with_name("compose-hold.yml"))
+        old = self.old["services"]["app"]
+        old["environment"][m.HOLD_MARKER] = "true"
+        old["environment"][m.REVIEW+"PR"] = "484"
+        old["image"] = "ai-task-hub:dev-hold-" + PRIOR[:12]
+        self.ct["Config"]["Env"] = ["=".join(kv) for kv in old["environment"].items()]
+        self.ct["Config"]["Image"] = old["image"]
+        self.labels[m.CONFIG+"project.config_files"] = ",".join(LOCAL + EXTRA + [prior_overlay])
+
+        authority = {n:m.digest(self.files[n]) for n in m.HOLD_AUTHORITY_FILES}
+        prior_manifest = {
+            "kind":"CST_DEV_INDEPENDENT_HOLD_RELEASE", "version":1, "environment":"CST-DEV",
+            "mergeSha":PRIOR, "candidateSha":HEAD, "prNumber":438, "priorMergeSha":NEW,
+            "priorImage":"ai-task-hub:dev-hold-" + PRIOR[:12],
+            "priorImageId":"sha256:" + "1"*64, "legacyAuthoritySha256":authority,
+            "grantsClaim":False, "grantsExecution":False, "grantsAck":False,
+            "ownerDecisionRef":"owner-dev-hold-prior",
+        }
+        target_release = m.HOLD_ROOT / ("release-" + TARGET) / "release.json"
+        target_manifest = json.dumps(self.manifest).encode()
+        prior_manifest_bytes = json.dumps(prior_manifest).encode()
+        def read_bytes(path):
+            if path == prior_release:
+                return prior_manifest_bytes
+            if path == target_release:
+                return target_manifest
+            return self.files[path.name]
+        m.Path.read_bytes.side_effect = read_bytes
+
+        self.new = copy.deepcopy(self.old)
+        self.app = self.new["services"]["app"]
+        self.app["image"] = "ai-task-hub:dev-hold-" + TARGET[:12]
+        self.app["environment"].update({k:"false" for k in m.HOLD_OFF})
+        self.app["environment"].update({k:"false" for k in m.JOB08_OFF})
+        self.app["environment"][m.HOLD_MARKER] = "true"
+        self.app["environment"][m.SOURCE] = HEAD
+        self.app["environment"][m.REVIEW+"PR"] = "484"
+        self.app["environment"][m.REVIEW+"HEAD"] = HEAD
+        self.app["environment"][m.REVIEW+"MERGE"] = PRIOR
+        self.app["environment"][m.B00106_SOURCE_MERGE] = TARGET
+        self.manifest["priorImage"] = old["image"]
+        self.manifest["priorImageId"] = self.ct["Image"]
+
+        statement = {
+            **m.B00106_REFRESH_FIXED,
+            "deployedSha":TARGET,
+            "candidateSha":HEAD,
+            "mergeSha":PRIOR,
+            "manifestSha256":"1"*64,
+            "exclusionSha256":"2"*64,
+            "reviewEvidenceSha256":"3"*64,
+            "parentHistorySha256":"4"*64,
+            "archiveHistorySha256":"5"*64,
+            "predecessorAcceptanceSha256":"6"*64,
+            "deadline":"2026-12-21T16:30:00Z",
+        }
+        activation={"consentPrNumber":509,"approvalHead":"f"*40,"statement":statement}
+        self.app["environment"].update(m.B00106_REFRESH_ON)
+        self.app["environment"].update({
+            m.B00106_REFRESH_CONSENT_PR:"509",
+            m.B00106_REFRESH_CONSENT_HEAD:"f"*40,
+            m.B00106_REFRESH_DEADLINE:statement["deadline"],
+        })
+        self.manifest["b00106RefreshActivation"] = activation
+        target_manifest = json.dumps(self.manifest).encode()
+        self.files["release.json"] = target_manifest
+        self.hold_final = str(m.HOLD_ROOT / ("release-" + TARGET) / "compose-hold.yml")
+        self.hold_review = self.mock(m,"verify_hold_review")
+        self.core = self.mock(m,"check_core_off",return_value="core-dev-id")
+        self.refresh_review = self.mock(m,"verify_b00106_refresh_review")
+
+        def command(*a):
+            if a[0]=="inspect": return [self.ct]
+            if a[0]=="image":
+                ident=("sha256:"+"2"*64) if a[-1]==self.app["image"] else self.rollback_id
+                return [{"Id":ident,"Config":{"User":"node","Env":[]}}]
+            self.assertEqual(a[0],"compose")
+            req=list(a[4:-3:2])
+            if req == BASE + EXTRA + [prior_overlay]:
+                return self.old
+            self.assertEqual(req,BASE+EXTRA+[self.hold_final])
+            return self.new
+        self.docker.side_effect = command
+
+        before=self.run_plan()
+        self.assertEqual(before[1:],EXTRA+[self.hold_final])
+        self.assertEqual(before,self.run_plan(built=True))
+        self.assertEqual(self.refresh_review.call_count,2)
+        self.assertTrue(all(self.app["environment"][k]=="true" for k in m.B00106_REFRESH_ON))
+        self.assertEqual(self.app["environment"]["AI_DISPATCHER_ENABLED"],"false")
+        self.assertEqual(self.app["environment"]["AI_DEV_SAFE_WORKERS_ENABLED"],"false")
+        self.assertEqual(self.app["environment"]["AI_PRODUCTION_WORKERS_ALLOWED"],"false")
+        self.assertEqual(self.app["environment"]["B00106_SUCCESSOR_OTP_HTTP_ENABLED"],"false")
+
     def test_hold_change_during_build_changes_fingerprint(self):
         self.setup_hold()
         a=self.run_plan()
@@ -454,6 +554,7 @@ class Planner(unittest.TestCase):
         self.new=copy.deepcopy(old)
         self.app=self.new["services"]["app"]
         self.app["image"]="ai-task-hub:dev-hold-"+following[:12]
+        self.app["environment"][m.B00106_SOURCE_MERGE]=following
         new_manifest={**prev,"mergeSha":following,"candidateSha":"f"*40,"prNumber":556,
                       "priorMergeSha":TARGET,"priorImage":old["services"]["app"]["image"],
                       "priorImageId":self.ct["Image"]}
@@ -491,6 +592,7 @@ class Planner(unittest.TestCase):
         self.new=copy.deepcopy(self.old)
         self.app=self.new["services"]["app"]
         self.app["image"]="ai-task-hub:dev-hold-"+following[:12]
+        self.app["environment"][m.B00106_SOURCE_MERGE]=following
         spec={"jobId":"12345678-1234-4234-9234-123456789abc","coreReleaseSha":"9"*40,
               "deadline":"2026-12-21T09:00:00Z"}
         new_manifest={**prev,"mergeSha":following,"candidateSha":"f"*40,"prNumber":556,
@@ -615,6 +717,83 @@ class AuthCustody(unittest.TestCase):
             with self.assertRaisesRegex(m.Hold,"HOLD_GLOBAL_WORKERS_NOT_OFF"):m.check_core_off()
             c["Name"]="/ai-core-prod-api"
             with self.assertRaisesRegex(m.Hold,"HOLD_CORE_DEV_REQUIRED"):m.check_core_off()
+
+
+
+class B00106RefreshActivation(unittest.TestCase):
+    def setUp(self):
+        self.statement = {
+            **m.B00106_REFRESH_FIXED,
+            "deployedSha": TARGET,
+            "candidateSha": HEAD,
+            "mergeSha": PRIOR,
+            "manifestSha256": "1"*64,
+            "exclusionSha256": "2"*64,
+            "reviewEvidenceSha256": "3"*64,
+            "parentHistorySha256": "4"*64,
+            "archiveHistorySha256": "5"*64,
+            "predecessorAcceptanceSha256": "6"*64,
+            "deadline": "2026-12-21T16:30:00Z",
+        }
+        self.spec = {"consentPrNumber":509,"approvalHead":"f"*40,"statement":self.statement}
+        self.before = {k:"false" for k in m.HOLD_OFF}
+        self.before.update({"NODE_ENV":"development","APP_ENV":"development",
+            "PUBLIC_APP_BASE_URL":"https://dev-ai-task.cstlogistic.co.id",
+            "RUN_STARTUP_MIGRATIONS":"false",m.HOLD_MARKER:"true",
+            "AI_DISPATCHER_ENABLED":"false","AI_DEV_SAFE_WORKERS_ENABLED":"false",
+            "AI_PRODUCTION_WORKERS_ALLOWED":"false",m.SOURCE:HEAD,m.REVIEW+"MERGE":PRIOR,
+            m.REVIEW+"PR":"484",m.REVIEW+"HEAD":HEAD})
+        self.target = {**self.before,**m.B00106_REFRESH_ON,
+            m.B00106_SOURCE_MERGE:TARGET,
+            m.B00106_REFRESH_CONSENT_PR:"509",
+            m.B00106_REFRESH_CONSENT_HEAD:"f"*40,
+            m.B00106_REFRESH_DEADLINE:self.statement["deadline"]}
+
+    def test_exact_one_time_refresh_activation_is_scoped(self):
+        delta=m.b00106_refresh_transition(self.before,self.target,None,self.spec,PRIOR,TARGET)
+        self.assertEqual(delta,m.B00106_REFRESH_KEYS)
+        self.assertTrue(all(self.target[k]=="false" for k in m.JOB08_OFF))
+        self.assertFalse(self.target["B00106_SUCCESSOR_OTP_HTTP_ENABLED"]=="true")
+        m.validate_hold_env(self.before,self.target,frozenset(),delta,TARGET,PRIOR)
+
+    def test_rejects_wrong_deployed_candidate_or_operational_checkpoint_sha(self):
+        for field,value in (("deployedSha",PRIOR),("candidateSha",NEW),("mergeSha",HEAD)):
+            with self.subTest(field=field):
+                statement={**self.statement,field:value}
+                spec={**self.spec,"statement":statement}
+                with self.assertRaises(m.Hold):
+                    m.b00106_refresh_transition(self.before,self.target,None,spec,PRIOR,TARGET)
+
+    def test_rejects_wrong_scope_or_worker_or_otp_activation(self):
+        for patch_values in (
+            {"maxReservations":2},
+            {"globalWorkers":True},
+            {"productionChanges":True},
+            {"authorizationScope":"UNBOUNDED"},
+        ):
+            with self.subTest(patch=patch_values):
+                spec={**self.spec,"statement":{**self.statement,**patch_values}}
+                with self.assertRaises(m.Hold):
+                    m.b00106_refresh_transition(self.before,self.target,None,spec,PRIOR,TARGET)
+        for patch_values in ({"AI_DISPATCHER_ENABLED":"true"},
+                             {"AI_DEV_SAFE_WORKERS_ENABLED":"true"},
+                             {"AI_PRODUCTION_WORKERS_ALLOWED":"true"},
+                             {"B00106_SUCCESSOR_OTP_HTTP_ENABLED":"true"},
+                             {"AI_TASK_DEV_B00106_EXECUTE":"false"}):
+            with self.subTest(patch=patch_values), self.assertRaises(m.Hold):
+                m.b00106_refresh_transition(self.before,{**self.target,**patch_values},None,self.spec,PRIOR,TARGET)
+
+    def test_no_consent_means_no_refresh_flags(self):
+        with self.assertRaises(m.Hold):
+            m.b00106_refresh_transition(self.before,{**self.target,"B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED":"false"},None,None,PRIOR,TARGET)
+
+    def test_host_review_uses_exact_consent_statement_and_read_only_app_credential(self):
+        with patch.object(m.subprocess,"run") as run:
+            m.verify_b00106_refresh_review({"b00106RefreshActivation":self.spec},TARGET)
+        call=run.call_args
+        self.assertEqual(call.kwargs["env"]["B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED"],"true")
+        self.assertEqual(call.kwargs["env"]["CREDENTIALS_DIRECTORY"],m.AUTH_ROOT_DIR)
+        self.assertEqual(json.loads(call.kwargs["input"]),self.spec)
 
 
 

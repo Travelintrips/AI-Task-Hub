@@ -21,7 +21,7 @@ const fixed=Object.freeze({
  priorConfirmationRecordSha256:'ad102d86005f14ce28e681caa903d4bfd4d7160cbd0912afa1f69272c84028db',
  priorHistoricalReceiptSha256:'d041e5e8f76ee5388f544eca96919de46fe329103eb377d094a2a596584fcbcb'
 });
-const dynamic=['candidateSha','mergeSha','manifestSha256','exclusionSha256','reviewEvidenceSha256',
+const dynamic=['deployedSha','candidateSha','mergeSha','manifestSha256','exclusionSha256','reviewEvidenceSha256',
  'parentHistorySha256','archiveHistorySha256','predecessorAcceptanceSha256','deadline'];
 const KEYS=[...Object.keys(fixed),...dynamic];
 const sha=(x,n)=>typeof x==='string'&&x.length===n&&/^[a-f0-9]+$/.test(x);
@@ -31,7 +31,8 @@ const need=(ok,code)=>{if(!ok)throw Error('B00106_REPLACEMENT_REFRESH_'+code)};
 const iso=x=>typeof x==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(x)&&Number.isFinite(Date.parse(x));
 export function replacementRefreshStatement(input,now=Date.now()){
  need(exact(input,KEYS)&&Object.entries(fixed).every(([k,v])=>input[k]===v),'FIXED_SCOPE');
- need(sha(input.candidateSha,40)&&sha(input.mergeSha,40)&&input.candidateSha!==fixed.priorCandidateSha&&input.candidateSha!==input.mergeSha,'RELEASE_BINDING');
+ need(sha(input.deployedSha,40)&&sha(input.candidateSha,40)&&sha(input.mergeSha,40)&&
+  input.candidateSha!==fixed.priorCandidateSha&&input.candidateSha!==input.mergeSha,'RELEASE_BINDING');
  need(dynamic.filter(k=>k.endsWith('Sha256')).every(k=>sha(input[k],64))&&input.manifestSha256!==fixed.priorManifestSha256,'FRESH_MANIFEST');
  need(iso(input.deadline)&&Date.parse(input.deadline)>now+120000&&Date.parse(input.deadline)<=now+30*60000,'WINDOW');
  return Object.freeze(Object.fromEntries(KEYS.map(k=>[k,input[k]])));
@@ -45,7 +46,7 @@ export function inspectB00106ReplacementRefreshReview({expected,prNumber,approva
  const want=replacementRefreshStatement(expected,now);
  need(id(prNumber)&&sha(approvalHead,40)&&approvalHead!==want.candidateSha&&approvalHead!==want.mergeSha&&
  pr?.number===prNumber&&pr.state==='open'&&pr.draft===false&&pr.merged===false&&
- pr.base?.repo?.full_name===REPO&&pr.base.ref==='develop'&&pr.base.sha===want.mergeSha&&
+ pr.base?.repo?.full_name===REPO&&pr.base.ref==='develop'&&pr.base.sha===want.deployedSha&&
  pr.head?.repo?.full_name===REPO&&pr.head.sha===approvalHead&&id(pr.user?.id)&&
  pr.user.id!==OWNER_ID&&pr.user.login?.toLowerCase()!==OWNER_LOGIN,'CONSENT_PR_BINDING');
  need(Array.isArray(reviews)&&reviews.length>0&&reviews.length<=100,'REVIEW_LIST');

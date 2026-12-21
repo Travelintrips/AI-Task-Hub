@@ -17,7 +17,7 @@ CONFIG = "com.docker.compose."
 REVIEW = "B00106_SUCCESSOR_REVIEW_"
 SOURCE = "AI_TASK_DEV_B00106_SOURCE_COMMIT"
 VERSION_KEYS = {SOURCE, REVIEW + "PR", REVIEW + "HEAD", REVIEW + "MERGE",
-                "AI_TASK_DEV_B00106_RELEASE_ID"}
+                "AI_TASK_DEV_B00106_RELEASE_ID", "B00106_SUCCESSOR_SOURCE_MERGE"}
 OVERLAY = re.compile(r"staged-[a-f0-9]{8}/compose-(?:successor-staged|preserve-core-network|successor-owner-ready|hotfix)\.yml")
 SHA = re.compile("[0-9a-f]{40}")
 HOLD_ROOT = Path("/etc/ai-task/dev-independent-release")
@@ -45,7 +45,7 @@ B00106_SUCCESSOR_CHECKPOINT_SERVICE_ENABLED B00106_SUCCESSOR_COORDINATOR_ENABLED
 B00106_SUCCESSOR_LIFECYCLE_ENABLED B00106_SUCCESSOR_OTP_HTTP_ENABLED
 B00106_SUCCESSOR_RECEIVER_EXECUTE B00106_SUCCESSOR_RELEASE_ENABLED
 B00106_SUCCESSOR_RUNTIME_ENABLED B00106_REPLACEMENT_ARCHIVE_READ_ENABLED
-B00106_REPLACEMENT_SCOPE_READ_ENABLED
+B00106_REPLACEMENT_SCOPE_READ_ENABLED B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED
 """.split())
 HOLD_AUTHORITY_FILES = ("plan.json", "exclusion.json", "replacement-exclusion.json")
 
@@ -61,6 +61,50 @@ JOB08_GITHUB_KEY = "JOB08_DEV_GITHUB_OWNER_PROOF_SHA256"
 JOB08_OFF = frozenset(("AI_DISPATCHER_ENABLED", "AI_DEV_SAFE_WORKERS_ENABLED",
                        "AI_PRODUCTION_WORKERS_ALLOWED"))
 JOB08_UUID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
+
+B00106_SOURCE_MERGE = "B00106_SUCCESSOR_SOURCE_MERGE"
+B00106_REFRESH_CONSENT_PR = "B00106_REPLACEMENT_REFRESH_CONSENT_PR"
+B00106_REFRESH_CONSENT_HEAD = "B00106_REPLACEMENT_REFRESH_CONSENT_HEAD"
+B00106_REFRESH_DEADLINE = "B00106_REPLACEMENT_REFRESH_DEADLINE"
+B00106_REFRESH_ON = {
+    "AI_TASK_DEV_B00106_ENABLED": "true",
+    "AI_TASK_DEV_B00106_EXECUTE": "true",
+    "B00106_SUCCESSOR_RELEASE_ENABLED": "true",
+    "B00106_SUCCESSOR_RUNTIME_ENABLED": "true",
+    "B00106_SUCCESSOR_LIFECYCLE_ENABLED": "true",
+    "B00106_SUCCESSOR_RECEIVER_EXECUTE": "true",
+    "B00106_REPLACEMENT_RUNTIME_ENABLED": "true",
+    "B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED": "true",
+}
+B00106_REFRESH_KEYS = frozenset(set(B00106_REFRESH_ON) | {
+    B00106_SOURCE_MERGE, B00106_REFRESH_CONSENT_PR,
+    B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE,
+})
+B00106_REFRESH_FIXED = {
+    "kind": "CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1",
+    "purpose": "master483-job05-b00106",
+    "intent": "AUTHORIZE_ONE_BLOCKED_REPLACEMENT_AND_ONE_RECOVERY_TO_FINAL_ACK",
+    "authorizationScope": "ONE_RESERVATION_ONE_INITIAL_CLAIM_ONE_FAILURE_ONE_RECOVERY_CLAIM_ONE_SOLUTION_ONE_RESULT_ONE_FINAL_ACK_ONE_ACCEPTANCE",
+    "maxReservations": 1, "maxInitialClaims": 1, "maxFailures": 1,
+    "maxRecoveryClaims": 1, "maxSolutions": 1, "maxResults": 1,
+    "maxFinalAcks": 1, "maxAcceptances": 1,
+    "globalWorkers": False, "productionChanges": False,
+    "environment": "CST-DEV", "projectRef": "xssrfshdrtdfupgqwfdw",
+    "batchId": "cca69bba-0582-474b-aec8-1c478afbf09e", "jobKey": "B001-06",
+    "parentJobId": "978fd789-c82f-487a-8a6c-ba5039f0bf5c",
+    "archivedJobId": "279452c5-0ba9-4ddc-8666-b4bd6aa58819",
+    "replacementJobId": "6e65c1b6-1881-4d1d-9804-ad9a188bfe0a",
+    "priorCandidateSha": "52390b9007385ae152372f51cb05b5a50bec763b",
+    "priorManifestSha256": "1a2ce3e57ab958b44a783f04508bb06d6be7e4daafbd3818c6c014eb1659c30a",
+    "priorConfirmationRecordSha256": "ad102d86005f14ce28e681caa903d4bfd4d7160cbd0912afa1f69272c84028db",
+    "priorHistoricalReceiptSha256": "d041e5e8f76ee5388f544eca96919de46fe329103eb377d094a2a596584fcbcb",
+}
+B00106_REFRESH_DYNAMIC = frozenset({
+    "deployedSha", "candidateSha", "mergeSha", "manifestSha256", "exclusionSha256",
+    "reviewEvidenceSha256", "parentHistorySha256", "archiveHistorySha256",
+    "predecessorAcceptanceSha256", "deadline",
+})
+B00106_REFRESH_STATEMENT_KEYS = frozenset(B00106_REFRESH_FIXED) | B00106_REFRESH_DYNAMIC
 
 
 # Reviewed CST-DEV installation only; these identifiers are not secrets.
@@ -279,21 +323,127 @@ def verify_review(target, expected):
 
 
 
-def validate_hold_env(before, after, job08_delta=frozenset()):
+def validate_b00106_refresh_manifest(spec, expected):
+    require(isinstance(spec, dict) and set(spec) == {"consentPrNumber", "approvalHead", "statement"}
+            and type(spec["consentPrNumber"]) is int and 1 <= spec["consentPrNumber"] <= 999999999
+            and isinstance(spec["approvalHead"], str) and SHA.fullmatch(spec["approvalHead"]),
+            "B00106_REFRESH_MANIFEST")
+    statement = spec["statement"]
+    require(isinstance(statement, dict) and set(statement) == B00106_REFRESH_STATEMENT_KEYS
+            and all(statement.get(k) == v for k, v in B00106_REFRESH_FIXED.items())
+            and statement.get("deployedSha") == expected
+            and all(isinstance(statement.get(k), str) and SHA.fullmatch(statement[k])
+                    for k in ("deployedSha", "candidateSha", "mergeSha"))
+            and statement["candidateSha"] != statement["priorCandidateSha"]
+            and statement["candidateSha"] != statement["mergeSha"]
+            and all(isinstance(statement.get(k), str) and re.fullmatch(r"[a-f0-9]{64}", statement[k])
+                    for k in ("manifestSha256", "exclusionSha256", "reviewEvidenceSha256",
+                              "parentHistorySha256", "archiveHistorySha256", "predecessorAcceptanceSha256"))
+            and isinstance(statement.get("deadline"), str)
+            and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z", statement["deadline"]),
+            "B00106_REFRESH_STATEMENT")
+    return spec
+
+
+def verify_b00106_refresh_review(data, expected):
+    spec = validate_b00106_refresh_manifest(data.get("b00106RefreshActivation"), expected)
+    js = """import {readFileSync} from 'node:fs';
+            import {readB00106ReplacementRefreshReview} from
+              './artifacts/api-server/src/lib/b00106-replacement-refresh-review.mjs';
+            const x=JSON.parse(readFileSync(0,'utf8'));
+            await readB00106ReplacementRefreshReview({expected:x.statement,
+              prNumber:x.consentPrNumber,approvalHead:x.approvalHead});"""
+    try:
+        clean = {k:v for k,v in os.environ.items() if not k.startswith("B00106_GITHUB_APP_")
+                 and k != "CREDENTIALS_DIRECTORY"}
+        clean.update(AUTH_ENV, APP_ENV="development", NODE_ENV="development",
+                     CREDENTIALS_DIRECTORY=AUTH_ROOT_DIR,
+                     B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED="true")
+        subprocess.run(("node", "--input-type=module", "-e", js),
+                       input=json.dumps(spec).encode(), stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, env=clean, timeout=45, check=True)
+    except (OSError, subprocess.SubprocessError):
+        raise Hold("B00106_REFRESH_OWNER_REVIEW_UNAVAILABLE_OR_INVALID") from None
+
+
+def b00106_refresh_transition(before, target, old_spec, new_spec, running, expected):
+    if old_spec is not None and new_spec is not None:
+        require(running == expected and old_spec == new_spec, "B00106_REFRESH_NO_REACTIVATION")
+    elif old_spec is not None:
+        require(new_spec is None, "B00106_REFRESH_NO_REPLACEMENT")
+    elif new_spec is not None:
+        require(running != expected, "B00106_REFRESH_NO_SAME_SHA_ACTIVATION")
+    if new_spec is not None:
+        validate_b00106_refresh_manifest(new_spec, expected)
+        statement = new_spec["statement"]
+        require(statement["candidateSha"] == target.get(SOURCE)
+                and statement["mergeSha"] == target.get(REVIEW+"MERGE"),
+                "B00106_REFRESH_CHECKPOINT_BINDING")
+    if target.get(B00106_SOURCE_MERGE) is not None or new_spec is not None or old_spec is not None:
+        require(target.get(B00106_SOURCE_MERGE) == expected
+                and before.get(B00106_SOURCE_MERGE) in (None, running), "B00106_SOURCE_SHA_BINDING")
+    else:
+        require(before.get(B00106_SOURCE_MERGE) in (None, "") and target.get(B00106_SOURCE_MERGE) in (None, ""),
+                "B00106_SOURCE_SHA_UNEXPECTED")
+    for key in B00106_REFRESH_ON:
+        wanted = B00106_REFRESH_ON[key] if new_spec is not None else "false"
+        require(target.get(key) == wanted, "B00106_REFRESH_ACTION_SCOPE")
+        if old_spec is None:
+            require(before.get(key) in (None, "false"), "B00106_REFRESH_PRIOR_ACTION_ACTIVE")
+    consent_values = {
+        B00106_REFRESH_CONSENT_PR: str(new_spec["consentPrNumber"]) if new_spec else None,
+        B00106_REFRESH_CONSENT_HEAD: new_spec["approvalHead"] if new_spec else None,
+        B00106_REFRESH_DEADLINE: new_spec["statement"]["deadline"] if new_spec else None,
+    }
+    for key, value in consent_values.items():
+        require(target.get(key) == value, "B00106_REFRESH_CONSENT_BINDING")
+        if old_spec is None:
+            require(before.get(key) in (None, ""), "B00106_REFRESH_PRIOR_CONSENT_PRESENT")
+        elif new_spec is None:
+            old_value = (str(old_spec["consentPrNumber"]) if key == B00106_REFRESH_CONSENT_PR else
+                         old_spec["approvalHead"] if key == B00106_REFRESH_CONSENT_HEAD else
+                         old_spec["statement"]["deadline"])
+            require(before.get(key) == old_value, "B00106_REFRESH_PRIOR_CONSENT_CHANGED")
+    if old_spec is not None and new_spec is None:
+        require(all(before.get(k) == "true" for k in B00106_REFRESH_ON),
+                "B00106_REFRESH_PRIOR_ACTION_CHANGED")
+    require(target.get("B00106_SUCCESSOR_OTP_HTTP_ENABLED") == "false"
+            and target.get("AI_DISPATCHER_ENABLED") == "false"
+            and target.get("AI_DEV_SAFE_WORKERS_ENABLED") == "false"
+            and target.get("AI_PRODUCTION_WORKERS_ALLOWED") == "false", "B00106_REFRESH_GLOBAL_OR_OTP_GATE")
+    return B00106_REFRESH_KEYS if (old_spec is not None or new_spec is not None) else frozenset({B00106_SOURCE_MERGE})
+
+
+def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=frozenset(), expected=None, running=None):
     require(after.get("NODE_ENV") == after.get("APP_ENV") == "development"
             and after.get("PUBLIC_APP_BASE_URL") == "https://dev-ai-task.cstlogistic.co.id"
             and after.get("RUN_STARTUP_MIGRATIONS") == "false"
             and after.get("ISSUE1968_PANEL_HOLD_ENABLED") != "true", "HOLD_DEV_ONLY")
-    require(after.get(HOLD_MARKER) == "true" and all(after.get(k) == "false" for k in HOLD_OFF),
+    allowed_on = set(b00106_delta) & set(B00106_REFRESH_ON)
+    require(after.get(HOLD_MARKER) == "true"
+            and all(after.get(k) == ("true" if k in allowed_on else "false") for k in HOLD_OFF),
             "HOLD_ACTION_FLAGS")
-    # Fail closed on a new, unreviewed enabled B001-06/B001-07 switch.
+    if expected is not None:
+        require(after.get(B00106_SOURCE_MERGE) == expected
+                and before.get(B00106_SOURCE_MERGE) in (None, running), "B00106_SOURCE_SHA_BINDING")
+    else:
+        require(after.get(B00106_SOURCE_MERGE) in (None, "") and before.get(B00106_SOURCE_MERGE) in (None, ""),
+                "B00106_SOURCE_SHA_UNEXPECTED")
+    require(all(after.get(k) == "false" and before.get(k) == "false" for k in JOB08_OFF),
+            "HOLD_GLOBAL_WORKERS_NOT_OFF")
+    if after.get(B00106_REFRESH_CONSENT_PR):
+        require(after.get(B00106_REFRESH_CONSENT_HEAD) and after.get(B00106_REFRESH_DEADLINE),
+                "B00106_REFRESH_CONSENT_ENV_REQUIRED")
+    else:
+        require(all(after.get(k) in (None, "") for k in (B00106_REFRESH_CONSENT_PR,
+                B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE)), "B00106_REFRESH_CONSENT_UNAPPROVED")
     require(not any(("B00106" in k or "B00107" in k) and v.lower() == "true"
-                    and k not in {HOLD_MARKER, "B00106_GITHUB_APP_REVIEW_AUTH_ENABLED"}
+                    and k not in ({HOLD_MARKER, "B00106_GITHUB_APP_REVIEW_AUTH_ENABLED"} | allowed_on)
                     for k, v in after.items()), "HOLD_UNKNOWN_ACTIVE_FLAG")
-    ignored = HOLD_OFF | {HOLD_MARKER} | job08_delta
-    require({k:v for k,v in before.items() if k not in ignored} ==
-            {k:v for k,v in after.items() if k not in ignored}, "HOLD_ENV_DRIFT")
-
+    ignored = HOLD_OFF | {HOLD_MARKER} | job08_delta | b00106_delta | {B00106_SOURCE_MERGE,
+              B00106_REFRESH_CONSENT_PR, B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE}
+    require({k:v for k, v in before.items() if k not in ignored} ==
+            {k:v for k, v in after.items() if k not in ignored}, "HOLD_ENV_DRIFT")
 
 def hold_authority(target):
     # Existing protected B001-06 state is inventoried, not renewed or replaced.
@@ -317,7 +467,8 @@ def hold_manifest(expected, authority):
     keys = {"kind", "version", "environment", "mergeSha", "candidateSha", "prNumber",
             "priorMergeSha", "priorImage", "priorImageId", "legacyAuthoritySha256",
             "grantsClaim", "grantsExecution", "grantsAck", "ownerDecisionRef"}
-    require(isinstance(data, dict) and set(data) in (keys, keys | {"job08Activation"})
+    require(isinstance(data, dict) and set(data) in (keys, keys | {"job08Activation"},
+            keys | {"b00106RefreshActivation"})
             and data["kind"] == "CST_DEV_INDEPENDENT_HOLD_RELEASE"
             and data["version"] == 1 and data["environment"] == "CST-DEV"
             and data["mergeSha"] == expected
@@ -331,6 +482,9 @@ def hold_manifest(expected, authority):
             and data["legacyAuthoritySha256"] == authority, "HOLD_MANIFEST_BINDING")
     if "job08Activation" in data:
         validate_job08_manifest(data["job08Activation"])
+    if "b00106RefreshActivation" in data:
+        require("job08Activation" not in data, "HOLD_MULTIPLE_ACTIVATIONS")
+        validate_b00106_refresh_manifest(data["b00106RefreshActivation"], expected)
     return data, path, stamp
 
 
@@ -465,20 +619,29 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     core = check_core_off()
     manifest, path, stamp = hold_manifest(expected, authority)
     old_spec = None
+    old_b00106 = None
     new_spec = manifest.get("job08Activation")
+    new_b00106 = manifest.get("b00106RefreshActivation")
+    require(not (new_spec is not None and new_b00106 is not None), "HOLD_MULTIPLE_ACTIVATIONS")
     require(held or new_spec is None, "JOB08_PRIOR_HOLD_REQUIRED")
+    require(held or new_b00106 is None, "B00106_REFRESH_PRIOR_HOLD_REQUIRED")
     if held:
-        validate_hold_env(before, before)
         old_manifest, old_path, old_stamp = hold_manifest(running, authority)
         require(extra[-1] == str(old_path.with_name("compose-hold.yml"))
                 and old["image"] == "ai-task-hub:dev-hold-" + running[:12],
                 "HOLD_ACTIVE_BINDING")
         old_spec = old_manifest.get("job08Activation")
+        old_b00106 = old_manifest.get("b00106RefreshActivation")
         previous_overlay = old_path.with_name("compose-hold.yml")
         previous_overlay_stamp = protected_hold(previous_overlay)
         if running == expected:
-            job08_transition(before, before, old_spec, new_spec, running, expected, core)
+            delta = job08_transition(before, before, old_spec, new_spec, running, expected, core)
+            b00106_delta = b00106_refresh_transition(before, before, old_b00106, new_b00106, running, expected)
+            validate_hold_env(before, before, delta, b00106_delta,
+                              expected if before.get(B00106_SOURCE_MERGE) else None, running)
             verify_hold_review(manifest, expected)
+            if new_b00106 is not None:
+                verify_b00106_refresh_review(manifest, expected)
             require(keys == auth_custody() and authority == hold_authority(before)
                     and core == check_core_off() and stamp == protected_hold(path)
                     and previous_overlay_stamp == protected_hold(previous_overlay),
@@ -518,9 +681,12 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     target = {**defaults, **new["environment"]}
     require(auth_state(target, new), "HOLD_AUTH_REQUIRED")
     delta = job08_transition(before, target, old_spec, new_spec, running, expected, core)
-    validate_hold_env(before, target, delta)
+    b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected)
+    validate_hold_env(before, target, delta, b00106_delta, expected, running)
     require(authority == hold_authority(target), "HOLD_AUTHORITY_CHANGED")
     verify_hold_review(manifest, expected)
+    if new_b00106 is not None:
+        verify_b00106_refresh_review(manifest, expected)
     require(keys == auth_custody() and authority == hold_authority(before)
             and core == check_core_off() and stamp == protected_hold(path) and overlay_stamp == protected_hold(nxt)
             and (old_path is None or old_stamp == protected_hold(old_path))

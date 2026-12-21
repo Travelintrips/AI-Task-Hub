@@ -113,7 +113,16 @@ export function inspectIndependentDevMergeChecks(expectedMergeSha,checks){
   const matches=checks.check_runs.filter(c=>c.name===name&&c.head_sha===expectedMergeSha&&
     c.app?.slug==='github-actions'&&typeof c.details_url==='string'&&
     /^https:\/\/github\.com\/Travelintrips\/AI-Task-Hub\/actions\/runs\/\d+\/job\/\d+$/.test(c.details_url));
-  if(matches.length!==1||matches[0].status!=='completed'||matches[0].conclusion!=='success')
+  // GitHub may retain an earlier cancelled check-run when a push run is
+  // superseded by workflow_dispatch on the same exact merge SHA. Select the
+  // newest exact-SHA check deterministically; a newer pending/failed run must
+  // still deny the release rather than falling back to an older success.
+  const ordered=matches.map(c=>({c,started:Date.parse(c.started_at)}));
+  if(!ordered.length||ordered.some(x=>!Number.isFinite(x.started)||!Number.isSafeInteger(x.c.id)||x.c.id<1))
+   fail('DEV_HOLD_MERGE_CI_NOT_PASS');
+  ordered.sort((a,b)=>b.started-a.started||b.c.id-a.c.id);
+  const latest=ordered[0].c;
+  if(latest.status!=='completed'||latest.conclusion!=='success')
    fail('DEV_HOLD_MERGE_CI_NOT_PASS');
  }
  return true;
