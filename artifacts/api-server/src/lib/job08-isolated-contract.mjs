@@ -17,8 +17,14 @@ export const exactBody = (value, keys) => rec(value) && Object.keys(value).lengt
 export const taskId = value => (typeof value === 'number' || typeof value === 'string') && /^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value)) && Number(value) > 195;
 export const exactTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 
+export function activationDeadlineValid(env, now=Date.now()) {
+  const value=env.JOB08_DEV_ACTIVATION_EXPIRES_AT;
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
+  const deadline=Date.parse(value);
+  return Number.isFinite(deadline)&&new Date(deadline).toISOString()===value&&deadline>now&&deadline<=now+15*60_000;
+}
 export function configuredScope(env,hostname,buildSha) {
-  return hostname===HOST && env.NODE_ENV==='development' && env.APP_ENV==='development' &&
+  return activationDeadlineValid(env) && hostname===HOST && env.NODE_ENV==='development' && env.APP_ENV==='development' &&
     env.PUBLIC_APP_BASE_URL===ORIGIN && env.SUPABASE_URL_DEV===`https://${PROJECT}.supabase.co` &&
     env.JOB08_DEV_ENABLED==='true' && UUID4.test(env.JOB08_DEV_JOB_ID??'') && SHA.test(buildSha??'') && env.JOB08_DEV_RELEASE_SHA===buildSha &&
     env.AI_TASK_PROD_SOURCE_RECONCILE_ENABLED!=='true' && env.AI_DISPATCHER_ENABLED==='false' &&
