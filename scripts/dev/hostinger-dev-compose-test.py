@@ -471,6 +471,88 @@ class Planner(unittest.TestCase):
         self.ct["Config"]["Env"]=["=".join(kv) for kv in self.old["services"]["app"]["environment"].items()]
         with self.assertRaisesRegex(m.Hold,"HOLD_PRIOR_EXECUTION_NOT_OFF"): self.run_plan()
 
+    def test_hold_allows_only_owner_approved_disable_of_exact_eight_prior_flags(self):
+        self.setup_hold()
+        prior_release = m.HOLD_ROOT / ("release-" + PRIOR) / "release.json"
+        prior_overlay = str(prior_release.with_name("compose-hold.yml"))
+        old = self.old["services"]["app"]
+        old["environment"][m.HOLD_MARKER] = "true"
+        old["environment"].update({k:"true" for k in m.B00106_DISABLE_ONLY_KEYS})
+        # The previously observed owner-OTP issue switch is not part of this
+        # eight-key consent and must already be off.
+        old["environment"]["B00106_OWNER_OTP_ISSUE_ENABLED"] = "false"
+        old["environment"][m.REVIEW+"PR"] = "517"
+        old["environment"][m.REVIEW+"HEAD"] = old["environment"][m.SOURCE]
+        old["image"] = "ai-task-hub:dev-hold-" + PRIOR[:12]
+        self.ct["Config"]["Env"] = ["=".join(kv) for kv in old["environment"].items()]
+        self.ct["Config"]["Image"] = old["image"]
+        self.ct["Image"] = self.rollback_id = "sha256:" + "1"*64
+        self.labels[m.CONFIG+"project.config_files"] = ",".join(LOCAL + EXTRA + [prior_overlay])
+
+        authority = {n:m.digest(self.files[n]) for n in m.HOLD_AUTHORITY_FILES}
+        prior_manifest = {
+            "kind":"CST_DEV_INDEPENDENT_HOLD_RELEASE", "version":1, "environment":"CST-DEV",
+            "mergeSha":PRIOR, "candidateSha":HEAD, "prNumber":516, "priorMergeSha":NEW,
+            "priorImage":old["image"], "priorImageId":self.ct["Image"],
+            "legacyAuthoritySha256":authority, "grantsClaim":False,
+            "grantsExecution":False, "grantsAck":False, "ownerDecisionRef":"owner-dev-hold-prior",
+        }
+        self.manifest["priorImage"] = old["image"]
+        self.manifest["priorImageId"] = self.ct["Image"]
+        self.manifest["b00106DisableOnly"] = {
+            "kind":"CST_DEV_B00106_DISABLE_ONLY_V1",
+            "priorMergeSha":PRIOR,
+            "priorImageId":self.ct["Image"],
+            "keys":sorted(m.B00106_DISABLE_ONLY_KEYS),
+            "priorTrueKeys":sorted(m.B00106_DISABLE_ONLY_KEYS),
+            "ownerConsentRef":m.B00106_DISABLE_ONLY_CONSENT_REF,
+        }
+        target_release = m.HOLD_ROOT / ("release-" + TARGET) / "release.json"
+        target_manifest_bytes = json.dumps(self.manifest).encode()
+        prior_manifest_bytes = json.dumps(prior_manifest).encode()
+        def read_bytes(path):
+            if path == prior_release:
+                return prior_manifest_bytes
+            if path == target_release:
+                return target_manifest_bytes
+            return self.files[path.name]
+        m.Path.read_bytes.side_effect = read_bytes
+
+        self.new = copy.deepcopy(self.old)
+        self.app = self.new["services"]["app"]
+        self.app["image"] = "ai-task-hub:dev-hold-" + TARGET[:12]
+        self.app["environment"].update({k:"false" for k in m.HOLD_OFF})
+        self.app["environment"].update({k:"false" for k in m.JOB08_OFF})
+        self.app["environment"][m.HOLD_MARKER] = "true"
+        self.app["environment"][m.SOURCE] = HEAD
+        self.app["environment"][m.REVIEW+"PR"] = "555"
+        self.app["environment"][m.REVIEW+"HEAD"] = HEAD
+        self.app["environment"][m.REVIEW+"MERGE"] = PRIOR
+        self.app["environment"][m.B00106_SOURCE_MERGE] = TARGET
+        self.files["release.json"] = target_manifest_bytes
+        self.hold_final = str(m.HOLD_ROOT / ("release-" + TARGET) / "compose-hold.yml")
+
+        first = self.run_plan()
+        self.assertEqual(first[1:], EXTRA + [self.hold_final])
+        self.assertEqual(first, self.run_plan(built=True))
+        self.assertEqual(self.hold_review.call_count, 2)
+        self.assertTrue(all(self.app["environment"][k] == "false"
+                            for k in m.B00106_DISABLE_ONLY_KEYS))
+        active = sorted(k for k, value in self.app["environment"].items()
+                        if ("B00106" in k or "B00107" in k) and value == "true"
+                        and k not in {m.HOLD_MARKER, "B00106_GITHUB_APP_REVIEW_AUTH_ENABLED"})
+        self.assertEqual(active, [])
+
+    def test_hold_disable_only_rejects_any_additional_prior_active_flag(self):
+        self.setup_hold()
+        self.old["services"]["app"]["environment"]["B00106_FUTURE_EXECUTE_ENABLED"] = "true"
+        self.ct["Config"]["Env"] = ["=".join(kv) for kv in
+                                    self.old["services"]["app"]["environment"].items()]
+        # Without an explicit disable-only manifest, the legacy fail-closed
+        # prior-execution gate remains in force.
+        with self.assertRaisesRegex(m.Hold, "HOLD_PRIOR_EXECUTION_NOT_OFF"):
+            self.run_plan()
+
     def test_hold_requires_auth_and_distinct_review(self):
         self.setup_hold()
         self.hold_review.side_effect=m.Hold("HOLD_REVIEW_UNAVAILABLE_OR_INVALID")
