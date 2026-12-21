@@ -393,7 +393,7 @@ function AccuracyTab() {
         </div>
         {user?.role === "super_admin" && (
           <Button size="sm" onClick={() => snapshotMut.mutate()} disabled={snapshotMut.isPending}>
-            Simpan Snapshot
+            Simpan Cuplikan
           </Button>
         )}
       </div>
