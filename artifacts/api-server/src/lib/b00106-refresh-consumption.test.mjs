@@ -1,0 +1,11 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {inspectRefreshManifestBinding} from './b00106-refresh-consumption.mjs';
+import {requireAuthenticatedReplacementRefreshReview} from './b00106-replacement-refresh-review.mjs';
+import {evidenceHash} from './b00106-openai-solution.mjs';
+const manifest={candidateSha:'a'.repeat(40),exclusionSha256:'b'.repeat(64),reviewEvidenceSha256:'c'.repeat(64),parentHistorySha256:'d'.repeat(64),archivedHistorySha256:'e'.repeat(64),predecessorAcceptanceSha256:'f'.repeat(64)};
+const checkpoint={replacementAbsenceVerified:true,mergeSha:'0'.repeat(40)};
+const statement={kind:'CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1',replacementJobId:'6e65c1b6-1881-4d1d-9804-ad9a188bfe0a',candidateSha:manifest.candidateSha,mergeSha:checkpoint.mergeSha,manifestSha256:evidenceHash(manifest),exclusionSha256:manifest.exclusionSha256,reviewEvidenceSha256:manifest.reviewEvidenceSha256,parentHistorySha256:manifest.parentHistorySha256,archiveHistorySha256:manifest.archivedHistorySha256,predecessorAcceptanceSha256:manifest.predecessorAcceptanceSha256,priorConfirmationRecordSha256:'1'.repeat(64)};
+const current={manifest,checkpoint,manifestSha256:evidenceHash(manifest)};
+test('exact refreshed manifest binds history without claim, execution or ACK authority',()=>{const p=inspectRefreshManifestBinding(statement,current);assert.equal(p.authorizationManifestSha256,statement.manifestSha256);assert.equal(p.grantsClaim,false);assert.equal(p.grantsExecution,false);assert.equal(p.grantsAck,false);for(const k of ['candidateSha','mergeSha','manifestSha256','exclusionSha256','reviewEvidenceSha256','parentHistorySha256','archiveHistorySha256','predecessorAcceptanceSha256'])assert.throws(()=>inspectRefreshManifestBinding({...statement,[k]:'wrong'},current));assert.throws(()=>inspectRefreshManifestBinding(statement,{...current,checkpoint:{...checkpoint,replacementAbsenceVerified:false}}));});
+test('caller cannot mint authenticated review by setting booleans',()=>assert.throws(()=>requireAuthenticatedReplacementRefreshReview({statement,githubReadAuthenticated:true}),/AUTHENTICATED_REVIEW_REQUIRED/));

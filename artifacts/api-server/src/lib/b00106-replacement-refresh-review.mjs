@@ -75,6 +75,7 @@ async function get(path,token){
 }
 // Existing read-only installation credential only. Never a PAT, fallback, OTP
 // send, database mutation or replacement of the existing proof WeakMap.
+const authenticatedRefreshReviews=new WeakSet();
 export async function readB00106ReplacementRefreshReview({expected,prNumber,approvalHead}={}){
  need(process.env.APP_ENV==='development'&&process.env.NODE_ENV==='development'&&
  process.env.B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED==='true','DISABLED');
@@ -83,5 +84,11 @@ export async function readB00106ReplacementRefreshReview({expected,prNumber,appr
  const token=await readB00106GithubAppReviewToken();need(typeof token==='string'&&token.length>=20,'AUTHENTICATED_READ_REQUIRED');
  const [pr,reviews]=await Promise.all([get('/pulls/'+prNumber,token),get('/pulls/'+prNumber+'/reviews?per_page=100',token)]);
  const proof=inspectB00106ReplacementRefreshReview({expected,prNumber,approvalHead,pr,reviews});
- return Object.freeze({...proof,githubReadAuthenticated:true});
+ const result=Object.freeze({...proof,githubReadAuthenticated:true});
+ authenticatedRefreshReviews.add(result);return result;
+}
+
+export function requireAuthenticatedReplacementRefreshReview(proof){
+ need(process.env.APP_ENV==='development'&&process.env.NODE_ENV==='development'&&process.env.B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED==='true'&&authenticatedRefreshReviews.has(proof),'AUTHENTICATED_REVIEW_REQUIRED');
+ replacementRefreshStatement(proof.statement);need(Date.now()-Date.parse(proof.reviewedAt)<=600000,'STALE_OWNER_APPROVAL');return proof;
 }
