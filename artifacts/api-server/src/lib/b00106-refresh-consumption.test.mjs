@@ -28,7 +28,7 @@ const event={id:eventId,eventId:identity.reservationEventId,kind:'B00106_SUCCESS
  receivedAt:'2026-12-21T10:01:00.000Z',payload:{...persistedManifest,...identity,kind:'B00106_SUCCESSOR_RESERVED',version:2,
  scope:'CST-DEV-B00106-REPLACEMENT-REFRESH',refreshProofDomain:'CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1',
  refreshProofSha256:'d'.repeat(64),refreshReviewedAt:'2026-12-21T10:00:00.000Z',refreshDeadline:'2026-12-21T10:20:00.000Z',
- refreshDeployedSha:'f'.repeat(40),refreshConsentBaseSha:'0'.repeat(40),refreshApprovalHead:'e'.repeat(40),refreshApprovalPr:507,refreshReviewId:1234,refreshOwnerId:343134351,mergeSha:'f'.repeat(40),
+ refreshDeployedSha:'9'.repeat(40),refreshConsentBaseSha:'8'.repeat(40),refreshApprovalHead:'e'.repeat(40),refreshApprovalPr:507,refreshReviewId:1234,refreshOwnerId:343134351,mergeSha:'f'.repeat(40),
  authorizationManifestSha256:persistedManifestSha256,priorConfirmationRecordSha256:'ad102d86005f14ce28e681caa903d4bfd4d7160cbd0912afa1f69272c84028db',
  ...scope,parentRowSha256:persistedManifest.parentRowSha256,historySha256:persistedManifest.parentHistorySha256,oldFenceSha256:persistedManifest.parentFenceSha256,
  grantsClaim:false,grantsExecution:false,grantsAck:false}};
