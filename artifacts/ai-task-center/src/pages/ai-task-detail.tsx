@@ -1628,7 +1628,7 @@ export default function AiTaskDetail() {
             <div className="mt-1 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800">
               {executionData?.execution
                 ? executionData.execution.status === "prepared"
-                  ? "Status: disiapkan — reservasi tercatat, bukan bukti pelaksana sedang berjalan"
+                  ? "Status: prepared — reservasi tercatat, bukan bukti worker berjalan (status disiapkan; pelaksana belum berjalan)"
                   : `Eksekusi: ${executionData.execution.status}`
                 : gpt02PicOptions?.assignmentReady
                   ? "PIC terhubung; izin runtime belum terverifikasi" : "Menunggu verifikasi PIC"}
