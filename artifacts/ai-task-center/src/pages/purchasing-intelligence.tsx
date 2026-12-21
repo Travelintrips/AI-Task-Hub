@@ -72,13 +72,13 @@ function StatusBadge({ status }: { status: string }) {
     pending: "bg-yellow-100 text-yellow-800",
   };
   const labels: Record<string, string> = {
-    draft: "Draft",
-    pending_review: "Pending Review",
-    submitted_for_approval: "Menunggu Approval",
+    draft: "Draf",
+    pending_review: "Menunggu Tinjauan",
+    submitted_for_approval: "Menunggu Persetujuan",
     approved: "Disetujui",
     rejected: "Ditolak",
     cancelled: "Dibatalkan",
-    pending: "Pending",
+    pending: "Menunggu",
   };
   return <Badge className={`text-xs ${cfg[status] ?? "bg-gray-100 text-gray-600"}`}>{labels[status] ?? status}</Badge>;
 }
@@ -98,7 +98,7 @@ function BudgetBar({ used, pending, allocated }: { used: number; pending: number
       </div>
       <div className="flex justify-between text-xs text-muted-foreground">
         <span>Terpakai: {usedPct.toFixed(0)}%</span>
-        <span>Pending: {pendingPct.toFixed(0)}%</span>
+        <span>Menunggu: {pendingPct.toFixed(0)}%</span>
         <span className={total > 100 ? "text-red-600 font-bold" : ""}>Total: {total.toFixed(0)}%</span>
       </div>
     </div>
@@ -172,7 +172,7 @@ function PriceDeviationBar({ deviation, p25, p75, median, actual }: {
   );
 }
 
-// ── Approval Status Tracker ───────────────────────────────────────────────────
+// ── Persetujuan Status Tracker ───────────────────────────────────────────────────
 
 function ApprovalStatusTracker({ status, approvedBy, approvedAt, rejectedBy, rejectedAt, rejectedReason }: {
   status: string; approvedBy?: string | null; approvedAt?: string | null;
@@ -237,10 +237,10 @@ function SignalTimeline({ signals }: { signals: any[] }) {
     critical: <Zap className="h-4 w-4 text-red-500" />,
   };
   const typeLabel: Record<string, string> = {
-    price_benchmark: "Benchmark Harga",
+    price_benchmark: "Tolok Ukur Harga",
     duplicate_detected: "Duplikat",
     supplier_risk: "Risiko Vendor",
-    budget_impact: "Dampak Budget",
+    budget_impact: "Dampak Anggaran",
     margin_impact: "Dampak Margin",
     composite: "Evaluasi Komprehensif",
     approval_granted: "Keputusan: Disetujui",
@@ -344,7 +344,7 @@ function NewRequestDialog({ onCreated }: { onCreated: () => void }) {
                 <SelectContent>
                   <SelectItem value="normal">Normal</SelectItem>
                   <SelectItem value="urgent">Urgent</SelectItem>
-                  <SelectItem value="critical">Critical</SelectItem>
+                  <SelectItem value="critical">Kritis</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -548,7 +548,7 @@ function ApproveRejectPanel({ approvalId, onDecided }: { approvalId: number; onD
         onClick={() => setShowForm(v => !v)}
       >
         {showForm ? <ChevronUp className="h-3 w-3 mr-1" /> : <ChevronDown className="h-3 w-3 mr-1" />}
-        {showForm ? "Tutup Panel Keputusan" : "Buat Keputusan Approval"}
+        {showForm ? "Tutup Panel Keputusan" : "Buat Keputusan Persetujuan"}
       </Button>
 
       {showForm && (
@@ -696,7 +696,7 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
           </Card>
           <Card className="col-span-1">
             <CardContent className="pt-3 pb-3">
-              <div className="text-xs text-muted-foreground mb-1">Budget Impact</div>
+              <div className="text-xs text-muted-foreground mb-1">Dampak Anggaran</div>
               {lpr.aiBudgetImpactPct != null
                 ? (
                   <div className="space-y-1">
@@ -733,9 +733,9 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
       <Tabs defaultValue="intel">
         <TabsList className="w-full">
           <TabsTrigger value="intel" className="flex-1 text-xs">AI Signals</TabsTrigger>
-          <TabsTrigger value="budget" className="flex-1 text-xs">Budget</TabsTrigger>
+          <TabsTrigger value="budget" className="flex-1 text-xs">Anggaran</TabsTrigger>
           <TabsTrigger value="margin" className="flex-1 text-xs">Margin</TabsTrigger>
-          <TabsTrigger value="approval" className="flex-1 text-xs">Approval</TabsTrigger>
+          <TabsTrigger value="approval" className="flex-1 text-xs">Persetujuan</TabsTrigger>
         </TabsList>
 
         {/* AI Signals Tab */}
@@ -765,11 +765,11 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
           <SignalTimeline signals={signals.filter(s => s.signalType !== "composite")} />
         </TabsContent>
 
-        {/* Budget Tab */}
+        {/* Tab Anggaran */}
         <TabsContent value="budget" className="mt-3">
           {budget ? (
             <Card>
-              <CardHeader className="pb-2"><CardTitle className="text-sm">Dampak Budget</CardTitle></CardHeader>
+              <CardHeader className="pb-2"><CardTitle className="text-sm">Dampak Anggaran</CardTitle></CardHeader>
               <CardContent className="space-y-3">
                 <BudgetBar
                   used={(budget.data as any)?.budgetUsed ?? 0}
@@ -807,7 +807,7 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
           ) : <div className="text-center text-muted-foreground py-6 text-sm">Memuat data margin...</div>}
         </TabsContent>
 
-        {/* Approval Tab */}
+        {/* Persetujuan Tab */}
         <TabsContent value="approval" className="mt-3">
           {advice ? (
             <div className="space-y-4">
@@ -844,14 +844,14 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
                 </CardContent>
               </Card>
 
-              {/* Submit for Approval Button */}
+              {/* Submit for Persetujuan Button */}
               {advice.requiresApproval && !advice.existingApprovalId && lpr.status === "pending_review" && (
                 <Button
                   className="w-full"
                   disabled={submitMut.isPending}
                   onClick={() => submitMut.mutate()}
                 >
-                  {submitMut.isPending ? "Mengajukan..." : "Ajukan untuk Approval"}
+                  {submitMut.isPending ? "Mengajukan..." : "Ajukan untuk Persetujuan"}
                 </Button>
               )}
 
@@ -937,7 +937,7 @@ export default function PurchasingIntelligencePage() {
   const refreshBenchMut = useMutation({
     mutationFn: () => apiFetch("/purchasing/benchmark/refresh", { method: "POST" }),
     onSuccess: (d) => {
-      toast({ title: `✅ Benchmark diperbarui`, description: `${d.refreshed ?? 0} entri · ${(d.categoriesUpdated ?? []).length} kategori` });
+      toast({ title: `✅ Tolok Ukur diperbarui`, description: `${d.refreshed ?? 0} entri · ${(d.categoriesUpdated ?? []).length} kategori` });
       setShowRefreshLog(true);
       qc.invalidateQueries({ queryKey: ["purchasing-benchmarks"] });
     },
@@ -961,7 +961,7 @@ export default function PurchasingIntelligencePage() {
   const benchmarks: any[] = benchmarkData?.benchmarks ?? [];
   const budgetCategories: any[] = budgetData?.categories ?? [];
   const budgetTotals = budgetData?.totals;
-  const approvals: any[] = approvalsData?.approvalRequests ?? [];
+  const approvals: any[] = approvalsData?.approvalPermintaan ?? [];
   const contractRates: any[] = contractRatesData?.contractRates ?? [];
 
   // Dashboard stats
@@ -971,7 +971,7 @@ export default function PurchasingIntelligencePage() {
     high: requests.filter(r => r.aiRiskTier === "high" || r.aiRiskTier === "critical").length,
     critical: requests.filter(r => r.aiRiskTier === "critical").length,
     duplicates: duplicates.length,
-    pendingApprovals: approvals.length,
+    pendingPersetujuans: approvals.length,
     budgetUtilization: budgetTotals
       ? Math.round((budgetTotals.totalUsed / (budgetTotals.totalAllocated || 1)) * 100)
       : null,
@@ -992,11 +992,11 @@ export default function PurchasingIntelligencePage() {
         <div className="flex gap-2 flex-wrap">
           <Button variant="outline" size="sm" disabled={ingestMut.isPending} onClick={() => ingestMut.mutate()}>
             <Activity className={`h-4 w-4 mr-1 ${ingestMut.isPending ? "animate-spin" : ""}`} />
-            Ingest Signals
+            Ambil Sinyal
           </Button>
           <Button variant="outline" size="sm" disabled={refreshBenchMut.isPending} onClick={() => refreshBenchMut.mutate()}>
             <RefreshCw className={`h-4 w-4 mr-1 ${refreshBenchMut.isPending ? "animate-spin" : ""}`} />
-            Refresh Benchmark
+            Perbarui Tolok Ukur
           </Button>
           <NewRequestDialog onCreated={() => qc.invalidateQueries({ queryKey: ["purchasing-requests"] })} />
         </div>
@@ -1004,20 +1004,20 @@ export default function PurchasingIntelligencePage() {
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="flex-wrap h-auto gap-1">
-          <TabsTrigger value="dashboard">Dashboard</TabsTrigger>
+          <TabsTrigger value="dashboard">Dasbor</TabsTrigger>
           <TabsTrigger value="requests">
-            Requests {stats.total > 0 && <Badge className="ml-1 bg-primary text-white text-xs">{stats.total}</Badge>}
+            Permintaan {stats.total > 0 && <Badge className="ml-1 bg-primary text-white text-xs">{stats.total}</Badge>}
           </TabsTrigger>
           <TabsTrigger value="benchmark">
-            Benchmark
-            {benchmarkData?.hasStale && <Badge className="ml-1 bg-yellow-500 text-white text-xs">Stale</Badge>}
+            Tolok Ukur
+            {benchmarkData?.hasStale && <Badge className="ml-1 bg-yellow-500 text-white text-xs">Data lama</Badge>}
           </TabsTrigger>
           <TabsTrigger value="duplicates">
             Duplikat {duplicates.length > 0 && <Badge className="ml-1 bg-red-600 text-white text-xs">{duplicates.length}</Badge>}
           </TabsTrigger>
-          <TabsTrigger value="budget">Budget</TabsTrigger>
+          <TabsTrigger value="budget">Anggaran</TabsTrigger>
           <TabsTrigger value="approval">
-            Approval {approvals.length > 0 && <Badge className="ml-1 bg-orange-600 text-white text-xs">{approvals.length}</Badge>}
+            Persetujuan {approvals.length > 0 && <Badge className="ml-1 bg-orange-600 text-white text-xs">{approvals.length}</Badge>}
           </TabsTrigger>
           <TabsTrigger value="contract">Kontrak</TabsTrigger>
         </TabsList>
@@ -1027,10 +1027,10 @@ export default function PurchasingIntelligencePage() {
           {/* KPI Cards */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {[
-              { label: "Total Requests", value: stats.total, icon: ShoppingCart, color: "text-blue-600", bg: "bg-blue-50", onClick: () => setActiveTab("requests") },
-              { label: "Pending Review", value: stats.pending, icon: Clock, color: "text-yellow-600", bg: "bg-yellow-50", onClick: () => { setStatusFilter("pending_review"); setActiveTab("requests"); } },
-              { label: "Menunggu Approval", value: stats.pendingApprovals, icon: Shield, color: "text-purple-600", bg: "bg-purple-50", onClick: () => setActiveTab("approval") },
-              { label: "High/Critical Risk", value: stats.high, icon: AlertTriangle, color: "text-red-600", bg: "bg-red-50", onClick: () => { setRiskFilter("critical"); setActiveTab("requests"); } },
+              { label: "Total Permintaan", value: stats.total, icon: ShoppingCart, color: "text-blue-600", bg: "bg-blue-50", onClick: () => setActiveTab("requests") },
+              { label: "Menunggu Tinjauan", value: stats.pending, icon: Clock, color: "text-yellow-600", bg: "bg-yellow-50", onClick: () => { setStatusFilter("pending_review"); setActiveTab("requests"); } },
+              { label: "Menunggu Persetujuan", value: stats.pendingPersetujuans, icon: Shield, color: "text-purple-600", bg: "bg-purple-50", onClick: () => setActiveTab("approval") },
+              { label: "Risiko Tinggi/Kritis", value: stats.high, icon: AlertTriangle, color: "text-red-600", bg: "bg-red-50", onClick: () => { setRiskFilter("critical"); setActiveTab("requests"); } },
             ].map(s => (
               <Card key={s.label} className={`cursor-pointer hover:shadow-md transition-shadow ${s.value > 0 ? s.bg : ""}`} onClick={s.onClick}>
                 <CardContent className="pt-4">
@@ -1078,7 +1078,7 @@ export default function PurchasingIntelligencePage() {
                     <div className={`text-2xl font-bold ${(stats.budgetUtilization ?? 0) > 90 ? "text-red-600" : (stats.budgetUtilization ?? 0) > 70 ? "text-orange-600" : "text-green-700"}`}>
                       {stats.budgetUtilization != null ? `${stats.budgetUtilization}%` : "—"}
                     </div>
-                    <div className="text-xs text-muted-foreground">Budget Utilisasi</div>
+                    <div className="text-xs text-muted-foreground">Pemanfaatan Anggaran</div>
                   </div>
                 </div>
               </CardContent>
@@ -1117,12 +1117,12 @@ export default function PurchasingIntelligencePage() {
               </CardContent>
             </Card>
 
-            {/* Pending Approvals List */}
+            {/* Pending Persetujuans List */}
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm flex items-center gap-2">
                   <Shield className="h-4 w-4 text-purple-500" />
-                  Menunggu Approval
+                  Menunggu Persetujuan
                   {approvals.length > 0 && <Badge className="bg-orange-100 text-orange-800 ml-auto">{approvals.length}</Badge>}
                 </CardTitle>
               </CardHeader>
@@ -1153,13 +1153,13 @@ export default function PurchasingIntelligencePage() {
             </Card>
           </div>
 
-          {/* Budget Utilization per Category */}
+          {/* Pemanfaatan Anggaran per Kategori */}
           {budgetCategories.length > 0 && (
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm flex items-center gap-2">
                   <BarChart3 className="h-4 w-4 text-blue-500" />
-                  Budget per Kategori
+                  Anggaran per Kategori
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
@@ -1181,7 +1181,7 @@ export default function PurchasingIntelligencePage() {
           )}
         </TabsContent>
 
-        {/* ── Requests ── */}
+        {/* ── Permintaan ── */}
         <TabsContent value="requests" className="mt-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Left: List */}
@@ -1197,8 +1197,8 @@ export default function PurchasingIntelligencePage() {
                   <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">Semua Status</SelectItem>
-                    <SelectItem value="pending_review">Pending Review</SelectItem>
-                    <SelectItem value="submitted_for_approval">Menunggu Approval</SelectItem>
+                    <SelectItem value="pending_review">Menunggu Tinjauan</SelectItem>
+                    <SelectItem value="submitted_for_approval">Menunggu Persetujuan</SelectItem>
                     <SelectItem value="approved">Disetujui</SelectItem>
                     <SelectItem value="rejected">Ditolak</SelectItem>
                   </SelectContent>
@@ -1206,8 +1206,8 @@ export default function PurchasingIntelligencePage() {
                 <Select value={riskFilter} onValueChange={setRiskFilter}>
                   <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">Semua Risk</SelectItem>
-                    <SelectItem value="critical">Critical</SelectItem>
+                    <SelectItem value="all">Semua Risiko</SelectItem>
+                    <SelectItem value="critical">Kritis</SelectItem>
                     <SelectItem value="high">High</SelectItem>
                     <SelectItem value="medium">Medium</SelectItem>
                     <SelectItem value="low">Low</SelectItem>
@@ -1273,7 +1273,7 @@ export default function PurchasingIntelligencePage() {
           </div>
         </TabsContent>
 
-        {/* ── Benchmark ── */}
+        {/* ── Tolok Ukur ── */}
         <TabsContent value="benchmark" className="mt-4 space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <div className="text-sm text-muted-foreground">
@@ -1294,7 +1294,7 @@ export default function PurchasingIntelligencePage() {
                 onClick={() => setShowRefreshLog(v => !v)}
               >
                 <Info className="h-3 w-3 mr-1" />
-                {showRefreshLog ? "Sembunyikan Log" : "Lihat Log Refresh"}
+                {showRefreshLog ? "Sembunyikan Log" : "Lihat Catatan Pembaruan"}
               </Button>
               <Button
                 size="sm"
@@ -1302,7 +1302,7 @@ export default function PurchasingIntelligencePage() {
                 onClick={() => refreshBenchMut.mutate()}
               >
                 <RefreshCw className={`h-4 w-4 mr-1 ${refreshBenchMut.isPending ? "animate-spin" : ""}`} />
-                {refreshBenchMut.isPending ? "Merefresh..." : "Refresh Sekarang"}
+                {refreshBenchMut.isPending ? "Memperbarui..." : "Perbarui Sekarang"}
               </Button>
             </div>
           </div>
@@ -1311,10 +1311,10 @@ export default function PurchasingIntelligencePage() {
           {showRefreshLog && refreshBenchMut.data && (
             <Card className="border-blue-200 bg-blue-50">
               <CardHeader className="pb-2">
-                <CardTitle className="text-sm">Log Refresh Terakhir</CardTitle>
+                <CardTitle className="text-sm">Catatan Pembaruan Terakhir</CardTitle>
               </CardHeader>
               <CardContent className="text-xs space-y-1">
-                <div>Direfresh: {new Date(refreshBenchMut.data.refreshedAt).toLocaleString("id-ID")}</div>
+                <div>Diperbarui: {new Date(refreshBenchMut.data.refreshedAt).toLocaleString("id-ID")}</div>
                 <div>Durasi: {refreshBenchMut.data.elapsedMs}ms</div>
                 <div>Entri diperbarui: {refreshBenchMut.data.refreshed}</div>
                 <div>Total sampel: {refreshBenchMut.data.totalSamples}</div>
@@ -1329,9 +1329,9 @@ export default function PurchasingIntelligencePage() {
             <div className="text-center py-12 text-muted-foreground">
               <BarChart3 className="h-10 w-10 mx-auto mb-3 opacity-20" />
               <div className="text-sm">Belum ada data benchmark</div>
-              <div className="text-xs mt-1">Klik "Refresh Sekarang" untuk menghitung dari data historis</div>
+              <div className="text-xs mt-1">Klik "Perbarui Sekarang" untuk menghitung dari data historis</div>
               <Button className="mt-3" size="sm" disabled={refreshBenchMut.isPending} onClick={() => refreshBenchMut.mutate()}>
-                <RefreshCw className="h-4 w-4 mr-1" />Hitung Benchmark
+                <RefreshCw className="h-4 w-4 mr-1" />Hitung Tolok Ukur
               </Button>
             </div>
           ) : (
@@ -1361,7 +1361,7 @@ export default function PurchasingIntelligencePage() {
                       <td className="py-2 pr-3 text-right text-xs">{b.sampleCount ?? 0}</td>
                       <td className="py-2">
                         {b.isStale
-                          ? <Badge className="bg-yellow-100 text-yellow-800 text-xs border border-yellow-300">Stale</Badge>
+                          ? <Badge className="bg-yellow-100 text-yellow-800 text-xs border border-yellow-300">Data lama</Badge>
                           : <Badge className="bg-green-100 text-green-800 text-xs border border-green-300">✓ Fresh</Badge>
                         }
                       </td>
@@ -1419,7 +1419,7 @@ export default function PurchasingIntelligencePage() {
         <TabsContent value="budget" className="mt-4 space-y-4">
           {budgetTotals && (
             <Card>
-              <CardHeader className="pb-2"><CardTitle className="text-sm">Ringkasan Budget Total</CardTitle></CardHeader>
+              <CardHeader className="pb-2"><CardTitle className="text-sm">Ringkasan Total Anggaran</CardTitle></CardHeader>
               <CardContent className="space-y-3">
                 <BudgetBar
                   used={budgetTotals.totalUsed ?? 0}
@@ -1433,7 +1433,7 @@ export default function PurchasingIntelligencePage() {
                   </div>
                   <div className="text-center">
                     <div className="font-bold text-yellow-700">Rp {fmt(budgetTotals.totalPending)}</div>
-                    <div className="text-muted-foreground">Pending</div>
+                    <div className="text-muted-foreground">Menunggu</div>
                   </div>
                   <div className="text-center">
                     <div className="font-bold text-gray-700">Rp {fmt(budgetTotals.totalAllocated)}</div>
@@ -1471,7 +1471,7 @@ export default function PurchasingIntelligencePage() {
           )}
         </TabsContent>
 
-        {/* ── Approval ── */}
+        {/* ── Persetujuan ── */}
         <TabsContent value="approval" className="mt-4 space-y-4">
           <div className="flex items-center justify-between">
             <div className="text-sm text-muted-foreground">{approvals.length} menunggu keputusan</div>

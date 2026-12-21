@@ -111,3 +111,41 @@ test("notification bell uses Indonesian wording and relative-date locale", () =>
   assert.ok(!notificationsBell.includes("Task baru dari WhatsApp"));
   assert.ok(!notificationsBell.includes("Task prioritas tinggi"));
 });
+
+test("remaining technical pages expose Indonesian labels instead of English UI copy", () => {
+  const training = read("src/pages/training.tsx");
+  const taskDetail = read("src/pages/task-detail.tsx");
+  const purchasing = read("src/pages/purchasing-intelligence.tsx");
+  const fleetDashboard = read("src/pages/fleet-dashboard.tsx");
+  const fleetMaintenance = read("src/pages/fleet-maintenance.tsx");
+  const intake = read("src/pages/conversation-intake.tsx");
+  const coreChat = read("src/pages/ai-core-chat.tsx");
+
+  assert.ok(training.includes('<SelectItem value="pending">Menunggu</SelectItem>'));
+  assert.ok(training.includes('<SelectItem value="archived">Diarsipkan</SelectItem>'));
+  assert.ok(training.includes("Akurasi Maksud"));
+  assert.ok(training.includes("Log Prediksi"));
+  assert.ok(!training.includes('<SelectItem value="pending">Pending</SelectItem>'));
+  assert.ok(!training.includes("Filter intent..."));
+
+  assert.ok(taskDetail.includes('<SelectItem value="in_progress">Sedang dikerjakan</SelectItem>'));
+  assert.ok(taskDetail.includes('<SelectItem value="completed">Selesai</SelectItem>'));
+  assert.ok(!taskDetail.includes('<SelectItem value="in_progress">In Progress</SelectItem>'));
+
+  assert.ok(purchasing.includes('<TabsTrigger value="dashboard">Dasbor</TabsTrigger>'));
+  assert.ok(purchasing.includes("Menunggu Tinjauan"));
+  assert.ok(purchasing.includes("Dampak Anggaran"));
+  assert.ok(!purchasing.includes('<TabsTrigger value="dashboard">Dashboard</TabsTrigger>'));
+  assert.ok(!purchasing.includes("Pending Review"));
+
+  assert.ok(fleetDashboard.includes("Dasbor Armada"));
+  assert.ok(fleetDashboard.includes("Perbarui Risiko"));
+  assert.ok(fleetMaintenance.includes("Menunggu Persetujuan"));
+  assert.ok(!fleetMaintenance.includes("<strong>Pending</strong>"));
+
+  assert.ok(intake.includes("Pekerjaan Dibuat"));
+  assert.ok(intake.includes("Muat ulang"));
+  assert.ok(coreChat.includes("function executionStatusLabel"));
+  assert.ok(coreChat.includes('completed: "Selesai"'));
+  assert.ok(coreChat.includes('blocked: "Terblokir"'));
+});

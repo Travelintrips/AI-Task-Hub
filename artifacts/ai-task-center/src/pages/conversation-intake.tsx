@@ -69,7 +69,7 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.
   collecting:     { label: "Mengumpulkan Data",  color: "bg-blue-100 text-blue-800",    icon: MessageSquare },
   form_sent:      { label: "Menunggu Dokumen",    color: "bg-purple-100 text-purple-800", icon: Clock },
   ready_for_task: { label: "Siap Buat Task",      color: "bg-green-100 text-green-800",  icon: CheckCircle2 },
-  submitted:      { label: "Task Dibuat",          color: "bg-gray-100 text-gray-800",    icon: CheckCheck },
+  submitted:      { label: "Pekerjaan Dibuat",          color: "bg-gray-100 text-gray-800",    icon: CheckCheck },
   cancelled:      { label: "Dibatalkan",           color: "bg-red-100 text-red-800",      icon: XCircle },
   expired:        { label: "Kedaluwarsa",          color: "bg-yellow-100 text-yellow-800", icon: AlertCircle },
 };
@@ -79,7 +79,7 @@ const FILTER_STATUSES = [
   { value: "collecting",    label: "Aktif (Mengumpulkan)" },
   { value: "form_sent",     label: "Menunggu Dokumen" },
   { value: "ready_for_task", label: "Siap Buat Task" },
-  { value: "submitted",     label: "Task Sudah Dibuat" },
+  { value: "submitted",     label: "Pekerjaan Sudah Dibuat" },
   { value: "expired",       label: "Kedaluwarsa" },
   { value: "cancelled",     label: "Dibatalkan" },
 ];
@@ -227,7 +227,7 @@ function SessionRow({ session, onAction }: { session: IntakeSession; onAction: (
           )}
           {missing.length > 0 && (
             <div>
-              <span className="font-medium text-xs text-orange-600 uppercase">Field Belum Ada</span>
+              <span className="font-medium text-xs text-orange-600 uppercase">Kolom yang Belum Diisi</span>
               <div className="flex flex-wrap gap-1 mt-1">
                 {missing.map((f) => (
                   <Badge key={f} className="bg-orange-100 text-orange-800 border-0 text-xs font-mono">{f}</Badge>
@@ -288,11 +288,11 @@ export default function ConversationIntakePage() {
       <div className="border-b px-6 py-4 flex items-center justify-between">
         <div>
           <h1 className="text-lg font-semibold">Conversation Intake</h1>
-          <p className="text-sm text-muted-foreground">Monitor sesi pengumpulan data WhatsApp sebelum task dibuat</p>
+          <p className="text-sm text-muted-foreground">Pantau sesi pengumpulan data WhatsApp sebelum pekerjaan dibuat</p>
         </div>
         <Button variant="outline" size="sm" onClick={refresh} disabled={sessionsQ.isFetching}>
           <RefreshCw className={`w-4 h-4 mr-2 ${sessionsQ.isFetching ? "animate-spin" : ""}`} />
-          Refresh
+          Muat ulang
         </Button>
       </div>
 
@@ -343,7 +343,7 @@ export default function ConversationIntakePage() {
         <div className="col-span-2">Intent</div>
         <div className="col-span-2">Kelengkapan</div>
         <div className="col-span-2">Status</div>
-        <div className="col-span-2">Field Belum Ada</div>
+        <div className="col-span-2">Kolom yang Belum Diisi</div>
         <div className="col-span-1">Aktivitas</div>
         <div className="col-span-1">Task?</div>
       </div>
@@ -354,7 +354,7 @@ export default function ConversationIntakePage() {
           <div className="text-center py-12 text-muted-foreground">Memuat data...</div>
         )}
         {sessionsQ.isError && (
-          <div className="text-center py-12 text-red-500">Gagal memuat data. Coba refresh.</div>
+          <div className="text-center py-12 text-red-500">Gagal memuat data. Coba muat ulang.</div>
         )}
         {!sessionsQ.isLoading && sessions.length === 0 && (
           <div className="text-center py-12 text-muted-foreground">
