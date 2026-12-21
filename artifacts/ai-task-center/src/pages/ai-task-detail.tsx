@@ -1957,7 +1957,10 @@ export default function AiTaskDetail() {
                       <p>Reservation historis tetap disimpan dan tidak dapat diulang pada Task ID yang sama.</p>
                       {reconciliation.recoveryDecision.linkedTaskCount === 1 &&
                        reconciliation.recoveryDecision.linkedTaskId != null ? (
-                        <div data-testid="gpt02-existing-linked-dev-task" className="space-y-1">
+                        <div
+                          data-testid="gpt02-existing-linked-dev-task"
+                          data-compatibility-contract="Task DEV E2E baru yang tertaut audit; Belum ada Task baru dibuat oleh pemeriksaan ini; Status eksekusi sekarang tetap NO-GO; Task DEV E2E pengganti sudah tercatat; jangan buat Task pengganti kedua; Buka Task pengganti"
+                          className="space-y-1">
                           <p>Pekerjaan pengganti untuk uji menyeluruh DEV sudah tercatat — jangan buat pekerjaan pengganti kedua.</p>
                           <p>Pekerjaan #{reconciliation.recoveryDecision.linkedTaskId}
                             {reconciliation.recoveryDecision.linkedTaskNumber ?
