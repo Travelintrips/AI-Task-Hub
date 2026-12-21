@@ -49,6 +49,19 @@ B00106_REPLACEMENT_SCOPE_READ_ENABLED
 """.split())
 HOLD_AUTHORITY_FILES = ("plan.json", "exclusion.json", "replacement-exclusion.json")
 
+# Exact singleton activation is separate from B001-06 authority. No other env
+# keys, mounts, network changes or permissions may be admitted by this lane.
+JOB08_KEYS = frozenset("""
+JOB08_DEV_ENABLED JOB08_DEV_JOB_ID JOB08_DEV_RELEASE_SHA JOB08_DEV_CORE_RELEASE_SHA
+JOB08_DEV_HUB_DB_URL JOB08_DEV_RECEIVER_DB_URL JOB08_DEV_DB_CA_PEM
+JOB08_DEV_RECEIVER_TOKEN JOB08_DEV_EXIT_PUBLIC_KEY_PEM JOB08_DEV_EXIT_PUBLIC_KEY_SHA256
+JOB08_DEV_ACTIVATION_DEADLINE
+""".split())
+JOB08_OFF = frozenset(("AI_DISPATCHER_ENABLED", "AI_DEV_SAFE_WORKERS_ENABLED",
+                       "AI_PRODUCTION_WORKERS_ALLOWED"))
+JOB08_UUID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
+
+
 # Reviewed CST-DEV installation only; these identifiers are not secrets.
 AUTH_ENV = {"B00106_GITHUB_APP_REVIEW_AUTH_ENABLED": "true",
             "B00106_GITHUB_APP_ID": "6283799",
@@ -265,7 +278,7 @@ def verify_review(target, expected):
 
 
 
-def validate_hold_env(before, after):
+def validate_hold_env(before, after, job08_delta=frozenset()):
     require(after.get("NODE_ENV") == after.get("APP_ENV") == "development"
             and after.get("PUBLIC_APP_BASE_URL") == "https://dev-ai-task.cstlogistic.co.id"
             and after.get("RUN_STARTUP_MIGRATIONS") == "false"
@@ -276,7 +289,7 @@ def validate_hold_env(before, after):
     require(not any(("B00106" in k or "B00107" in k) and v.lower() == "true"
                     and k not in {HOLD_MARKER, "B00106_GITHUB_APP_REVIEW_AUTH_ENABLED"}
                     for k, v in after.items()), "HOLD_UNKNOWN_ACTIVE_FLAG")
-    ignored = HOLD_OFF | {HOLD_MARKER}
+    ignored = HOLD_OFF | {HOLD_MARKER} | job08_delta
     require({k:v for k,v in before.items() if k not in ignored} ==
             {k:v for k,v in after.items() if k not in ignored}, "HOLD_ENV_DRIFT")
 
@@ -303,7 +316,7 @@ def hold_manifest(expected, authority):
     keys = {"kind", "version", "environment", "mergeSha", "candidateSha", "prNumber",
             "priorMergeSha", "priorImage", "priorImageId", "legacyAuthoritySha256",
             "grantsClaim", "grantsExecution", "grantsAck", "ownerDecisionRef"}
-    require(isinstance(data, dict) and set(data) == keys
+    require(isinstance(data, dict) and set(data) in (keys, keys | {"job08Activation"})
             and data["kind"] == "CST_DEV_INDEPENDENT_HOLD_RELEASE"
             and data["version"] == 1 and data["environment"] == "CST-DEV"
             and data["mergeSha"] == expected
@@ -315,6 +328,8 @@ def hold_manifest(expected, authority):
             and re.fullmatch(r"[A-Za-z0-9_.:-]{12,180}", data["ownerDecisionRef"])
             and all(data[k] is False for k in ("grantsClaim", "grantsExecution", "grantsAck"))
             and data["legacyAuthoritySha256"] == authority, "HOLD_MANIFEST_BINDING")
+    if "job08Activation" in data:
+        validate_job08_manifest(data["job08Activation"])
     return data, path, stamp
 
 
@@ -354,6 +369,84 @@ def check_core_off():
     return core["Id"]
 
 
+def validate_job08_manifest(spec):
+    require(isinstance(spec, dict) and set(spec) == {"jobId", "coreReleaseSha", "deadline"}
+            and isinstance(spec["jobId"], str) and JOB08_UUID.fullmatch(spec["jobId"])
+            and isinstance(spec["coreReleaseSha"], str) and SHA.fullmatch(spec["coreReleaseSha"])
+            and isinstance(spec["deadline"], str)
+            and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z", spec["deadline"]),
+            "JOB08_MANIFEST")
+
+
+def job08_env_binding(settings, spec, expected):
+    actual = {k for k in settings if k.startswith("JOB08_")}
+    if spec is None:
+        require(not actual, "JOB08_UNAPPROVED_ENV")
+        return
+    validate_job08_manifest(spec)
+    require(actual == JOB08_KEYS and settings["JOB08_DEV_ENABLED"] == "true"
+            and settings["JOB08_DEV_JOB_ID"] == spec["jobId"]
+            and settings["JOB08_DEV_RELEASE_SHA"] == expected
+            and settings["JOB08_DEV_CORE_RELEASE_SHA"] == spec["coreReleaseSha"]
+            and settings["JOB08_DEV_ACTIVATION_DEADLINE"] == spec["deadline"]
+            and all(settings.get(k) == "false" for k in JOB08_OFF)
+            and settings.get("AI_TASK_PROD_SOURCE_RECONCILE_ENABLED") != "true", "JOB08_BINDING")
+
+
+def validate_job08_credentials(settings, expected):
+    # Use the same reviewed runtime contract; send values over stdin only.
+    # Nothing (including exception output) may print the dedicated secrets.
+    js = """import {readFileSync} from 'node:fs';
+            import {createHash,createPublicKey} from 'node:crypto';
+            import {configuredScope,dedicatedDbConfig,verifiedDedicatedReceiver,HOST}
+            from './artifacts/api-server/src/lib/job08-isolated-contract.mjs';
+            const e=JSON.parse(readFileSync(0,'utf8')), sha=process.argv[1];
+            const key=createPublicKey(e.JOB08_DEV_EXIT_PUBLIC_KEY_PEM);
+            if(!configuredScope(e,HOST,sha)||!dedicatedDbConfig(e,'hub')||!dedicatedDbConfig(e,'receiver')||
+               !/^[a-f0-9]{64}$/.test(e.JOB08_DEV_RECEIVER_TOKEN)||
+               verifiedDedicatedReceiver(e,'Bearer '+e.JOB08_DEV_RECEIVER_TOKEN)!=='VERIFIED'||
+               !e.JOB08_DEV_EXIT_PUBLIC_KEY_PEM.startsWith('-----BEGIN PUBLIC KEY-----')||
+               key.asymmetricKeyType!=='ed25519'||
+               createHash('sha256').update(key.export({type:'spki',format:'der'})).digest('hex')!==e.JOB08_DEV_EXIT_PUBLIC_KEY_SHA256)
+               process.exit(1);"""
+    try:
+        subprocess.run(("node", "--input-type=module", "-e", js, expected),
+                       input=json.dumps(settings).encode(), stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=15, check=True)
+    except (OSError, subprocess.SubprocessError):
+        raise Hold("JOB08_CREDENTIAL_SCOPE_OR_WINDOW_INVALID") from None
+
+
+def check_core_job08(core_id, spec):
+    core, = docker("inspect", "--type", "container", core_id)
+    require(core["Name"] == "/core-ai-dev" and core["State"]["Running"]
+            and core["Config"]["Labels"].get("cst.dev.commit") == spec["coreReleaseSha"],
+            "JOB08_CORE_RELEASE")
+    js = """const keys=['JOB08_CORE_ADMISSION_ENABLED','JOB08_CORE_EXPECTED_JOB_ID',
+            'JOB08_CORE_REVIEWED_SHA','JOB08_CORE_ACTIVATION_DEADLINE'];
+            process.stdout.write(JSON.stringify(keys.map(k=>process.env[k]??null)));"""
+    profile = json.loads(output("docker", "exec", core_id, "node", "-e", js))
+    require(profile == ["true", spec["jobId"], spec["coreReleaseSha"], spec["deadline"]],
+            "JOB08_CORE_BINDING")
+
+
+def job08_transition(before, target, old_spec, new_spec, running, expected, core_id):
+    job08_env_binding(before, old_spec, running)
+    job08_env_binding(target, new_spec, expected)
+    if old_spec is None and new_spec is None:
+        return frozenset()
+    # Never replace an active singleton with another reservation. Same-release
+    # CURRENT is read-only; a forward release may only remove the whole lane.
+    require(old_spec is None or new_spec is None or
+            (running == expected and old_spec == new_spec), "JOB08_NO_REACTIVATION")
+    require(all(before.get(k) in (None, "false") and target.get(k) in (None, "false")
+                for k in JOB08_OFF), "JOB08_GLOBAL_OFF")
+    if new_spec is not None:
+        validate_job08_credentials(target, expected)
+        check_core_job08(core_id, new_spec)
+    return JOB08_KEYS | JOB08_OFF
+
+
 def independent_hold_plan(expected, running, before, live, current, old, base, extra, built):
     held = before.get(HOLD_MARKER) == "true"
     require(held == hold_layer(extra[-1]), "HOLD_ACTIVE_LAYER")
@@ -368,15 +461,20 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     keys = auth_custody()
     core = check_core_off()
     manifest, path, stamp = hold_manifest(expected, authority)
+    old_spec = None
+    new_spec = manifest.get("job08Activation")
+    require(held or new_spec is None, "JOB08_PRIOR_HOLD_REQUIRED")
     if held:
         validate_hold_env(before, before)
         old_manifest, old_path, old_stamp = hold_manifest(running, authority)
         require(extra[-1] == str(old_path.with_name("compose-hold.yml"))
                 and old["image"] == "ai-task-hub:dev-hold-" + running[:12],
                 "HOLD_ACTIVE_BINDING")
+        old_spec = old_manifest.get("job08Activation")
         previous_overlay = old_path.with_name("compose-hold.yml")
         previous_overlay_stamp = protected_hold(previous_overlay)
         if running == expected:
+            job08_transition(before, before, old_spec, new_spec, running, expected, core)
             verify_hold_review(manifest, expected)
             require(keys == auth_custody() and authority == hold_authority(before)
                     and core == check_core_off() and stamp == protected_hold(path)
@@ -416,7 +514,8 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
         defaults = env(image["Config"]["Env"])
     target = {**defaults, **new["environment"]}
     require(auth_state(target, new), "HOLD_AUTH_REQUIRED")
-    validate_hold_env(before, target)
+    delta = job08_transition(before, target, old_spec, new_spec, running, expected, core)
+    validate_hold_env(before, target, delta)
     require(authority == hold_authority(target), "HOLD_AUTHORITY_CHANGED")
     verify_hold_review(manifest, expected)
     require(keys == auth_custody() and authority == hold_authority(before)
