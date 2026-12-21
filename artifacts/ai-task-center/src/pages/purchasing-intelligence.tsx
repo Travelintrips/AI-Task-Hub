@@ -174,7 +174,7 @@ function PriceDeviationBar({ deviation, p25, p75, median, actual }: {
 
 // ── Persetujuan Status Tracker ───────────────────────────────────────────────────
 
-function PersetujuanStatusTracker({ status, approvedBy, approvedAt, rejectedBy, rejectedAt, rejectedReason }: {
+function ApprovalStatusTracker({ status, approvedBy, approvedAt, rejectedBy, rejectedAt, rejectedReason }: {
   status: string; approvedBy?: string | null; approvedAt?: string | null;
   rejectedBy?: string | null; rejectedAt?: string | null; rejectedReason?: string | null;
 }) {
@@ -812,7 +812,7 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
           {advice ? (
             <div className="space-y-4">
               {/* Status Tracker */}
-              <PersetujuanStatusTracker
+              <ApprovalStatusTracker
                 status={lpr.status}
                 approvedBy={advice.approvedBy ?? lpr.approvedBy}
                 approvedAt={advice.approvedAt ?? lpr.approvedAt}
@@ -822,10 +822,10 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
               />
 
               {/* AI Recommendation */}
-              <Card className={advice.requiresPersetujuan ? "border-orange-300 bg-orange-50" : "border-green-200 bg-green-50"}>
+              <Card className={advice.requiresApproval ? "border-orange-300 bg-orange-50" : "border-green-200 bg-green-50"}>
                 <CardContent className="pt-4 space-y-2">
                   <div className="flex items-center gap-2">
-                    {advice.requiresPersetujuan
+                    {advice.requiresApproval
                       ? <AlertTriangle className="h-4 w-4 text-orange-600" />
                       : <CheckCircle className="h-4 w-4 text-green-600" />}
                     <span className="font-medium text-sm">{advice.recommendation}</span>
@@ -833,11 +833,11 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
                   {advice.approvalLevel && (
                     <div className="text-xs text-muted-foreground">Level approval: <strong>{advice.approvalLevel}</strong></div>
                   )}
-                  {advice.existingPersetujuan && (
+                  {advice.existingApproval && (
                     <div className="text-xs bg-white rounded border p-2 space-y-1">
-                      <div>Status Supabase: <StatusBadge status={String(advice.existingPersetujuan.status)} /></div>
-                      {advice.existingPersetujuan.note && (
-                        <div className="text-muted-foreground">Catatan approver: <span className="text-foreground">{String(advice.existingPersetujuan.note)}</span></div>
+                      <div>Status Supabase: <StatusBadge status={String(advice.existingApproval.status)} /></div>
+                      {advice.existingApproval.note && (
+                        <div className="text-muted-foreground">Catatan approver: <span className="text-foreground">{String(advice.existingApproval.note)}</span></div>
                       )}
                     </div>
                   )}
@@ -845,7 +845,7 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
               </Card>
 
               {/* Submit for Persetujuan Button */}
-              {advice.requiresPersetujuan && !advice.existingPersetujuanId && lpr.status === "pending_review" && (
+              {advice.requiresApproval && !advice.existingApprovalId && lpr.status === "pending_review" && (
                 <Button
                   className="w-full"
                   disabled={submitMut.isPending}
@@ -856,9 +856,9 @@ function RequestDetailPanel({ requestId, onClose }: { requestId: number; onClose
               )}
 
               {/* Admin Approve/Reject Panel */}
-              {advice.existingPersetujuanId && advice.existingPersetujuan?.status === "pending" && (
+              {advice.existingApprovalId && advice.existingApproval?.status === "pending" && (
                 <ApproveRejectPanel
-                  approvalId={advice.existingPersetujuanId}
+                  approvalId={advice.existingApprovalId}
                   onDecided={() => {
                     refetchAdvice();
                     qc.invalidateQueries({ queryKey: ["purchasing-request", requestId] });
