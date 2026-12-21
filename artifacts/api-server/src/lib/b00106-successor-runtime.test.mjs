@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createB00106SuccessorBridgeHandler,validateSuccessorRuntimeInput} from './b00106-successor-runtime.mjs';
 import {inspectExistingSuccessorDevDsn,connectSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
-import {isB00106SuccessorLiveEnabled,isB00106SuccessorLifecycleEnabled,successorReleaseConfigured,successorReleaseRequested} from './b00106-successor-runtime-gate.mjs';
+import {isB00106SuccessorLiveEnabled,isB00106SuccessorLifecycleEnabled,successorReleaseConfigured,successorReleaseRequested,replacementRefreshConfigured} from './b00106-successor-runtime-gate.mjs';
 import {requireB00106SuccessorHostCheckpoint} from './b00106-successor-checkpoint-client.mjs';
 
 // This file exercises an explicit test-only fixture seam; set its guard context
@@ -106,6 +106,22 @@ test('administrative receipt binds all ten archived files, actual archive digest
  assert.equal(successorReleaseConfigured({...refresh,B00106_SUCCESSOR_OTP_HTTP_ENABLED:'true'}),false);
  assert.equal(successorReleaseConfigured({...refresh,B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED:'false'}),false);
  assert.equal(successorReleaseRequested({...e,APP_ENV:'production'}),false);
+});
+
+test('replacement refresh checkpoint gate is separate from legacy OTP and keeps global workers OFF',()=>{
+ const flags=['B00106_RECOVERY_OTP_HTTP_ENABLED','AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED','AI_TASK_DEV_B00106_POSTNATIVE_ENABLED','AI_TASK_DEV_B00106_NOEFFECT_RECLAIM_ENABLED','AI_TASK_DEV_B00106_RETRY1_ENABLED','B00106_OWNER_IDENTITY_OTP_ENABLED','B00106_REVIEW_RENEWAL_ENABLED','AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED'];
+ const base={NODE_ENV:'development',APP_ENV:'development',PUBLIC_APP_BASE_URL:'https://dev-ai-task.cstlogistic.co.id',B00106_SUCCESSOR_RELEASE_ENABLED:'true',
+  B00106_SUCCESSOR_RUNTIME_ENABLED:'true',B00106_SUCCESSOR_OTP_HTTP_ENABLED:'false',B00106_SUCCESSOR_LIFECYCLE_ENABLED:'true',AI_TASK_DEV_B00106_ENABLED:'true',
+  B00106_SUCCESSOR_REVIEW_PR:'517',B00106_SUCCESSOR_REVIEW_HEAD:'a'.repeat(40),B00106_SUCCESSOR_REVIEW_MERGE:'b'.repeat(40),
+  B00106_REPLACEMENT_RUNTIME_ENABLED:'true',B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED:'true',AI_TASK_DEV_B00106_EXECUTE:'true',
+  B00106_SUCCESSOR_RECEIVER_EXECUTE:'true',AI_TASK_DEV_B00106_WORKER_EXECUTE:'false',AI_DISPATCHER_ENABLED:'false',
+  AI_DEV_SAFE_WORKERS_ENABLED:'false',AI_PRODUCTION_WORKERS_ALLOWED:'false',AI_TASK_BRIDGE_TOKEN:'p'.repeat(40),AI_TASK_BRIDGE_ACK_TOKEN:'r'.repeat(40),
+  ...Object.fromEntries(flags.map(k=>[k,'false']))};
+ assert.equal(replacementRefreshConfigured(base),true);
+ for(const [key,value] of [['B00106_SUCCESSOR_OTP_HTTP_ENABLED','true'],['AI_TASK_DEV_B00106_EXECUTE','false'],
+  ['B00106_SUCCESSOR_RECEIVER_EXECUTE','false'],['AI_TASK_DEV_B00106_WORKER_EXECUTE','true'],
+  ['AI_DISPATCHER_ENABLED','true'],['AI_DEV_SAFE_WORKERS_ENABLED','true'],['AI_PRODUCTION_WORKERS_ALLOWED','true'],
+  ['B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED','false']]) assert.equal(replacementRefreshConfigured({...base,[key]:value}),false,key);
 });
 
 test('independent observer verifies history before taking the actual final snapshot; no timestamp refresh or authority change',async()=>{
