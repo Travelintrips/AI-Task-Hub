@@ -15,6 +15,7 @@ export function inspectRefreshManifestBinding(statement,{manifest:m,manifestSha2
   maxFinalAcks:1,maxAcceptances:1,globalWorkers:false,productionChanges:false};
  if(Object.entries(scope).some(([k,v])=>statement[k]!==v)||
  !m||!checkpoint||checkpoint.replacementAbsenceVerified!==true||
+ !/^[a-f0-9]{40}$/.test(statement.deployedSha??'')||!/^[a-f0-9]{40}$/.test(statement.consentBaseSha??'')||
  statement.replacementJobId!==ID||statement.candidateSha!==m.candidateSha||
  statement.mergeSha!==checkpoint.mergeSha||statement.manifestSha256!==manifestSha256||
  evidenceHash(m)!==manifestSha256||statement.exclusionSha256!==m.exclusionSha256||
