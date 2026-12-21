@@ -24,7 +24,7 @@
   "priorManifestSha256": "1a2ce3e57ab958b44a783f04508bb06d6be7e4daafbd3818c6c014eb1659c30a",
   "priorConfirmationRecordSha256": "ad102d86005f14ce28e681caa903d4bfd4d7160cbd0912afa1f69272c84028db",
   "priorHistoricalReceiptSha256": "d041e5e8f76ee5388f544eca96919de46fe329103eb377d094a2a596584fcbcb",
-  "deployedSha": "d73db5b907083c8fa718a98d9a4704a55f1e5c5f",
+  "deployedSha": "f1901be38c8ba76def79c0ce2f5d1da85a186e69",
   "candidateSha": "48bc5c8ed817c1b44bf28226c0f99fedd574a093",
   "mergeSha": "e73a7fbf70b2665aec46e914910b1cb88390a26f",
   "manifestSha256": "e71dcbd90a5945203c99ffe572c52f980f6340dc6ce6c726941894c9670a72a5",
@@ -33,5 +33,5 @@
   "parentHistorySha256": "f5a21f41c732fcf66403e08c1ae83b3e9796fab0305cb98600b5929c2d230cf5",
   "archiveHistorySha256": "9332f12d8c500a8f53b32c6711894f850207d42138e0132e3ac8d8da6749d5b0",
   "predecessorAcceptanceSha256": "ff2f1939a1892525823dee4e92e1f44a31111a06f509bf12fa8e7602192ffab6",
-  "deadline": "2026-12-21T20:15:00Z"
+  "deadline": "2026-12-21T20:30:00Z"
 }
