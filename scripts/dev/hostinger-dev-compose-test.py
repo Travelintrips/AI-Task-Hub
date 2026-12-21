@@ -835,6 +835,10 @@ class B00106RefreshActivation(unittest.TestCase):
         self.assertFalse(self.target["B00106_SUCCESSOR_OTP_HTTP_ENABLED"]=="true")
         m.validate_hold_env(self.before,self.target,frozenset(),delta,TARGET,PRIOR)
 
+    def test_same_sha_reconciliation_preserves_exact_existing_refresh_activation(self):
+        delta=m.b00106_refresh_transition(self.target,self.target,self.spec,self.spec,TARGET,TARGET,PRIOR)
+        self.assertEqual(delta,m.B00106_REFRESH_KEYS)
+
     def test_rejects_wrong_deployed_candidate_or_operational_checkpoint_sha(self):
         for field,value in (("deployedSha",TARGET),("candidateSha",NEW),("mergeSha",HEAD)):
             with self.subTest(field=field):
