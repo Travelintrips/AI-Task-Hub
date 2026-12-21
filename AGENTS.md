@@ -157,6 +157,16 @@ Jika konflik terdeteksi:
 - NO fallback database implementations
 - NO mock replacement of DB in production logic
 
+### OWNER-SCOPED EXCEPTION — JOB-08 CST-DEV Core-to-Hub (21 Dec 2026)
+
+Owner authorized continuation of the specific JOB-08 connector proposal only: source implementation, official PR, CI and distinct review. This is a separate exception, not an amendment to B001-06. Supabase PostgreSQL remains the sole database.
+
+Only `artifacts/api-server/src/routes/job08-dev-onejob.ts` may instantiate the two exact-purpose server-side `pg` connections defined by `artifacts/api-server/src/lib/job08-isolated-contract.mjs`: registrar LOGIN `job08_dev_hub_login` and independent receiver LOGIN `job08_dev_receiver_login`. Purpose: singleton `master483-job08-v1`, one previously unregistered UUID, one new exact CST-DEV task, fixed deterministic result and one independently verified ACK. No wildcard, generic connection, producer credential, generic worker, scheduler, provider, or normal app-pool fallback.
+
+Both connections must remain default OFF, scoped to `JOB08_DEV_ENABLED=true`, exact reviewed Hub/Core release SHAs, exact DEV origin, Supabase project `xssrfshdrtdfupgqwfdw`, and TLS with certificate hostname validation and independently pinned CA. Only the exact direct DB hostname or the pinned regional session pooler with project-qualified dedicated username, port 5432, database postgres; no PROD or alternate project. The roles must be independently authenticated, mutually separated, non-superuser/non-BYPASSRLS, with function-only permissions for their respective verified purpose; no broad table grants, admin role, generic dispatch, or credential reuse. Receiver verifies the canonical source and separately pinned Ed25519 witness before any ACK. No changes to B001-06 or existing connector permissions.
+
+The approved source proposal does not authorize applying the migration, creating LOGIN credentials, starting a supervisor, opening an execution lane, or claiming a live receipt before the separate reviewed DEV release and authority-provisioning gates. Global worker and dispatcher stay OFF. Final acceptance must use independently read back operational evidence, not a fixture or code review. No PROD change.
+
 ### OWNER-APPROVED EXCEPTION — B001-06 CST-DEV dedicated PostgreSQL roles (7 Dec 2026)
 
 Owner explicitly approved **only** this narrowly scoped exception to the
@@ -396,3 +406,4 @@ Web app untuk manajemen dan pemesanan fasilitas olahraga — customer-facing boo
 - OpenAPI spec: `lib/api-spec/openapi.yaml`
 - DB schema: `lib/db/src/schema/`
 - Generated API client: `lib/api-client-react/src/generated/api.ts`
+
