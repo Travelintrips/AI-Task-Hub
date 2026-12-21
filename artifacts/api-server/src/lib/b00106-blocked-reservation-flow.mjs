@@ -9,7 +9,7 @@ export async function reconcileBlockedReservationOnce({reserve,observe,match,rea
  if(!reserve)return null;
  const consent=await readConsent(checkpoint);
  let committed;
- try{committed=await writeOnce(consent)}
+ try{committed=await writeOnce(consent,observation)}
  catch(error){
   // A failed or uncertain write can only be reconciled by an independent
   // authenticated observation. Never attempt a second write here.

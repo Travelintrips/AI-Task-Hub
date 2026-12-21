@@ -171,21 +171,54 @@ function inspectReplacementCheckpoint(p,now,reserved,reservationOnly=false){
   !uuid(m.archivedReceiptId)||digestFields.some(k=>!hex(m[k]))||
   evidenceHash(m)!==p.manifestSha256)deny('EXACT_REPLACEMENT_OTP_CHECKPOINT_REQUIRED');
  if(reserved){
-  const r=p.reservation,body=r?.payload;
+  const r=p.reservation,body=r?.payload,v2=body?.version===2;
+  const baseKeys=['identity','payload','reservationSha256','receiptId','grantsReservation','grantsClaim','grantsExecution','grantsAck'];
   if((reservationOnly&&p.replacementStatus!=='BLOCKED')||!['BLOCKED','RUNNING','FAILED','WAITING_FOR_ACK','COMPLETED'].includes(p.replacementStatus)||
-   !exact(r,['identity','payload','reservationSha256','receiptId','grantsReservation','grantsClaim','grantsExecution','grantsAck'])||
+   !exact(r,v2?[...baseKeys,'refreshConsumption']:baseKeys)||
    evidenceHash(r.identity)!==evidenceHash(id)||!uuid(r.receiptId)||!body||
    body.action!==REPLACEMENT_ACTION||body.authorizationManifestSha256!==p.manifestSha256||
-   body.kind!=='B00106_SUCCESSOR_RESERVED'||body.scope!=='CST-DEV-B00106-REPLACEMENT'||
-   !hex(body.confirmationRecordSha256)||!hex(body.consentSha256)||!hex(body.issueNonceSha256)||
+   body.kind!=='B00106_SUCCESSOR_RESERVED'||
    ['grantsReservation','grantsClaim','grantsExecution','grantsAck'].some(k=>r[k]!==false)||
    evidenceHash(body)!==r.reservationSha256)deny('EXACT_REPLACEMENT_RESERVATION_REQUIRED');
-  const expected={...m,...id,kind:'B00106_SUCCESSOR_RESERVED',version:1,scope:'CST-DEV-B00106-REPLACEMENT',
-   authorizationManifestSha256:p.manifestSha256,confirmationRecordSha256:body.confirmationRecordSha256,
-   consentSha256:body.consentSha256,issueNonceSha256:body.issueNonceSha256,issuedAt:body.issuedAt,
-   confirmedAt:body.confirmedAt,expiresAt:body.expiresAt,historySha256:m.parentHistorySha256,
-   oldFenceSha256:m.parentFenceSha256,grantsClaim:false,grantsExecution:false,grantsAck:false};
-  if(evidenceHash(expected)!==r.reservationSha256)deny('REPLACEMENT_RESERVATION_MANIFEST_CHANGED');
+  if(v2){
+   const scope={authorizationScope:'ONE_RESERVATION_ONE_INITIAL_CLAIM_ONE_FAILURE_ONE_RECOVERY_CLAIM_ONE_SOLUTION_ONE_RESULT_ONE_FINAL_ACK_ONE_ACCEPTANCE',
+    maxReservations:1,maxInitialClaims:1,maxFailures:1,maxRecoveryClaims:1,maxSolutions:1,maxResults:1,
+    maxFinalAcks:1,maxAcceptances:1,globalWorkers:false,productionChanges:false};
+   if(body.scope!=='CST-DEV-B00106-REPLACEMENT-REFRESH'||body.refreshProofDomain!=='CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1'||
+    !hex(body.refreshProofSha256)||!hex(body.priorConfirmationRecordSha256)||
+    !/^[a-f0-9]{40}$/.test(body.mergeSha??'')||!Number.isSafeInteger(body.refreshApprovalPr)||!Number.isSafeInteger(body.refreshReviewId)||
+    body.refreshOwnerId!==343134351||!Number.isFinite(Date.parse(body.refreshReviewedAt))||!Number.isFinite(Date.parse(body.refreshDeadline))||
+    Object.entries(scope).some(([k,v])=>body[k]!==v)||!r.refreshConsumption||
+    r.refreshConsumption.replacementId!==id.bridgeJobId||r.refreshConsumption.independentReadback!==true||r.refreshConsumption.receiptId!==r.receiptId||
+    r.refreshConsumption.proofSha256!==body.refreshProofSha256||r.refreshConsumption.manifestSha256!==p.manifestSha256||
+    r.refreshConsumption.priorConfirmationRecordSha256!==body.priorConfirmationRecordSha256||
+    r.refreshConsumption.candidateSha!==body.candidateSha||r.refreshConsumption.mergeSha!==body.mergeSha||
+    r.refreshConsumption.approvalHead!==body.refreshApprovalHead||r.refreshConsumption.approvalPr!==body.refreshApprovalPr||
+    String(r.refreshConsumption.reviewId)!==String(body.refreshReviewId)||r.refreshConsumption.ownerId!==body.refreshOwnerId||
+    new Date(r.refreshConsumption.reviewedAt).toISOString()!==body.refreshReviewedAt||
+    new Date(r.refreshConsumption.deadline).toISOString()!==body.refreshDeadline||
+    Object.entries(scope).some(([k,v])=>r.refreshConsumption[k]!==v)||
+    r.refreshConsumption.grantsClaim!==false||r.refreshConsumption.grantsExecution!==false||r.refreshConsumption.grantsAck!==false)
+    deny('EXACT_REPLACEMENT_REFRESH_LEDGER_REQUIRED');
+   const expected={...m,...id,kind:'B00106_SUCCESSOR_RESERVED',version:2,scope:'CST-DEV-B00106-REPLACEMENT-REFRESH',
+    authorizationManifestSha256:p.manifestSha256,priorConfirmationRecordSha256:body.priorConfirmationRecordSha256,
+    refreshProofDomain:body.refreshProofDomain,refreshProofSha256:body.refreshProofSha256,
+    refreshReviewedAt:body.refreshReviewedAt,refreshDeadline:body.refreshDeadline,
+    refreshApprovalHead:body.refreshApprovalHead,refreshApprovalPr:body.refreshApprovalPr,
+    refreshReviewId:body.refreshReviewId,refreshOwnerId:body.refreshOwnerId,mergeSha:body.mergeSha,
+    ...scope,parentRowSha256:m.parentRowSha256,historySha256:m.parentHistorySha256,
+    oldFenceSha256:m.parentFenceSha256,grantsClaim:false,grantsExecution:false,grantsAck:false};
+   if(!same(expected,body))deny('REPLACEMENT_REFRESH_MANIFEST_CHANGED');
+  }else{
+   if(body.scope!=='CST-DEV-B00106-REPLACEMENT'||!hex(body.confirmationRecordSha256)||!hex(body.consentSha256)||!hex(body.issueNonceSha256))
+    deny('EXACT_REPLACEMENT_RESERVATION_REQUIRED');
+   const expected={...m,...id,kind:'B00106_SUCCESSOR_RESERVED',version:1,scope:'CST-DEV-B00106-REPLACEMENT',
+    authorizationManifestSha256:p.manifestSha256,confirmationRecordSha256:body.confirmationRecordSha256,
+    consentSha256:body.consentSha256,issueNonceSha256:body.issueNonceSha256,issuedAt:body.issuedAt,
+    confirmedAt:body.confirmedAt,expiresAt:body.expiresAt,historySha256:m.parentHistorySha256,
+    oldFenceSha256:m.parentFenceSha256,grantsClaim:false,grantsExecution:false,grantsAck:false};
+   if(evidenceHash(expected)!==r.reservationSha256)deny('REPLACEMENT_RESERVATION_MANIFEST_CHANGED');
+  }
  }
  return deepFreeze(structuredClone(p));
 }

@@ -289,13 +289,15 @@ export function inspectReplacementInitialClaimBindingFixture(plan,reservation,in
 }
 function inspectInitialClaimBinding(plan,reservation,initialClaim,replacement){
  const p=plan.payload,at=clock(initialClaim?.received_at),reservedAt=clock(reservation?.received_at);
+ const authorizedAt=replacement&&p.version===2?clock(p.refreshReviewedAt):clock(p.confirmedAt);
+ const confirmationSha=replacement&&p.version===2?p.priorConfirmationRecordSha256:p.confirmationRecordSha256;
  if(p.action!==(replacement?REPLACEMENT_ACTION:SUCCESSOR_ACTION)||reservation?.kind!==SUCCESSOR_EVENT_KIND||
  reservation.event_id!==(replacement?REPLACEMENT_EVENT_ID:SUCCESSOR_EVENT_ID)||reservation.sender!==PRODUCER||!uuid(reservation.id)||
- !equal(reservation.payload,p)||reservedAt<clock(p.confirmedAt)||
+ !equal(reservation.payload,p)||reservedAt<authorizedAt||
  initialClaim?.kind!=='JOB_CLAIMED'||initialClaim.sender!=='gpt02-dev'||initialClaim.payload?.initial!==true||
  initialClaim.payload?.reservationSha256!==plan.reservationSha256||
  initialClaim.payload?.reservationReceiptId!==reservation.id||!sha(initialClaim.payload?.confirmationRecordSha256)||
- (replacement&&initialClaim.payload.confirmationRecordSha256!==p.confirmationRecordSha256)||at<reservedAt)deny('ORIGINAL_CONSENT_CLAIM_MISMATCH');
+ (replacement&&initialClaim.payload.confirmationRecordSha256!==confirmationSha)||at<reservedAt)deny('ORIGINAL_CONSENT_CLAIM_MISMATCH');
  return true;
 }
 export async function requireDurableSuccessorConsentLive(client,plan,reservation,initialClaim){
@@ -409,14 +411,23 @@ export async function reserveReplacementFromAuthenticatedConsent({client,readbac
 // this exact new persisted event and the authenticated consumption readback.
 export async function reserveReplacementFromAuthenticatedRefresh({client,proof,authority}={}){
  requireSuccessorRuntimeWriter(client);
- const {requireAuthenticatedReplacementRefreshReview}=await import('./b00106-replacement-refresh-review.mjs');
+ const {readB00106ReplacementRefreshReview,requireAuthenticatedReplacementRefreshReview}=await import('./b00106-replacement-refresh-review.mjs');
  const {requireCurrentBlockedReservationAuthorization}=await import('./b00106-successor-checkpoint-client.mjs');
  const {inspectRefreshManifestBinding,appendRefreshConsumptionInReservation}=await import('./b00106-refresh-consumption.mjs');
- const p=requireAuthenticatedReplacementRefreshReview(proof),current=requireCurrentBlockedReservationAuthorization(authority);
+ const supplied=requireAuthenticatedReplacementRefreshReview(proof);
+ const fresh=await readB00106ReplacementRefreshReview({expected:supplied.statement,prNumber:supplied.prNumber,approvalHead:supplied.approvalHead});
+ if(fresh.proofSha256!==supplied.proofSha256||fresh.reviewId!==supplied.reviewId||
+  fresh.approvalHead!==supplied.approvalHead||fresh.reviewedAt!==supplied.reviewedAt)
+  deny('OWNER_REVIEW_CHANGED_BEFORE_RESERVATION');
+ const p=requireAuthenticatedReplacementRefreshReview(fresh),current=requireCurrentBlockedReservationAuthorization(authority);
  const binding=inspectRefreshManifestBinding(p.statement,current),identity=replacementIdentity();
- const payload=Object.freeze({...current.manifest,...identity,...binding,kind:SUCCESSOR_EVENT_KIND,version:2,scope:'CST-DEV-B00106-REPLACEMENT-REFRESH',refreshProofSha256:p.proofSha256,refreshReviewedAt:p.reviewedAt,refreshDeadline:p.statement.deadline,parentRowSha256:current.manifest.parentRowSha256,historySha256:current.manifest.parentHistorySha256,oldFenceSha256:current.manifest.parentFenceSha256});
+ const payload=Object.freeze({...current.manifest,...identity,...binding,kind:SUCCESSOR_EVENT_KIND,version:2,scope:'CST-DEV-B00106-REPLACEMENT-REFRESH',
+  mergeSha:p.statement.mergeSha,refreshProofDomain:p.statement.kind,refreshProofSha256:p.proofSha256,
+  refreshReviewedAt:p.reviewedAt,refreshDeadline:p.statement.deadline,refreshApprovalHead:p.approvalHead,
+  refreshApprovalPr:p.prNumber,refreshReviewId:Number(p.reviewId),refreshOwnerId:p.ownerId,
+  parentRowSha256:current.manifest.parentRowSha256,historySha256:current.manifest.parentHistorySha256,oldFenceSha256:current.manifest.parentFenceSha256});
  const plan=Object.freeze({identity,payload,reservationSha256:evidenceHash(payload)});
- return writeLockedReplacement({client,plan,beforeInsert:async()=>{requireAuthenticatedReplacementRefreshReview(proof);requireCurrentBlockedReservationAuthorization(authority)},afterInsert:async receiptId=>appendRefreshConsumptionInReservation({client,proof,authority,receiptId})});
+ return writeLockedReplacement({client,plan,beforeInsert:async()=>{requireAuthenticatedReplacementRefreshReview(p);requireCurrentBlockedReservationAuthorization(authority)},afterInsert:async receiptId=>appendRefreshConsumptionInReservation({client,proof:p,authority,receiptId})});
 }
 
 async function writeLockedReplacement({client,plan,beforeInsert,afterInsert}){
@@ -477,6 +488,19 @@ export async function requireConfirmedReplacementLedgerLive(client,plan,readback
  if(current.reservation.reservationSha256!==plan.reservationSha256||
   plan.payload.confirmationRecordSha256!==readback.confirmationRecordSha256)deny('REPLACEMENT_RESERVED_LEDGER_CHANGED');
  await verifyConfirmedLedger(client,plan,readback,true);
+}
+export async function requireDurableReplacementRefreshConsentLive(client,plan,reservation,initialClaim,authority,refreshConsentReadback){
+ requireSuccessorRuntimeWriter(client);
+ const current=(await import('./b00106-successor-checkpoint-client.mjs')).requireCurrentReplacementStateAuthorization(authority);
+ const consent=(await import('./b00106-recovery-consent-readback.mjs')).requireAuthenticatedReplacementRefreshConsent(refreshConsentReadback);
+ if(current.reservation?.reservationSha256!==plan.reservationSha256||current.reservation?.receiptId!==reservation.id||
+  consent.reservationSha256!==plan.reservationSha256||consent.reservationReceiptId!==reservation.id||
+  consent.refreshProofSha256!==plan.payload.refreshProofSha256||
+  consent.priorConfirmationRecordSha256!==plan.payload.priorConfirmationRecordSha256||
+  consent.refreshConsumption?.independentReadback!==true)
+  deny('REPLACEMENT_REFRESH_LEDGER_OR_STATE_CHANGED');
+ if(initialClaim)inspectReplacementInitialClaimBinding(plan,reservation,initialClaim);
+ return true;
 }
 export async function requireDurableReplacementConsentLive(client,plan,reservation,initialClaim,authority){
  requireSuccessorRuntimeWriter(client);

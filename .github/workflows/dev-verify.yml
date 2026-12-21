@@ -651,13 +651,16 @@ jobs:
             scripts/dev/b00106-replacement-archive-reader.test.mjs \
             artifacts/api-server/src/lib/b00106-blocked-reservation-flow.test.mjs \
             scripts/dev/b00106-replacement-archive-integration.test.mjs
-      - name: Verify source-only B001-06 replacement authorization refresh evidence
+      - name: Verify exact B001-06 one-time replacement refresh Owner evidence
         run: node --test artifacts/api-server/src/lib/b00106-replacement-refresh-review.test.mjs
+      - name: Verify V2 B001-06 consent, reservation and runtime readback gates
+        run: |
+          node --test artifacts/api-server/src/lib/b00106-successor-reservation.test.mjs artifacts/api-server/src/lib/b00106-recovery-consent-readback.test.mjs artifacts/api-server/src/lib/b00106-successor-runtime.test.mjs
       - name: Verify new one-shot B001-06 refresh consumption on disposable PG17
         run: |
           docker pull --quiet postgres:17-alpine
           timeout --kill-after=10s 120s bash scripts/dev/test-b00106-refresh-consumption-pg17.sh
-          node --test artifacts/api-server/src/lib/b00106-refresh-consumption.test.mjs
+          node --test artifacts/api-server/src/lib/b00106-refresh-consumption.test.mjs artifacts/api-server/src/lib/b00106-blocked-reservation-flow.test.mjs
       - name: Verify expired B001-06 initial reconciliation candidate on disposable PG17
         run: |
           docker pull --quiet postgres:17-alpine

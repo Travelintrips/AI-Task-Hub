@@ -6,10 +6,10 @@ import {b00106GenerationMailPurpose} from './b00106-owner-smtp-mail.mjs';
 import {connectB00106ConsentClient} from './b00106-owner-confirmed-consent-db.mjs';
 import {readB00106RecoveryGithubReview} from './b00106-recovery-github-review.mjs';
 import {readB00106RecoveryHostCheckpoint} from './b00106-recovery-snapshot-client.mjs';
-import {readB00106RecoveryConsent,readB00106AuthenticatedSuccessorConsent,readB00106AuthenticatedReplacementConsent} from './b00106-recovery-consent-readback.mjs';
+import {readB00106RecoveryConsent,readB00106AuthenticatedSuccessorConsent,readB00106AuthenticatedReplacementConsent,readB00106ReplacementRefreshReviewFromCheckpoint} from './b00106-recovery-consent-readback.mjs';
 import {isB00106SuccessorLiveEnabled,successorReviewSettings,isB00106ReplacementLiveEnabled} from './b00106-successor-runtime-gate.mjs';
 import {readB00106SuccessorHostCheckpoint,deriveSuccessorManifest,requireCurrentSuccessorAuthorization,readB00106ReplacementOtpHostCheckpoint,readB00106ReplacementBlockedReservationCheckpoint,requireCurrentBlockedReservationAuthorization} from './b00106-successor-checkpoint-client.mjs';
-import {SUCCESSOR_ACTION,inspectSuccessorReservationIntent,reserveSuccessorFromAuthenticatedConsent,reserveReplacementFromAuthenticatedConsent} from './b00106-successor-reservation.mjs';
+import {SUCCESSOR_ACTION,inspectSuccessorReservationIntent,reserveSuccessorFromAuthenticatedConsent,reserveReplacementFromAuthenticatedRefresh} from './b00106-successor-reservation.mjs';
 import {requireSuccessorDirectTls,connectSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
 import {replacementOtpPolicy,requireReplacementReissueLayout} from './b00106-replacement-reissue-policy.mjs';
 import {REPLACEMENT_ACTION,REPLACEMENT_ID} from './b00106-replacement-generation.mjs';
@@ -179,18 +179,32 @@ function createRuntimePorts(successor=false,replacement=false){
    return {checkpoint,authority};
   };
   const match=({checkpoint,authority:a},expected)=>{
-   if(checkpoint.replacementStatus!=='BLOCKED'||
-    (expected&&(a.reservation.receiptId!==expected.receiptId||a.reservation.reservationSha256!==expected.reservationSha256)))
-    fail('INDEPENDENT_REPLACEMENT_RESERVATION_REQUIRED');
-   return Object.freeze({kind:'B00106_REPLACEMENT_RESERVED',successorId:REPLACEMENT_ID,receiptId:a.reservation.receiptId,
-    reservationSha256:a.reservation.reservationSha256,independentReservationVerified:true,
+   const reservation=a.reservation,consumption=reservation?.refreshConsumption,p=reservation?.payload;
+   if(checkpoint.replacementStatus!=='BLOCKED'||!reservation||!consumption?.independentReadback||
+    p?.version!==2||p.scope!=='CST-DEV-B00106-REPLACEMENT-REFRESH'||
+    consumption.replacementId!==REPLACEMENT_ID||consumption.receiptId!==reservation.receiptId||
+    consumption.proofSha256!==p.refreshProofSha256||consumption.manifestSha256!==checkpoint.manifestSha256||
+    consumption.priorConfirmationRecordSha256!==p.priorConfirmationRecordSha256||
+    consumption.candidateSha!==p.candidateSha||consumption.mergeSha!==p.mergeSha||
+    consumption.approvalHead!==p.refreshApprovalHead||consumption.approvalPr!==p.refreshApprovalPr||
+    String(consumption.reviewId)!==String(p.refreshReviewId)||consumption.ownerId!==p.refreshOwnerId||
+    consumption.reviewedAt!==p.refreshReviewedAt||consumption.deadline!==p.refreshDeadline||
+    consumption.authorizationScope!==p.authorizationScope||consumption.maxReservations!==1||
+    consumption.maxInitialClaims!==1||consumption.maxFailures!==1||consumption.maxRecoveryClaims!==1||
+    consumption.maxSolutions!==1||consumption.maxResults!==1||consumption.maxFinalAcks!==1||
+    consumption.maxAcceptances!==1||consumption.globalWorkers!==false||consumption.productionChanges!==false||
+    consumption.grantsClaim!==false||consumption.grantsExecution!==false||consumption.grantsAck!==false||
+    (expected&&(reservation.receiptId!==expected.receiptId||reservation.reservationSha256!==expected.reservationSha256)))
+    fail('INDEPENDENT_REPLACEMENT_REFRESH_RESERVATION_REQUIRED');
+   return Object.freeze({kind:'B00106_REPLACEMENT_RESERVED',successorId:REPLACEMENT_ID,receiptId:reservation.receiptId,
+    reservationSha256:reservation.reservationSha256,refreshProofSha256:consumption.proofSha256,
+    independentReservationVerified:true,independentRefreshLedgerVerified:true,
     grantsClaim:false,grantsExecution:false,grantsAck:false,fixtureOnly:false});
   };
   return reconcileBlockedReservationOnce({reserve,observe,match,
-   readConsent:checkpoint=>withClosedClient(base.withApprovalReader,client=>
-    readB00106AuthenticatedReplacementConsent({client,checkpoint,reviewEvidence,forReservation:true})),
-   writeOnce:readback=>withClosedClient(connectSuccessorRuntimeWriter,client=>
-    reserveReplacementFromAuthenticatedConsent({client,readback}))});
+   readConsent:checkpoint=>readB00106ReplacementRefreshReviewFromCheckpoint({checkpoint}),
+   writeOnce:(proof,observation)=>withClosedClient(connectSuccessorRuntimeWriter,client=>
+    reserveReplacementFromAuthenticatedRefresh({client,proof,authority:observation.authority}))});
  };
  return Object.freeze({
   candidateSha:successor?e.B00106_SUCCESSOR_REVIEW_HEAD:e.B00106_RECOVERY_REVIEW_HEAD,secretBase64url:base.secretBase64url,

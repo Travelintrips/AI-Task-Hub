@@ -9,6 +9,8 @@ import {requireSuccessorDirectTls} from './b00106-successor-db-client.mjs';
 import {requireCurrentSuccessorAuthorization,requireCurrentReplacementOtpAuthorization,requireCurrentReplacementStateAuthorization,requireCurrentBlockedReservationAuthorization} from './b00106-successor-checkpoint-client.mjs';
 import {SUCCESSOR_ACTION,successorAuthorizationManifest,inspectSuccessorReservationIntent} from './b00106-successor-reservation.mjs';
 import {REPLACEMENT_ACTION,REPLACEMENT_ID,buildReplacementGenerationProposal} from './b00106-replacement-generation.mjs';
+import {readB00106ReplacementRefreshReview,requireAuthenticatedReplacementRefreshReview} from './b00106-replacement-refresh-review.mjs';
+import {readRefreshConsumption,refreshConsumptionExpectedFromReservation} from './b00106-refresh-consumption.mjs';
 
 const ACTION='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1';
 const ROLE='ai_task_b00106_owner_approval_reader_dev';
@@ -212,6 +214,59 @@ export function requireAuthenticatedSuccessorConsent(proof){
  requireCurrentSuccessorAuthorization(authority);
  return proof;
 }
+
+const authenticatedReplacementRefreshConsent=new WeakMap();
+export async function readB00106ReplacementRefreshReviewFromCheckpoint({checkpoint}={}){
+ const e=process.env,m=checkpoint?.manifest,pr=Number(e.B00106_REPLACEMENT_REFRESH_CONSENT_PR),head=e.B00106_REPLACEMENT_REFRESH_CONSENT_HEAD,deadline=e.B00106_REPLACEMENT_REFRESH_DEADLINE;
+ if(!m||!Number.isSafeInteger(pr)||pr<1||typeof head!=='string'||!/^[a-f0-9]{40}$/.test(head)||typeof deadline!=='string')fail('REFRESH_CONSENT_PR_BINDING_REQUIRED');
+ const expected={kind:'CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1',purpose:'master483-job05-b00106',
+  intent:'AUTHORIZE_ONE_BLOCKED_REPLACEMENT_AND_ONE_RECOVERY_TO_FINAL_ACK',
+  authorizationScope:'ONE_RESERVATION_ONE_INITIAL_CLAIM_ONE_FAILURE_ONE_RECOVERY_CLAIM_ONE_SOLUTION_ONE_RESULT_ONE_FINAL_ACK_ONE_ACCEPTANCE',
+  maxReservations:1,maxInitialClaims:1,maxFailures:1,maxRecoveryClaims:1,maxSolutions:1,maxResults:1,maxFinalAcks:1,maxAcceptances:1,
+  globalWorkers:false,productionChanges:false,environment:'CST-DEV',projectRef:'xssrfshdrtdfupgqwfdw',
+  batchId:'cca69bba-0582-474b-aec8-1c478afbf09e',jobKey:'B001-06',parentJobId:'978fd789-c82f-487a-8a6c-ba5039f0bf5c',
+  archivedJobId:'279452c5-0ba9-4ddc-8666-b4bd6aa58819',replacementJobId:REPLACEMENT_ID,
+  priorCandidateSha:'52390b9007385ae152372f51cb05b5a50bec763b',priorManifestSha256:'1a2ce3e57ab958b44a783f04508bb06d6be7e4daafbd3818c6c014eb1659c30a',
+  priorConfirmationRecordSha256:'ad102d86005f14ce28e681caa903d4bfd4d7160cbd0912afa1f69272c84028db',
+  priorHistoricalReceiptSha256:'d041e5e8f76ee5388f544eca96919de46fe329103eb377d094a2a596584fcbcb',
+  candidateSha:checkpoint.candidateSha,mergeSha:checkpoint.mergeSha,manifestSha256:checkpoint.manifestSha256,
+  exclusionSha256:m.exclusionSha256,reviewEvidenceSha256:m.reviewEvidenceSha256,parentHistorySha256:m.parentHistorySha256,
+  archiveHistorySha256:m.archivedHistorySha256,predecessorAcceptanceSha256:m.predecessorAcceptanceSha256,deadline};
+ return readB00106ReplacementRefreshReview({expected,prNumber:pr,approvalHead:head});
+}
+export async function readB00106AuthenticatedReplacementRefreshConsent({client,checkpoint,reviewEvidence}={}){
+ const current=requireCurrentReplacementStateAuthorization({checkpoint,reviewEvidence});
+ const reservation=current.reservation,p=reservation?.payload;
+ if(!reservation||p?.version!==2||p.scope!=='CST-DEV-B00106-REPLACEMENT-REFRESH'||!reservation.refreshConsumption?.independentReadback)fail('REFRESH_RESERVATION_READBACK_REQUIRED');
+ const review=await readB00106ReplacementRefreshReviewFromCheckpoint({checkpoint});requireAuthenticatedReplacementRefreshReview(review);
+ if(review.proofSha256!==p.refreshProofSha256||review.approvalHead!==p.refreshApprovalHead||review.prNumber!==p.refreshApprovalPr||
+  String(review.reviewId)!==String(p.refreshReviewId)||review.ownerId!==p.refreshOwnerId||review.reviewedAt!==p.refreshReviewedAt||
+  review.statement.deadline!==p.refreshDeadline)fail('REFRESH_REVIEW_CHANGED');
+ const expected=refreshConsumptionExpectedFromReservation({id:reservation.receiptId,kind:'B00106_SUCCESSOR_RESERVED',payload:p});
+ const consumption=await readRefreshConsumption({client,expected});
+ if(!reservation.refreshConsumption||!sameRefreshConsumption(consumption,reservation.refreshConsumption))fail('INDEPENDENT_REFRESH_READBACK_CHANGED');
+ const proof=Object.freeze({kind:'B00106_REPLACEMENT_REFRESH_CONSENT_READBACK',reservationReceiptId:reservation.receiptId,
+  reservationSha256:reservation.reservationSha256,refreshProofSha256:p.refreshProofSha256,
+  priorConfirmationRecordSha256:p.priorConfirmationRecordSha256,confirmationRecordSha256:p.priorConfirmationRecordSha256,
+  manifestSha256:p.authorizationManifestSha256,authorizationScope:p.authorizationScope,refreshConsumption:consumption,
+  independentDbAuthenticated:true,reviewAuthenticated:true,grantsClaim:false,grantsExecution:false,grantsAck:false});
+ authenticatedReplacementRefreshConsent.set(proof,{checkpoint,reviewEvidence,review});return proof;
+}
+function sameRefreshConsumption(a,b){
+ const keys=['replacementId','receiptId','proofSha256','manifestSha256','priorConfirmationRecordSha256','candidateSha','mergeSha',
+  'approvalHead','approvalPr','reviewId','ownerId','reviewedAt','deadline','authorizationScope','maxReservations','maxInitialClaims',
+  'maxFailures','maxRecoveryClaims','maxSolutions','maxResults','maxFinalAcks','maxAcceptances','globalWorkers','productionChanges'];
+ return !!a&&!!b&&a.independentReadback===true&&b.independentReadback===true&&keys.every(k=>a[k]===b[k])&&
+  a.grantsClaim===false&&a.grantsExecution===false&&a.grantsAck===false&&b.grantsClaim===false&&b.grantsExecution===false&&b.grantsAck===false;
+}
+export function requireAuthenticatedReplacementRefreshConsent(proof){
+ const authority=authenticatedReplacementRefreshConsent.get(proof);if(!authority)fail('AUTHENTICATED_REFRESH_CONSENT_REQUIRED');
+ const current=requireCurrentReplacementStateAuthorization(authority);
+ if(current.reservation?.receiptId!==proof.reservationReceiptId||current.reservation?.reservationSha256!==proof.reservationSha256||
+  current.reservation?.payload?.refreshProofSha256!==proof.refreshProofSha256||proof.refreshConsumption?.independentReadback!==true)fail('REFRESH_CONSENT_CHANGED');
+ requireAuthenticatedReplacementRefreshReview(authority.review);return proof;
+}
+
 export const readB00106SuccessorConsentFixture=async input=>{
  if(!(process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'&&process.env.NODE_TEST_CONTEXT==='child-v8'&&
    process.env.B00106_SUCCESSOR_OTP_FIXTURE_ENABLED==='true'))fail('SUCCESSOR_RUNTIME_UNMOUNTED');
