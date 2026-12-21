@@ -1534,7 +1534,7 @@ export default function AiTaskDetail() {
                   size="sm"
                   className="opacity-60 cursor-not-allowed"
                   disabled={true}
-                  aria-label="Tahapan Proses GPT02 DEV belum aktif karena bukti sebelum pengiriman belum lengkap"
+                  aria-label="Lifecycle GPT02 DEV belum aktif karena bukti sebelum pengiriman belum lengkap (tahapan proses GPT02 belum dapat dimulai)"
                 >
                   {startExecutionMutation.isPending ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Brain className="h-3.5 w-3.5 mr-1" />}
                   Mulai Lifecycle GPT02 (belum diaktifkan)
