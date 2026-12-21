@@ -1946,7 +1946,7 @@ export default function AiTaskDetail() {
               {reconciliation.independentReviewRequired && (
                 <div data-testid="gpt02-prepared-independent-review" role="alert"
                   className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-1">
-                  <strong>Pemeriksaan independen wajib — pendaftaran lama tidak boleh dijalankan atau disiapkan ulang.</strong>
+                  <strong>Review independen wajib (pemeriksaan independen wajib) — pendaftaran lama tidak boleh dijalankan atau disiapkan ulang.</strong>
                   <p>Preparation: {reconciliation.preparationExpired ? "Kedaluwarsa" : "Masa berlaku atau bukti belum selesai diperiksa"} · Pekerjaan Inti: {reconciliation.coreStatus ?? "Belum terbukti"} · Bukti konsisten: {reconciliation.evidenceComplete ? "Ya (reservasi saja)" : "Belum"}</p>
                   <p>Kode pemeriksaan: {reconciliation.reviewReason ?? "BUKTI_BELUM_TERSEDIA"}</p>
                   <p>Pemeriksaan ini hanya membaca data. Tidak memberikan approval, resume, dispatch, maupun izin membuat command baru.</p>
