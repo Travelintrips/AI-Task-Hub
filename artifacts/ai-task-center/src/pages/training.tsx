@@ -144,7 +144,7 @@ function CorrectionQueueTab() {
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={() => bulkExport.mutate()} disabled={bulkExport.isPending}>
             <Download className="h-3.5 w-3.5 mr-1.5" />
-            Export ke Dataset
+            Ekspor ke Dataset
           </Button>
         </div>
       </div>
@@ -167,7 +167,7 @@ function CorrectionQueueTab() {
             <SelectItem value="routing_role">Routing</SelectItem>
             <SelectItem value="priority">Prioritas</SelectItem>
             <SelectItem value="sla_hours">SLA</SelectItem>
-            <SelectItem value="approval_required">Approval Req</SelectItem>
+            <SelectItem value="approval_required">Persetujuan Diperlukan</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -177,7 +177,7 @@ function CorrectionQueueTab() {
           <TableHeader>
             <TableRow>
               <TableHead>Task ID</TableHead>
-              <TableHead>Field</TableHead>
+              <TableHead>Kolom</TableHead>
               <TableHead>Nilai AI</TableHead>
               <TableHead>Koreksi</TableHead>
               <TableHead>Oleh</TableHead>
@@ -310,7 +310,7 @@ function DatasetTab() {
           <TableHeader>
             <TableRow>
               <TableHead>Pesan</TableHead>
-              <TableHead>Field</TableHead>
+              <TableHead>Kolom</TableHead>
               <TableHead>Prediksi AI</TableHead>
               <TableHead>Koreksi</TableHead>
               <TableHead>Oleh</TableHead>
@@ -369,7 +369,7 @@ function AccuracyTab() {
 
   const snapshotMut = useMutation({
     mutationFn: () => apiPost("/training/accuracy/snapshot", { days: parseInt(period, 10) }),
-    onSuccess: () => { toast({ title: "Snapshot akurasi dibuat" }); qc.invalidateQueries({ queryKey: ["training-accuracy"] }); },
+    onSuccess: () => { toast({ title: "Cuplikan akurasi dibuat" }); qc.invalidateQueries({ queryKey: ["training-accuracy"] }); },
     onError: (e) => toast({ title: "Gagal", description: e.message, variant: "destructive" }),
   });
 
@@ -403,7 +403,7 @@ function AccuracyTab() {
           <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
             <MetricCard label="Akurasi Maksud" value={fmt(summary.intentAccuracy)} />
             <MetricCard label="Akurasi Pengarahan" value={fmt(summary.routingAccuracy)} />
-            <MetricCard label="Approval Accuracy" value={fmt(summary.approvalAccuracy)} />
+            <MetricCard label="Akurasi Persetujuan" value={fmt(summary.approvalAccuracy)} />
             <MetricCard label="Tingkat Pengalihan" value={fmt(summary.fallbackRate)} />
             <MetricCard label="Tingkat Koreksi" value={fmt(summary.correctionRate)} />
             <MetricCard label="Total Prediksi" value={summary.totalPredictions} />
@@ -412,7 +412,7 @@ function AccuracyTab() {
           {Object.keys(summary.correctionsByField).length > 0 && (
             <Card>
               <CardHeader className="pb-3">
-                <CardTitle className="text-sm font-semibold">Koreksi per Field</CardTitle>
+                <CardTitle className="text-sm font-semibold">Koreksi per Kolom</CardTitle>
               </CardHeader>
               <CardContent>
                 <div className="space-y-2">
