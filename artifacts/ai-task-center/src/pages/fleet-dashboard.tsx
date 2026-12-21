@@ -171,14 +171,14 @@ export default function FleetDashboardPage() {
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <Truck className="h-6 w-6 text-blue-600" />
-            Fleet Dashboard
+            Dasbor Armada
           </h1>
           <p className="text-muted-foreground text-sm mt-1">Mission Control — Armada, Risiko & Biaya</p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={() => refreshRisk.mutate()} disabled={refreshRisk.isPending}>
             <RefreshCw className={`h-4 w-4 mr-1 ${refreshRisk.isPending ? "animate-spin" : ""}`} />
-            Refresh Risk
+            Perbarui Risiko
           </Button>
           <Button size="sm" onClick={() => sendReport.mutate("daily_fleet_summary")} disabled={sendReport.isPending}>
             <Send className="h-4 w-4 mr-1" />
