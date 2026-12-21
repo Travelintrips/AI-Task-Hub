@@ -47,6 +47,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
+          package-manager-cache: false
       - name: Verify replacement-only consent and custody
         run: |
           node --check scripts/dev/job08-github-replace-196.mjs
