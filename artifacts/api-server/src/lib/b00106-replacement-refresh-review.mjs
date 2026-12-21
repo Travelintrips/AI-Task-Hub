@@ -50,9 +50,12 @@ export function inspectB00106ReplacementRefreshReview({expected,prNumber,approva
  pr.head?.repo?.full_name===REPO&&pr.head.sha===approvalHead&&id(pr.user?.id)&&
  pr.user.id!==OWNER_ID&&pr.user.login?.toLowerCase()!==OWNER_LOGIN,'CONSENT_PR_BINDING');
  need(ancestry&&['ahead','identical'].includes(ancestry.status)&&
-  ancestry.base_commit?.sha===want.deployedSha&&ancestry.head_commit?.sha===want.consentBaseSha&&
-  ancestry.merge_base_commit?.sha===want.deployedSha&&
-  (ancestry.status==='ahead'?ancestry.ahead_by>0:want.deployedSha===want.consentBaseSha),
+  ancestry.base_commit?.sha===want.deployedSha&&ancestry.merge_base_commit?.sha===want.deployedSha&&
+  ancestry.behind_by===0&&Array.isArray(ancestry.commits)&&
+  ancestry.commits.length===ancestry.total_commits&&
+  (ancestry.status==='ahead'
+   ? ancestry.ahead_by===ancestry.total_commits&&ancestry.total_commits>0&&ancestry.commits.at(-1)?.sha===want.consentBaseSha
+   : want.deployedSha===want.consentBaseSha&&ancestry.total_commits===0&&ancestry.ahead_by===0),
   'PREDECESSOR_ANCESTRY');
  need(Array.isArray(reviews)&&reviews.length>0&&reviews.length<=100,'REVIEW_LIST');
  const latest=new Map();
