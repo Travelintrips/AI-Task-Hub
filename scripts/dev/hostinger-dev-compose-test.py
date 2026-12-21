@@ -535,6 +535,7 @@ class Planner(unittest.TestCase):
         statement = {
             **m.B00106_REFRESH_FIXED,
             "deployedSha":PRIOR,
+            "consentBaseSha":NEW,
             "candidateSha":HEAD,
             "mergeSha":PRIOR,
             "manifestSha256":"1"*64,
@@ -552,6 +553,7 @@ class Planner(unittest.TestCase):
             m.B00106_REFRESH_CONSENT_HEAD:"f"*40,
             m.B00106_REFRESH_DEADLINE:statement["deadline"],
             m.B00106_REFRESH_DEPLOYED_SHA:PRIOR,
+            m.B00106_REFRESH_CONSENT_BASE_SHA:NEW,
         })
         self.manifest["b00106RefreshActivation"] = activation
         target_manifest = json.dumps(self.manifest).encode()
@@ -803,6 +805,7 @@ class B00106RefreshActivation(unittest.TestCase):
         self.statement = {
             **m.B00106_REFRESH_FIXED,
             "deployedSha": PRIOR,
+            "consentBaseSha": NEW,
             "candidateSha": HEAD,
             "mergeSha": PRIOR,
             "manifestSha256": "1"*64,
@@ -826,7 +829,8 @@ class B00106RefreshActivation(unittest.TestCase):
             m.B00106_REFRESH_CONSENT_PR:"509",
             m.B00106_REFRESH_CONSENT_HEAD:"f"*40,
             m.B00106_REFRESH_DEADLINE:self.statement["deadline"],
-            m.B00106_REFRESH_DEPLOYED_SHA:PRIOR}
+            m.B00106_REFRESH_DEPLOYED_SHA:PRIOR,
+            m.B00106_REFRESH_CONSENT_BASE_SHA:NEW}
 
     def test_exact_one_time_refresh_activation_is_scoped(self):
         delta=m.b00106_refresh_transition(self.before,self.target,None,self.spec,PRIOR,TARGET)

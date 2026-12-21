@@ -15,6 +15,7 @@ export function inspectRefreshManifestBinding(statement,{manifest:m,manifestSha2
   maxFinalAcks:1,maxAcceptances:1,globalWorkers:false,productionChanges:false};
  if(Object.entries(scope).some(([k,v])=>statement[k]!==v)||
  !m||!checkpoint||checkpoint.replacementAbsenceVerified!==true||
+ !/^[a-f0-9]{40}$/.test(statement.deployedSha??'')||!/^[a-f0-9]{40}$/.test(statement.consentBaseSha??'')||
  statement.replacementJobId!==ID||statement.candidateSha!==m.candidateSha||
  statement.mergeSha!==checkpoint.mergeSha||statement.manifestSha256!==manifestSha256||
  evidenceHash(m)!==manifestSha256||statement.exclusionSha256!==m.exclusionSha256||
@@ -119,7 +120,9 @@ export async function readRefreshConsumption({client,expected}={}){
 export function refreshConsumptionExpectedFromReservation(event){
  const p=event?.payload;
  if(!p||event.kind!=='B00106_SUCCESSOR_RESERVED'||p.version!==2||
-  p.scope!=='CST-DEV-B00106-REPLACEMENT-REFRESH')fail('REFRESH_RESERVATION_REQUIRED');
+  p.scope!=='CST-DEV-B00106-REPLACEMENT-REFRESH'||
+  !/^[a-f0-9]{40}$/.test(p.refreshDeployedSha??'')||! /^[a-f0-9]{40}$/.test(p.refreshConsentBaseSha??''))
+  fail('REFRESH_RESERVATION_REQUIRED');
  return Object.freeze({
   receiptId:event.id,proofSha256:p.refreshProofSha256,manifestSha256:p.authorizationManifestSha256,
   priorConfirmationRecordSha256:p.priorConfirmationRecordSha256,candidateSha:p.candidateSha,mergeSha:p.mergeSha,
