@@ -429,12 +429,12 @@ def b00106_refresh_transition(before, target, old_spec, new_spec, running, expec
     return B00106_REFRESH_KEYS if (old_spec is not None or new_spec is not None) else frozenset({B00106_SOURCE_MERGE})
 
 
-def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=frozenset(), expected=None, running=None):
+def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=frozenset(), expected=None, running=None, disable_only=False):
     require(after.get("NODE_ENV") == after.get("APP_ENV") == "development"
             and after.get("PUBLIC_APP_BASE_URL") == "https://dev-ai-task.cstlogistic.co.id"
             and after.get("RUN_STARTUP_MIGRATIONS") == "false"
             and after.get("ISSUE1968_PANEL_HOLD_ENABLED") != "true", "HOLD_DEV_ONLY")
-    allowed_on = set(b00106_delta) & set(B00106_REFRESH_ON)
+    allowed_on = set() if disable_only else (set(b00106_delta) & set(B00106_REFRESH_ON))
     require(after.get(HOLD_MARKER) == "true"
             and all(after.get(k) == ("true" if k in allowed_on else "false") for k in HOLD_OFF),
             "HOLD_ACTION_FLAGS")
@@ -744,7 +744,8 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
             b00106_disable_only_transition(before, before, new_disable, manifest, running, expected,
                                            same_release=True)
             validate_hold_env(before, before, delta, b00106_delta,
-                              expected if before.get(B00106_SOURCE_MERGE) else None, running)
+                              expected if before.get(B00106_SOURCE_MERGE) else None, running,
+                              disable_only=new_disable is not None)
             verify_hold_review(manifest, expected)
             if new_b00106 is not None:
                 verify_b00106_refresh_review(manifest, expected)
@@ -791,7 +792,8 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     delta = job08_transition(before, target, old_spec, new_spec, running, expected, core)
     b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"], disable_only=new_disable is not None)
     disable_delta = b00106_disable_only_transition(before, target, new_disable, manifest, running, expected)
-    validate_hold_env(before, target, delta, b00106_delta, expected, running)
+    validate_hold_env(before, target, delta, b00106_delta, expected, running,
+                      disable_only=new_disable is not None)
     require(authority == hold_authority(target), "HOLD_AUTHORITY_CHANGED")
     verify_hold_review(manifest, expected)
     if new_b00106 is not None:

@@ -497,6 +497,37 @@ class Planner(unittest.TestCase):
             "legacyAuthoritySha256":authority, "grantsClaim":False,
             "grantsExecution":False, "grantsAck":False, "ownerDecisionRef":"owner-dev-hold-prior",
         }
+        # Mirror the actual CST-DEV predecessor: the prior root manifest carries
+        # an active refresh authorization and the matching five consent pins.
+        prior_statement = {
+            **m.B00106_REFRESH_FIXED,
+            "deployedSha":NEW,
+            "consentBaseSha":PRIOR,
+            "candidateSha":HEAD,
+            "mergeSha":PRIOR,
+            "manifestSha256":"1"*64,
+            "exclusionSha256":"2"*64,
+            "reviewEvidenceSha256":"3"*64,
+            "parentHistorySha256":"4"*64,
+            "archiveHistorySha256":"5"*64,
+            "predecessorAcceptanceSha256":"6"*64,
+            "deadline":"2026-12-21T20:30:00Z",
+        }
+        prior_activation = {
+            "consentPrNumber":509,
+            "approvalHead":"f"*40,
+            "statement":prior_statement,
+        }
+        prior_manifest["b00106RefreshActivation"] = prior_activation
+        old["environment"][m.B00106_SOURCE_MERGE] = PRIOR
+        old["environment"].update({
+            m.B00106_REFRESH_CONSENT_PR:"509",
+            m.B00106_REFRESH_CONSENT_HEAD:"f"*40,
+            m.B00106_REFRESH_DEADLINE:prior_statement["deadline"],
+            m.B00106_REFRESH_DEPLOYED_SHA:NEW,
+            m.B00106_REFRESH_CONSENT_BASE_SHA:PRIOR,
+        })
+        self.ct["Config"]["Env"] = ["=".join(kv) for kv in old["environment"].items()]
         self.manifest["priorImage"] = old["image"]
         self.manifest["priorImageId"] = self.ct["Image"]
         self.manifest["b00106DisableOnly"] = {
@@ -523,6 +554,11 @@ class Planner(unittest.TestCase):
         self.app["image"] = "ai-task-hub:dev-hold-" + TARGET[:12]
         self.app["environment"].update({k:"false" for k in m.HOLD_OFF})
         self.app["environment"].update({k:"false" for k in m.JOB08_OFF})
+        # The disable-only transition must remove all five stale consent pins.
+        for key in (m.B00106_REFRESH_CONSENT_PR, m.B00106_REFRESH_CONSENT_HEAD,
+                    m.B00106_REFRESH_DEADLINE, m.B00106_REFRESH_DEPLOYED_SHA,
+                    m.B00106_REFRESH_CONSENT_BASE_SHA):
+            self.app["environment"].pop(key, None)
         self.app["environment"][m.HOLD_MARKER] = "true"
         self.app["environment"][m.SOURCE] = HEAD
         self.app["environment"][m.REVIEW+"PR"] = "517"
