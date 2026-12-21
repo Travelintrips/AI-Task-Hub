@@ -375,7 +375,7 @@ def verify_b00106_refresh_review(data, expected):
         raise Hold("B00106_REFRESH_OWNER_REVIEW_UNAVAILABLE_OR_INVALID") from None
 
 
-def b00106_refresh_transition(before, target, old_spec, new_spec, running, expected, prior_merge_sha=None):
+def b00106_refresh_transition(before, target, old_spec, new_spec, running, expected, prior_merge_sha=None, disable_only=False):
     if old_spec is not None and new_spec is not None:
         require(running == expected and old_spec == new_spec, "B00106_REFRESH_NO_REACTIVATION")
     elif old_spec is not None:
@@ -398,7 +398,9 @@ def b00106_refresh_transition(before, target, old_spec, new_spec, running, expec
         wanted = B00106_REFRESH_ON[key] if new_spec is not None else "false"
         require(target.get(key) == wanted, "B00106_REFRESH_ACTION_SCOPE")
         if old_spec is None:
-            require(before.get(key) in (None, "false"), "B00106_REFRESH_PRIOR_ACTION_ACTIVE")
+            require(before.get(key) in (None, "false") or
+                    (disable_only and key in B00106_DISABLE_ONLY_KEYS and before.get(key) == "true"),
+                    "B00106_REFRESH_PRIOR_ACTION_ACTIVE")
     consent_values = {
         B00106_REFRESH_CONSENT_PR: str(new_spec["consentPrNumber"]) if new_spec else None,
         B00106_REFRESH_CONSENT_HEAD: new_spec["approvalHead"] if new_spec else None,
@@ -738,7 +740,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
         previous_overlay_stamp = protected_hold(previous_overlay)
         if running == expected:
             delta = job08_transition(before, before, old_spec, new_spec, running, expected, core)
-            b00106_delta = b00106_refresh_transition(before, before, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"])
+            b00106_delta = b00106_refresh_transition(before, before, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"], disable_only=new_disable is not None)
             b00106_disable_only_transition(before, before, new_disable, manifest, running, expected,
                                            same_release=True)
             validate_hold_env(before, before, delta, b00106_delta,
@@ -787,7 +789,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     target = {**defaults, **new["environment"]}
     require(auth_state(target, new), "HOLD_AUTH_REQUIRED")
     delta = job08_transition(before, target, old_spec, new_spec, running, expected, core)
-    b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"])
+    b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"], disable_only=new_disable is not None)
     disable_delta = b00106_disable_only_transition(before, target, new_disable, manifest, running, expected)
     validate_hold_env(before, target, delta, b00106_delta, expected, running)
     require(authority == hold_authority(target), "HOLD_AUTHORITY_CHANGED")
