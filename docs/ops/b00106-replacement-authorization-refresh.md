@@ -22,3 +22,15 @@ Owner approved preparation of a separately reviewed one-time CST-DEV authorizati
 ## Verification
 
 Only new focused structural review tests; historical tests/effects not repeated manually. CI mandatory on exact head. No live source/deployment, OTP ledger, role, secret, database or service mutation, no HOLD change.
+
+
+## Application release binding and one-shot activation
+
+The refresh consent statement carries two distinct SHA bindings:
+
+- `deployedSha` is the exact AI Task DEV application merge SHA. The consent PR base must be `develop` at this SHA, and the deployed image must contain the same SHA in `artifacts/api-server/dist/build-sha`.
+- `mergeSha` and `candidateSha` remain bound to the existing B001-06 operational checkpoint and its PR #484 authority. They must not be replaced with the application release SHA.
+
+A root-only independent-HOLD release may carry one `b00106RefreshActivation` object containing the consent PR number, exact reviewed head, and complete JSON statement. The Hostinger planner verifies the fresh Owner APPROVED JSON review before building and again before cutover. Only this one-time activation may enable the B001-06 replacement lifecycle and its bounded execution/receiver routes. The legacy successor OTP HTTP route remains OFF; the consent is the fresh GitHub review, not a new OTP. Global dispatcher, DEV safe workers, production workers, and PROD changes remain OFF.
+
+The fresh GitHub review is required at reservation time. Once the reservation event and append-only consumption ledger have committed atomically and independent readback succeeds, subsequent lifecycle stages rely on that immutable persisted proof; they do not require the ten-minute GitHub review freshness window to remain open. The database deadline and one-time limits remain enforced by the ledger and lifecycle gates.

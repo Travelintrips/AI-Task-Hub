@@ -100,6 +100,11 @@ test('administrative receipt binds all ten archived files, actual archive digest
  for(const k of flags){assert.equal(successorReleaseConfigured({...e,[k]:'true'}),false);assert.equal(successorReleaseConfigured({...e,[k]:undefined}),false)}
  assert.equal(successorReleaseConfigured({...e,B00106_SUCCESSOR_RELEASE_ENABLED:'false'}),false);
  assert.equal(successorReleaseConfigured({...e,AI_TASK_BRIDGE_ACK_TOKEN:e.AI_TASK_BRIDGE_TOKEN}),false);
+ const refresh={...e,B00106_REPLACEMENT_RUNTIME_ENABLED:'true',B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED:'true',
+  B00106_SUCCESSOR_OTP_HTTP_ENABLED:'false',B00106_SUCCESSOR_SOURCE_MERGE:'c'.repeat(40)};
+ assert.equal(successorReleaseConfigured(refresh),true);
+ assert.equal(successorReleaseConfigured({...refresh,B00106_SUCCESSOR_OTP_HTTP_ENABLED:'true'}),false);
+ assert.equal(successorReleaseConfigured({...refresh,B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED:'false'}),false);
  assert.equal(successorReleaseRequested({...e,APP_ENV:'production'}),false);
 });
 
