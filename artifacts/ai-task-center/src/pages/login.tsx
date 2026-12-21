@@ -114,7 +114,7 @@ export default function Login() {
         </Card>
 
         <div className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
-          {isDevPasswordless ? "DEV: gunakan Google yang terverifikasi. Email saja bukan kode verifikasi sekali pakai (OTP) dan tidak memberikan akses." : "Gunakan akun Google perusahaan atau email dan kata sandi yang sudah terdaftar."}
+          {isDevPasswordless ? "DEV: gunakan Google yang terverifikasi. Email saja bukan OTP dan tidak memberikan akses. OTP adalah kode verifikasi sekali pakai." : "Gunakan akun Google perusahaan atau email dan kata sandi yang sudah terdaftar."}
         </div>
         <p className="text-center text-xs text-muted-foreground">
           Belum memiliki akun administrator?{" "}
