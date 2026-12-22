@@ -413,7 +413,8 @@ export async function reserveReplacementFromAuthenticatedRefresh({client,proof,a
  requireSuccessorRuntimeWriter(client);
  const {readRuntimeRefreshReview,requireRuntimeRefreshReview}=await import('./b00106-refresh-review-dispatch.mjs');
  const {requireCurrentBlockedReservationAuthorization,refreshAbsentBlockedReservationAuthorization}=await import('./b00106-successor-checkpoint-client.mjs');
- const {inspectRefreshManifestBinding,appendRefreshConsumptionInReservation}=await import('./b00106-refresh-consumption.mjs');
+ const {inspectRefreshManifestBinding,appendRefreshConsumptionInReservation,insertV2ReservationAndConsumption}=await import('./b00106-refresh-consumption.mjs');
+ const {REFRESH_V2}=await import('./b00106-refresh-domain.mjs');
  const supplied=requireRuntimeRefreshReview(proof);
  const fresh=await readRuntimeRefreshReview({expected:supplied.statement,prNumber:supplied.prNumber,approvalHead:supplied.approvalHead});
  if(fresh.proofSha256!==supplied.proofSha256||fresh.reviewId!==supplied.reviewId||
@@ -438,11 +439,15 @@ export async function reserveReplacementFromAuthenticatedRefresh({client,proof,a
   requireCurrentBlockedReservationAuthorization(next);
   return next;
  };
+ // For V2 the full authenticated checks occur before the paired statement.
+ // V1 retains its historical transaction path unchanged.
+ if(p.statement.kind===REFRESH_V2)return writeLockedReplacement({client,plan,
+  atomicInsert:async()=>insertV2ReservationAndConsumption({client,proof:p,authority:await refresh(),plan})});
  return writeLockedReplacement({client,plan,beforeInsert:async()=>{await refresh()},
   afterInsert:async receiptId=>appendRefreshConsumptionInReservation({client,proof:p,authority:await refresh(),receiptId})});
 }
 
-async function writeLockedReplacement({client,plan,beforeInsert,afterInsert}){
+async function writeLockedReplacement({client,plan,beforeInsert,afterInsert,atomicInsert}){
  const {identity,payload}=plan,m=payload;
  let begun=false,committing=false;
  try{
@@ -475,9 +480,15 @@ async function writeLockedReplacement({client,plan,beforeInsert,afterInsert}){
    (SELECT count(*)::int FROM ai_task_bridge.job_events WHERE event_id=$5 OR job_id=$2::uuid) AS events`,
    [REPLACEMENT_ARCHIVED_ID,REPLACEMENT_ID,REPLACEMENT_KEY,identity.externalId,REPLACEMENT_EVENT_ID]);
   if(collisions.rowCount!==1||Object.values(collisions.rows[0]).some(n=>n!==0))deny('REPLACEMENT_COLLISION_OR_SESSION');
-  await beforeInsert();
-  const r=await client.query(SUCCESSOR_INSERT_SQL,[identity.bridgeJobId,identity.externalId,identity.idempotencyKey,
-   identity.reservationEventId,JSON.stringify(payload)]);
+  let r;
+  if(atomicInsert){
+   if(beforeInsert||afterInsert)deny('MIXED_INSERT_PATH');
+   r=await atomicInsert();
+  }else{
+   await beforeInsert();
+   r=await client.query(SUCCESSOR_INSERT_SQL,[identity.bridgeJobId,identity.externalId,identity.idempotencyKey,
+    identity.reservationEventId,JSON.stringify(payload)]);
+  }
   const receiptId=row(r,'receiptId');
   if(!uuid(receiptId)||r.rows[0].successorId!==REPLACEMENT_ID||clock(r.rows[0].receivedAt)<clock(payload.refreshReviewedAt??payload.confirmedAt))
    deny('REPLACEMENT_INSERT_RECEIPT_INVALID');
@@ -486,7 +497,7 @@ async function writeLockedReplacement({client,plan,beforeInsert,afterInsert}){
   // This local write receipt is NOT an independently verified reservation.
   return Object.freeze({kind:'B00106_REPLACEMENT_RESERVATION_COMMITTED',successorId:REPLACEMENT_ID,receiptId,
    reservationSha256:plan.reservationSha256,independentReservationVerified:false,
-   ...(afterInsert?{proofSha256:payload.refreshProofSha256}:{}),
+   ...((afterInsert||atomicInsert)?{proofSha256:payload.refreshProofSha256}:{}),
    grantsClaim:false,grantsExecution:false,grantsAck:false});
  }catch(e){
   if(committing)deny('REPLACEMENT_COMMIT_OUTCOME_UNCERTAIN_NO_RETRY');
