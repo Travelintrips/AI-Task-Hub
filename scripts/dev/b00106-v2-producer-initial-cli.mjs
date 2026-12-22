@@ -22,13 +22,49 @@ export const RESERVATION_WAIT_MS=120000;
 // Pure transport constructor; external fetch injection exists for fixtures only.
 // The exact existing producer transport still owns paths, authentication,
 // response verification and uncertainty handling. Other actions keep 45s.
+// Static diagnostic categories only; no response bodies, IDs or secrets enter
+// the immutable journal. The pinned coordinator's other actions are unchanged.
+const reserveConflicts=new Map([
+ ['B00106_RECOVERY_GITHUB_AUTHENTICATED_CURRENT_REVIEW_REQUIRED','REVIEW_FRESHNESS'],
+ ['B00106_RECOVERY_GITHUB_REVIEW_CHANGED_DURING_REFRESH','REVIEW_CHANGED'],
+ ['B00106_RECOVERY_GITHUB_DISTINCT_EXACT_APPROVAL_REQUIRED','REVIEW_DENIED'],
+ ['B00106_RECOVERY_GITHUB_REQUIRED_CI_NOT_PASS','REVIEW_CI'],
+ ['B00106_SUCCESSOR_CHECKPOINT_AUTHENTICATED_BLOCKED_RESERVATION_REQUIRED','CHECKPOINT_FRESHNESS'],
+ ['B00106_SUCCESSOR_CHECKPOINT_REFRESH_CHECKPOINT_CHANGED','CHECKPOINT_CHANGED'],
+ ['B00106_SUCCESSOR_CHECKPOINT_REFRESH_ABSENCE_CHANGED','ABSENCE_CHANGED'],
+ ['B00106_REFRESH_CONSUMPTION_CURRENT_MANIFEST_MISMATCH','MANIFEST_CHANGED'],
+ ['B00106_REFRESH_CONSUMPTION_IMMUTABLE_OTP_HISTORY_CHANGED','HISTORY_CHANGED'],
+ ['B00106_SUCCESSOR_RESERVATION_PARENT_NOT_EXCLUDED_OR_CHANGED','PARENT_CHANGED'],
+ ['B00106_SUCCESSOR_RESERVATION_REPLACEMENT_COLLISION_OR_SESSION','COLLISION']
+]);
+async function reserveConflictLabel(r){
+ try{
+  const length=Number(r.headers.get('content-length'));
+  if(!Number.isInteger(length)||length<1||length>512)return '';
+  const reader=r.clone().body.getReader(),bytes=Buffer.alloc(length);let used=0;
+  for(;;){const {done,value}=await reader.read();if(done)break;
+   if(!value.length||used+value.length>length){void reader.cancel().catch(()=>{});return ''}
+   bytes.set(value,used);used+=value.length;}
+  if(used!==length)return '';
+  const body=JSON.parse(bytes.toString('utf8'));
+  return body&&Object.keys(body).length===1&&typeof body.error==='string'?reserveConflicts.get(body.error)??'':'';
+ }catch{return ''}
+}
 export function v2InitialTransport({token,fetchImpl=fetch,signalFactory=AbortSignal.timeout}={}){
  const standard=successorTransport({token,kind:'producer',enabled:true,fetchImpl});
- const reserve=successorTransport({token,kind:'producer',enabled:true,fetchImpl:(url,opts)=>
-  fetchImpl(url,{...opts,signal:signalFactory(RESERVATION_WAIT_MS)})});
  return (action,body)=>{
   if(!['reserve','preflight','claim-initial'].includes(action))deny('INITIAL_ACTION_ONLY');
-  return (action==='reserve'?reserve:standard)(action,body);
+  if(action!=='reserve')return standard(action,body);
+  let label='';
+  const reserve=successorTransport({token,kind:'producer',enabled:true,fetchImpl:async(url,opts)=>{
+   const r=await fetchImpl(url,{...opts,signal:signalFactory(RESERVATION_WAIT_MS)});
+   if(r.status===409)label=await reserveConflictLabel(r);
+   return r;
+  }});
+  return reserve(action,body).catch(e=>{
+   if(label&&e?.message==='B00106_SUCCESSOR_COORDINATOR_HTTP_409')throw Error(e.message+'_'+label);
+   throw e;
+  });
  };
 }
 export function bindV2InitialPlan({plan,checkpoint,release,activeSha,now=Date.now()}={}){

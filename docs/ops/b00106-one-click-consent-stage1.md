@@ -192,3 +192,30 @@ focused positive/negative regression evidence before fresh consent. No claim,
 execution, ACK, migration, database change, broader dispatch or PROD change
 is authorized by this source review. Preserve all prior applicable PASS
 results; only mandatory exact-SHA CI and necessary new live readback.
+
+### R9 LOCAL FIRST review freshness correction (not recovery consent)
+
+The actual R9 HTTP 409 label was generic; the specific denied server guard
+was not retained. Source audit identified a reproducible defect: the technical
+GitHub review admission expires after 30 seconds, while the composed reserve
+operation can exceed 45 seconds. The same stale review was used during both
+locked checkpoints and the independent reservation readback. Do not infer
+that this is conclusively the historical denial without a captured guard.
+
+The correction re-fetches the exact same independent human review, SHA and
+CI evidence before refreshing fixed-socket absence and before post-write or
+uncertainty readback. It rejects changed, dismissed, fabricated or unavailable
+review, and does not extend the existing 30-second review, five-second DB
+freshness, four-hour Owner window, scope, or 120-second reserve budget.
+The forward V2 adapter retains only allowlisted static reserve-denial labels;
+no raw body, secret, new transport or second write. Pinned worker/coordinator
+source unchanged. No schema or database change.
+
+Local focused evidence: 3 review tests (including virtual 46-second
+one-write/readback), 3 impacted adapter tests (static label, no retry, exact
+reserve budget / sync action rejection), 3 disposition tests, syntax and
+`git diff --check` PASS. These are synthetic tests, not live reservation.
+Incident-specific R9 disposition is root-only after #544 disable-only actual
+readback, separately reviewed exact forward merge, retired #543 and independent
+zero-consumption/absence checks. Existing two prior journal archives are pinned.
+No replay or new consent until all gates; no JOB-05 completion inferred.

@@ -7,7 +7,7 @@ import {connectB00106ApprovalReader} from './b00106-owner-approval-reader-tls-cl
 import {inspectRefreshApprovalReaderSettings,refreshRuntimePortSurface} from './b00106-refresh-runtime-ports.mjs';
 import {b00106GenerationMailPurpose} from './b00106-owner-smtp-mail.mjs';
 import {connectB00106ConsentClient} from './b00106-owner-confirmed-consent-db.mjs';
-import {readB00106RecoveryGithubReview} from './b00106-recovery-github-review.mjs';
+import {readB00106RecoveryGithubReview,refreshExactB00106RecoveryGithubReview} from './b00106-recovery-github-review.mjs';
 import {readB00106RecoveryHostCheckpoint} from './b00106-recovery-snapshot-client.mjs';
 import {readB00106RecoveryConsent,readB00106AuthenticatedSuccessorConsent,readB00106AuthenticatedReplacementConsent,readB00106ReplacementRefreshReviewFromCheckpoint} from './b00106-recovery-consent-readback.mjs';
 import {isB00106SuccessorLiveEnabled,successorReviewSettings,isB00106ReplacementLiveEnabled,isB00106ReplacementRefreshLiveEnabled} from './b00106-successor-runtime-gate.mjs';
@@ -183,9 +183,15 @@ function createRuntimePorts(successor=false,replacement=false){
  const reconcileReplacement=async({reviewEvidence:providedReview,reserve=false}={})=>{
   if(!replacement||!isB00106ReplacementLiveEnabled())fail('REPLACEMENT_RUNTIME_UNMOUNTED');
   const reviewEvidence=providedReview??await readCurrentReview();
+  let observations=0;
   const observe=async()=>{
+   // A post-write readback or uncertain-write reconciliation may be beyond
+   // the original review's 30-second admission. Verify the exact same human
+   // approval and CI again; no new writer or consent is introduced.
+   const currentReview=observations++===0?reviewEvidence:
+    await refreshExactB00106RecoveryGithubReview(reviewEvidence,successorReviewSettings());
    const checkpoint=await readB00106ReplacementBlockedReservationCheckpoint();
-   const authority=requireCurrentBlockedReservationAuthorization({checkpoint,reviewEvidence});
+   const authority=requireCurrentBlockedReservationAuthorization({checkpoint,reviewEvidence:currentReview});
    return {checkpoint,authority};
   };
   const match=({checkpoint,authority:a},expected)=>{

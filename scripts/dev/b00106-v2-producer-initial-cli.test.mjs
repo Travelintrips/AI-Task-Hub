@@ -23,3 +23,14 @@ test('transport uncertainty is not retried and no other endpoint is dispatched',
  let n=0;const request=v2InitialTransport({token:'fixture-token-'.repeat(4),fetchImpl:async()=>{n++;throw Error('synthetic timeout')}});
  await assert.rejects(request('reserve',{}),/TRANSPORT_UNCERTAIN_RECONCILE/);assert.equal(n,1);
 });
+
+test('reserve conflict retains only static safe diagnostic and never retries',async()=>{
+ for(const [body,expected] of [
+  [{error:'B00106_RECOVERY_GITHUB_AUTHENTICATED_CURRENT_REVIEW_REQUIRED'},'HTTP_409_REVIEW_FRESHNESS'],
+  [{error:'B00106_REFRESH_CONSUMPTION_IMMUTABLE_OTP_HISTORY_CHANGED'},'HTTP_409_HISTORY_CHANGED'],
+  [{error:'secret-not-a-known-code'},'HTTP_409'],
+  [{error:'B00106_RECOVERY_GITHUB_AUTHENTICATED_CURRENT_REVIEW_REQUIRED',extra:'private'},'HTTP_409']]){
+  let calls=0;const raw=JSON.stringify(body);const transport=v2InitialTransport({token:'fixture-token-'.repeat(4),fetchImpl:async()=>{calls++;return new Response(raw,{status:409,headers:{'content-length':String(Buffer.byteLength(raw))}})}});
+  await assert.rejects(transport('reserve',{}),{message:'B00106_SUCCESSOR_COORDINATOR_'+expected});assert.equal(calls,1);
+ }
+});

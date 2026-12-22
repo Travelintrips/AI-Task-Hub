@@ -102,6 +102,19 @@ export function requireB00106RecoveryGithubReview(evidence,{prNumber,candidateSh
  return evidence;
 }
 
+// Renew only an already authenticated review anchor. An expired object is
+// never accepted as current authority: the identical review must be fetched
+// again, with the same exact candidate, merge, approval and CI evidence.
+export async function refreshExactB00106RecoveryGithubReview(previous,settings){
+ const bound=admitted.get(previous);
+ if(!bound||bound.prNumber!==settings?.prNumber||bound.mergeSha!==settings.expectedMergeSha||
+  bound.reviewStatementSha256!==settings.reviewStatementSha256||bound.reviewWindowSha256!==settings.reviewWindowSha256||
+  previous.headSha!==settings.candidateSha)fail('AUTHENTICATED_REVIEW_ANCHOR_REQUIRED');
+ const fresh=await readB00106RecoveryGithubReview(settings);
+ if(evidenceHash(fresh)!==evidenceHash(previous))fail('REVIEW_CHANGED_DURING_REFRESH');
+ return requireB00106RecoveryGithubReview(fresh,settings);
+}
+
 // Independent DEV HOLD release review, not B001-06 operational authority.
 // Keep the existing exact candidate review and independently verify both
 // required GitHub Actions checks on the exact merged SHA as well.

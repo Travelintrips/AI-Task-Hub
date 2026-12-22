@@ -658,6 +658,7 @@ jobs:
       - name: Verify R8 uncertain-intent disposition and bounded forward initial transport (synthetic only)
         run: |
           python3 -B scripts/dev/b00106-r8-uncertain-intent-disposition-test.py
+          python3 -B scripts/dev/b00106-r9-rejected-intent-disposition-test.py
           node --test scripts/dev/b00106-v2-producer-initial-cli.test.mjs
           node scripts/dev/test-b00106-v2-initial-transport-budget.mjs
       - name: Verify exact B001-06 one-time replacement refresh Owner evidence
