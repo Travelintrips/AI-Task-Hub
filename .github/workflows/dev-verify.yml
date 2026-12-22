@@ -655,6 +655,11 @@ jobs:
         run: |
           python3 -B scripts/dev/b00106-rejected-intent-disposition-test.py
           node --test scripts/dev/b00106-v2-receiver-cli.test.mjs
+      - name: Verify R8 uncertain-intent disposition and bounded forward initial transport (synthetic only)
+        run: |
+          python3 -B scripts/dev/b00106-r8-uncertain-intent-disposition-test.py
+          node --test scripts/dev/b00106-v2-producer-initial-cli.test.mjs
+          node scripts/dev/test-b00106-v2-initial-transport-budget.mjs
       - name: Verify exact B001-06 one-time replacement refresh Owner evidence
         run: node --test artifacts/api-server/src/lib/b00106-replacement-refresh-review.test.mjs
       - name: Verify V2 B001-06 consent, reservation and runtime readback gates
