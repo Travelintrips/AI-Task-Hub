@@ -149,3 +149,12 @@ test("remaining technical pages expose Indonesian labels instead of English UI c
   assert.ok(coreChat.includes('completed: "Selesai"'));
   assert.ok(coreChat.includes('blocked: "Terblokir"'));
 });
+
+
+test("Owner summary never presents unknown counts as zero or an all-clear status", () => {
+  assert.match(dashboard, /const summaryReady = tasksQuery\.isSuccess && storageQuery\.isSuccess/);
+  assert.match(dashboard, /\{summaryReady \? \(\s*<section aria-label="Ringkasan pekerjaan"/);
+  assert.match(dashboard, /Ringkasan pekerjaan belum tersedia/);
+  assert.match(dashboard, /\{!summaryReady \? \([\s\S]*?Status pekerjaan belum dapat dipastikan\.[\s\S]*?\) : summary\.attention > 0/);
+  assert.match(dashboard, /<Link href="\/ai-tasks\?ownerFilter=attention">Periksa pekerjaan/);
+});
