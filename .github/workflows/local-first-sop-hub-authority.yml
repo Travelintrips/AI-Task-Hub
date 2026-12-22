@@ -1,0 +1,42 @@
+name: CST-DEV SOP_READ Hub role authority QA PG17
+on:
+  pull_request:
+    paths:
+      - 'scripts/dev/local-first-sop-hub-authority*.sql'
+      - '.github/workflows/local-first-sop-hub-authority.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-hub-authority:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Travelintrips/Core-AI-Foundation
+          ref: 902732fb5d21d9fb576bd7f2207c00b150abab39
+          path: core-sop-qa
+          persist-credentials: false
+      - name: Verify pinned dependency and only new role boundary cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C core-sop-qa rev-parse HEAD)" = 902732fb5d21d9fb576bd7f2207c00b150abab39
+          {
+            printf 'CREATE ROLE anon; CREATE ROLE authenticated;\n'
+            cat core-sop-qa/scripts/dev/local-first-sop-entry-ledger-schema.fixture.sql
+            printf '\n'
+            cat core-sop-qa/scripts/dev/local-first-sop-entry-ledger.sql
+            printf '\n'
+            cat core-sop-qa/scripts/dev/local-first-sop-command-release-schema.fixture.sql
+            printf '\n'
+            cat core-sop-qa/scripts/dev/local-first-sop-command-release.sql
+            printf '\n'
+            cat scripts/dev/local-first-sop-hub-authority.sql
+            printf '\n'
+            cat scripts/dev/local-first-sop-hub-authority.test.sql
+            printf '\n'
+          } | docker run --rm -i --network none --memory 256m --cpus 0.25 --pids-limit 64 --user postgres --tmpfs /tmp:rw,size=128m,mode=1777 --entrypoint /bin/sh postgres@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67 -c 'set -eu; cat >/tmp/ledger.sql; initdb -D /tmp/sop-pg -A trust --no-locale >/tmp/init.log; pg_ctl -D /tmp/sop-pg -o "-h \"\" -k /tmp" -w start >/tmp/start.log; psql -X -h /tmp -U postgres -d postgres -v ON_ERROR_STOP=1 -f /tmp/ledger.sql; pg_ctl -D /tmp/sop-pg -m fast -w stop >/tmp/stop.log'
