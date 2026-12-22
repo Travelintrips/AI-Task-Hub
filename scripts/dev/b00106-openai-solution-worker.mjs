@@ -149,6 +149,29 @@ function nativeJson(bytes) {
   try{return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.isBuffer(bytes)?bytes:Buffer.from(bytes)));}
   catch{fail('B00106_NATIVE_CAPTURE_NOT_JSON');}
 }
+// Byte evidence is produced by the deterministic DELL wrapper, never by model text.
+export async function verifyNativeByteEvidence(instruction,{read=readBounded}={}) {
+  const {sourcePlan,phase,release}=instruction;
+  const manifestBytes=await read(sourcePlan.manifestPath);
+  const manifestSha256=evidenceHash(manifestBytes);
+  if(manifestSha256!==sourcePlan.manifestSha256||manifestBytes.toString()!==canonicalJson(sourcePlan.manifest)+'\n')fail('B00106_WORKER_MANIFEST_CHANGED');
+  const files=[];
+  for(const file of sourcePlan.manifest.files){
+    const sha256=evidenceHash(await read(join(sourcePlan.sourceRoot,...file.path.split('/'))));
+    if(sha256!==file.sha256)fail('B00106_WORKER_SOURCE_CHANGED');
+    files.push({path:file.path,sha256});
+  }
+  let solution=null;
+  if(phase==='execute'){
+    const path=join(B006_EVIDENCE,instruction.operationId,'solution.json');
+    const bytes=await read(path,32768),sha256=evidenceHash(bytes);
+    if(sha256!==instruction.solutionProof.solutionHash||!bytes.equals(Buffer.from(instruction.solutionProof.solutionBytes,'utf8')))
+      fail('B00106_WORKER_SOLUTION_BYTES_CHANGED');
+    solution={path,sha256};
+  }
+  return {kind:'B00106_DETERMINISTIC_BYTE_READBACK',phase,operationId:instruction.operationId,
+    sourceCommit:instruction.sourceCommit,releaseHash:release.releaseHash,manifestSha256,files,solution};
+}
 export async function runB006Worker({phase,operationId,sourceCommit,env=process.env,platform=process.platform,runNative,now=Date.now}) {
   if(platform!=='win32'||env.AI_TASK_DEV_B00106_WORKER_EXECUTE!=='true')fail('B00106_WORKER_EXECUTION_DISABLED');
   requireB006ExecutableOperation(operationId);if(!/^[a-f0-9]{40}$/.test(sourceCommit??'')||!TIMEOUT[phase])fail('B00106_WORKER_SCOPE_REQUIRED');
@@ -157,9 +180,7 @@ export async function runB006Worker({phase,operationId,sourceCommit,env=process.
   const bytes=await readBounded(join(directory,phase+'-instruction.json'));
   let instruction;try{instruction=JSON.parse(bytes.toString());}catch{fail('B00106_WORKER_INSTRUCTION_INVALID');}
   validateWorkerInstruction(instruction,{phase,operationId,sourceCommit,now:now()});
-  const manifestBytes=await readBounded(instruction.sourcePlan.manifestPath);
-  if(evidenceHash(manifestBytes)!==instruction.sourcePlan.manifestSha256||manifestBytes.toString()!==canonicalJson(instruction.sourcePlan.manifest)+'\n')fail('B00106_WORKER_MANIFEST_CHANGED');
-  for(const file of instruction.sourcePlan.manifest.files){const data=await readBounded(join(instruction.sourcePlan.sourceRoot,...file.path.split('/')));if(evidenceHash(data)!==file.sha256)fail('B00106_WORKER_SOURCE_CHANGED');}
+  const byteEvidence=await verifyNativeByteEvidence(instruction);
   const intentPath=join(directory,phase+'-native-intent.json'),rawPath=join(directory,phase+'-native.stdout.json'),capturePath=join(directory,phase+'-native.capture.json'),receiptPath=join(directory,phase+'-native.receipt.json');
   const intent={kind:'B00106_NATIVE_ONCE_INTENT',phase,operationId,sourceCommit,instructionHash:evidenceHash(bytes),releaseHash:instruction.release.releaseHash};
   const prior=await readBounded(intentPath,32768,true);
@@ -170,7 +191,7 @@ export async function runB006Worker({phase,operationId,sourceCommit,env=process.
     if(agents.exitCode!==0||agents.uncertain||!Array.isArray(listed)||!listed.some(a=>a.id===B006_WORKER&&matchesExistingOpenAIModel(a.model,instruction.config.model)))fail('B00106_EXISTING_AGENT_MODEL_REQUIRED');
     validateWorkerInstruction(instruction,{phase,operationId,sourceCommit,now:now()});
   }
-  const nativeArgs=['agent','--agent',B006_WORKER,'--session-key',instruction.openClaw.sessionKey,'--message',JSON.stringify(instruction),'--timeout',String(TIMEOUT[phase]),'--json'];
+  const nativeArgs=['agent','--agent',B006_WORKER,'--session-key',instruction.openClaw.sessionKey,'--message',JSON.stringify({...instruction,byteEvidence}),'--timeout',String(TIMEOUT[phase]),'--json'];
   assertNativeArgumentBudget(instruction.config.node,[env.OPENCLAW_CLI_PATH,...nativeArgs]);
   const capture=await captureNativeOnce({intentPath,rawPath,capturePath,intent,invoke:()=>runner(nativeArgs)});
   const raw=nativeJson(capture.stdout);

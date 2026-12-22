@@ -376,7 +376,7 @@ jobs:
       - name: Verify B001-06 bounded OpenAI solution, durable orchestration and native capture
         run: node --test artifacts/api-server/tests/b00106-openai-solution.test.mjs scripts/dev/b00106-qa-operation.test.mjs scripts/dev/b00106-openai-solution-orchestration.test.mjs scripts/dev/b00106-openai-solution-worker.test.mjs scripts/dev/b00106-openai-solution-cli.test.mjs scripts/dev/b00106-local-qa-plan.test.mjs scripts/dev/b00106-local-qa-executor.test.mjs
       - name: Verify B001-06 sealed generation session is accepted by DELL worker and actual solve-execute files can be independently read
-        run: node --test scripts/dev/b00106-openai-solution-worker.test.mjs scripts/dev/b00106-postnative-dell-receiver-readback.test.mjs
+        run: node --test scripts/dev/b00106-openai-solution-worker.test.mjs scripts/dev/b00106-postnative-dell-receiver-readback.test.mjs scripts/dev/b00106-native-byte-evidence.test.mjs
       - name: Verify B001-06 delivered dispatch reconciliation remains read-only and once-only
         run: node --test scripts/dev/b00106-dispatch-delivery-reconcile.test.mjs
       - name: Verify PostgreSQL fixture readiness rejects the temporary initdb server
