@@ -1,5 +1,5 @@
 // Root fixed, read-only pre-reservation proof. This endpoint cannot reserve.
-import {generation3RuntimeConfigured,generation3NativeConfig} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
+import {generation3RootObserverConfigured,generation3NativeConfig} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {buildGeneration3ReservationManifest} from '../../artifacts/api-server/src/lib/b00106-generation3-reservation-manifest.mjs';
 import {inspectGeneration3ReservationCheckpoint} from '../../artifacts/api-server/src/lib/b00106-generation3-reservation-checkpoint.mjs';
@@ -12,7 +12,7 @@ import {connectAuthenticatedB00106ObserverClient} from './b00106-postnative-dire
 const deny=x=>{throw Error('B00106_G3_RESERVATION_READER_'+x)};
 const no={grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false};
 export async function readAuthenticatedGeneration3ReservationCheckpoint(){
- if(arguments.length!==0||process.platform!=='linux'||process.geteuid?.()!==0||!generation3RuntimeConfigured(process.env)||
+ if(arguments.length!==0||process.platform!=='linux'||process.geteuid?.()!==0||!generation3RootObserverConfigured(process.env)||
  process.env.B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED!=='true'||process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED!=='true')deny('ROOT_DEFAULT_OFF');
  const e=process.env,settings={review:{prNumber:Number(e.B00106_GENERATION3_RUNTIME_REVIEW_PR),candidateSha:e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD,
  expectedMergeSha:e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE},consent:{prNumber:Number(e.B00106_GENERATION3_CONSENT_PR),
@@ -28,7 +28,7 @@ export async function readAuthenticatedGeneration3ReservationCheckpoint(){
   if(q.rowCount!==1||q.rows?.length!==1)deny('PARENT_EXACT_ROW');
   const parentFacts=q.rows[0].facts;
   await c.query('ROLLBACK');begun=false;
-  if(!generation3RuntimeConfigured(process.env))deny('ROOT_DEFAULT_OFF');
+  if(!generation3RootObserverConfigured(process.env))deny('ROOT_DEFAULT_OFF');
   const reviewEvidenceSha256=evidenceHash(review);
   const proposal=buildGeneration3ReservationManifest({projection,parentFacts,custody,config,review:{prNumber:settings.review.prNumber,candidateSha:settings.review.candidateSha,mergeSha:settings.review.expectedMergeSha,reviewEvidenceSha256}});
   const proof={kind:'B00106_G3_RESERVATION_CHECKPOINT_V1',projection,parentFacts,custody,proposal,independentDbAuthenticated:true,databaseFenceVerified:true,reviewVerified:true,...no};

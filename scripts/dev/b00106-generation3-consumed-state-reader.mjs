@@ -1,7 +1,7 @@
 // Independent fixed G3 consumed-state observer. This does not authenticate
 // native/DELL custody or confer mutation permission. Never exposes lease token,
 // raw native events, writer credentials or caller-selected identity.
-import {generation3RuntimeConfigured} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
+import {generation3RootObserverConfigured} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {G3_CONSUMED_LEDGER_SQL,readGeneration3ConsumptionInTransaction} from '../../artifacts/api-server/src/lib/b00106-generation3-consumed-ledger.mjs';
 import {inspectGeneration3LifecyclePlan} from '../../artifacts/api-server/src/lib/b00106-generation3-lifecycle-binding.mjs';
@@ -65,7 +65,7 @@ export async function readGeneration3ConsumedStateInTransaction(client,options,t
 // No caller can supply an identity, connection, review or clock.
 export async function readAuthenticatedGeneration3ConsumedStateAndLedger(terminal=false){
  if(arguments.length>1||typeof terminal!=='boolean'||process.platform!=='linux'||process.geteuid?.()!==0||
- !generation3RuntimeConfigured(process.env,Date.now(),terminal)||process.env.B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED!=='true'||
+ !generation3RootObserverConfigured(process.env,Date.now(),terminal)||process.env.B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED!=='true'||
  process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED!=='true')deny('ROOT_DEFAULT_OFF');
  const e=process.env,opts={prNumber:Number(e.B00106_GENERATION3_RUNTIME_REVIEW_PR),candidateSha:e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD,
  expectedMergeSha:e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE};
@@ -77,7 +77,7 @@ export async function readAuthenticatedGeneration3ConsumedStateAndLedger(termina
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;await c.query("SET LOCAL TIME ZONE 'UTC'");
   const {state:p,reservation}=await readGeneration3ConsumedStateInTransaction(c,options,terminal);
   await c.query('ROLLBACK');begun=false;
-  if(!generation3RuntimeConfigured(process.env,Date.now(),terminal)||Date.now()-Date.parse(p.observedAt)>5000)deny('STALE');
+  if(!generation3RootObserverConfigured(process.env,Date.now(),terminal)||Date.now()-Date.parse(p.observedAt)>5000)deny('STALE');
   if(reservation.payload.reviewEvidenceSha256!==evidenceHash(review))deny('REVIEW_BINDING');
   return Object.freeze({...p,reservation,independentDbAuthenticated:true,reviewEvidenceSha256:evidenceHash(review),candidateSha:options.candidateSha,mergeSha:options.mergeSha});
  }finally{if(begun)await c.query('ROLLBACK').catch(()=>{});await c.end()}
@@ -88,7 +88,7 @@ export async function readAuthenticatedGeneration3ConsumedStateAndLedger(termina
 // required. This emits no lease token, native receipt or execution grant.
 export async function readAuthenticatedGeneration3OperationalCheckpoint(){
  if(arguments.length!==0||process.platform!=='linux'||process.geteuid?.()!==0||
- !generation3RuntimeConfigured(process.env)||process.env.B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED!=='true'||
+ !generation3RootObserverConfigured(process.env)||process.env.B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED!=='true'||
  process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED!=='true')deny('ROOT_DEFAULT_OFF');
  const e=process.env,settings={review:{prNumber:Number(e.B00106_GENERATION3_RUNTIME_REVIEW_PR),candidateSha:e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD,
  expectedMergeSha:e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE},consent:{prNumber:Number(e.B00106_GENERATION3_CONSENT_PR),
@@ -102,7 +102,7 @@ export async function readAuthenticatedGeneration3OperationalCheckpoint(){
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;await c.query("SET LOCAL TIME ZONE 'UTC'");
   const {state,reservation}=await readGeneration3ConsumedStateInTransaction(c,options);
   await c.query('ROLLBACK');begun=false;
-  if(!generation3RuntimeConfigured(process.env))deny('ROOT_DEFAULT_OFF');
+  if(!generation3RootObserverConfigured(process.env))deny('ROOT_DEFAULT_OFF');
   const proof={kind:'B00106_GENERATION3_OPERATIONAL_CHECKPOINT_V1',environment:'CST-DEV',generation:3,
    state:{...state,independentDbAuthenticated:true},reservation,custody,reviewEvidenceSha256:evidenceHash(review),
    candidateSha:options.candidateSha,mergeSha:options.mergeSha,...noGrants};

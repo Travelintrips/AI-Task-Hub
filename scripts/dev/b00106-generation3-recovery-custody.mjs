@@ -3,7 +3,7 @@
 // manifest. No caller can stage or mint this root-owned file through HTTP.
 import {join} from 'node:path';
 import {canonicalJson,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
-import {generation3RuntimeConfigured} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
+import {generation3RootObserverConfigured} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
 import {readSuccessorRootProtectedFile,SUCCESSOR_ACTIVATION_ROOT} from './b00106-successor-host-checkpoint.mjs';
 import {r11CandidateScope,R11_SCOPE_SHA} from './b00106-r11-generation3-candidate.mjs';
 const s=r11CandidateScope(),deny=x=>{throw Error('B00106_G3_RECOVERY_CUSTODY_'+x)};
@@ -30,7 +30,7 @@ export function inspectGeneration3RecoveryCustody(o,now=Date.now()){
   observedAt:o.observedAt,expiresAt:new Date(stamp+900000).toISOString(),rootCustodyVerified:false,structuralOnly:true,...noGrants});
 }
 export async function readGeneration3RecoveryCustody(){
- if(arguments.length!==0||process.platform!=='linux'||process.geteuid?.()!==0||!generation3RuntimeConfigured(process.env)||
+ if(arguments.length!==0||process.platform!=='linux'||process.geteuid?.()!==0||!generation3RootObserverConfigured(process.env)||
  process.env.B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED!=='true')deny('ROOT_DEFAULT_OFF');
  const path=join(SUCCESSOR_ACTIVATION_ROOT,'generation3-activation','custody.json');
  const bytes=await readSuccessorRootProtectedFile(path,32768);let o;
@@ -38,6 +38,6 @@ export async function readGeneration3RecoveryCustody(){
  if(bytes.toString('utf8')!==canonicalJson(o)+'\n')deny('CANONICAL_FILE');
  const p=inspectGeneration3RecoveryCustody(o);
  if(!(await readSuccessorRootProtectedFile(path,32768)).equals(bytes))deny('FILE_CHANGED');
- if(!generation3RuntimeConfigured(process.env)||Date.now()>=Date.parse(p.expiresAt))deny('ROOT_DEFAULT_OFF');
+ if(!generation3RootObserverConfigured(process.env)||Date.now()>=Date.parse(p.expiresAt))deny('ROOT_DEFAULT_OFF');
  return Object.freeze({...p,rootCustodyVerified:true,structuralOnly:false});
 }

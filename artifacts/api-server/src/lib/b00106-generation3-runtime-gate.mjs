@@ -18,7 +18,7 @@ export function generation3NativeConfig(e){
   !/^[a-z]:\\[^\r\n"'<>|]*\\node\.exe$/i.test(node))return null;
  return Object.freeze({releaseId,sourceCommit,provider:'openai',model,node});
 }
-export function generation3RuntimeConfigured(e,now=Date.now(),terminal=false){
+function generation3ScopeConfigured(e,now,terminal){
  if(!e||e.NODE_ENV!=='development'||e.APP_ENV!=='development'||e.NODE_TEST_CONTEXT!==undefined||
  e.PUBLIC_APP_BASE_URL!=='https://dev-ai-task.cstlogistic.co.id'||e.AI_TASK_DEV_B00106_ADMIN_HOLD!=='true'||
  e.B00106_GENERATION3_RUNTIME_ENABLED!=='true'||e.B00106_GENERATION3_OBSERVER_ENABLED!=='false'||
@@ -26,7 +26,6 @@ export function generation3RuntimeConfigured(e,now=Date.now(),terminal=false){
  e.B00106_GENERATION3_RECEIVER_ENABLED!=='true'||e.B00106_GITHUB_APP_REVIEW_AUTH_ENABLED!=='true'||
  !G3_RUNTIME_LEGACY_OFF.every(k=>e[k]==='false')||
  ['B00106_SUCCESSOR_DISPOSABLE_REGISTRY','B00106_GENERATION3_LIFECYCLE_FIXTURE','B00106_LINUX_FIXED_DB_FIXTURE_ENABLED','B00106_LINUX_OS_FIXTURE_ENABLED'].some(k=>e[k]!==undefined)||
- !token(e.AI_TASK_BRIDGE_TOKEN)||!token(e.AI_TASK_BRIDGE_ACK_TOKEN)||e.AI_TASK_BRIDGE_TOKEN===e.AI_TASK_BRIDGE_ACK_TOKEN||
  !pr(e.B00106_GENERATION3_RUNTIME_REVIEW_PR)||Number(e.B00106_GENERATION3_RUNTIME_REVIEW_PR)<=555||
  !sha(e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD)||!sha(e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE)||
  e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD===e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE||!generation3NativeConfig(e)||
@@ -37,6 +36,16 @@ export function generation3RuntimeConfigured(e,now=Date.now(),terminal=false){
  !iso(e.B00106_GENERATION3_CONSENT_DEADLINE)||!Number.isFinite(now))return false;
  const deadline=Date.parse(e.B00106_GENERATION3_CONSENT_DEADLINE);
  return deadline<=now+14400000&&(terminal===true||deadline>now);
+}
+// App and explicit local coordinator keep distinct existing authenticated
+// producer/receiver tokens. Root independent observer never receives them.
+export function generation3RuntimeConfigured(e,now=Date.now(),terminal=false){
+ return generation3ScopeConfigured(e,now,terminal)&&token(e.AI_TASK_BRIDGE_TOKEN)&&token(e.AI_TASK_BRIDGE_ACK_TOKEN)&&e.AI_TASK_BRIDGE_TOKEN!==e.AI_TASK_BRIDGE_ACK_TOKEN;
+}
+export function generation3RootObserverConfigured(e,now=Date.now(),terminal=false){
+ return generation3ScopeConfigured(e,now,terminal)&&e.B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED==='true'&&
+ e.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED==='true'&&
+ ['AI_TASK_BRIDGE_TOKEN','AI_TASK_BRIDGE_ACK_TOKEN','SUPABASE_DATABASE_URL','SUPABASE_DATABASE_URL_DEV','DATABASE_URL','DATABASE_URL_DEV'].every(k=>e[k]===undefined);
 }
 function exactBuild(merge){
  try{const s=lstatSync(BUILD);return s.isFile()&&!s.isSymbolicLink()&&s.uid===0&&(s.mode&0o222)===0&&s.size===41&&readFileSync(BUILD,'utf8')===merge+'\n'}catch{return false}
