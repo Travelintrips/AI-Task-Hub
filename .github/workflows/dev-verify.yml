@@ -651,6 +651,10 @@ jobs:
             scripts/dev/b00106-replacement-archive-reader.test.mjs \
             artifacts/api-server/src/lib/b00106-blocked-reservation-flow.test.mjs \
             scripts/dev/b00106-replacement-archive-integration.test.mjs
+      - name: Verify incident-bound rejected B001-06 journal disposition (synthetic only)
+        run: |
+          python3 -B scripts/dev/b00106-rejected-intent-disposition-test.py
+          node --test scripts/dev/b00106-v2-receiver-cli.test.mjs
       - name: Verify exact B001-06 one-time replacement refresh Owner evidence
         run: node --test artifacts/api-server/src/lib/b00106-replacement-refresh-review.test.mjs
       - name: Verify V2 B001-06 consent, reservation and runtime readback gates
