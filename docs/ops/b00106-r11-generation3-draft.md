@@ -24,3 +24,5 @@ The generation 3 identity is fixed in this draft, distinct from both earlier gen
 4. Merge and deploy only after exact CI, code review, backup, actual authorized migration plan, fresh proof and separate specific Owner approval; keep all flags OFF until new consent is valid. Live recovery is separate from administrative disposition. No PROD change. No Final ACK until independent actual evidence.
 
 Draft only — do not approve/merge/deploy as an implementation ready for live actions.
+
+Draft readback module: fixed existing-R11 bounded event projection hashes complete DB rows on server, checks exact expired claim binding, separately validates consumed V2 ledger using the existing principal guard and readback helper, emits only redacted digest projection. It is not wired to the systemd route and intentionally refuses to assert generation-3 absence under old RLS. Three additional isolated negative/source tests passed; actual authenticated read has not occurred.
