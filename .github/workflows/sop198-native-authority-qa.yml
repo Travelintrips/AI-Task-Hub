@@ -1,0 +1,22 @@
+name: CST-DEV SOP198 native authority QA
+on:
+  pull_request:
+    paths:
+      - 'artifacts/api-server/src/routes/sop198-coordination-qa.ts'
+      - 'scripts/dev/sop198-authority*.sql'
+      - '.github/workflows/sop198-native-authority-qa.yml'
+permissions:
+  contents: read
+jobs:
+  new-authority:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: New disposable PG17 authority cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat scripts/dev/sop198-authority.fixture.sql scripts/dev/sop198-authority.test.sql | docker run --rm -i --network none --memory 256m --cpus 0.25 --pids-limit 64 --user postgres --tmpfs /tmp:rw,size=128m,mode=1777 --entrypoint /bin/sh postgres@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67 -c 'set -eu; cat >/tmp/qa.sql; initdb -D /tmp/sop-pg -A trust --no-locale >/tmp/init.log; pg_ctl -D /tmp/sop-pg -o "-h \"\" -k /tmp" -w start >/tmp/start.log; psql -X -h /tmp -U postgres -d postgres -v ON_ERROR_STOP=1 -f /tmp/qa.sql; pg_ctl -D /tmp/sop-pg -m fast -w stop >/tmp/stop.log'

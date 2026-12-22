@@ -1,0 +1,28 @@
+\set ON_ERROR_STOP on
+INSERT INTO public.ai_tasks VALUES(198,'CST-DEV-QA','WA-2612-6554','SOP GLOBAL — READ FIRST & LOCAL FIRST v1.2.2','SOP ba367396384838cf99d226d2b68236f690011170','new_inquiry');
+SET ROLE sop198_coordinator;
+DO $$BEGIN IF sop198_qa.read_authority()->>'reason' IS DISTINCT FROM 'INDEPENDENT_AUTHORITY_ABSENT_OR_STALE' THEN RAISE EXCEPTION 'missing authority'; END IF; END$$;
+DO $$BEGIN INSERT INTO sop198_qa.clearance(id,recovery_state,active_lease_count,active_migration,independent_readback_verified,leader_clearance_verified) VALUES(gen_random_uuid(),'CLEARED_FOR_NONOVERLAP',0,false,true,true); RAISE EXCEPTION 'forged clearance'; EXCEPTION WHEN insufficient_privilege THEN NULL; END$$;
+RESET ROLE;
+SET ROLE sop198_recovery_attestor;
+INSERT INTO sop198_qa.clearance(id,recovery_state,active_lease_count,active_migration,independent_readback_verified,leader_clearance_verified) VALUES('10000000-0000-4000-8000-000000000198','RECOVERY_RUNNING',1,true,true,true);
+RESET ROLE;
+SET ROLE sop198_owner_authority;
+INSERT INTO sop198_qa.authorization(revision,clearance_id,completed,next_action,global_workers_off,prod_authorized,active_coordinator_count) VALUES(repeat('a',64),'10000000-0000-4000-8000-000000000198',ARRAY[]::text[],'consolidate-runtime-entries',true,false,1);
+RESET ROLE;
+SET ROLE sop198_coordinator;
+DO $$BEGIN IF sop198_qa.reserve_next(repeat('a',64),'10000000-0000-4000-8000-000000000198','consolidate-runtime-entries','sop198:'||repeat('a',64)||':consolidate-runtime-entries')->>'accepted' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'recovery allowed'; END IF; END$$;
+RESET ROLE;
+SET ROLE sop198_recovery_attestor;
+INSERT INTO sop198_qa.clearance(id,recovery_state,active_lease_count,active_migration,independent_readback_verified,leader_clearance_verified) VALUES('20000000-0000-4000-8000-000000000198','CLEARED_FOR_NONOVERLAP',0,false,true,true);
+RESET ROLE;
+SET ROLE sop198_owner_authority;
+INSERT INTO sop198_qa.authorization(revision,clearance_id,completed,next_action,global_workers_off,prod_authorized,active_coordinator_count) VALUES(repeat('b',64),'20000000-0000-4000-8000-000000000198',ARRAY['consolidate-runtime-entries'],'official-review',true,false,1);
+RESET ROLE;
+SET ROLE sop198_coordinator;
+DO $$BEGIN IF sop198_qa.reserve_next(repeat('a',64),'10000000-0000-4000-8000-000000000198','consolidate-runtime-entries','sop198:'||repeat('a',64)||':consolidate-runtime-entries')->>'accepted' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'stale revision admitted'; END IF; END$$;
+DO $$BEGIN IF sop198_qa.reserve_next(repeat('b',64),'20000000-0000-4000-8000-000000000198','consolidate-runtime-entries','sop198:'||repeat('b',64)||':consolidate-runtime-entries')->>'accepted' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'previous PASS step admitted'; END IF; END$$;
+DO $$BEGIN IF sop198_qa.reserve_next(repeat('b',64),'20000000-0000-4000-8000-000000000198','official-review','sop198:'||repeat('b',64)||':official-review')->>'accepted' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'correct step denied'; END IF; END$$;
+DO $$BEGIN IF sop198_qa.reserve_next(repeat('b',64),'20000000-0000-4000-8000-000000000198','official-review','sop198:'||repeat('b',64)||':official-review')->>'accepted' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'duplicate admitted'; END IF; END$$;
+RESET ROLE;
+SELECT 'SOP198_ATOMIC_AUTHORITY_7_OF_7_PASS';
