@@ -412,14 +412,14 @@ export async function reserveReplacementFromAuthenticatedConsent({client,readbac
 export async function reserveReplacementFromAuthenticatedRefresh({client,proof,authority}={}){
  requireSuccessorRuntimeWriter(client);
  const {readRuntimeRefreshReview,requireRuntimeRefreshReview}=await import('./b00106-refresh-review-dispatch.mjs');
- const {requireCurrentBlockedReservationAuthorization}=await import('./b00106-successor-checkpoint-client.mjs');
+ const {requireCurrentBlockedReservationAuthorization,refreshAbsentBlockedReservationAuthorization}=await import('./b00106-successor-checkpoint-client.mjs');
  const {inspectRefreshManifestBinding,appendRefreshConsumptionInReservation}=await import('./b00106-refresh-consumption.mjs');
  const supplied=requireRuntimeRefreshReview(proof);
  const fresh=await readRuntimeRefreshReview({expected:supplied.statement,prNumber:supplied.prNumber,approvalHead:supplied.approvalHead});
  if(fresh.proofSha256!==supplied.proofSha256||fresh.reviewId!==supplied.reviewId||
   fresh.approvalHead!==supplied.approvalHead||fresh.reviewedAt!==supplied.reviewedAt)
   deny('OWNER_REVIEW_CHANGED_BEFORE_RESERVATION');
- const p=requireRuntimeRefreshReview(fresh),current=requireCurrentBlockedReservationAuthorization(authority);
+ const p=requireRuntimeRefreshReview(fresh),current=await refreshAbsentBlockedReservationAuthorization(authority);
  const binding=inspectRefreshManifestBinding(p.statement,current),identity=replacementIdentity();
  const payload=Object.freeze({...current.manifest,...identity,...binding,kind:SUCCESSOR_EVENT_KIND,version:2,scope:'CST-DEV-B00106-REPLACEMENT-REFRESH',
   mergeSha:p.statement.mergeSha,refreshProofDomain:p.statement.kind,refreshProofSha256:p.proofSha256,
@@ -428,7 +428,18 @@ export async function reserveReplacementFromAuthenticatedRefresh({client,proof,a
   refreshApprovalPr:p.prNumber,refreshReviewId:Number(p.reviewId),refreshOwnerId:p.ownerId,
   parentRowSha256:current.manifest.parentRowSha256,historySha256:current.manifest.parentHistorySha256,oldFenceSha256:current.manifest.parentFenceSha256});
  const plan=Object.freeze({identity,payload,reservationSha256:evidenceHash(payload)});
- return writeLockedReplacement({client,plan,beforeInsert:async()=>{requireRuntimeRefreshReview(p);requireCurrentBlockedReservationAuthorization(authority)},afterInsert:async receiptId=>appendRefreshConsumptionInReservation({client,proof:p,authority,receiptId})});
+ // Locked writer remains the only writer; the separate root observer sees
+ // committed state only. If the fresh read fails or any immutable pin changes,
+ // the transaction rolls back, including the reservation event.
+ const refresh=async()=>{
+  const next=await refreshAbsentBlockedReservationAuthorization(current);
+  requireRuntimeRefreshReview(p);
+  inspectRefreshManifestBinding(p.statement,next);
+  requireCurrentBlockedReservationAuthorization(next);
+  return next;
+ };
+ return writeLockedReplacement({client,plan,beforeInsert:async()=>{await refresh()},
+  afterInsert:async receiptId=>appendRefreshConsumptionInReservation({client,proof:p,authority:await refresh(),receiptId})});
 }
 
 async function writeLockedReplacement({client,plan,beforeInsert,afterInsert}){
