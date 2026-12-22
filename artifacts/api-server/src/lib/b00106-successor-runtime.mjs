@@ -35,7 +35,12 @@ async function execute(action,input){
  const replacement=process.env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true';
  if(!p.readCurrentReview||!p.readCurrentSnapshot||!p.withReader)deny('PORTS_NOT_READY');
  if(action==='final-readback')return (replacement?readB00106ReplacementReceiverProof:readB00106SuccessorReceiverProof)({terminal:true});
- if(action==='reserve')return p.reserveConfirmedSuccessor();
+ if(action==='reserve'){
+  if(replacement&&process.env.B00106_REPLACEMENT_CLICK_REVIEW_ENABLED==='true'&&
+   process.env.B00106_SUCCESSOR_SOURCE_MERGE!==process.env.B00106_REPLACEMENT_REFRESH_CONSENT_BASE_SHA)
+   deny('CONSUMED_CONTINUATION_RESERVE_FORBIDDEN');
+  return p.reserveConfirmedSuccessor();
+ }
  const config=b006Admission(process.env);
  if(!config||config.sourceCommit!==p.candidateSha)deny('CONFIGURATION_CHANGED');
  // Establish connections first; obtain the short-lived independent snapshot

@@ -380,15 +380,86 @@ def verify_b00106_refresh_review(data, expected):
         raise Hold("B00106_REFRESH_OWNER_REVIEW_UNAVAILABLE_OR_INVALID") from None
 
 
-def b00106_refresh_transition(before, target, old_spec, new_spec, running, expected, prior_merge_sha=None, disable_only=False):
+# Incident-specific continuation, not a reusable activation or a new consent.
+R11_PRIOR_RELEASE = "a3195ca885d0408ff6f5fa3597463c710c4828ab"
+R11_CONSUMED = {
+    "kind": "CST_DEV_B00106_R11_CONSUMED_CONTINUATION_V1",
+    "reservationReceiptId": "7699bebd-b27e-4a11-96bd-37bc9094021f",
+    "reservationSha256": "7d27a10a8f363f9adb4bc50d86ac46d31dce94434fcd310001b8044067626a63",
+    "refreshProofSha256": "19b84ed8b4fd6c743e6afeb8260ac0c73aa87f1df03224e1142786864ad2570a",
+    "journalSha256": "fee28562990481c8d0e28490a47f1211a6b0b2757b52b0e41d1d8d264893b759",
+}
+R11_OLD_DEPLOYED = "09f67d8481d5915a1d2959caa448bda3ac197fcd"
+R11_HEAD = "ef05f8ad97ce44c5ba7362e3304a5413d4d02b01"
+
+def validate_r11_continuation(data):
+    require(data.get("b00106ConsumedContinuation") == R11_CONSUMED
+            and data.get("priorMergeSha") == R11_PRIOR_RELEASE, "R11_CONTINUATION_EXACT")
+    spec = validate_b00106_refresh_manifest(data.get("b00106RefreshActivation"), data["mergeSha"], R11_OLD_DEPLOYED)
+    st = spec["statement"]
+    require(spec["consentPrNumber"] == 549 and spec["approvalHead"] == R11_HEAD
+            and st["kind"] == B00106_CLICK_KIND and st["consentBaseSha"] == R11_PRIOR_RELEASE
+            and st["manifestSha256"] == "12dc8638b7e586793480a0f1a595bdd33fb15ae7ad83db009995d50f7441c513"
+            and st["exclusionSha256"] == "34653c8fa9a8d723069474e88592082a6caff8504bbd562ac592d5ce8141369d"
+            and st["deadline"] == "2026-12-22T14:47:21.806Z", "R11_CONTINUATION_CONSENT")
+    return spec
+
+def verify_r11_consumed_checkpoint(data, old_manifest):
+    spec = validate_r11_continuation(data)
+    require(old_manifest.get("mergeSha") == R11_PRIOR_RELEASE
+            and old_manifest.get("b00106RefreshActivation") == spec
+            and "b00106ConsumedContinuation" not in old_manifest, "R11_PRIOR_RELEASE_CHANGED")
+    journal = ROOT / "coordinator" / "6e65c1b6-1881-4d1d-9804-ad9a188bfe0a" / "state.json"
+    stamp = protected(journal)
+    require(digest(journal.read_bytes()) == R11_CONSUMED["journalSha256"], "R11_JOURNAL_CHANGED")
+    socket = Path("/run/cst-b00106-recovery/read.sock")
+    for parent in socket.parents:
+        entry = parent.lstat()
+        require(stat.S_ISDIR(entry.st_mode) and entry.st_uid == 0 and not entry.st_mode & 0o022,
+                "R11_SOCKET_ANCESTOR")
+    st = socket.lstat()
+    require(stat.S_ISSOCK(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o002,
+            "R11_SOCKET_CUSTODY")
+    # The root-owned fixed socket independently authenticates the database.
+    # No write/claim endpoint is called, and the complete V2 proof is validated.
+    js = """import {readFileSync} from 'node:fs';
+import {inspectReplacementBlockedReservationCheckpoint} from './artifacts/api-server/src/lib/b00106-successor-checkpoint-client.mjs';
+const p=inspectReplacementBlockedReservationCheckpoint(JSON.parse(readFileSync(0,'utf8')));
+const r=p.reservation,c=r?.refreshConsumption;
+if(p.replacementStatus!=='BLOCKED'||p.replacementAbsenceVerified!==false||
+ p.manifestSha256!=='12dc8638b7e586793480a0f1a595bdd33fb15ae7ad83db009995d50f7441c513'||
+ r?.receiptId!=='7699bebd-b27e-4a11-96bd-37bc9094021f'||
+ r?.reservationSha256!=='7d27a10a8f363f9adb4bc50d86ac46d31dce94434fcd310001b8044067626a63'||
+ c?.proofSha256!=='19b84ed8b4fd6c743e6afeb8260ac0c73aa87f1df03224e1142786864ad2570a'||
+ c?.independentReadback!==true||c.approvalPr!==549||
+ c.approvalHead!=='ef05f8ad97ce44c5ba7362e3304a5413d4d02b01'||
+ Date.parse(c.deadline)<=Date.now())throw Error('R11_CONSUMED_PROOF');
+"""
+    try:
+        raw = output("curl", "-fsS", "--max-time", "25", "--unix-socket",
+                     "/run/cst-b00106-recovery/read.sock", "http://localhost/v1/replacement-blocked-reservation")
+        require(len(raw) <= 16384, "R11_CHECKPOINT_BOUND")
+        subprocess.run(("node", "--input-type=module", "-e", js), input=raw,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=True)
+    except (OSError, subprocess.SubprocessError):
+        raise Hold("R11_CONSUMED_CHECKPOINT_UNAVAILABLE") from None
+    require(stamp == protected(journal), "R11_JOURNAL_CHANGED")
+
+def b00106_refresh_transition(before, target, old_spec, new_spec, running, expected, prior_merge_sha=None, disable_only=False, continuation=None):
+    if continuation is not None:
+        require(continuation == R11_CONSUMED and old_spec == new_spec and old_spec is not None
+                and (running == R11_PRIOR_RELEASE or running == expected)
+                and all(before.get(k) == "true" for k in B00106_REFRESH_ON)
+                and all(before.get(k) == target.get(k) for k in B00106_REFRESH_KEYS if k != B00106_SOURCE_MERGE),
+                "R11_CONTINUATION_TRANSITION")
     if old_spec is not None and new_spec is not None:
-        require(running == expected and old_spec == new_spec, "B00106_REFRESH_NO_REACTIVATION")
+        require((running == expected or continuation == R11_CONSUMED) and old_spec == new_spec, "B00106_REFRESH_NO_REACTIVATION")
     elif old_spec is not None:
         require(new_spec is None, "B00106_REFRESH_NO_REPLACEMENT")
     elif new_spec is not None:
         require(running != expected, "B00106_REFRESH_NO_SAME_SHA_ACTIVATION")
     if new_spec is not None:
-        validate_b00106_refresh_manifest(new_spec, expected, prior_merge_sha or running)
+        validate_b00106_refresh_manifest(new_spec, expected, R11_OLD_DEPLOYED if continuation else (prior_merge_sha or running))
         statement = new_spec["statement"]
         require(statement["candidateSha"] == target.get(SOURCE)
                 and statement["mergeSha"] == target.get(REVIEW+"MERGE"),
@@ -588,6 +659,7 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
         transition_stamp = verify_legacy_replacement_exclusion_backup(prior[field])
     allowed_shapes = (keys, keys | {"job08Activation"},
                       keys | {"b00106RefreshActivation"},
+                      keys | {"b00106RefreshActivation", "b00106ConsumedContinuation"},
                       keys | {"b00106DisableOnly"},
                       keys | {"b00106DisableOnly", "reviewedMergeSha"})
     require(isinstance(data, dict) and set(data) in allowed_shapes
@@ -607,7 +679,10 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
     if "b00106RefreshActivation" in data:
         require("job08Activation" not in data and "b00106DisableOnly" not in data,
                 "HOLD_MULTIPLE_ACTIVATIONS")
-        validate_b00106_refresh_manifest(data["b00106RefreshActivation"], expected, data["priorMergeSha"])
+        if "b00106ConsumedContinuation" in data:
+            validate_r11_continuation(data)
+        else:
+            validate_b00106_refresh_manifest(data["b00106RefreshActivation"], expected, data["priorMergeSha"])
     if "b00106DisableOnly" in data:
         require("job08Activation" not in data and "b00106RefreshActivation" not in data,
                 "HOLD_MULTIPLE_ACTIVATIONS")
@@ -756,10 +831,14 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     new_spec = manifest.get("job08Activation")
     new_b00106 = manifest.get("b00106RefreshActivation")
     new_disable = manifest.get("b00106DisableOnly")
+    continuation = manifest.get("b00106ConsumedContinuation")
     require(not (new_spec is not None and new_b00106 is not None)
             and not (new_disable is not None and (new_spec is not None or new_b00106 is not None)),
             "HOLD_MULTIPLE_ACTIVATIONS")
-    if new_disable is None:
+    if continuation is not None:
+        require(held and new_disable is None and new_spec is None, "R11_CONTINUATION_HOLD_REQUIRED")
+        validate_r11_continuation(manifest)
+    elif new_disable is None:
         require(all(before.get(k) == "false" for k in (
             "AI_TASK_DEV_B00106_EXECUTE", "AI_TASK_DEV_B00106_WORKER_EXECUTE",
             "AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED", "B00106_SUCCESSOR_COORDINATOR_ENABLED",
@@ -782,14 +861,14 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
         previous_overlay_stamp = protected_hold(previous_overlay)
         if running == expected:
             delta = job08_transition(before, before, old_spec, new_spec, running, expected, core)
-            b00106_delta = b00106_refresh_transition(before, before, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"], disable_only=new_disable is not None)
+            b00106_delta = b00106_refresh_transition(before, before, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"], disable_only=new_disable is not None, continuation=continuation)
             b00106_disable_only_transition(before, before, new_disable, manifest, running, expected,
                                            same_release=True)
             validate_hold_env(before, before, delta, b00106_delta,
                               expected if before.get(B00106_SOURCE_MERGE) else None, running,
                               disable_only=new_disable is not None)
             verify_hold_review(manifest, expected)
-            if new_b00106 is not None:
+            if new_b00106 is not None and continuation is None:
                 verify_b00106_refresh_review(manifest, expected)
             require(keys == auth_custody() and authority == hold_authority(before)
                     and core == check_core_off() and stamp == protected_hold(path)
@@ -831,13 +910,15 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     target = {**defaults, **new["environment"]}
     require(auth_state(target, new), "HOLD_AUTH_REQUIRED")
     delta = job08_transition(before, target, old_spec, new_spec, running, expected, core)
-    b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"], disable_only=new_disable is not None)
+    b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"], disable_only=new_disable is not None, continuation=continuation)
     disable_delta = b00106_disable_only_transition(before, target, new_disable, manifest, running, expected)
     validate_hold_env(before, target, delta, b00106_delta, expected, running,
                       disable_only=new_disable is not None)
     require(authority == hold_authority(target), "HOLD_AUTHORITY_CHANGED")
     verify_hold_review(manifest, expected)
-    if new_b00106 is not None:
+    if continuation is not None:
+        verify_r11_consumed_checkpoint(manifest, old_manifest)
+    elif new_b00106 is not None:
         verify_b00106_refresh_review(manifest, expected)
     require(keys == auth_custody() and authority == hold_authority(before)
             and core == check_core_off() and stamp == protected_hold(path) and overlay_stamp == protected_hold(nxt)
