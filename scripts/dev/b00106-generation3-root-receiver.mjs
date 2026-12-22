@@ -4,7 +4,7 @@
 import {join} from 'node:path';
 import {canonicalJson,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {generation3NativeConfig,generation3RuntimeConfigured} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
-import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-atomic-reservation.mjs';
+import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {readSuccessorResultRegistry} from '../../artifacts/api-server/src/lib/b00106-successor-lifecycle.mjs';
 import {inspectGeneration3ReceiverArchive,inspectGeneration3FinalAck} from './b00106-generation3-receiver-candidate.mjs';
 import {readAuthenticatedGeneration3ConsumedStateAndLedger,readAuthenticatedGeneration3OperationalCheckpoint} from './b00106-generation3-consumed-state-reader.mjs';
@@ -28,7 +28,7 @@ export async function readAuthenticatedGeneration3Receiver(terminal=false){
  const checkpoint=terminal?await readAuthenticatedGeneration3ConsumedStateAndLedger(true):await readAuthenticatedGeneration3OperationalCheckpoint();
  const state=terminal?checkpoint:checkpoint.state,reservationPlan=checkpoint.reservation,p=reservationPlan.payload;
  if(state.status!==(terminal?'COMPLETED':'WAITING_FOR_ACK')||state.eventCount!==(terminal?8:6)||
- p.candidateSha!==checkpoint.candidateSha||p.mergeSha!==checkpoint.mergeSha||p.reviewEvidenceSha256!==checkpoint.reviewEvidenceSha256)deny('EXACT_REGISTRY_STATE');
+ p.candidateSha!==checkpoint.candidateSha||p.mergeSha!==checkpoint.mergeSha||p.reviewEvidenceSha256!==checkpoint.reviewEvidenceSha256||p.configSha256!==evidenceHash(config))deny('EXACT_REGISTRY_STATE');
  const plan={successorId:i.bridgeJobId,generation:3,environment:'CST-DEV',candidateSha:p.candidateSha,mergeSha:p.mergeSha,exclusionSha256:p.exclusionSha256,config};
  const dir=join(SUCCESSOR_ACTIVATION_ROOT,'receiver',i.bridgeJobId),phases=['initial','solve','execute'];
  const paths=phases.map(x=>join(dir,x+'.json')).concat(join(dir,'receipt.json'));

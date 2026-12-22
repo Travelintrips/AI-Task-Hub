@@ -1,7 +1,7 @@
 // Separate generation-3 structural receiver/final ACK adapter.
 // No live registry or root custody here: cannot be used to write ACK.
 import {canonicalJson,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
-import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-atomic-reservation.mjs';
+import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {CLICK_KIND} from '../../artifacts/api-server/src/lib/b00106-generation3-click-review.mjs';
 import {inspectSuccessorReceiverArchive} from './b00106-successor-root-receiver.mjs';
 const deny=x=>{throw Error('B00106_GENERATION3_RECEIVER_'+x)};

@@ -1,6 +1,6 @@
 // Structural validation only. Admission is private to the authenticated
 // Unix socket client, and live ACK requires the separate current checkpoint.
-import {generation3Identity} from './b00106-generation3-atomic-reservation.mjs';
+import {generation3Identity} from './b00106-generation3-identity.mjs';
 import {evidenceHash} from './b00106-openai-solution.mjs';
 const deny=()=>{throw Error('B00106_GENERATION3_RECEIVER_CHECKPOINT_BINDING')};
 const ng=['grantsReservation','grantsClaim','grantsExecution','grantsResult','grantsAck'];

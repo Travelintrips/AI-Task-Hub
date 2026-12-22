@@ -557,6 +557,6 @@ export function createGeneration3LifecycleRuntime({client,authority}={}){
  const a=requireB00106Generation3OperationalCheckpoint(authority);
  requireGeneration3RuntimeWriter(client);
  const config=generation3NativeConfig(process.env);
- if(!config)DENY('GENERATION3_NATIVE_CONFIG');
+ if(!config||evidenceHash(config)!==a.reservation.payload.configSha256)DENY('GENERATION3_NATIVE_CONFIG');
  return createLifecycle({client,config,authority:a,replacementPlan:a.reservation},true,true);
 }
