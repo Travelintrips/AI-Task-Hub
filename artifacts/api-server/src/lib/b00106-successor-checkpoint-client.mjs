@@ -11,7 +11,7 @@ import {SUCCESSOR_ACTION,successorAuthorizationManifest,inspectSuccessorParentFa
 import {PARENT_GUARD_SOURCE_SHA} from './b00106-parent-database-fence.mjs';
 import {evidenceHash,b006Admission} from './b00106-openai-solution.mjs';
 import {successorReviewSettings,isB00106SuccessorLiveEnabled,isB00106ReplacementOtpLiveEnabled,isB00106ReplacementLiveEnabled,isB00106ReplacementRefreshLiveEnabled} from './b00106-successor-runtime-gate.mjs';
-import {requireB00106RecoveryGithubReview} from './b00106-recovery-github-review.mjs';
+import {requireB00106RecoveryGithubReview,refreshExactB00106RecoveryGithubReview} from './b00106-recovery-github-review.mjs';
 import {REPLACEMENT_ID,REPLACEMENT_ACTION,REPLACEMENT_SCOPE_SHA256,replacementIdentity} from './b00106-replacement-generation.mjs';
 const SOCKET='/run/cst-b00106-recovery/read.sock';
 const deny=x=>{throw Error('B00106_SUCCESSOR_CHECKPOINT_'+x)};
@@ -309,9 +309,13 @@ export function requireSameAbsentRefreshCheckpoint(previous,fresh){
 export async function refreshAbsentBlockedReservationAuthorization(authority){
  if(!isB00106ReplacementRefreshLiveEnabled()||!replacementReservationAdmitted.has(authority?.checkpoint))
   deny('AUTHENTICATED_BLOCKED_RESERVATION_REQUIRED');
+ // Full reservation may outlast the 30-second technical-review admission
+ // even while each database observation is fresh. Re-read the identical
+ // review before the fixed socket so neither freshness limit is extended.
+ const reviewEvidence=await refreshExactB00106RecoveryGithubReview(authority.reviewEvidence,successorReviewSettings());
  const checkpoint=await readB00106ReplacementBlockedReservationCheckpoint();
  requireSameAbsentRefreshCheckpoint(authority.checkpoint,checkpoint);
- return requireCurrentBlockedReservationAuthorization({checkpoint,reviewEvidence:authority.reviewEvidence});
+ return requireCurrentBlockedReservationAuthorization({checkpoint,reviewEvidence});
 }
 export async function readB00106ReplacementStateHostCheckpoint(){
  if(arguments.length!==0||!isB00106ReplacementLiveEnabled())deny('REPLACEMENT_STATE_DEFAULT_OFF');

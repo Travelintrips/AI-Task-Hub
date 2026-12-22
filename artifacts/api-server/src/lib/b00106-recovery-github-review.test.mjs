@@ -222,3 +222,35 @@ test('independent HOLD requires exact merge CI separately from candidate CI',()=
   assert.throws(()=>inspectIndependentDevMergeChecks(merge,altered),/DEV_HOLD_MERGE_/);
  }
 });
+
+import {refreshExactB00106RecoveryGithubReview as refreshExact} from './b00106-recovery-github-review.mjs';
+test('reservation crossing 30 seconds fails old review; exact fresh reread succeeds without widening TTL',async t=>{
+ const a=authTest(t,{enabled:'false'});let now=Date.parse('2026-12-22T09:26:00Z');t.mock.method(Date,'now',()=>now);
+ const original=await read(settings);now+=31001;
+ assert.throws(()=>requireReview(original,settings),/AUTHENTICATED_CURRENT_REVIEW_REQUIRED/);
+ const fresh=await refreshExact(original,settings);assert.notEqual(fresh,original);assert.deepEqual(fresh,original);
+ assert.equal(requireReview(fresh,settings),fresh);assert.equal(a.counts().gets,6);
+ now+=31001;assert.throws(()=>requireReview(fresh,settings),/AUTHENTICATED_CURRENT_REVIEW_REQUIRED/);
+ const second=await refreshExact(original,settings);assert.equal(requireReview(second,settings),second);assert.equal(a.counts().gets,9);
+});
+test('exact refresh fails closed for fabricated, changed, dismissed or unavailable review',async t=>{
+ const a=authTest(t,{enabled:'false'});const original=await read(settings);
+ await assert.rejects(refreshExact({...original},settings),/AUTHENTICATED_REVIEW_ANCHOR_REQUIRED/);
+ await assert.rejects(refreshExact(original,{...settings,expectedMergeSha:'f'.repeat(40)}),/AUTHENTICATED_REVIEW_ANCHOR_REQUIRED/);
+ a.data.reviews[0].id=99;await assert.rejects(refreshExact(original,settings),/REVIEW_CHANGED_DURING_REFRESH/);
+ a.data.reviews[0].state='DISMISSED';await assert.rejects(refreshExact(original,settings),/DISTINCT_EXACT_APPROVAL_REQUIRED/);
+});
+
+import {reconcileBlockedReservationOnce} from './b00106-blocked-reservation-flow.mjs';
+test('simulated 46-second reservation refreshes exact review at both locked fences and independent readback',async t=>{
+ const a=authTest(t,{enabled:'false'});let now=Date.parse('2026-12-22T09:26:00Z');t.mock.method(Date,'now',()=>now);
+ const anchor=await read(settings);let observations=0,writes=0,committed=false;
+ const result=await reconcileBlockedReservationOnce({reserve:true,
+  observe:async()=>{const review=observations++===0?anchor:await refreshExact(anchor,settings);requireReview(review,settings);return {checkpoint:{replacementAbsenceVerified:!committed}}},
+  readConsent:async()=>{now+=12000;return {exact:true}},
+  writeOnce:async()=>{writes++;now+=12000;requireReview(await refreshExact(anchor,settings),settings);now+=11000;
+   assert.throws(()=>requireReview(anchor,settings),/AUTHENTICATED_CURRENT_REVIEW_REQUIRED/);
+   requireReview(await refreshExact(anchor,settings),settings);now+=11000;committed=true;return {receipt:'fixture'}},
+  match:({checkpoint},receipt)=>{assert.equal(checkpoint.replacementAbsenceVerified,false);return receipt}});
+ assert.deepEqual(result,{receipt:'fixture'});assert.equal(writes,1);assert.equal(observations,2);assert.equal(a.counts().gets,12);
+});
