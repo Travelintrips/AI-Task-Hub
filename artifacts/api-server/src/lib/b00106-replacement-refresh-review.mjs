@@ -29,13 +29,17 @@ const id=x=>Number.isSafeInteger(x)&&x>0;
 const exact=(x,keys)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const need=(ok,code)=>{if(!ok)throw Error('B00106_REPLACEMENT_REFRESH_'+code)};
 const iso=x=>typeof x==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(x)&&Number.isFinite(Date.parse(x));
-export function replacementRefreshStatement(input,now=Date.now()){
+export function replacementRefreshScope(input){
  need(exact(input,KEYS)&&Object.entries(fixed).every(([k,v])=>input[k]===v),'FIXED_SCOPE');
  need(sha(input.deployedSha,40)&&sha(input.consentBaseSha,40)&&sha(input.candidateSha,40)&&sha(input.mergeSha,40)&&
   input.candidateSha!==fixed.priorCandidateSha&&input.candidateSha!==input.mergeSha,'RELEASE_BINDING');
  need(dynamic.filter(k=>k.endsWith('Sha256')).every(k=>sha(input[k],64))&&input.manifestSha256!==fixed.priorManifestSha256,'FRESH_MANIFEST');
- need(iso(input.deadline)&&Date.parse(input.deadline)>now+120000&&Date.parse(input.deadline)<=now+30*60000,'WINDOW');
  return Object.freeze(Object.fromEntries(KEYS.map(k=>[k,input[k]])));
+}
+export function replacementRefreshStatement(input,now=Date.now()){
+ const result=replacementRefreshScope(input);
+ need(iso(result.deadline)&&Date.parse(result.deadline)>now+120000&&Date.parse(result.deadline)<=now+30*60000,'WINDOW');
+ return result;
 }
 const owner=u=>u?.id===OWNER_ID&&u?.login?.toLowerCase()===OWNER_LOGIN&&u?.type==='User';
 const sameBody=(body,want)=>{
