@@ -250,3 +250,40 @@ focused local integration of the actual HTTP response path, non-mutating
 diagnostic proof and reviewed no-effect disposition; do not repeat
 previous PASS tests except mandatory exact-SHA CI. No claim, execution,
 ACK, database modification, migration or PROD change authorized here.
+
+### R10 PostgreSQL binding diagnosis and atomic V2 pair (2026-12-22)
+
+Independent CST-DEV PostgreSQL log readback at 10:17:56.868Z reports
+`B00106 refresh: reservation binding mismatch`. At 10:17:57.100Z
+PostgreSQL reports no transaction in progress. Independent read-only
+catalog observation: event received_at default now(); ledger consumed_at
+default clock_timestamp(); installed reviewed V2 trigger fingerprint
+84e7aaf2e3115020321b04ac27f4fc14. Historical immutable OTP SELECT returns
+one exact digest-matching row. The trigger demands a maximum five-second
+event/consumption distance. The disposable legacy fixture used
+clock_timestamp() for the event and immediate inserts, unlike actual DEV.
+With the actual now() default and a six-second pre-insert delay, the same
+trigger exception reproduces and all three rows roll back. The exact
+historical failing subexpression cannot be recovered from the generic
+exception; the reproducible timestamp defect suffices to reject the old path.
+
+V2 now validates authenticated review, fresh checkpoint, immutable OTP
+history, writer identity and all original locks before a single SQL CTE
+that inserts the fixed BLOCKED job, event with explicit clock_timestamp(),
+and consumption with its existing wall-time default. The same statement
+returns the paired receipt only. Trigger, five-second limit, four-hour
+consent, immutable historical evidence and role/RLS constraints are
+unchanged. No schema migration or default change. Old V1 path retained;
+legacy append must reject V2. Never retry uncertain outcomes; independently
+verify reservation and ledger before claim. Local socket-only PG17
+fixture with actual now() default reproduces denial; new pair after
+six-second delay passes; mismatch/expiry roll back all rows, duplicate
+produces no new rows. Fixture uses actual runtime SQL and parameter
+builder, not a reimplemented insert. No active database writes in QA.
+
+R10 journal remains immutable until reviewed exact merge and verified
+PR #547 disable-only runtime; the incident-specific disposition checks
+closed consent, exact journal, all three historical archives, root
+absence and dedicated TLS zero consumption before one-time archive.
+This code review is not consent for a new reservation. PROD unchanged; global
+workers/dispatcher remain OFF. No JOB-05 or Final ACK claim.

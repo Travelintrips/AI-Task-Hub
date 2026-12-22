@@ -97,3 +97,19 @@ test('NEW consent V2 persisted window and independent ledger require exact domai
  c.proofDomain=domain;c.consumedAt=c.deadline;
  await assert.rejects(readRefreshConsumptionInTransaction({client,expected}),/EXACT_READBACK/);
 });
+
+test('V2 atomic pair builder pins exact identity, review and scope without granting authority',async()=>{
+ const {v2AtomicReservationParameters,insertV2ReservationAndConsumption}=await import('./b00106-refresh-consumption.mjs');
+ const domain='CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V2';
+ const payload={...event.payload,refreshProofDomain:domain,refreshDeadline:'2026-12-21T14:00:00.000Z'};
+ const st={...statement,kind:domain,manifestSha256:payload.authorizationManifestSha256,priorConfirmationRecordSha256:payload.priorConfirmationRecordSha256,candidateSha:payload.candidateSha,mergeSha:payload.mergeSha,deployedSha:payload.refreshDeployedSha,consentBaseSha:payload.refreshConsentBaseSha,deadline:payload.refreshDeadline};
+ const proof={proofSha256:payload.refreshProofSha256,approvalHead:payload.refreshApprovalHead,prNumber:payload.refreshApprovalPr,reviewId:payload.refreshReviewId,ownerId:payload.refreshOwnerId,reviewedAt:payload.refreshReviewedAt};
+ const plan={identity,payload,reservationSha256:evidenceHash(payload)};
+ const args=v2AtomicReservationParameters({statement:st,proof,plan});
+ assert.equal(args.length,28);assert.equal(args[0],identity.bridgeJobId);assert.equal(args[5],proof.proofSha256);assert.equal(args[27],domain);
+ for(const patch of [{refreshProofSha256:'0'.repeat(64)},{refreshApprovalPr:123},{grantsExecution:true},{refreshDeadline:'2026-12-21T15:00:00.000Z'}]){
+  const changed={...payload,...patch};assert.throws(()=>v2AtomicReservationParameters({statement:st,proof,plan:{...plan,payload:changed,reservationSha256:evidenceHash(changed)}}),/ATOMIC_PAIR_BINDING/);
+ }
+ assert.throws(()=>v2AtomicReservationParameters({statement:st,proof,plan:{...plan,identity:{...identity,bridgeJobId:'forged'}}}),/ATOMIC_PAIR_BINDING/);
+ let n=0;await assert.rejects(insertV2ReservationAndConsumption({client:{query:async()=>{n++}},proof,authority:{},plan}));assert.equal(n,0);
+});

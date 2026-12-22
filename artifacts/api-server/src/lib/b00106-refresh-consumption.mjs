@@ -2,6 +2,7 @@
 // Reachable only behind the reviewed runtime gates; the one-shot ledger never
 // independently grants a claim, execution, worker activation or ACK.
 import {evidenceHash} from './b00106-openai-solution.mjs';
+import {replacementIdentity} from './b00106-replacement-generation.mjs';
 import {requireSuccessorRuntimeWriter,requireSuccessorDirectTls} from './b00106-successor-db-client.mjs';
 import {requireCurrentBlockedReservationAuthorization} from './b00106-successor-checkpoint-client.mjs';
 import {requireRuntimeRefreshReview} from './b00106-refresh-review-dispatch.mjs';
@@ -34,7 +35,7 @@ export function inspectRefreshManifestBinding(statement,{manifest:m,manifestSha2
 // This adapter is called only from the prospective reviewed writer after
 // locking old history, checking predecessor and collision, and inserting
 // the fixed blocked reservation event within the same open transaction.
-export async function appendRefreshConsumptionInReservation({client,proof,authority,receiptId}={}){
+async function validateRefreshBeforeInsert({client,proof,authority}={}){
  requireSuccessorRuntimeWriter(client);
  const s=requireRuntimeRefreshReview(proof).statement;
  const current=requireCurrentBlockedReservationAuthorization(authority);
@@ -63,14 +64,65 @@ export async function appendRefreshConsumptionInReservation({client,proof,author
  if(result.rowCount!==1||!c||evidenceHash({...c,confirmed_at:norm(c.confirmed_at)})!==s.priorConfirmationRecordSha256)fail('IMMUTABLE_OTP_HISTORY_CHANGED');
  requireRuntimeRefreshReview(proof);
  requireCurrentBlockedReservationAuthorization(authority);
- const isV2=s.kind===REFRESH_V2;
+ return s;
+}
+export async function appendRefreshConsumptionInReservation({client,proof,authority,receiptId}={}){
+ const s=await validateRefreshBeforeInsert({client,proof,authority});
+ if(s.kind===REFRESH_V2)fail('V2_ATOMIC_PAIR_REQUIRED');
  const r=await client.query(`INSERT INTO ai_task_bridge.b00106_replacement_refresh_consumption
- (${isV2?'proof_domain,':''}replacement_id,receipt_id,proof_sha256,manifest_sha256,prior_confirmation_sha256,candidate_sha,merge_sha,approval_head,approval_pr,review_id,owner_id,reviewed_at,deadline,
+ (replacement_id,receipt_id,proof_sha256,manifest_sha256,prior_confirmation_sha256,candidate_sha,merge_sha,approval_head,approval_pr,review_id,owner_id,reviewed_at,deadline,
   authorization_scope,max_reservations,max_initial_claims,max_failures,max_recovery_claims,max_solutions,max_results,max_final_acks,max_acceptances,global_workers,production_changes)
- VALUES(${isV2?'$25,':''}$1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::timestamptz,$13::timestamptz,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
- RETURNING replacement_id::text`,[ID,receiptId,proof.proofSha256,s.manifestSha256,s.priorConfirmationRecordSha256,s.candidateSha,s.mergeSha,proof.approvalHead,proof.prNumber,proof.reviewId,proof.ownerId,proof.reviewedAt,s.deadline,s.authorizationScope,s.maxReservations,s.maxInitialClaims,s.maxFailures,s.maxRecoveryClaims,s.maxSolutions,s.maxResults,s.maxFinalAcks,s.maxAcceptances,s.globalWorkers,s.productionChanges,...(isV2?[s.kind]:[])]);
+ VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::timestamptz,$13::timestamptz,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+ RETURNING replacement_id::text`,[ID,receiptId,proof.proofSha256,s.manifestSha256,s.priorConfirmationRecordSha256,s.candidateSha,s.mergeSha,proof.approvalHead,proof.prNumber,proof.reviewId,proof.ownerId,proof.reviewedAt,s.deadline,s.authorizationScope,s.maxReservations,s.maxInitialClaims,s.maxFailures,s.maxRecoveryClaims,s.maxSolutions,s.maxResults,s.maxFinalAcks,s.maxAcceptances,s.globalWorkers,s.productionChanges]);
  if(r.rowCount!==1||r.rows[0]?.replacement_id!==ID)fail('INSERT_RECEIPT');
  return Object.freeze({replacementId:ID,receiptId,proofSha256:proof.proofSha256,independentReadback:false,grantsClaim:false,grantsExecution:false,grantsAck:false});
+}
+// V2 must pair the actual event and consent row in one database statement.
+// The deployed event default is transaction time (now()), while the ledger
+// uses wall time. Do not widen the trigger or backdate either timestamp.
+// Explicit event wall time plus the ledger's existing wall-time default
+// eliminates network or review latency between these two inserts.
+export const V2_ATOMIC_RESERVATION_SQL=`
+WITH reserved AS (
+ INSERT INTO ai_task_bridge.jobs(id,source,external_id,idempotency_key,title,status)
+ VALUES($1::uuid,'OPENCLAW',$2,$3,'B001-06 distinct successor (reserved)','BLOCKED')
+ ON CONFLICT(source,idempotency_key) DO NOTHING RETURNING id
+), receipt AS (
+ INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender,payload,received_at)
+ SELECT id,$4,'B00106_SUCCESSOR_RESERVED','cst-dev-successor-producer',$5::jsonb,clock_timestamp() FROM reserved
+ RETURNING id,job_id,received_at
+), consumption AS (
+ INSERT INTO ai_task_bridge.b00106_replacement_refresh_consumption
+ (proof_domain,replacement_id,receipt_id,proof_sha256,manifest_sha256,prior_confirmation_sha256,candidate_sha,merge_sha,approval_head,approval_pr,review_id,owner_id,reviewed_at,deadline,
+  authorization_scope,max_reservations,max_initial_claims,max_failures,max_recovery_claims,max_solutions,max_results,max_final_acks,max_acceptances,global_workers,production_changes)
+ SELECT $28,job_id,id,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::timestamptz,$16::timestamptz,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27 FROM receipt
+ RETURNING replacement_id,receipt_id
+)
+SELECT r.id::text AS "receiptId",r.job_id::text AS "successorId",r.received_at AS "receivedAt"
+FROM receipt r JOIN consumption c ON c.receipt_id=r.id AND c.replacement_id=r.job_id`;
+
+// Pure parameter builder: no admitted authority and no database operation.
+export function v2AtomicReservationParameters({statement:s,proof,plan}={}){
+ const i=replacementIdentity(),p=plan?.payload;
+ // The same fixed identity, manifest, owner proof and no-grant scope remain
+ // mandatory. The deferred database trigger rechecks the entire pair.
+ if(s?.kind!==REFRESH_V2||!proof||!plan?.identity||!same(i,plan.identity)||!p||
+  plan.reservationSha256!==evidenceHash(p)||p.refreshProofSha256!==proof.proofSha256||
+  p.authorizationManifestSha256!==s.manifestSha256||p.refreshProofDomain!==s.kind||
+  p.refreshApprovalHead!==proof.approvalHead||p.refreshApprovalPr!==proof.prNumber||
+  String(p.refreshReviewId)!==String(proof.reviewId)||p.refreshOwnerId!==proof.ownerId||
+  p.refreshReviewedAt!==proof.reviewedAt||p.refreshDeadline!==s.deadline||
+  p.refreshDeployedSha!==s.deployedSha||p.refreshConsentBaseSha!==s.consentBaseSha||
+  p.grantsClaim!==false||p.grantsExecution!==false||p.grantsAck!==false)fail('ATOMIC_PAIR_BINDING');
+ return [i.bridgeJobId,i.externalId,i.idempotencyKey,i.reservationEventId,JSON.stringify(p),
+  proof.proofSha256,s.manifestSha256,s.priorConfirmationRecordSha256,s.candidateSha,s.mergeSha,proof.approvalHead,proof.prNumber,proof.reviewId,proof.ownerId,proof.reviewedAt,s.deadline,
+  s.authorizationScope,s.maxReservations,s.maxInitialClaims,s.maxFailures,s.maxRecoveryClaims,s.maxSolutions,s.maxResults,s.maxFinalAcks,s.maxAcceptances,s.globalWorkers,s.productionChanges,s.kind];
+}
+export async function insertV2ReservationAndConsumption({client,proof,authority,plan}={}){
+ const statement=await validateRefreshBeforeInsert({client,proof,authority});
+ const r=await client.query(V2_ATOMIC_RESERVATION_SQL,v2AtomicReservationParameters({statement,proof,plan}));
+ if(r.rowCount!==1||r.rows?.length!==1||r.rows[0].successorId!==ID)fail('ATOMIC_PAIR_RECEIPT');
+ return r;
 }
 // Separate authenticated reader, no retry and no writes.
 const scopeKeys=['authorizationScope','maxReservations','maxInitialClaims','maxFailures','maxRecoveryClaims','maxSolutions','maxResults','maxFinalAcks','maxAcceptances','globalWorkers','productionChanges'];
