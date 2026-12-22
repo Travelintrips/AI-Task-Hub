@@ -389,12 +389,17 @@ R11_CONSUMED = {
     "refreshProofSha256": "19b84ed8b4fd6c743e6afeb8260ac0c73aa87f1df03224e1142786864ad2570a",
     "journalSha256": "fee28562990481c8d0e28490a47f1211a6b0b2757b52b0e41d1d8d264893b759",
 }
+R11_RECONCILED_RELEASE = "a98ba059e2bd2dbb2c78a5a04728c0e3ab02a801"
+R11_RECONCILED = {**R11_CONSUMED, "kind": "CST_DEV_B00106_R11_CONSUMED_CONTINUATION_V2",
+                  "journalSha256": "fad2bbe78635fab24783c7c2eb6fb8f5f7c93f48f497fa8d3a5cbf0e5a94a845"}
 R11_OLD_DEPLOYED = "09f67d8481d5915a1d2959caa448bda3ac197fcd"
 R11_HEAD = "ef05f8ad97ce44c5ba7362e3304a5413d4d02b01"
 
 def validate_r11_continuation(data):
-    require(data.get("b00106ConsumedContinuation") == R11_CONSUMED
-            and data.get("priorMergeSha") == R11_PRIOR_RELEASE, "R11_CONTINUATION_EXACT")
+    continuation = data.get("b00106ConsumedContinuation")
+    require((continuation == R11_CONSUMED and data.get("priorMergeSha") == R11_PRIOR_RELEASE)
+            or (continuation == R11_RECONCILED and data.get("priorMergeSha") == R11_RECONCILED_RELEASE),
+            "R11_CONTINUATION_EXACT")
     spec = validate_b00106_refresh_manifest(data.get("b00106RefreshActivation"), data["mergeSha"], R11_OLD_DEPLOYED)
     st = spec["statement"]
     require(spec["consentPrNumber"] == 549 and spec["approvalHead"] == R11_HEAD
@@ -406,12 +411,16 @@ def validate_r11_continuation(data):
 
 def verify_r11_consumed_checkpoint(data, old_manifest):
     spec = validate_r11_continuation(data)
-    require(old_manifest.get("mergeSha") == R11_PRIOR_RELEASE
-            and old_manifest.get("b00106RefreshActivation") == spec
-            and "b00106ConsumedContinuation" not in old_manifest, "R11_PRIOR_RELEASE_CHANGED")
+    continuation = data["b00106ConsumedContinuation"]
+    require(old_manifest.get("b00106RefreshActivation") == spec
+            and ((continuation == R11_CONSUMED and old_manifest.get("mergeSha") == R11_PRIOR_RELEASE
+                  and "b00106ConsumedContinuation" not in old_manifest)
+                 or (continuation == R11_RECONCILED and old_manifest.get("mergeSha") == R11_RECONCILED_RELEASE
+                     and old_manifest.get("b00106ConsumedContinuation") == R11_CONSUMED)),
+            "R11_PRIOR_RELEASE_CHANGED")
     journal = ROOT / "coordinator" / "6e65c1b6-1881-4d1d-9804-ad9a188bfe0a" / "state.json"
     stamp = protected(journal)
-    require(digest(journal.read_bytes()) == R11_CONSUMED["journalSha256"], "R11_JOURNAL_CHANGED")
+    require(digest(journal.read_bytes()) == continuation["journalSha256"], "R11_JOURNAL_CHANGED")
     socket = Path("/run/cst-b00106-recovery/read.sock")
     for parent in socket.parents:
         entry = parent.lstat()
@@ -447,13 +456,13 @@ if(p.replacementStatus!=='BLOCKED'||p.replacementAbsenceVerified!==false||
 
 def b00106_refresh_transition(before, target, old_spec, new_spec, running, expected, prior_merge_sha=None, disable_only=False, continuation=None):
     if continuation is not None:
-        require(continuation == R11_CONSUMED and old_spec == new_spec and old_spec is not None
-                and (running == R11_PRIOR_RELEASE or running == expected)
+        require(continuation in (R11_CONSUMED, R11_RECONCILED) and old_spec == new_spec and old_spec is not None
+                and (running == (R11_PRIOR_RELEASE if continuation == R11_CONSUMED else R11_RECONCILED_RELEASE) or running == expected)
                 and all(before.get(k) == "true" for k in B00106_REFRESH_ON)
                 and all(before.get(k) == target.get(k) for k in B00106_REFRESH_KEYS if k != B00106_SOURCE_MERGE),
                 "R11_CONTINUATION_TRANSITION")
     if old_spec is not None and new_spec is not None:
-        require((running == expected or continuation == R11_CONSUMED) and old_spec == new_spec, "B00106_REFRESH_NO_REACTIVATION")
+        require((running == expected or continuation in (R11_CONSUMED, R11_RECONCILED)) and old_spec == new_spec, "B00106_REFRESH_NO_REACTIVATION")
     elif old_spec is not None:
         require(new_spec is None, "B00106_REFRESH_NO_REPLACEMENT")
     elif new_spec is not None:

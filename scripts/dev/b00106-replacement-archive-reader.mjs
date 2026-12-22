@@ -164,7 +164,7 @@ function inspectReplacementExclusion({receipt,rootPlan,archiveFacts,now=Date.now
 const R11_CUSTODY=Object.freeze({
  exclusion:'34653c8fa9a8d723069474e88592082a6caff8504bbd562ac592d5ce8141369d',
  original:'e0f290149d2cec763cc68a4853774bd3ee0940aefc5aaef6548c0c956a297cce',
- renewal:'d48b77b36d9631525ea5ac77601d1db6919ec10d87df6939ec890b6459184b43',
+ renewal:'7dbe272623319f49b72220b0f0d990d2f16955baaf11a3577b2bef454c09d865',
  receiptId:'7699bebd-b27e-4a11-96bd-37bc9094021f',
  reservation:'7d27a10a8f363f9adb4bc50d86ac46d31dce94434fcd310001b8044067626a63',
  proof:'19b84ed8b4fd6c743e6afeb8260ac0c73aa87f1df03224e1142786864ad2570a',
@@ -252,7 +252,7 @@ async function readOperationalReplacement(reserved,reservationOnly=false){
  if(reserved&&!reservationOnly&&evidenceHash(bytes)===R11_CUSTODY.exclusion){
   const dir=SUCCESSOR_ACTIVATION_ROOT+'/'+R11_CUSTODY.directory;
   const original=await readSuccessorRootProtectedFile(dir+'/dell-independent-audit-full-r11.json',32768);
-  const renewal=await readSuccessorRootProtectedFile(dir+'/dell-independent-audit-renewal-r11.json',32768);
+  const renewal=await readSuccessorRootProtectedFile(dir+'/dell-independent-audit-renewal2-r11.json',32768);
   custodyRenewal={original,renewal};
  }
  return readArchive(true,{...root,receipt,review,settings,reserved,reservationOnly,custodyRenewal});

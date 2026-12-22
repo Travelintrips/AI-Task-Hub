@@ -300,13 +300,23 @@ export async function observeSuccessorResultFixture({client,config,observed,allo
   admittedReceiver.set(proof,{client,config,allowReconciledFixture:allowReconciledFixture===true,replacementPlan});return proof;
  },true,false,replacementPlan);
 }
-function createLifecycle({client,config,consentReadback,refreshConsentReadback,authority,allowReconciledFixture=false,replacementPlan=null}={},live=false){
+// The independent reader, live writer and both snapshots must agree on the
+// exact immutable reservation; callers cannot supply an alternative job.
+export function assertReplacementLockedRefresh({before,after,lockedStatus,lockedReceiptId,lockedReservationHash}={}){
+ if(!before||!after||!same(before.reservation,after.reservation)||
+  before.manifestSha256!==after.manifestSha256||
+  before.checkpoint.replacementStatus!==after.checkpoint.replacementStatus||
+  after.checkpoint.replacementStatus!==lockedStatus||after.reservation.receiptId!==lockedReceiptId||
+  after.reservation.reservationSha256!==lockedReservationHash)DENY('LIVE_REPLACEMENT_HOST_STATE_CHANGED');
+ return after;
+}
+function createLifecycle({client,config,consentReadback,refreshConsentReadback,authority,refreshAuthority,allowReconciledFixture=false,replacementPlan=null}={},live=false){
  const liveReplacement=live&&replacementPlan!==null;
  if(replacementPlan){
   if(allowReconciledFixture)DENY('REPLACEMENT_FIXTURE_DEFAULT_OFF');
   if(liveReplacement){
    const a=requireCurrentReplacementStateAuthorization(authority);
-   if(a.reservation!==replacementPlan)DENY('AUTHENTICATED_REPLACEMENT_STATE_REQUIRED');
+   if(a.reservation!==replacementPlan||typeof refreshAuthority!=='function')DENY('AUTHENTICATED_REPLACEMENT_STATE_REQUIRED');
   }else replacementGate(replacementPlan);
  }
  if(allowReconciledFixture===true){if(live)DENY('RECONCILED_FIXTURE_DEFAULT_OFF');reconciledFixtureGate()}
@@ -317,10 +327,17 @@ function createLifecycle({client,config,consentReadback,refreshConsentReadback,a
  return tx(client,async c=>{
   const s=await load(c,config,{lock:true,terminal:true,allowReconciledFixture:!live&&allowReconciledFixture===true,replacementPlan,liveReplacement});
   if(liveReplacement){
-   const a=requireCurrentReplacementStateAuthorization(authority);
-   if(a.checkpoint.replacementStatus!==s.j.status||a.reservation.reservationSha256!==s.plan.reservationSha256||
-    a.reservation.receiptId!==s.events[0].id)DENY('LIVE_REPLACEMENT_HOST_STATE_CHANGED');
-   if(s.events.length>1)await requireDurableReplacementRefreshConsentLive(c,s.plan,s.events[0],s.events[1],authority,refreshConsentReadback);
+   // Do not re-use the pre-lock clock value. The old admitted checkpoint was
+   // validated in the factory; only its immutable binding is retained here.
+   const prior={checkpoint:authority.checkpoint,manifestSha256:authority.checkpoint.manifestSha256,reservation:replacementPlan};
+   const refreshed=await refreshAuthority();
+   const a=requireCurrentReplacementStateAuthorization(refreshed?.authority);
+   assertReplacementLockedRefresh({before:prior,after:a,lockedStatus:s.j.status,
+    lockedReceiptId:s.events[0].id,lockedReservationHash:s.plan.reservationSha256});
+   authority=refreshed.authority;refreshConsentReadback=refreshed.refreshConsentReadback;
+   // Also validate the independently authenticated ledger for event-count 1
+   // before preflight or initial claim. This issues no additional write.
+   await requireDurableReplacementRefreshConsentLive(c,s.plan,s.events[0],s.events[1],authority,refreshConsentReadback);
   }else if(live){
    const a=requireCurrentSuccessorAuthorization(authority);
    if(a.checkpoint.successor?.id!==s.j.id||a.checkpoint.successor.status!==s.j.status||

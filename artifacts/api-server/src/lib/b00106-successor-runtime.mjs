@@ -56,12 +56,20 @@ async function execute(action,input){
   const authority={checkpoint,reviewEvidence,authorizationManifest};
   if(replacement)requireCurrentReplacementStateAuthorization(authority);else requireCurrentSuccessorAuthorization(authority);
   let consentReadback,refreshConsentReadback;
-  if(reader){
-   if(replacement)refreshConsentReadback=await readB00106AuthenticatedReplacementRefreshConsent({client:reader,checkpoint,reviewEvidence});
-   else consentReadback=await readB00106AuthenticatedSuccessorConsent({client:reader,...authority});
-  }
+  if(reader&&!replacement)consentReadback=await readB00106AuthenticatedSuccessorConsent({client:reader,...authority});
   if(replacement?!checkpoint.reservation:!checkpoint.successor)deny('RESERVATION_REQUIRED');
-  const runtime=(replacement?createReplacementLifecycleRuntime:createSuccessorLifecycleRuntime)({client:writer,config,consentReadback,refreshConsentReadback,authority});
+  // The initial checkpoint pins the immutable reservation. The DB lock/load
+  // can consume its five-second window, so reacquire from the independent
+  // root socket AFTER lock/load, then authenticate the same ledger via the
+  // separate read-only connection. No extension of the five-second threshold.
+  const refreshAuthority=replacement?async()=>{
+   const fresh=await readB00106ReplacementStateHostCheckpoint();
+   const next={checkpoint:fresh,reviewEvidence,authorizationManifest:fresh.manifest};
+   requireCurrentReplacementStateAuthorization(next);
+   const proof=await readB00106AuthenticatedReplacementRefreshConsent({client:reader,checkpoint:fresh,reviewEvidence});
+   return {authority:next,refreshConsentReadback:proof};
+  }:undefined;
+  const runtime=(replacement?createReplacementLifecycleRuntime:createSuccessorLifecycleRuntime)({client:writer,config,consentReadback,refreshConsentReadback,authority,refreshAuthority});
   if(action==='complete')return await runtime.complete(receiverProof);
   if(Object.hasOwn(dataOperations,action))return await runtime[dataOperations[action]](input);
   return await runtime[noInputOperations[action]]();

@@ -215,3 +215,22 @@ test('BLOCKED reservation checkpoint has a distinct shape and cannot authorize l
  assert.throws(()=>requireCurrentReplacementOtpAuthorization({checkpoint:a,now}),/AUTHENTICATED_CURRENT_REPLACEMENT_OTP_REQUIRED/);
  await assert.rejects(readB00106ReplacementBlockedReservationCheckpoint(),/BLOCKED_RESERVATION_DEFAULT_OFF/);
 });
+
+test('replacement refresh after locked read preserves the exact reservation, rejects changed scope',async()=>{
+ const {assertReplacementLockedRefresh}=await import('./b00106-successor-lifecycle.mjs');
+ const base={checkpoint:{replacementStatus:'BLOCKED',dbObservedAt:'2026-12-22T11:40:00.000Z'},
+  manifestSha256:'a'.repeat(64),reservation:{receiptId:'receipt',reservationSha256:'b'.repeat(64),refreshConsumption:{proofSha256:'c'.repeat(64)}}};
+ const after={...base,checkpoint:{...base.checkpoint,dbObservedAt:'2026-12-22T11:40:06.000Z'}};
+ const locked={lockedStatus:'BLOCKED',lockedReceiptId:'receipt',lockedReservationHash:'b'.repeat(64)};
+ assert.equal(assertReplacementLockedRefresh({before:base,after,...locked}),after);
+ for(const bad of [{...after,manifestSha256:'d'.repeat(64)},{...after,checkpoint:{...after.checkpoint,replacementStatus:'RUNNING'}},
+  {...after,reservation:{...after.reservation,receiptId:'other'}},{...after,reservation:{...after.reservation,refreshConsumption:{proofSha256:'e'.repeat(64)}}}]){
+  assert.throws(()=>assertReplacementLockedRefresh({before:base,after:bad,...locked}),/LIVE_REPLACEMENT_HOST_STATE_CHANGED/);
+ }
+ assert.throws(()=>assertReplacementLockedRefresh({before:base,after,...locked,lockedReceiptId:'other'}),/LIVE_REPLACEMENT_HOST_STATE_CHANGED/);
+ const {readFileSync}=await import('node:fs');
+ const lifecycle=readFileSync(new URL('./b00106-successor-lifecycle.mjs',import.meta.url),'utf8');
+ const checkpoint=readFileSync(new URL('./b00106-successor-checkpoint-client.mjs',import.meta.url),'utf8');
+ assert.ok(lifecycle.indexOf('const refreshed=await refreshAuthority()')>lifecycle.indexOf('const s=await load(c,config,{lock:true'));
+ assert.match(checkpoint,/Math\.abs\(now-Date\.parse\(checkpoint\.dbObservedAt\)\)>5000\)deny\('AUTHENTICATED_CURRENT_REPLACEMENT_STATE_REQUIRED'\)/);
+});
