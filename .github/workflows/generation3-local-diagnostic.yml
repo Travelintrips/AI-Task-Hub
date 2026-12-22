@@ -1,0 +1,22 @@
+name: Generation 3 local diagnostic
+on:
+  pull_request:
+    paths:
+      - 'scripts/dev/b00106-generation3-local-diagnostic.mjs'
+      - 'scripts/dev/b00106-generation3-local-diagnostic.test.mjs'
+      - '.github/workflows/generation3-local-diagnostic.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Synthetic local diagnostic tests
+        run: node --test scripts/dev/b00106-generation3-local-diagnostic.test.mjs
