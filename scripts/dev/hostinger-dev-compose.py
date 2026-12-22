@@ -21,7 +21,8 @@ VERSION_KEYS = {SOURCE, REVIEW + "PR", REVIEW + "HEAD", REVIEW + "MERGE",
 OVERLAY = re.compile(r"staged-[a-f0-9]{8}/compose-(?:successor-staged|preserve-core-network|successor-owner-ready|hotfix)\.yml")
 SHA = re.compile("[0-9a-f]{40}")
 HOLD_ROOT = Path("/etc/ai-task/dev-independent-release")
-# Exact one-time backup of the exclusion receipt before the fresh admin readback.
+# Retain the original historical backup for compatibility; subsequent transitions
+# use immutable backups addressed by the prior manifest digest.
 LEGACY_REPLACEMENT_EXCLUSION_BACKUP = ROOT / "replacement-exclusion.json.backup.20261221T183354Z"
 HOLD_LAYER = re.compile(r"release-[a-f0-9]{40}/compose-hold\.yml")
 HOLD_MARKER = "AI_TASK_DEV_B00106_ADMIN_HOLD"
@@ -493,10 +494,17 @@ def hold_authority(target):
 
 
 def verify_legacy_replacement_exclusion_backup(expected_sha256):
-    # This is deliberately limited to the one exact historical backup created
-    # before the active HOLD layer was advanced. It cannot authorize the new
-    # release: the new manifest must still bind the current authority map.
-    path = LEGACY_REPLACEMENT_EXCLUSION_BACKUP
+    # A historical backup cannot authorize the new release: the new manifest
+    # must still bind the current authority map. A present but invalid
+    # digest-addressed backup must fail closed, never fall back to the legacy.
+    require(isinstance(expected_sha256, str) and
+            re.fullmatch(r"[a-f0-9]{64}", expected_sha256),
+            "HOLD_LEGACY_EXCLUSION_BACKUP_DIGEST")
+    path = ROOT / ("replacement-exclusion.json.backup.sha256-" + expected_sha256)
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        path = LEGACY_REPLACEMENT_EXCLUSION_BACKUP
     stamp = protected(path)
     s = path.lstat()
     require(stat.S_ISREG(s.st_mode) and s.st_uid == 0 and s.st_nlink == 1
@@ -504,7 +512,11 @@ def verify_legacy_replacement_exclusion_backup(expected_sha256):
     raw = path.read_bytes()
     require(stamp == protected(path) and digest(raw) == expected_sha256,
             "HOLD_LEGACY_EXCLUSION_BACKUP_DIGEST")
-    return stamp
+    return (str(path), expected_sha256, stamp)
+
+
+def unchanged_replacement_exclusion_backup(evidence):
+    return evidence is None or evidence == verify_legacy_replacement_exclusion_backup(evidence[1])
 
 
 def validate_b00106_disable_only_manifest(spec, release):
@@ -782,8 +794,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
             require(keys == auth_custody() and authority == hold_authority(before)
                     and core == check_core_off() and stamp == protected_hold(path)
                     and previous_overlay_stamp == protected_hold(previous_overlay)
-                    and (old_authority_transition_stamp is None or
-                         old_authority_transition_stamp == protected(LEGACY_REPLACEMENT_EXCLUSION_BACKUP)),
+                    and unchanged_replacement_exclusion_backup(old_authority_transition_stamp),
                     "HOLD_EVIDENCE_CHANGED")
             return ["CURRENT"]
         extra = extra[:-1]
@@ -832,8 +843,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
             and core == check_core_off() and stamp == protected_hold(path) and overlay_stamp == protected_hold(nxt)
             and (old_path is None or old_stamp == protected_hold(old_path))
             and (previous_overlay is None or previous_overlay_stamp == protected_hold(previous_overlay))
-            and (old_authority_transition_stamp is None or
-                 old_authority_transition_stamp == protected(LEGACY_REPLACEMENT_EXCLUSION_BACKUP)),
+            and unchanged_replacement_exclusion_backup(old_authority_transition_stamp),
             "HOLD_EVIDENCE_CHANGED")
     ids = [protected(Path(f)) for f in extra]
     fingerprint = digest(json.dumps([ids, stamp, overlay_stamp, old_stamp, previous_overlay_stamp,
