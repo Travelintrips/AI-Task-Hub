@@ -2,7 +2,7 @@
 // sole DB connection; no request parameters, credentials, raw events or writes.
 import {generation3ObserverConfigured} from '../../artifacts/api-server/src/lib/b00106-successor-runtime-gate.mjs';
 import {readAuthenticatedGeneration3Disposition} from './b00106-generation3-disposition-db-reader.mjs';
-import {generation3RuntimeConfigured} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
+import {generation3RootObserverConfigured} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
 import {readAuthenticatedGeneration3OperationalCheckpoint} from './b00106-generation3-consumed-state-reader.mjs';
 import {readAuthenticatedGeneration3ReservationCheckpoint} from './b00106-generation3-reservation-reader.mjs';
 import {readAuthenticatedGeneration3Receiver} from './b00106-generation3-root-receiver.mjs';
@@ -24,10 +24,10 @@ const server=createServer(async(req,res)=>{
  res.setHeader('Content-Type','application/json');
  const g3Mode=process.env.B00106_GENERATION3_OBSERVER_ENABLED==='true'||process.env.B00106_GENERATION3_RUNTIME_ENABLED==='true';
  const g3=g3Mode&&generation3ObserverConfigured(process.env)&&req.url==='/v1/generation3-disposition';
- const g3Reservation=g3Mode&&generation3RuntimeConfigured(process.env)&&req.url==='/v1/generation3-reservation-checkpoint';
- const g3Operational=g3Mode&&generation3RuntimeConfigured(process.env)&&req.url==='/v1/generation3-operational-checkpoint';
+ const g3Reservation=g3Mode&&generation3RootObserverConfigured(process.env)&&req.url==='/v1/generation3-reservation-checkpoint';
+ const g3Operational=g3Mode&&generation3RootObserverConfigured(process.env)&&req.url==='/v1/generation3-operational-checkpoint';
  const g3Terminal=req.url==='/v1/generation3-final-readback';
- const g3Receiver=g3Mode&&generation3RuntimeConfigured(process.env,Date.now(),g3Terminal)&&['/v1/generation3-receiver','/v1/generation3-final-readback'].includes(req.url);
+ const g3Receiver=g3Mode&&generation3RootObserverConfigured(process.env,Date.now(),g3Terminal)&&['/v1/generation3-receiver','/v1/generation3-final-readback'].includes(req.url);
  const enabled=!g3Mode&&process.env.B00106_SUCCESSOR_CHECKPOINT_SERVICE_ENABLED==='true';
  const replacementMode=process.env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true';
  const replacement=enabled&&replacementMode&&['/v1/replacement-otp-checkpoint','/v1/replacement-state-checkpoint','/v1/replacement-blocked-reservation'].includes(req.url);

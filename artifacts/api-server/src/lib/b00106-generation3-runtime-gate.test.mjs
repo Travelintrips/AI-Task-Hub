@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {G3_RUNTIME_LEGACY_OFF,generation3RuntimeConfigured,isGeneration3RuntimeEnabled,generation3RuntimeSettings} from './b00106-generation3-runtime-gate.mjs';
+import {G3_RUNTIME_LEGACY_OFF,generation3RuntimeConfigured,generation3RootObserverConfigured,isGeneration3RuntimeEnabled,generation3RuntimeSettings} from './b00106-generation3-runtime-gate.mjs';
 import {successorReleaseConfigured} from './b00106-successor-runtime-gate.mjs';
 const now=Date.parse('2026-12-22T15:00:00.000Z');
 const e={...Object.fromEntries(G3_RUNTIME_LEGACY_OFF.map(k=>[k,'false'])),NODE_ENV:'development',APP_ENV:'development',
@@ -30,4 +30,20 @@ test('G3 never reuses old code/consent review, wrong HEAD or oversized window; e
  assert.equal(generation3RuntimeConfigured(expired,now,true),true); // distinct readback only
  assert.equal(isGeneration3RuntimeEnabled(),false);
  assert.throws(()=>generation3RuntimeSettings(),/DEFAULT_OFF/);
+});
+
+test('root observer is independent: exact scope without producer, receiver or writer credentials',()=>{
+ const {AI_TASK_BRIDGE_TOKEN,AI_TASK_BRIDGE_ACK_TOKEN,...base}=e;
+ const root={...base,B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED:'true',B00106_LINUX_FIXED_DB_ADAPTER_ENABLED:'true'};
+ assert.equal(generation3RootObserverConfigured(root,now),true);
+ assert.equal(generation3RuntimeConfigured(root,now),false);
+ assert.equal(generation3RootObserverConfigured({...root,AI_TASK_BRIDGE_TOKEN},now),false);
+ assert.equal(generation3RootObserverConfigured({...root,AI_TASK_BRIDGE_ACK_TOKEN},now),false);
+ for(const k of ['SUPABASE_DATABASE_URL','SUPABASE_DATABASE_URL_DEV','DATABASE_URL','DATABASE_URL_DEV'])assert.equal(generation3RootObserverConfigured({...root,[k]:'fixture'},now),false);
+ for(const k of ['B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED','B00106_LINUX_FIXED_DB_ADAPTER_ENABLED'])assert.equal(generation3RootObserverConfigured({...root,[k]:'false'},now),false);
+ for(const k of G3_RUNTIME_LEGACY_OFF)assert.equal(generation3RootObserverConfigured({...root,[k]:'true'},now),false);
+ const expired={...root,B00106_GENERATION3_CONSENT_DEADLINE:new Date(now).toISOString()};
+ assert.equal(generation3RootObserverConfigured(expired,now),false);
+ assert.equal(generation3RootObserverConfigured(expired,now,true),true);
+ assert.equal(generation3RootObserverConfigured(e,now),false);
 });

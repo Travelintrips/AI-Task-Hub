@@ -3,7 +3,7 @@
 // never accepts caller files, callback, lease or a fabricated result.
 import {join} from 'node:path';
 import {canonicalJson,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
-import {generation3NativeConfig,generation3RuntimeConfigured} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
+import {generation3NativeConfig,generation3RootObserverConfigured} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {readSuccessorResultRegistry} from '../../artifacts/api-server/src/lib/b00106-successor-lifecycle.mjs';
 import {inspectGeneration3ReceiverArchive,inspectGeneration3FinalAck} from './b00106-generation3-receiver-candidate.mjs';
@@ -21,7 +21,7 @@ async function canonicalRead(path,max){
 }
 export async function readAuthenticatedGeneration3Receiver(terminal=false){
  if(arguments.length>1||typeof terminal!=='boolean'||process.platform!=='linux'||process.geteuid?.()!==0||
- !generation3RuntimeConfigured(process.env,Date.now(),terminal)||process.env.B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED!=='true'||
+ !generation3RootObserverConfigured(process.env,Date.now(),terminal)||process.env.B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED!=='true'||
  process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED!=='true')deny('ROOT_DEFAULT_OFF');
  const config=generation3NativeConfig(process.env);
  if(!config)deny('NATIVE_CONFIG');
@@ -40,7 +40,7 @@ export async function readAuthenticatedGeneration3Receiver(terminal=false){
   const input={plan,registry,reservation:registry.generation3Reservation,consumption:registry.generation3Consumption,bundles,receipt,terminal};
   const a=terminal?inspectGeneration3FinalAck(input):inspectGeneration3ReceiverArchive(input);
   if((await read()).some((x,n)=>!x.bytes.equals(files[n].bytes)))deny('ARCHIVE_CHANGED');
-  if(!generation3RuntimeConfigured(process.env,Date.now(),terminal)||Date.now()-Date.parse(registry.dbObservedAt)>5000||Date.parse(registry.dbObservedAt)>Date.now())deny('STALE');
+  if(!generation3RootObserverConfigured(process.env,Date.now(),terminal)||Date.now()-Date.parse(registry.dbObservedAt)>5000||Date.parse(registry.dbObservedAt)>Date.now())deny('STALE');
   const proof={kind:terminal?'B00106_GENERATION3_FINAL_READBACK_V3':'B00106_GENERATION3_RECEIVER_READBACK_V3',generation:3,environment:'CST-DEV',
    successorId:i.bridgeJobId,parentBridgeId:i.parentBridgeId,candidateSha:p.candidateSha,mergeSha:p.mergeSha,configSha256:evidenceHash(config),
    exclusionSha256:p.exclusionSha256,reservationSha256:a.reservationSha256,priorDispositionEventId:a.priorDispositionEventId,priorDispositionSha256:a.priorDispositionSha256,

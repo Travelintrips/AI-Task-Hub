@@ -23,7 +23,7 @@ import {requireGeneration3FixturePlan,requireGeneration3FixtureLedger,inspectGen
 import {requireGeneration3ObserverScope} from './b00106-successor-observer-scope.mjs';
 import {inspectGeneration3LifecyclePlan} from './b00106-generation3-lifecycle-binding.mjs';
 import {G3_CONSUMED_LEDGER_SQL,inspectGeneration3ConsumedLedger,readGeneration3ConsumptionInTransaction} from './b00106-generation3-consumed-ledger.mjs';
-import {isGeneration3RuntimeEnabled,generation3NativeConfig,generation3RuntimeConfigured} from './b00106-generation3-runtime-gate.mjs';
+import {isGeneration3RuntimeEnabled,generation3NativeConfig,generation3RootObserverConfigured} from './b00106-generation3-runtime-gate.mjs';
 import {requireGeneration3RuntimeWriter} from './b00106-generation3-runtime-db.mjs';
 import {readB00106Generation3OperationalCheckpoint,requireB00106Generation3OperationalCheckpoint,requireB00106Generation3ReceiverProof} from './b00106-successor-checkpoint-client.mjs';
 import {requireCurrentSuccessorAuthorization,requireB00106SuccessorReceiverProof,requireCurrentReplacementStateAuthorization,requireB00106ReplacementReceiverProof} from './b00106-successor-checkpoint-client.mjs';
@@ -148,7 +148,7 @@ async function readGeneration3LockedLedger(c,plan){
  return l;
 }
 function requireRootGeneration3Read(plan,terminal=false){
- if(process.platform!=='linux'||process.geteuid?.()!==0||!generation3RuntimeConfigured(process.env,Date.now(),terminal)||
+ if(process.platform!=='linux'||process.geteuid?.()!==0||!generation3RootObserverConfigured(process.env,Date.now(),terminal)||
  process.env.B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED!=='true'||process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED!=='true')DENY('GENERATION3_ROOT_READ_DEFAULT_OFF');
  return inspectGeneration3LifecyclePlan(plan);
 }
