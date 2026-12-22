@@ -67,7 +67,7 @@ export function ShipmentTrackingPanel({ taskId }: { taskId: number }) {
 
   const addTracking = useMutation({
     mutationFn: (data: typeof emptyTrackingForm) => apiFetch("/shipments", { method: "POST", body: JSON.stringify({ ...data, taskId }) }),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: qKey }); setShowDialog(false); toast({ title: "Tracking ditambahkan" }); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: qKey }); setShowDialog(false); toast({ title: "Pelacakan ditambahkan" }); },
   });
 
   const addEvent = useMutation({
@@ -85,16 +85,16 @@ export function ShipmentTrackingPanel({ taskId }: { taskId: number }) {
     <Card>
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between">
-          <CardTitle className="text-sm flex items-center gap-2"><Ship className="h-4 w-4 text-primary" />Shipment Tracking</CardTitle>
+          <CardTitle className="text-sm flex items-center gap-2"><Ship className="h-4 w-4 text-primary" />Pelacakan Pengiriman</CardTitle>
           <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => { setForm(emptyTrackingForm); setShowDialog(true); }}>
-            <Plus className="h-3 w-3 mr-1" />Tambah Tracking
+            <Plus className="h-3 w-3 mr-1" />Tambah Pelacakan
           </Button>
         </div>
       </CardHeader>
       <CardContent className="space-y-3 pt-0">
         {isLoading ? <div className="flex justify-center py-4"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
         : trackings.length === 0 ? (
-          <p className="text-xs text-muted-foreground text-center py-3">Belum ada data tracking. Tambahkan nomor container/AWB untuk mulai tracking.</p>
+          <p className="text-xs text-muted-foreground text-center py-3">Belum ada data pelacakan. Tambahkan nomor kontainer/AWB untuk mulai melacak.</p>
         ) : trackings.map((tr) => (
           <div key={tr.id} className="rounded-lg border p-3 space-y-2">
             <div className="flex items-start justify-between gap-2">
@@ -145,7 +145,7 @@ export function ShipmentTrackingPanel({ taskId }: { taskId: number }) {
 
       <Dialog open={showDialog} onOpenChange={(v) => !v && setShowDialog(false)}>
         <DialogContent className="max-w-md">
-          <DialogHeader><DialogTitle>Tambah Tracking Baru</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>Tambah Pelacakan Baru</DialogTitle></DialogHeader>
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2"><Label>No. Container / AWB</Label><Input className="mt-1" placeholder="CAIU1234567" value={form.trackingNumber} onChange={f("trackingNumber")} /></div>
             <div><Label>Carrier</Label><Input className="mt-1" placeholder="MSC, Maersk..." value={form.carrierName} onChange={f("carrierName")} /></div>

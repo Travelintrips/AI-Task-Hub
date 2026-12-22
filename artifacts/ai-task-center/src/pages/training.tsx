@@ -856,7 +856,7 @@ export default function TrainingPage() {
       <div className="flex items-center gap-3">
         <Brain className="h-6 w-6 text-primary" />
         <div>
-          <h1 className="text-xl font-bold">AI Training & Feedback Loop</h1>
+          <h1 className="text-xl font-bold">Pelatihan dan Umpan Balik AI</h1>
           <p className="text-sm text-muted-foreground">Koreksi prediksi AI, kelola dataset, pantau akurasi, dan optimalkan prompt</p>
         </div>
       </div>

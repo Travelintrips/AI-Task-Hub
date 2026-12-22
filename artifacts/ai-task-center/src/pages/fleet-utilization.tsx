@@ -278,7 +278,7 @@ export default function FleetUtilizationPage() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold flex items-center gap-2">
-              <Navigation className="h-6 w-6 text-blue-600" />Utilization & Availability
+              <Navigation className="h-6 w-6 text-blue-600" />Pemakaian dan Ketersediaan Armada
             </h1>
             <p className="text-muted-foreground text-sm mt-1">Trip log, utilisasi kendaraan, deteksi idle & over-utilized</p>
           </div>

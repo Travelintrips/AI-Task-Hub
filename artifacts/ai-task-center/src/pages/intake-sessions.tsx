@@ -387,7 +387,7 @@ export default function IntakeSessionsPage() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold">AI Intake Sessions</h1>
+          <h1 className="text-2xl font-bold">Sesi Penerimaan AI</h1>
           <p className="text-muted-foreground text-sm mt-0.5">
             Percakapan pengumpulan data sebelum pekerjaan dibuat
           </p>

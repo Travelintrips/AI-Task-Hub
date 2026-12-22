@@ -1355,7 +1355,7 @@ export default function AiTaskDetail() {
       <div className="flex items-start gap-4">
         <Link href="/ai-tasks">
           <Button variant="outline" size="sm" className="shrink-0">
-            <ArrowLeft className="h-4 w-4 mr-1" /> Board
+            <ArrowLeft className="h-4 w-4 mr-1" /> Kembali ke Daftar
           </Button>
         </Link>
         <div className="flex-1 min-w-0">
@@ -1491,7 +1491,7 @@ export default function AiTaskDetail() {
             <p className="text-xs font-semibold uppercase tracking-wide text-blue-600">Intake → Penugasan → Lifecycle</p>
             <h2 className="mt-1 text-base font-semibold text-gray-900">Penugasan & Tahapan Proses AI Core</h2>
             <p className="mt-1 text-xs text-gray-500">
-              Progress ini berasal dari execution ledger dan event AI Core, bukan hanya status bisnis task.
+              Kemajuan berasal dari catatan eksekusi dan peristiwa AI Core, bukan hanya status bisnis pekerjaan.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -1511,7 +1511,7 @@ export default function AiTaskDetail() {
               }}
             >
               <RefreshCw className={`h-3.5 w-3.5 mr-1 ${executionFetching ? "animate-spin" : ""}`} />
-              Sync
+              Sinkronkan
             </Button>
             {!executionData?.execution && (
               <>
@@ -1527,7 +1527,7 @@ export default function AiTaskDetail() {
                     : "Run Worker"}
                 >
                   {startExecutionMutation.isPending ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Send className="h-3.5 w-3.5 mr-1" />}
-                  Run Worker
+                  Jalankan Pelaksana
                 </Button>
                 <Button
                   variant="outline"

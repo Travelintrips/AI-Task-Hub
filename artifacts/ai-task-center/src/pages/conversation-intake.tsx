@@ -287,7 +287,7 @@ export default function ConversationIntakePage() {
       {/* Header */}
       <div className="border-b px-6 py-4 flex items-center justify-between">
         <div>
-          <h1 className="text-lg font-semibold">Conversation Intake</h1>
+          <h1 className="text-lg font-semibold">Alur Penerimaan Pesan</h1>
           <p className="text-sm text-muted-foreground">Pantau sesi pengumpulan data WhatsApp sebelum pekerjaan dibuat</p>
         </div>
         <Button variant="outline" size="sm" onClick={refresh} disabled={sessionsQ.isFetching}>

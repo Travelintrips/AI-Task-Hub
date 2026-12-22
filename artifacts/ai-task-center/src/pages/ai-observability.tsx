@@ -846,7 +846,7 @@ export default function AiObservabilityPage() {
           <Activity className="h-6 w-6 text-indigo-600" />
         </div>
         <div>
-          <h1 className="text-xl font-semibold text-gray-900">AI Observability</h1>
+          <h1 className="text-xl font-semibold text-gray-900">Pemantauan Kinerja AI</h1>
           <p className="text-sm text-gray-500">Monitoring real-time performa, akurasi, dan health model AI</p>
         </div>
         <Badge variant="outline" className="ml-auto text-xs text-indigo-600 border-indigo-200 bg-indigo-50">

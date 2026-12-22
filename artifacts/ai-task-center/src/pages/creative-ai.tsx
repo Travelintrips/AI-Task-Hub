@@ -343,7 +343,7 @@ export default function CreativeAiPage() {
             <Wand2 className="h-5 w-5 text-purple-600" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-gray-900">Creative AI — Logo Generator</h1>
+            <h1 className="text-xl font-bold text-gray-900">Kreasi AI — Pembuat Logo</h1>
             <p className="text-sm text-gray-500">Generate logo otomatis menggunakan FLUX.1 via Together.ai</p>
           </div>
         </div>

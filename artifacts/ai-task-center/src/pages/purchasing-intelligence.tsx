@@ -985,7 +985,7 @@ export default function PurchasingIntelligencePage() {
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <ShoppingCart className="h-6 w-6 text-primary" />
-            Purchasing Intelligence
+            Analisis Pembelian
           </h1>
           <p className="text-sm text-muted-foreground">AI-powered purchase request evaluation & risk management</p>
         </div>

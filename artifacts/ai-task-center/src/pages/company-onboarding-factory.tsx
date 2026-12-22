@@ -729,7 +729,7 @@ export default function CompanyOnboardingFactoryPage() {
               <Building2 className="h-5 w-5 text-primary" />
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight">Company Onboarding Factory</h1>
+              <h1 className="text-xl font-bold tracking-tight">Pendaftaran Perusahaan</h1>
               <p className="text-sm text-muted-foreground">Perusahaan baru siap operasional dalam &lt;15 menit · Sprint 10B-2</p>
             </div>
           </div>
