@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {projectReplacementArchive,readReplacementArchive,readReplacementArchiveWithExpandedScope,
  readReplacementVisibility,REPLACEMENT_VISIBILITY_SQL,ARCHIVED_JOB_SQL,ARCHIVED_EVENTS_SQL,
- inspectReplacementAdministrativeExclusion,inspectReplacementHistoricalExclusion,readReplacementBlockedReservation,classifyReplacementBlockedVisibility}
+ inspectR11CustodyRenewalPair,inspectPinnedR11CustodyRenewal,inspectReplacementAdministrativeExclusion,inspectReplacementHistoricalExclusion,readReplacementBlockedReservation,classifyReplacementBlockedVisibility}
  from './b00106-replacement-archive-reader.mjs';
 
 const t='2026-12-17T13:06:40.000Z';
@@ -124,4 +124,22 @@ test('reservation collision domain distinguishes absence and single pair, never 
  for(const change of [{replacement_jobs:1},{replacement_reservations:1},{replacement_jobs:2,replacement_reservations:1},
   {archived_sessions:1},{replacement_sessions:1},{replacement_jobs:'0'}])
   assert.throws(()=>classifyReplacementBlockedVisibility({...zero,...change}),/REPLACEMENT_COLLISION_OR_SESSION/);
+});
+
+test('R11 custody renewal is read-only, newer, fresh, and cannot change archived scope',()=>{
+ const a={kind:'B00106_DELL_R11_ADMIN_INDEPENDENT_READONLY',observedAtUtc:'2026-12-22T10:38:19.2204040Z',
+  archivedSuccessorId:'279452c5-0ba9-4ddc-8666-b4bd6aa58819',managedOldProcessCount:0,managedOldServiceCount:0,managedOldExecutionTaskCount:0,
+  elevatedAdministratorTokenObserved:true,legacySourcePathAbsent:true,protectedArchiveAclVerified:true,programDataParentSafe:true,
+  archiveManifestPinned:true,retirementManifestPinned:true,noPersistentChanges:true,grantsClaim:false,grantsExecution:false,grantsAck:false,releaseDecision:'NO_GO'};
+ const b={...a,kind:'B00106_DELL_R11_RENEWAL_ADMIN_INDEPENDENT_READONLY',observedAtUtc:'2026-12-22T11:18:25.6710495Z'};
+ const input={original:Buffer.from(JSON.stringify(a)),renewal:Buffer.from(JSON.stringify(b)),
+  receiptObservedAt:'2026-12-22T10:38:19.220Z',now:Date.parse('2026-12-22T11:40:00Z')};
+ assert.deepEqual(inspectR11CustodyRenewalPair(input),{observedAt:'2026-12-22T11:18:25.671Z',grantsClaim:false,grantsExecution:false,grantsAck:false});
+ for(const delta of [{managedOldProcessCount:1},{grantsAck:true},{archiveManifestPinned:false},{observedAtUtc:a.observedAtUtc},{extra:true}]){
+  assert.throws(()=>inspectR11CustodyRenewalPair({...input,renewal:Buffer.from(JSON.stringify({...b,...delta}))}),/R11_CUSTODY_RENEWAL_INVALID/);
+ }
+ for(const time of ['2026-12-22T11:00:00Z','2026-12-22T12:18:26Z']){
+  assert.throws(()=>inspectR11CustodyRenewalPair({...input,now:Date.parse(time)}),/R11_CUSTODY_RENEWAL_INVALID/);
+ }
+ assert.throws(()=>inspectPinnedR11CustodyRenewal(input),/R11_CUSTODY_PIN/);
 });
