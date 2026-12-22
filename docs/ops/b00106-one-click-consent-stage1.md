@@ -85,3 +85,41 @@ producer scope, immutable histories, no retry after uncertain write, and no
 PROD changes. Do not treat this source review as Owner recovery consent.
 The runtime proof, independent result and Final ACK remain required; no
 JOB-05 pass is inferred from this candidate.
+
+### R8 reservation transport uncertainty: disable-only HOLD (2026-12-22)
+
+SOP 1.1.0, Core AI Foundation source `5d6ed39a4e7fc531c74f12d6d36b56dbc82b5453`.
+R8 consent PR #540, exact HEAD `53d3d1d3ef846d6ca4b2a7673e7f16ceb76b04d0`,
+was approved and both official CI jobs passed. DEV forward merge
+`dacd10dc0d78c9cfbfa7bc99c1acabe60f4125e7` deployed; scoped nine flags ON,
+worker/dispatcher OFF, health and database readiness HTTP 200; PROD unchanged.
+Read-only runtime preflight passed before the producer request. The initial
+local CLI invocation failed before any intent because its checkpoint-service
+process gate was OFF; the read-only journal inspection confirmed no steps.
+The subsequent authorized invocation durably recorded exactly one reserve
+intent, then reported `B00106_SUCCESSOR_COORDINATOR_TRANSPORT_UNCERTAIN_RECONCILE`.
+The protected journal SHA-256 is
+`ca9f38ce969044820ef057fbafed28fe5c80df2f4d8157d6bfe449bbccd1ea1c`.
+There is no completed reservation receipt or claim intent. Independent TLS
+approval reader returned consumption count zero; root read-only blocked
+reservation checkpoint returned authenticated replacement absence with all
+claim/execution/ACK grants false. This is an observed no-effect checkpoint,
+not proof that a timed-out HTTP handler can never complete later. No retry.
+PR #540 was closed unmerged. The DELL agent configuration has been restored
+byte-for-byte to its original hash. No model invocation was made.
+
+This documentation-only candidate permits **only a forward disable-only HOLD**
+under the existing official planner after distinct human exact-HEAD review,
+official candidate and merge CI, and verified DEV scope. Nine action switches
+must be OFF, global workers and dispatcher OFF, and PROD unchanged. Do not
+reuse #540 or rewrite the original journal. After container replacement,
+repeat only the necessary independent absence/zero-consumption reconciliation
+and preserve the exact unresolved intent with an independently reviewed,
+incident-specific append-only disposition before any future reservation.
+Do not infer that transport timeout is proven to be caused by database latency:
+inspect the bounded request and independent checkpoint/transaction timing in
+an isolated regression before a fresh recovery consent is requested. No
+recovery, claim, execution, ACK, migration or database change is authorized
+by this source review; JOB-05 remains incomplete. Retain all previous PASS
+evidence, without rerunning previously passing tests except mandatory CI
+on the new release SHA.
