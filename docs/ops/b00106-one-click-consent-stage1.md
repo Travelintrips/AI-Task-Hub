@@ -219,3 +219,34 @@ Incident-specific R9 disposition is root-only after #544 disable-only actual
 readback, separately reviewed exact forward merge, retired #543 and independent
 zero-consumption/absence checks. Existing two prior journal archives are pinned.
 No replay or new consent until all gates; no JOB-05 completion inferred.
+
+### R10 rejected reservation: forward disable-only HOLD (2026-12-22)
+
+SOP_READ: ChatGPT; 2026-12-22T10:20Z; JOB-05 / B001-06; CST-DEV.
+Retain global SOP 1.2.0 at Core AI Foundation
+`19eba0f8fcfa042a14c1106becb1fcc557b1151a`, AGENTS.md and reviewed
+runbook at base `9b99744faa953b08c898b59bde066b62205ff63a` (referenced
+docs/ai-kernel-v2.md absent). PR #546 consent-only HEAD
+`d64eb17089d0bea3b55efd774bacb9a7f266e110` human-reviewed and both CI
+jobs PASS. Independently authenticated current custody; deployment and
+read-only preflight PASS. Nine scoped switches activated, global worker
+and dispatcher OFF, PROD image and start unchanged, readiness 200.
+
+One reserve intent at 2026-12-22T10:17:16.786Z returned
+`B00106_SUCCESSOR_COORDINATOR_HTTP_409`, without a diagnostic suffix.
+Journal SHA-256 `2962c725115c90ea65c749505c2df91acff0656df32f49396da35e62d88de828`.
+No claim intent or native invocation. Dedicated TLS approval reader
+count 0 and read-only checkpoint at 10:18:59.190Z confirm replacement
+absent; claim, execution and ACK false. DELL exact original model
+configuration restored. PR #546 closed unmerged; do not retry/reuse.
+The exact server rejection is not proven by this generic response.
+
+This documentation-only forward release permits only disable-only HOLD
+through the existing planner after distinct exact-HEAD human review and
+official CI for candidate and merge. Verify nine flags OFF, global
+worker/dispatcher OFF, health/readiness and unchanged PROD. Preserve
+journal and historical evidence. Before any fresh consent, require
+focused local integration of the actual HTTP response path, non-mutating
+diagnostic proof and reviewed no-effect disposition; do not repeat
+previous PASS tests except mandatory exact-SHA CI. No claim, execution,
+ACK, database modification, migration or PROD change authorized here.
