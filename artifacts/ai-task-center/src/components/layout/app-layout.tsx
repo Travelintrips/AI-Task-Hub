@@ -143,7 +143,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   ];
 
   const menuLabels: Record<string, string> = {
-    "Pusat Pemantauan": "Pemantauan Sistem",
+    "Pusat Pemantauan": "Ringkasan Teknis",
     "AI Intake": "Penerimaan Pesan",
     "Conv. Intake": "Alur Pesan",
     "Doc Validation": "Pemeriksaan Dokumen",
@@ -154,7 +154,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
     "Knowledge Base": "Panduan & Pengetahuan",
     "Governance": "Aturan & Hak Akses",
     "AI Training": "Pelatihan Asisten",
-    "AI Observability": "Pemantauan Sistem",
+    "AI Observability": "Pemantauan Kinerja AI",
     "Creative AI": "Kreasi AI",
     "CRM": "Pelanggan",
     "Vendors": "Pemasok",

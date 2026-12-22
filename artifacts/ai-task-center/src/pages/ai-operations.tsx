@@ -737,7 +737,7 @@ export default function AiOperationsPage() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-xl font-bold flex items-center gap-2">
-              🤖 AI Operations Center
+              🤖 Pusat Pengelolaan Asisten AI
               <Badge variant="outline" className="text-xs">Sprint 10B-4</Badge>
             </h1>
             <p className="text-sm text-muted-foreground mt-0.5">
@@ -783,7 +783,7 @@ export default function AiOperationsPage() {
       <div className="flex-1 overflow-auto p-6">
         {loadError && (
           <div role="alert" className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 p-4 text-sm">
-            <p className="font-semibold">Gagal memuat AI Operations Center</p>
+            <p className="font-semibold">Gagal memuat Pusat Pengelolaan Asisten AI</p>
             <p className="mt-1 break-words">{loadError}</p>
             <Button variant="outline" size="sm" className="mt-3" onClick={() => void loadTab(activeTab)} disabled={loading}>Coba lagi</Button>
           </div>

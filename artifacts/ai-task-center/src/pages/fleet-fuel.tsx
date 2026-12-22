@@ -302,7 +302,7 @@ export default function FleetFuelPage() {
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold flex items-center gap-2"><Fuel className="h-6 w-6 text-orange-500" />Fuel Intelligence</h1>
+            <h1 className="text-2xl font-bold flex items-center gap-2"><Fuel className="h-6 w-6 text-orange-500" />Analisis Bahan Bakar</h1>
             <p className="text-muted-foreground text-sm mt-1">Monitoring konsumsi BBM, deteksi anomali, benchmark KM/L</p>
           </div>
           <div className="flex gap-2">

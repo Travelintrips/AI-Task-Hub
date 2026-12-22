@@ -264,7 +264,7 @@ export default function FleetTiresPage() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold flex items-center gap-2">
-              <Package className="h-6 w-6 text-gray-600" />Tire Lifecycle
+              <Package className="h-6 w-6 text-gray-600" />Siklus Pemakaian Ban
             </h1>
             <p className="text-muted-foreground text-sm mt-1">Inventaris ban, lifecycle monitoring, rotasi</p>
           </div>

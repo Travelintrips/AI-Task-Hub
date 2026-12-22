@@ -842,7 +842,7 @@ export default function GovernancePage() {
             <Shield className="h-5 w-5 text-purple-600" />
           </div>
           <div>
-            <h1 className="text-xl font-bold">Governance Engine</h1>
+            <h1 className="text-xl font-bold">Aturan dan Hak Akses</h1>
             <p className="text-sm text-muted-foreground">Kelola aturan routing, SLA, eskalasi, dan approval secara terpusat</p>
           </div>
         </div>

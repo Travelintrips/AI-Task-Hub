@@ -737,7 +737,7 @@ export default function ExecutiveCommandPage() {
               <Zap className="h-5 w-5 text-primary" />
             </div>
             <div>
-              <h1 className="text-xl font-bold">Command Center</h1>
+              <h1 className="text-xl font-bold">Pusat Kendali</h1>
               <p className="text-sm text-muted-foreground">
                 Ringkasan eksekutif operasional real-time
               </p>
