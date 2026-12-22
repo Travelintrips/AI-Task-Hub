@@ -3,12 +3,14 @@ import {matchesRefreshLedgerDomain} from './b00106-refresh-domain.mjs';
 // host snapshot contains hashes only, and GitHub evidence is public/read-only.
 import {isB00106RecoveryLiveEnabled} from './b00106-recovery-runtime-gate.mjs';
 import {createB00106OwnerRuntimePorts} from './b00106-owner-runtime-ports.mjs';
+import {connectB00106ApprovalReader} from './b00106-owner-approval-reader-tls-client.mjs';
+import {inspectRefreshApprovalReaderSettings,refreshRuntimePortSurface} from './b00106-refresh-runtime-ports.mjs';
 import {b00106GenerationMailPurpose} from './b00106-owner-smtp-mail.mjs';
 import {connectB00106ConsentClient} from './b00106-owner-confirmed-consent-db.mjs';
 import {readB00106RecoveryGithubReview} from './b00106-recovery-github-review.mjs';
 import {readB00106RecoveryHostCheckpoint} from './b00106-recovery-snapshot-client.mjs';
 import {readB00106RecoveryConsent,readB00106AuthenticatedSuccessorConsent,readB00106AuthenticatedReplacementConsent,readB00106ReplacementRefreshReviewFromCheckpoint} from './b00106-recovery-consent-readback.mjs';
-import {isB00106SuccessorLiveEnabled,successorReviewSettings,isB00106ReplacementLiveEnabled} from './b00106-successor-runtime-gate.mjs';
+import {isB00106SuccessorLiveEnabled,successorReviewSettings,isB00106ReplacementLiveEnabled,isB00106ReplacementRefreshLiveEnabled} from './b00106-successor-runtime-gate.mjs';
 import {readB00106SuccessorHostCheckpoint,deriveSuccessorManifest,requireCurrentSuccessorAuthorization,readB00106ReplacementOtpHostCheckpoint,readB00106ReplacementBlockedReservationCheckpoint,requireCurrentBlockedReservationAuthorization} from './b00106-successor-checkpoint-client.mjs';
 import {SUCCESSOR_ACTION,inspectSuccessorReservationIntent,reserveSuccessorFromAuthenticatedConsent,reserveReplacementFromAuthenticatedRefresh} from './b00106-successor-reservation.mjs';
 import {requireSuccessorDirectTls,connectSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
@@ -53,14 +55,21 @@ async function readGenerationState(c,action,cooldown=false){
  return Object.freeze({...rest,...(action===REPLACEMENT_ACTION?{total_attempts,...(cooldown?{recent_issues}:{})}:{}),active_expires_at:q.active_expires_at?.toISOString()??null});
 }
 
+function createRefreshApprovalReaderPort(env) {
+ if(!isB00106ReplacementRefreshLiveEnabled(env))return Object.freeze({});
+ const settings=inspectRefreshApprovalReaderSettings(env);
+ return settings?Object.freeze({withApprovalReader:()=>connectB00106ApprovalReader({settings})}):Object.freeze({});
+}
+
 function createRuntimePorts(successor=false,replacement=false){
  const e=process.env;
  if(!(replacement?isB00106ReplacementLiveEnabled(e):successor?isB00106SuccessorLiveEnabled(e):isB00106RecoveryLiveEnabled(e)))return Object.freeze({});
  const action=replacement?REPLACEMENT_ACTION:successor?SUCCESSOR_ACTION:'APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1';
- const base=createB00106OwnerRuntimePorts();
- if(!base.withIssuer||!base.withApprovalReader||!base.reserveHttpAttemptOnce||!base.deliverOwnerOtp||
- !base.secretBase64url||!base.preflightConfirmedConsent)return Object.freeze({});
- const settings={host:e.B00106_CONSENT_WRITER_DB_HOST,port:Number(e.B00106_CONSENT_WRITER_DB_PORT),
+ const refreshOnly=replacement&&isB00106ReplacementRefreshLiveEnabled(e);
+ const base=refreshOnly?createRefreshApprovalReaderPort(e):createB00106OwnerRuntimePorts();
+ if(!base.withApprovalReader||(!refreshOnly&&(!base.withIssuer||!base.reserveHttpAttemptOnce||!base.deliverOwnerOtp||
+ !base.secretBase64url||!base.preflightConfirmedConsent)))return Object.freeze({});
+ const settings=refreshOnly?null:{host:e.B00106_CONSENT_WRITER_DB_HOST,port:Number(e.B00106_CONSENT_WRITER_DB_PORT),
   database:'postgres',user:e.B00106_CONSENT_WRITER_DB_USER,password:e.B00106_CONSENT_WRITER_DB_PASSWORD,
   caPem:e.B00106_DB_CA_PEM,tlsServerName:e.B00106_CONSENT_WRITER_DB_HOST,caSha256:e.B00106_DB_CA_SHA256};
  const withConsentWriter=()=>connectB00106ConsentClient({kind:'writer',settings});
@@ -207,6 +216,11 @@ function createRuntimePorts(successor=false,replacement=false){
    writeOnce:(proof,observation)=>withClosedClient(connectSuccessorRuntimeWriter,client=>
     reserveReplacementFromAuthenticatedRefresh({client,proof,authority:observation.authority}))});
  };
+ // The authenticated refresh lane exports no OTP or legacy consent methods.
+ if(refreshOnly)return refreshRuntimePortSurface({
+  candidateSha:e.B00106_SUCCESSOR_REVIEW_HEAD,withReader:base.withApprovalReader,
+  readCurrentReview,readCurrentSnapshot,reconcileReplacement
+ });
  return Object.freeze({
   candidateSha:successor?e.B00106_SUCCESSOR_REVIEW_HEAD:e.B00106_RECOVERY_REVIEW_HEAD,secretBase64url:base.secretBase64url,
   withIssuer:base.withIssuer,withConsentWriter,withReader:base.withApprovalReader,

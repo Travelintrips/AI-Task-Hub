@@ -655,7 +655,7 @@ jobs:
         run: node --test artifacts/api-server/src/lib/b00106-replacement-refresh-review.test.mjs
       - name: Verify V2 B001-06 consent, reservation and runtime readback gates
         run: |
-          node --test artifacts/api-server/src/lib/b00106-successor-reservation.test.mjs artifacts/api-server/src/lib/b00106-recovery-consent-readback.test.mjs artifacts/api-server/src/lib/b00106-successor-runtime.test.mjs
+          node --test artifacts/api-server/src/lib/b00106-successor-reservation.test.mjs artifacts/api-server/src/lib/b00106-recovery-consent-readback.test.mjs artifacts/api-server/src/lib/b00106-successor-runtime.test.mjs artifacts/api-server/src/lib/b00106-refresh-runtime-ports.test.mjs
       - name: Verify new one-shot B001-06 refresh consumption on disposable PG17
         run: |
           docker pull --quiet postgres:17-alpine
