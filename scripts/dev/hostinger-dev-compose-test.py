@@ -407,6 +407,47 @@ class Planner(unittest.TestCase):
         self.assertEqual(current["legacyAuthoritySha256"], current_authority)
         self.assertIsNone(no_transition)
 
+    def test_hold_manifest_allows_subsequent_exact_digest_addressed_backup(self):
+        self.setup_hold()
+        old_authority = {n:m.digest(self.files[n]) for n in m.HOLD_AUTHORITY_FILES}
+        backup_bytes = self.files["replacement-exclusion.json"]
+        self.files["replacement-exclusion.json"] = b"fresh audited replacement exclusion"
+        current_authority = {n:m.digest(self.files[n]) for n in m.HOLD_AUTHORITY_FILES}
+        old_manifest = {**self.manifest, "mergeSha":PRIOR, "candidateSha":HEAD,
+                        "priorMergeSha":"0"*40, "legacyAuthoritySha256":old_authority}
+        new_manifest = {**self.manifest, "legacyAuthoritySha256":current_authority}
+        backup = m.ROOT / ("replacement-exclusion.json.backup.sha256-" + old_authority["replacement-exclusion.json"])
+        prior_path = m.HOLD_ROOT / ("release-" + PRIOR) / "release.json"
+        target_path = m.HOLD_ROOT / ("release-" + TARGET) / "release.json"
+        def read_bytes(path):
+            if path == backup:
+                return backup_bytes
+            if path == prior_path:
+                return json.dumps(old_manifest).encode()
+            if path == target_path:
+                return json.dumps(new_manifest).encode()
+            return self.files[path.name]
+        m.Path.read_bytes.side_effect = read_bytes
+        m.protected_hold.return_value = (11,12,13,14,15)
+        original_lstat = Path.lstat
+        def lstat(path):
+            if path == backup:
+                return os.stat_result((stat.S_IFREG | 0o400, 123, 1, 1, 0, 0,
+                                       len(backup_bytes), 0, 0, 0))
+            return original_lstat(path)
+        self.mock(m.Path, "lstat", autospec=True, side_effect=lstat)
+
+        prior, _, _, transition_stamp = m.hold_manifest(
+            PRIOR, current_authority, allow_legacy_replacement_exclusion=True)
+        self.assertEqual(prior["legacyAuthoritySha256"], old_authority)
+        self.assertEqual(transition_stamp[0:2], (str(backup), old_authority["replacement-exclusion.json"]))
+        self.assertTrue(m.unchanged_replacement_exclusion_backup(transition_stamp))
+        with self.assertRaisesRegex(m.Hold, "HOLD_MANIFEST_BINDING"):
+            m.hold_manifest(PRIOR, current_authority)
+        current, _, _, no_transition = m.hold_manifest(TARGET, current_authority)
+        self.assertEqual(current["legacyAuthoritySha256"], current_authority)
+        self.assertIsNone(no_transition)
+
     def test_hold_manifest_rejects_changed_or_writable_legacy_backup(self):
         self.setup_hold()
         old_authority = {n:m.digest(self.files[n]) for n in m.HOLD_AUTHORITY_FILES}
@@ -442,6 +483,38 @@ class Planner(unittest.TestCase):
             json.dumps(old_manifest).encode() if path == prior_path else self.files[path.name])
         with self.assertRaisesRegex(m.Hold, "HOLD_LEGACY_EXCLUSION_BACKUP_CUSTODY"):
             m.hold_manifest(PRIOR, current_authority, allow_legacy_replacement_exclusion=True)
+
+    def test_digest_addressed_exclusion_backup_is_bound_and_rechecked(self):
+        self.setup_hold()
+        raw = b"previous active exclusion"
+        expected = m.digest(raw)
+        backup = m.ROOT / ("replacement-exclusion.json.backup.sha256-" + expected)
+        regular = os.stat_result((stat.S_IFREG | 0o400, 123, 1, 1, 0, 0,
+                                  len(raw), 0, 0, 0))
+        self.mock(m.Path, "lstat", autospec=True, return_value=regular)
+        m.Path.read_bytes.side_effect = lambda path: raw if path == backup else self.fail("unexpected backup path")
+        evidence = m.verify_legacy_replacement_exclusion_backup(expected)
+        self.assertEqual(evidence[0:2], (str(backup), expected))
+        self.assertTrue(m.unchanged_replacement_exclusion_backup(evidence))
+        m.Path.read_bytes.side_effect = lambda path: b"changed" if path == backup else self.fail("fallback")
+        with self.assertRaisesRegex(m.Hold, "HOLD_LEGACY_EXCLUSION_BACKUP_DIGEST"):
+            m.unchanged_replacement_exclusion_backup(evidence)
+
+    def test_digest_addressed_exclusion_backup_rejects_unsafe_custody(self):
+        self.setup_hold()
+        raw = b"previous active exclusion"
+        expected = m.digest(raw)
+        for mode, nlink, uid in [(stat.S_IFLNK | 0o400, 1, 0),
+                                  (stat.S_IFREG | 0o600, 1, 0),
+                                  (stat.S_IFREG | 0o400, 2, 0),
+                                  (stat.S_IFREG | 0o400, 1, 1000)]:
+            with self.subTest(mode=mode, nlink=nlink, uid=uid):
+                with unittest.mock.patch.object(m.Path, "lstat", autospec=True,
+                    return_value=os.stat_result((mode, 123, 1, nlink, uid, 0, len(raw), 0, 0, 0))):
+                    with self.assertRaisesRegex(m.Hold, "HOLD_LEGACY_EXCLUSION_BACKUP_CUSTODY"):
+                        m.verify_legacy_replacement_exclusion_backup(expected)
+        with self.assertRaisesRegex(m.Hold, "HOLD_LEGACY_EXCLUSION_BACKUP_DIGEST"):
+            m.verify_legacy_replacement_exclusion_backup("../invalid")
 
     def test_hold_denies_stale_prior_or_authorization(self):
         self.setup_hold()
