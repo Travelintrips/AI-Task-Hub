@@ -59,3 +59,29 @@ The reviewed #533 release deployed with all legacy OTP issue, HTTP binding and c
 The only failed coordinator state has hash `1cc74ee9fbaeff8fb419bdbd143c86b39684b436e42f9f21cd52701322380565` and solely a rejected reservation intent (HTTP 409). The new `scripts/dev/b00106-rejected-intent-disposition.py` is incident-bound, fails closed unless its own source is separately merged/reviewed, the #535 V2 disable-only release is actually running with nine and all other action flags OFF, old #534 is authenticated closed/unmerged, historical evidence hashes match, the existing scoped reader shows zero consumption, and the fresh independent root socket confirms absent replacement. It takes the existing coordinator lock, writes a root-only disposition receipt and renames the original bytes to a new hash-addressed immutable archive. No deletion, reset, retry, database write, lease, worker, dispatcher or recovery call. An interrupted/ambiguous disposition fails closed. Use the exact reviewed forward merge only, before creating fresh custody/consent. Never run the old consent again.
 
 The V2 root receiver adapter `scripts/dev/b00106-v2-receiver-cli.mjs` addresses the old operational candidate CLI's V1-only archive reader. The original producer and DELL worker remain pinned to the original candidate. The receiver runs only from the exact running reviewed forward merge, reads the actual V2 app checkpoint with its existing authenticated root observation and checks consumed consent, scope and current independent ledger. It uses the existing distinct receiver token and immutable completion journal; the server still independently verifies receiver evidence and performs ACK/acceptance atomically. A completed state permits only final readback; an uncertain POST is never retried. This source change grants no authority and does not perform any operational action at merge. Five new targeted synthetic cases passed; no live execution. The next merge is reserved for a separately approved activation, not ordinary HOLD UI deployment.
+
+### R7 retirement and forward R8 release boundary (2026-12-22)
+
+R7 consent PR #537 was closed unmerged after independent preflight measured
+7,027 ms since the blocked-reservation checkpoint, exceeding the unchanged
+5,000 ms limit. The reservation was **not invoked**; authenticated approval
+reader count remained zero and the replacement remained absent. The temporary
+DELL `gpt02-dev` model was restored to the original configuration hash. PR
+#538 (`0a770601aef1487760f24f2681213e407fd484f0`) implements refreshed independent
+root observations at write boundaries, with immutable pin matching and no
+extension to the freshness window. Its final source checks include the new
+isolated PG17 lock/observer/rollback regression. No schema change is involved.
+
+This documentation-only forward release candidate exists because the reviewed
+planner disallows reactivation at the same disable-only merge SHA. It does
+not authorize any operational change. Merge it only after #538 exact-merge CI
+and independently verified nine-switch disable-only DEV deployment. Before
+any activation, verify this candidate's distinct human exact-HEAD review,
+official CI at HEAD and merged SHA, current custody and independent absence /
+zero consumption, a fresh unmerged V2 consent PR whose exact base is this
+forward merge and whose deployed SHA is the verified #538 HOLD, and a valid
+four-hour deadline. Retain global worker/dispatcher OFF, fixed original
+producer scope, immutable histories, no retry after uncertain write, and no
+PROD changes. Do not treat this source review as Owner recovery consent.
+The runtime proof, independent result and Final ACK remain required; no
+JOB-05 pass is inferred from this candidate.
