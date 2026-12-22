@@ -32,6 +32,8 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Verify local Generation 3 diagnostic with synthetic fixtures only
+        run: node --test scripts/dev/b00106-generation3-local-diagnostic.test.mjs
       - name: Verify JOB-04 canonical DEV authentication routing and TLS
         run: node --experimental-strip-types --test scripts/dev/job04-auth-nginx-cutover.test.mjs
       - name: Verify UJI-10 task195 recovered source and receiver proof gates
