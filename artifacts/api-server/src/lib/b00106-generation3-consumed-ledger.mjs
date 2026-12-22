@@ -30,7 +30,7 @@ SELECT l.replacement_id::text AS "replacementId",l.receipt_id::text AS "receiptI
  JOIN ai_task_bridge.job_events d ON d.id=l.prior_disposition_event_id
  JOIN ai_task_bridge.b00106_replacement_refresh_consumption old ON old.replacement_id='6e65c1b6-1881-4d1d-9804-ad9a188bfe0a'
  WHERE l.replacement_id='dd5bcc43-1613-4a6d-96af-26b0cd7c6f92'`;
-export function inspectGeneration3ConsumedLedger(row,expectedReservationSha256){
+function inspectConsumed(row,expectedReservationSha256,fixtureOnly){
  const e=row?.reservation,p=e?.payload,d=row?.dispositionPayload;
  if(!row||!p||!d||!sha(expectedReservationSha256)||evidenceHash(p)!==expectedReservationSha256||
  row.replacementId!==i.bridgeJobId||row.receiptId!==e.id||row.proofDomain!==CLICK_KIND||p.refreshProofDomain!==CLICK_KIND||
@@ -38,7 +38,7 @@ export function inspectGeneration3ConsumedLedger(row,expectedReservationSha256){
  p.bridgeJobId!==i.bridgeJobId||p.parentBridgeId!==i.parentBridgeId||p.archivedSuccessorId!==i.archivedSuccessorId||
  p.idempotencyKey!==i.idempotencyKey||p.externalId!==i.externalId||e.eventId!==i.reservationEventId||e.kind!=='B00106_SUCCESSOR_RESERVED'||e.sender!=='cst-dev-successor-producer'||
  row.dispositionJobId!==i.archivedSuccessorId||row.dispositionKind!=='B00106_R11_ADMIN_NO_EFFECT_DISPOSITION'||row.dispositionSender!=='cst-dev-successor-reconciler'||
- d.kind!=='B00106_R11_ADMIN_NO_EFFECT_DISPOSITION_V1'||d.r11Id!==i.archivedSuccessorId||d.nextId!==i.bridgeJobId||d.administrativeOnly!==true||d.commandExecuted!==false||d.fixtureOnly!==false||
+ d.kind!=='B00106_R11_ADMIN_NO_EFFECT_DISPOSITION_V1'||d.r11Id!==i.archivedSuccessorId||d.nextId!==i.bridgeJobId||d.administrativeOnly!==true||d.commandExecuted!==false||d.fixtureOnly!==fixtureOnly||
  row.actualDispositionSha256!==row.priorDispositionSha256||row.priorReceiptId!==p.priorReservationReceiptId||
  row.priorProofSha256!==p.priorRefreshProofSha256||row.priorLedgerSha256!==p.priorR11LedgerSha256||Number(row.priorApprovalPr)!==549||
  Number(row.approvalPr)===549||row.approvalHead===row.priorApprovalHead||Number(row.ownerId)!==343134351)deny('EXACT_PAIR');
@@ -56,6 +56,12 @@ export function inspectGeneration3ConsumedLedger(row,expectedReservationSha256){
  return Object.freeze({...result,approvalPr:Number(row.approvalPr),ownerId:Number(row.ownerId),reviewId:String(row.reviewId),
  reviewedAt:new Date(row.reviewedAt).toISOString(),deadline:new Date(row.deadline).toISOString(),consumedAt:new Date(row.consumedAt).toISOString(),
  reservationSha256:expectedReservationSha256,structuralOnly:true,independentDbAuthenticated:false,...grant});
+}
+export function inspectGeneration3ConsumedLedger(row,expectedReservationSha256){return inspectConsumed(row,expectedReservationSha256,false)}
+// The separate fixture path can never accept a production-shaped disposition.
+export function inspectGeneration3FixtureConsumption(row,expectedReservationSha256){
+ if(process.env.NODE_ENV!=='test'||process.env.NODE_TEST_CONTEXT!=='child-v8'||process.env.APP_ENV!=='development'||process.env.B00106_GENERATION3_LIFECYCLE_FIXTURE!=='true'||process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY!=='true')deny('DISPOSABLE_ONLY');
+ return inspectConsumed(row,expectedReservationSha256,true);
 }
 export async function readGeneration3ConsumptionInTransaction(client,expectedReservationSha256){
  await requireGeneration3ObserverScope(client);

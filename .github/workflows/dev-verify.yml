@@ -690,6 +690,7 @@ jobs:
           timeout --kill-after=10s 120s bash scripts/dev/test-b00106-r11-registry-disposition-pg17.sh
           timeout --kill-after=10s 120s bash scripts/dev/test-b00106-generation3-atomic-source-pg17.sh
           timeout --kill-after=10s 120s bash scripts/dev/test-b00106-r11-admin-source-pg17.sh
+          timeout --kill-after=10s 150s bash scripts/dev/test-b00106-generation3-lifecycle-pg17.sh
           node --test scripts/dev/b00106-generation3-disposition-db-reader.test.mjs artifacts/api-server/src/lib/b00106-generation3-atomic-reservation.test.mjs artifacts/api-server/src/lib/b00106-generation3-receiver-candidate.test.mjs
           node --test artifacts/api-server/src/lib/b00106-generation3-click-review.test.mjs artifacts/api-server/src/lib/b00106-generation3-disposition-binding.test.mjs
           node --test scripts/dev/b00106-r11-generation3-candidate.test.mjs scripts/dev/b00106-r11-historical-readback-candidate.test.mjs
