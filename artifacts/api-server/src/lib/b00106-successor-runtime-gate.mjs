@@ -8,7 +8,9 @@ const token=x=>typeof x==='string'&&x.length>=32&&x.length<=4096;
 export const successorReleaseRequested=(env=process.env)=>env.NODE_ENV==='development'&&env.APP_ENV==='development'&&
  env.B00106_SUCCESSOR_RELEASE_ENABLED==='true';
 export function successorReleaseConfigured(env){
- return successorReleaseRequested(env)&&env.PUBLIC_APP_BASE_URL==='https://dev-ai-task.cstlogistic.co.id'&&
+ // V3 must never fall through into the V1/V2 live runtime. Until the
+ // dedicated reviewed lifecycle is mounted, explicit V3 selection fails closed.
+ return [undefined,'false'].includes(env.B00106_GENERATION3_RUNTIME_ENABLED)&&successorReleaseRequested(env)&&env.PUBLIC_APP_BASE_URL==='https://dev-ai-task.cstlogistic.co.id'&&
   env.B00106_SUCCESSOR_RUNTIME_ENABLED==='true'&&
   (env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true'
    ? env.B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED==='true'&&env.B00106_SUCCESSOR_OTP_HTTP_ENABLED==='false'
