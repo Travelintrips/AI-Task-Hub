@@ -411,15 +411,15 @@ export async function reserveReplacementFromAuthenticatedConsent({client,readbac
 // this exact new persisted event and the authenticated consumption readback.
 export async function reserveReplacementFromAuthenticatedRefresh({client,proof,authority}={}){
  requireSuccessorRuntimeWriter(client);
- const {readB00106ReplacementRefreshReview,requireAuthenticatedReplacementRefreshReview}=await import('./b00106-replacement-refresh-review.mjs');
+ const {readRuntimeRefreshReview,requireRuntimeRefreshReview}=await import('./b00106-refresh-review-dispatch.mjs');
  const {requireCurrentBlockedReservationAuthorization}=await import('./b00106-successor-checkpoint-client.mjs');
  const {inspectRefreshManifestBinding,appendRefreshConsumptionInReservation}=await import('./b00106-refresh-consumption.mjs');
- const supplied=requireAuthenticatedReplacementRefreshReview(proof);
- const fresh=await readB00106ReplacementRefreshReview({expected:supplied.statement,prNumber:supplied.prNumber,approvalHead:supplied.approvalHead});
+ const supplied=requireRuntimeRefreshReview(proof);
+ const fresh=await readRuntimeRefreshReview({expected:supplied.statement,prNumber:supplied.prNumber,approvalHead:supplied.approvalHead});
  if(fresh.proofSha256!==supplied.proofSha256||fresh.reviewId!==supplied.reviewId||
   fresh.approvalHead!==supplied.approvalHead||fresh.reviewedAt!==supplied.reviewedAt)
   deny('OWNER_REVIEW_CHANGED_BEFORE_RESERVATION');
- const p=requireAuthenticatedReplacementRefreshReview(fresh),current=requireCurrentBlockedReservationAuthorization(authority);
+ const p=requireRuntimeRefreshReview(fresh),current=requireCurrentBlockedReservationAuthorization(authority);
  const binding=inspectRefreshManifestBinding(p.statement,current),identity=replacementIdentity();
  const payload=Object.freeze({...current.manifest,...identity,...binding,kind:SUCCESSOR_EVENT_KIND,version:2,scope:'CST-DEV-B00106-REPLACEMENT-REFRESH',
   mergeSha:p.statement.mergeSha,refreshProofDomain:p.statement.kind,refreshProofSha256:p.proofSha256,
@@ -428,7 +428,7 @@ export async function reserveReplacementFromAuthenticatedRefresh({client,proof,a
   refreshApprovalPr:p.prNumber,refreshReviewId:Number(p.reviewId),refreshOwnerId:p.ownerId,
   parentRowSha256:current.manifest.parentRowSha256,historySha256:current.manifest.parentHistorySha256,oldFenceSha256:current.manifest.parentFenceSha256});
  const plan=Object.freeze({identity,payload,reservationSha256:evidenceHash(payload)});
- return writeLockedReplacement({client,plan,beforeInsert:async()=>{requireAuthenticatedReplacementRefreshReview(p);requireCurrentBlockedReservationAuthorization(authority)},afterInsert:async receiptId=>appendRefreshConsumptionInReservation({client,proof:p,authority,receiptId})});
+ return writeLockedReplacement({client,plan,beforeInsert:async()=>{requireRuntimeRefreshReview(p);requireCurrentBlockedReservationAuthorization(authority)},afterInsert:async receiptId=>appendRefreshConsumptionInReservation({client,proof:p,authority,receiptId})});
 }
 
 async function writeLockedReplacement({client,plan,beforeInsert,afterInsert}){

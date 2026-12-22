@@ -18,3 +18,22 @@ This is not an operational approval PR. Do not apply any schema or runtime chang
 ### Versioned migration proposal (not executable DDL)
 
 A separate reviewed migration must guard CST-DEV PostgreSQL 17, backup plus independent zero-consumption and absent replacement preflight, exact current schema, and lock the scoped ledger during transition. Add an explicit persisted proof_domain with V1 default; preserve exact V1 old window and immutable history, permit V2 only under domain-specific maximum four-hour review-to-deadline/consumption policy. Replace only the relevant named/verified CHECK and deferred trigger comparison so event.refreshProofDomain must equal the ledger row, retaining every RLS, FK, uniqueness, immutable-row and no-extra-grants rule. The independent root/approval readback must verify this persisted domain and enforce the matching policy. Rollback before any V2 consumption only, never mutate historical receipt. Use isolated PG17 to prove V1 unchanged, V2 expiry, atomic unpaired-event rejection, both directions of domain mismatch, duplicate rejection, and rollback denial after consumption. Retain observer and lease validity constraints; four-hour consent is not four-hour credentials or worker grants. This draft contains no migration or executable runtime binding yet.
+## Stage 2 source candidate — runtime integration (no operational authorization)
+
+PR #530 includes the V2 apply/rollback scripts and isolated PG17 fixture, explicit
+V2 selector `B00106_REPLACEMENT_CLICK_REVIEW_ENABLED=true` bound to the exact
+consent manifest and official planner, authenticated dispatch on the reservation
+boundary, explicit V2 ledger INSERT and independent readback, and checkpoint
+domain/time/runtime pin checks. V1 remains default; no active flag is changed.
+Legacy V1 readback can recognize the old pre-migration schema, but V2 requires
+the persisted domain and cannot fall back. V2 observer readback checks the
+existing role's actual validity at read time; no role, credential, lease or
+execution grant is extended by the consent deadline. The disable-only V2
+manifest requires all nine exact flags (the original eight plus the click
+selector) to transition OFF with a separate reviewed release.
+The new CI step exercises the new domain, one-click review, checkpoint and
+versioned PG17 fixture. Operational sequencing remains: exact HEAD CI and
+distinct Owner code review, verified backup/schema and reviewed DEV-only
+migration, fresh custody, one **separate unmerged** consent PR with canonical
+JSON at its exact HEAD, independently verified approval, gated reservation,
+recovery and final ACK. No active migration or release is performed by code.
