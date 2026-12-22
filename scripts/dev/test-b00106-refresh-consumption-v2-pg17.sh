@@ -9,6 +9,20 @@ for i in $(seq 1 40); do
  sleep 1
 done
 docker exec "$c" pg_isready -U postgres -d b00106_refresh_qa
+if [[ "${1:-}" == "--legacy-trigger" ]]; then
+ {
+  cat scripts/tests/b00106-refresh-consumption-setup.sql
+  cat scripts/dev/b00106-refresh-consumption-cstdev-review-apply.sql
+  cat scripts/tests/b00106-refresh-consumption-v2-legacy-trigger.sql
+  echo "DO \$\$ BEGIN IF (SELECT md5(prosrc) FROM pg_proc WHERE oid='ai_task_bridge.b00106_refresh_match()'::regprocedure)<>'b6534ec892b03d35dff36b93e520b26f' THEN RAISE EXCEPTION 'legacy fixture mismatch'; END IF; END \$\$;"
+  cat scripts/dev/b00106-refresh-consumption-v2-cstdev-review-apply.sql
+  echo "DO \$\$ BEGIN IF (SELECT md5(prosrc) FROM pg_proc WHERE oid='ai_task_bridge.b00106_refresh_match()'::regprocedure)<>'84e7aaf2e3115020321b04ac27f4fc14' THEN RAISE EXCEPTION 'migration did not install reviewed V2'; END IF; END \$\$;"
+  cat scripts/dev/b00106-refresh-consumption-v2-cstdev-review-rollback.sql
+  echo "DO \$\$ BEGIN IF (SELECT md5(prosrc) FROM pg_proc WHERE oid='ai_task_bridge.b00106_refresh_match()'::regprocedure)<>'f6719ae423f8e824df5f31ab6f7e3059' OR EXISTS(SELECT 1 FROM ai_task_bridge.b00106_replacement_refresh_consumption) THEN RAISE EXCEPTION 'rollback failed strengthened V1'; END IF; END \$\$;"
+  echo "SELECT 'PASS historical exact fingerprint migrates to reviewed V2 and rollback retains strengthened V1';"
+ } | docker exec -i "$c" psql -X -v ON_ERROR_STOP=1 -U postgres -d b00106_refresh_qa
+ exit 0
+fi
 {
  cat scripts/tests/b00106-refresh-consumption-setup.sql
  cat scripts/dev/b00106-refresh-consumption-cstdev-review-apply.sql

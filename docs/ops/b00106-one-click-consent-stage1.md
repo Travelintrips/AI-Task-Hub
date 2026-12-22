@@ -37,3 +37,15 @@ distinct Owner code review, verified backup/schema and reviewed DEV-only
 migration, fresh custody, one **separate unmerged** consent PR with canonical
 JSON at its exact HEAD, independently verified approval, gated reservation,
 recovery and final ACK. No active migration or release is performed by code.
+
+### Observed historical trigger compatibility
+
+Read-only CST-DEV preflight identified the exact installed legacy function body
+MD5 `b6534ec892b03d35dff36b93e520b26f`, before the six SHA pin checks.
+The migration permits only this exact historical fingerprint or the reviewed
+strengthened V1 fingerprint; unknown or absent functions fail closed. The V2
+apply installs the reviewed strengthened domain-bound trigger. Rollback before
+consumption restores the V1 window and retains the stronger SHA checks rather
+than reinstating the historical missing checks. The disposable legacy fixture
+reconstructs the exact observed body and verifies both directions. Database
+identity, empty ledger, history, RLS, locks and review gates remain unchanged.

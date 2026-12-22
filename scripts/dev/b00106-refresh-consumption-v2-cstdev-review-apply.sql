@@ -24,7 +24,7 @@ DO $pre$ BEGIN
 END $pre$;
 DO $schema$ BEGIN
  IF (SELECT count(*) FROM pg_constraint WHERE conrelid='ai_task_bridge.b00106_replacement_refresh_consumption'::regclass AND conname='b00106_replacement_refresh_consumption_check2' AND contype='c' AND convalidated AND pg_get_constraintdef(oid)=$ck$CHECK (((reviewed_at <= consumed_at) AND (consumed_at <= (reviewed_at + '00:10:00'::interval)) AND (consumed_at < deadline) AND (deadline <= (reviewed_at + '00:40:00'::interval))))$ck$)<>1
- OR (SELECT md5(prosrc) FROM pg_proc WHERE oid='ai_task_bridge.b00106_refresh_match()'::regprocedure) IS DISTINCT FROM 'f6719ae423f8e824df5f31ab6f7e3059'
+ OR ((SELECT md5(prosrc) FROM pg_proc WHERE oid='ai_task_bridge.b00106_refresh_match()'::regprocedure) IN ('f6719ae423f8e824df5f31ab6f7e3059','b6534ec892b03d35dff36b93e520b26f')) IS NOT TRUE
  OR (SELECT count(*) FROM pg_trigger WHERE tgfoid='ai_task_bridge.b00106_refresh_match()'::regprocedure AND tgenabled='O' AND tgdeferrable AND tginitdeferred AND NOT tgisinternal)<>2
  THEN RAISE EXCEPTION 'refresh V2: schema fingerprint mismatch'; END IF;
 END $schema$;
