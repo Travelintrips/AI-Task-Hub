@@ -84,6 +84,7 @@ async function get(path,token){
  const raw=await r.text();need(raw.length<=2000000,'RESPONSE_SIZE');return JSON.parse(raw);
 }
 // Separate source-only reader; no runtime consumer exists. No new credential.
+const authenticatedClickReviews=new WeakSet();
 export async function readClickConsent({expected,prNumber,approvalHead}={}){
  need(process.env.APP_ENV==='development'&&process.env.NODE_ENV==='development'&&
   process.env.B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED==='true'&&
@@ -102,5 +103,21 @@ export async function readClickConsent({expected,prNumber,approvalHead}={}){
  const current=await get('/pulls/'+prNumber,token);
  need(current.head?.sha===approvalHead&&current.base?.sha===expected.consentBaseSha&&current.state==='open'&&
   current.merged===false&&current.draft===false&&current.title===CLICK_TITLE&&current.body===CLICK_BODY&&current.changed_files===1,'PR_CHANGED');
- return Object.freeze({...proof,githubReadAuthenticated:true});
+ const result=Object.freeze({...proof,githubReadAuthenticated:true});
+ authenticatedClickReviews.add(result);return result;
+}
+
+// Runtime consumers must use this guard, never the public boolean or a
+// deserialized/caller-constructed proof. Re-reading GitHub remains necessary
+// immediately before any future single-use consumption.
+export function requireAuthenticatedClickConsent(proof){
+ need(process.env.APP_ENV==='development'&&process.env.NODE_ENV==='development'&&
+  process.env.B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED==='true'&&
+  process.env.B00106_REPLACEMENT_CLICK_REVIEW_ENABLED==='true'&&
+  authenticatedClickReviews.has(proof),'AUTHENTICATED_REVIEW_REQUIRED');
+ const now=Date.now(),reviewed=Date.parse(proof.reviewedAt);
+ clickConsentStatement(proof.statement,now);
+ need(Number.isFinite(reviewed)&&reviewed<=now&&now-reviewed<=FOUR_HOURS_MS&&
+  Date.parse(proof.statement.deadline)<=reviewed+FOUR_HOURS_MS,'STALE_OWNER_APPROVAL');
+ return proof;
 }
