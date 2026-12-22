@@ -123,3 +123,36 @@ recovery, claim, execution, ACK, migration or database change is authorized
 by this source review; JOB-05 remains incomplete. Retain all previous PASS
 evidence, without rerunning previously passing tests except mandatory CI
 on the new release SHA.
+
+### R8 forward transport correction and uncertain-intent disposition
+
+Source-only review, not a recovery consent. The actual pinned producer's
+45-second wait is shorter than the aggregate possible time of five
+independent 10-second checkpoint calls, before GitHub and SQL latency. A
+synthetic five-checkpoint route (9.2 seconds each) reproduced timeout at
+45,005 ms and completion at 46,029 ms with one simulated write. This is a
+reproduction of the budget defect, not a finding of the unique actual R8
+cause. No real database, network request or OpenClaw model was involved.
+
+The new forward initial adapter uses the existing coordinator and its
+immutable one-shot intent, checks byte identity of the pinned producer and
+three DELL source files against the original operational candidate, binds
+the exact current reviewed forward release and independently observed
+absence, and allows one **120-second maximum reserve HTTP wait**. It does
+not extend the five-second freshness policy, the four-hour consent window,
+transaction/SQL timeouts, any lease, or preflight/claim transport budgets.
+Other operations remain on the original pinned producer. An uncertain or
+rejected outcome is never retried; the adapter rejects an existing intent.
+The runtime still independently verifies the exact open V2 Owner review,
+checks the current checkpoint and writes the single ledger consumption
+atomically. No credential, database schema or PROD change.
+
+The incident-specific R8 disposition script may only run after #541's
+exact merged-CI disable-only deployment is independently verified,
+a separate exact-HEAD human review and merged CI for this source, #540
+closed unmerged, the old writer image no longer running, exact protected
+journal and prior #534 archive bytes, fresh independent absence and two
+zero-consumption readbacks while retaining the durable lock. Archive the
+old bytes and receipt; do not erase or replay them. Only then may current
+custody and a fresh V2 consent be considered. No JOB-05 pass or Final ACK
+is implied by this review.
