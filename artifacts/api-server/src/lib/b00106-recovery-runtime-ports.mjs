@@ -1,3 +1,4 @@
+import {matchesRefreshLedgerDomain} from './b00106-refresh-domain.mjs';
 // DEV-only real port composition. Reuses existing TLS, SMTP and rate roles;
 // host snapshot contains hashes only, and GitHub evidence is public/read-only.
 import {isB00106RecoveryLiveEnabled} from './b00106-recovery-runtime-gate.mjs';
@@ -182,7 +183,7 @@ function createRuntimePorts(successor=false,replacement=false){
    const reservation=a.reservation,consumption=reservation?.refreshConsumption,p=reservation?.payload;
    if(checkpoint.replacementStatus!=='BLOCKED'||!reservation||!consumption?.independentReadback||
     p?.version!==2||p.scope!=='CST-DEV-B00106-REPLACEMENT-REFRESH'||
-    consumption.replacementId!==REPLACEMENT_ID||consumption.receiptId!==reservation.receiptId||
+    !matchesRefreshLedgerDomain(p.refreshProofDomain,consumption.proofDomain)||consumption.replacementId!==REPLACEMENT_ID||consumption.receiptId!==reservation.receiptId||
     consumption.proofSha256!==p.refreshProofSha256||consumption.manifestSha256!==checkpoint.manifestSha256||
     consumption.priorConfirmationRecordSha256!==p.priorConfirmationRecordSha256||
     consumption.candidateSha!==p.candidateSha||consumption.mergeSha!==p.mergeSha||

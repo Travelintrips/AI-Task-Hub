@@ -57,7 +57,7 @@ export function isB00106ReplacementOtpLiveEnabled(env=process.env){
 // The refresh lane uses its own authenticated Owner decision and atomic
 // reservation. It must not require or enable the legacy OTP HTTP gate.
 export function replacementRefreshConfigured(env){
- return successorReleaseConfigured(env)&&env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true'&&
+ return [undefined,'false','true'].includes(env.B00106_REPLACEMENT_CLICK_REVIEW_ENABLED)&&successorReleaseConfigured(env)&&env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true'&&
   env.B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED==='true'&&env.B00106_SUCCESSOR_OTP_HTTP_ENABLED==='false'&&
   env.AI_TASK_DEV_B00106_EXECUTE==='true'&&env.B00106_SUCCESSOR_RECEIVER_EXECUTE==='true'&&
   env.AI_TASK_DEV_B00106_WORKER_EXECUTE==='false'&&

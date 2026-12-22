@@ -4,6 +4,7 @@ import {canonicalJson,evidenceHash} from './b00106-openai-solution.mjs';
 import {inspectB00106ReplacementConsent} from './b00106-recovery-consent-readback.mjs';
 import {buildReplacementGenerationProposal,replacementIdentity,REPLACEMENT_ACTION} from './b00106-replacement-generation.mjs';
 import {inspectSuccessorParentFacts,SUCCESSOR_EVENT_KIND} from './b00106-successor-reservation.mjs';
+import {validRefreshDomain,matchesRefreshLedgerDomain,validRefreshConsumptionWindow,maxReservationDeadlineMs} from './b00106-refresh-domain.mjs';
 const deny=x=>{throw Error('B00106_REPLACEMENT_RESERVATION_'+x)};
 const same=(a,b)=>canonicalJson(a)===canonicalJson(b);
 // The independently read ledger is revalidated, not treated as a bearer token.
@@ -47,14 +48,14 @@ export function inspectPersistedReplacementRefreshReservation({manifest,manifest
   !Object.entries(identity).every(([k,v])=>manifest[k]===v)||evidenceHash(manifest)!==manifestSha256||
   !p||event.kind!==SUCCESSOR_EVENT_KIND||event.eventId!==identity.reservationEventId||event.sender!=='cst-dev-successor-producer'||
   !/^[0-9a-f-]{36}$/.test(event.id??'')||!stamp(event.receivedAt)||p.version!==2||p.scope!=='CST-DEV-B00106-REPLACEMENT-REFRESH'||
-  p.refreshProofDomain!=='CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1'||!hex(p.refreshProofSha256)||
+  !validRefreshDomain(p.refreshProofDomain)||!hex(p.refreshProofSha256)||
   !/^[a-f0-9]{40}$/.test(p.refreshDeployedSha??'')||!/^[a-f0-9]{40}$/.test(p.refreshConsentBaseSha??'')||
   p.authorizationManifestSha256!==manifestSha256||p.priorConfirmationRecordSha256!=='ad102d86005f14ce28e681caa903d4bfd4d7160cbd0912afa1f69272c84028db'||
   p.candidateSha!==manifest.candidateSha||p.exclusionSha256!==manifest.exclusionSha256||!/^([a-f0-9]{40})$/.test(p.mergeSha??'')||
   p.refreshApprovalHead===p.candidateSha||p.refreshApprovalHead===p.mergeSha||!Number.isSafeInteger(p.refreshApprovalPr)||p.refreshApprovalPr<1||
   !Number.isSafeInteger(p.refreshReviewId)||p.refreshReviewId<1||p.refreshOwnerId!==343134351||
   !stamp(p.refreshReviewedAt)||!stamp(p.refreshDeadline)||Date.parse(p.refreshDeadline)<=Date.parse(p.refreshReviewedAt)||
-  Date.parse(p.refreshDeadline)>Date.parse(p.refreshReviewedAt)+30*60000||Date.parse(event.receivedAt)<Date.parse(p.refreshReviewedAt)||
+  Date.parse(p.refreshDeadline)>Date.parse(p.refreshReviewedAt)+maxReservationDeadlineMs(p.refreshProofDomain)||Date.parse(event.receivedAt)<Date.parse(p.refreshReviewedAt)||
   Date.parse(event.receivedAt)>=Date.parse(p.refreshDeadline)||Object.entries(scope).some(([k,v])=>p[k]!==v)||
   p.grantsClaim!==false||p.grantsExecution!==false||p.grantsAck!==false||p.parentRowSha256!==manifest.parentRowSha256||
   p.historySha256!==manifest.parentHistorySha256||p.oldFenceSha256!==manifest.parentFenceSha256)deny('PERSISTED_REFRESH_RESERVATION_REQUIRED');
@@ -67,13 +68,12 @@ export function inspectPersistedReplacementRefreshReservation({manifest,manifest
   grantsClaim:false,grantsExecution:false,grantsAck:false};
  if(!same(expected,p))deny('PERSISTED_REFRESH_MANIFEST_CHANGED');
  const c=refreshConsumption;
- if(!c||c.replacementId!==identity.bridgeJobId||c.receiptId!==event.id||c.proofSha256!==p.refreshProofSha256||
+ if(!c||!matchesRefreshLedgerDomain(p.refreshProofDomain,c.proofDomain)||c.replacementId!==identity.bridgeJobId||c.receiptId!==event.id||c.proofSha256!==p.refreshProofSha256||
   c.manifestSha256!==manifestSha256||c.priorConfirmationRecordSha256!==p.priorConfirmationRecordSha256||c.candidateSha!==p.candidateSha||
   c.mergeSha!==p.mergeSha||c.approvalHead!==p.refreshApprovalHead||c.approvalPr!==p.refreshApprovalPr||String(c.reviewId)!==String(p.refreshReviewId)||
   c.ownerId!==p.refreshOwnerId||new Date(c.reviewedAt).toISOString()!==p.refreshReviewedAt||new Date(c.deadline).toISOString()!==p.refreshDeadline||
   Object.entries(scope).some(([k,v])=>c[k]!==v)||c.independentReadback!==true||
-  !Number.isFinite(Date.parse(c.consumedAt))||Date.parse(c.consumedAt)<Date.parse(p.refreshReviewedAt)||
-  Date.parse(c.consumedAt)>Date.parse(p.refreshReviewedAt)+600000||Date.parse(c.consumedAt)>=Date.parse(p.refreshDeadline)||
+  !validRefreshConsumptionWindow(p.refreshProofDomain,p.refreshReviewedAt,p.refreshDeadline,c.consumedAt)||
   Math.abs(Date.parse(event.receivedAt)-Date.parse(c.consumedAt))>5000||c.grantsClaim!==false||c.grantsExecution!==false||c.grantsAck!==false)
   deny('INDEPENDENT_REFRESH_LEDGER_READBACK_REQUIRED');
  return Object.freeze({identity,payload:Object.freeze(expected),reservationSha256:evidenceHash(expected),receiptId:event.id,

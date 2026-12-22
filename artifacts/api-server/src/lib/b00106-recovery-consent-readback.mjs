@@ -9,7 +9,8 @@ import {requireSuccessorDirectTls} from './b00106-successor-db-client.mjs';
 import {requireCurrentSuccessorAuthorization,requireCurrentReplacementOtpAuthorization,requireCurrentReplacementStateAuthorization,requireCurrentBlockedReservationAuthorization} from './b00106-successor-checkpoint-client.mjs';
 import {SUCCESSOR_ACTION,successorAuthorizationManifest,inspectSuccessorReservationIntent} from './b00106-successor-reservation.mjs';
 import {REPLACEMENT_ACTION,REPLACEMENT_ID,buildReplacementGenerationProposal} from './b00106-replacement-generation.mjs';
-import {readB00106ReplacementRefreshReview} from './b00106-replacement-refresh-review.mjs';
+import {readRuntimeRefreshReview} from './b00106-refresh-review-dispatch.mjs';
+import {runtimeRefreshDomain} from './b00106-refresh-domain.mjs';
 import {readRefreshConsumption,refreshConsumptionExpectedFromReservation} from './b00106-refresh-consumption.mjs';
 
 const ACTION='APPROVE_EXACT_CST_DEV_B00106_RECOVERY_GENERATION_V1';
@@ -221,7 +222,7 @@ export async function readB00106ReplacementRefreshReviewFromCheckpoint({checkpoi
  if(!m||!Number.isSafeInteger(pr)||pr<1||typeof head!=='string'||!/^[a-f0-9]{40}$/.test(head)||
   typeof deadline!=='string'||typeof deployedSha!=='string'||!/^[a-f0-9]{40}$/.test(deployedSha)||
   typeof consentBaseSha!=='string'||!/^[a-f0-9]{40}$/.test(consentBaseSha))fail('REFRESH_CONSENT_PR_BINDING_REQUIRED');
- const expected={kind:'CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1',purpose:'master483-job05-b00106',
+ const expected={kind:runtimeRefreshDomain(),purpose:'master483-job05-b00106',
   intent:'AUTHORIZE_ONE_BLOCKED_REPLACEMENT_AND_ONE_RECOVERY_TO_FINAL_ACK',
   authorizationScope:'ONE_RESERVATION_ONE_INITIAL_CLAIM_ONE_FAILURE_ONE_RECOVERY_CLAIM_ONE_SOLUTION_ONE_RESULT_ONE_FINAL_ACK_ONE_ACCEPTANCE',
   maxReservations:1,maxInitialClaims:1,maxFailures:1,maxRecoveryClaims:1,maxSolutions:1,maxResults:1,maxFinalAcks:1,maxAcceptances:1,
@@ -234,7 +235,7 @@ export async function readB00106ReplacementRefreshReviewFromCheckpoint({checkpoi
   deployedSha,consentBaseSha,candidateSha:checkpoint.candidateSha,mergeSha:checkpoint.mergeSha,manifestSha256:checkpoint.manifestSha256,
   exclusionSha256:m.exclusionSha256,reviewEvidenceSha256:m.reviewEvidenceSha256,parentHistorySha256:m.parentHistorySha256,
   archiveHistorySha256:m.archivedHistorySha256,predecessorAcceptanceSha256:m.predecessorAcceptanceSha256,deadline};
- return readB00106ReplacementRefreshReview({expected,prNumber:pr,approvalHead:head});
+ return readRuntimeRefreshReview({expected,prNumber:pr,approvalHead:head});
 }
 export async function readB00106AuthenticatedReplacementRefreshConsent({client,checkpoint,reviewEvidence}={}){
  const current=requireCurrentReplacementStateAuthorization({checkpoint,reviewEvidence});
@@ -252,7 +253,7 @@ export async function readB00106AuthenticatedReplacementRefreshConsent({client,c
  authenticatedReplacementRefreshConsent.set(proof,{checkpoint,reviewEvidence,consumption});return proof;
 }
 function sameRefreshConsumption(a,b){
- const keys=['replacementId','receiptId','proofSha256','manifestSha256','priorConfirmationRecordSha256','candidateSha','mergeSha',
+ const keys=['replacementId','receiptId','proofDomain','proofSha256','manifestSha256','priorConfirmationRecordSha256','candidateSha','mergeSha',
   'approvalHead','approvalPr','reviewId','ownerId','reviewedAt','deadline','authorizationScope','maxReservations','maxInitialClaims',
   'maxFailures','maxRecoveryClaims','maxSolutions','maxResults','maxFinalAcks','maxAcceptances','globalWorkers','productionChanges'];
  return !!a&&!!b&&a.independentReadback===true&&b.independentReadback===true&&keys.every(k=>a[k]===b[k])&&

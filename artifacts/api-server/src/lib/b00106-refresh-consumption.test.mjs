@@ -70,3 +70,30 @@ test('independent ledger reader normalizes bigint and timestamp fields under rea
  assert.equal(result.independentReadback,true);assert.equal(result.grantsClaim,false);
  await assert.rejects(readRefreshConsumptionInTransaction({client,expected,principalRole:'ai_task_b00106_owner_approval_reader_dev'}),/READ_ONLY_PRINCIPAL/);
 });
+
+test('NEW consent V2 persisted window and independent ledger require exact domain',async()=>{
+ const domain='CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V2';
+ const payload={...event.payload,refreshProofDomain:domain,refreshDeadline:'2026-12-21T14:00:00.000Z'};
+ const ev={...event,receivedAt:'2026-12-21T13:00:00.000Z',payload};
+ const c={...consumption,proofDomain:domain,deadline:payload.refreshDeadline,consumedAt:ev.receivedAt};
+ const args={manifest:persistedManifest,manifestSha256:persistedManifestSha256,event:ev,refreshConsumption:c};
+ assert.equal(inspectPersistedReplacementRefreshReservation(args).refreshConsumption.proofDomain,domain);
+ for(const proofDomain of [undefined,'CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1','unknown']){
+  assert.throws(()=>inspectPersistedReplacementRefreshReservation({...args,refreshConsumption:{...c,proofDomain}}));
+ }
+ const {refreshConsumptionExpectedFromReservation}=await import('./b00106-refresh-consumption.mjs');
+ const expected=refreshConsumptionExpectedFromReservation(ev);
+ assert.equal(expected.proofDomain,domain);
+ const client={query:async(sql,params)=>{
+  if(sql.includes('current_user AS actor')){
+   assert.equal(params[1],true);
+   return {rowCount:1,rows:[{actor:'ai_task_b00106_observer_dev',login:'ai_task_b00106_observer_dev',ro:'on',scoped:true,rls:true,sel:true,extra:false}]};
+  }
+  assert.match(sql,/proof_domain/);return {rowCount:1,rows:[c]};
+ }};
+ assert.equal((await readRefreshConsumptionInTransaction({client,expected})).proofDomain,domain);
+ c.proofDomain=undefined;
+ await assert.rejects(readRefreshConsumptionInTransaction({client,expected}),/EXACT_READBACK/);
+ c.proofDomain=domain;c.consumedAt=c.deadline;
+ await assert.rejects(readRefreshConsumptionInTransaction({client,expected}),/EXACT_READBACK/);
+});

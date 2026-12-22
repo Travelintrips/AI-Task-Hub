@@ -1,3 +1,4 @@
+import {validRefreshDomain,matchesRefreshLedgerDomain,validRefreshConsumptionWindow,runtimeRefreshDomain,maxReservationDeadlineMs} from './b00106-refresh-domain.mjs';
 // Read-only, fixed root-owned local IPC. Never accept a host exclusion,
 // candidate, successor ID, DB evidence or clocks from the HTTP browser.
 import {request} from 'node:http';
@@ -184,11 +185,16 @@ function inspectReplacementCheckpoint(p,now,reserved,reservationOnly=false){
    const scope={authorizationScope:'ONE_RESERVATION_ONE_INITIAL_CLAIM_ONE_FAILURE_ONE_RECOVERY_CLAIM_ONE_SOLUTION_ONE_RESULT_ONE_FINAL_ACK_ONE_ACCEPTANCE',
     maxReservations:1,maxInitialClaims:1,maxFailures:1,maxRecoveryClaims:1,maxSolutions:1,maxResults:1,
     maxFinalAcks:1,maxAcceptances:1,globalWorkers:false,productionChanges:false};
-   if(body.scope!=='CST-DEV-B00106-REPLACEMENT-REFRESH'||body.refreshProofDomain!=='CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V1'||
+   if(body.scope!=='CST-DEV-B00106-REPLACEMENT-REFRESH'||!validRefreshDomain(body.refreshProofDomain)||
     !hex(body.refreshProofSha256)||!hex(body.priorConfirmationRecordSha256)||
-    !/^[a-f0-9]{40}$/.test(body.mergeSha??'')||!Number.isSafeInteger(body.refreshApprovalPr)||!Number.isSafeInteger(body.refreshReviewId)||
+    !commit(body.mergeSha)||body.mergeSha!==p.mergeSha||!commit(body.refreshDeployedSha)||!commit(body.refreshConsentBaseSha)||
+    !commit(body.refreshApprovalHead)||body.refreshApprovalHead===body.candidateSha||body.refreshApprovalHead===body.mergeSha||
+    !Number.isSafeInteger(body.refreshApprovalPr)||body.refreshApprovalPr<1||!Number.isSafeInteger(body.refreshReviewId)||body.refreshReviewId<1||
     body.refreshOwnerId!==343134351||!Number.isFinite(Date.parse(body.refreshReviewedAt))||!Number.isFinite(Date.parse(body.refreshDeadline))||
     Object.entries(scope).some(([k,v])=>body[k]!==v)||!r.refreshConsumption||
+    !matchesRefreshLedgerDomain(body.refreshProofDomain,r.refreshConsumption.proofDomain)||
+    !validRefreshConsumptionWindow(body.refreshProofDomain,body.refreshReviewedAt,body.refreshDeadline,r.refreshConsumption.consumedAt)||
+    Date.parse(body.refreshDeadline)>Date.parse(body.refreshReviewedAt)+maxReservationDeadlineMs(body.refreshProofDomain)||
     r.refreshConsumption.replacementId!==id.bridgeJobId||r.refreshConsumption.independentReadback!==true||r.refreshConsumption.receiptId!==r.receiptId||
     r.refreshConsumption.proofSha256!==body.refreshProofSha256||r.refreshConsumption.manifestSha256!==p.manifestSha256||
     r.refreshConsumption.priorConfirmationRecordSha256!==body.priorConfirmationRecordSha256||
@@ -204,11 +210,12 @@ function inspectReplacementCheckpoint(p,now,reserved,reservationOnly=false){
     authorizationManifestSha256:p.manifestSha256,priorConfirmationRecordSha256:body.priorConfirmationRecordSha256,
     refreshProofDomain:body.refreshProofDomain,refreshProofSha256:body.refreshProofSha256,
     refreshReviewedAt:body.refreshReviewedAt,refreshDeadline:body.refreshDeadline,
+    refreshDeployedSha:body.refreshDeployedSha,refreshConsentBaseSha:body.refreshConsentBaseSha,
     refreshApprovalHead:body.refreshApprovalHead,refreshApprovalPr:body.refreshApprovalPr,
     refreshReviewId:body.refreshReviewId,refreshOwnerId:body.refreshOwnerId,mergeSha:body.mergeSha,
     ...scope,parentRowSha256:m.parentRowSha256,historySha256:m.parentHistorySha256,
     oldFenceSha256:m.parentFenceSha256,grantsClaim:false,grantsExecution:false,grantsAck:false};
-   if(!same(expected,body))deny('REPLACEMENT_REFRESH_MANIFEST_CHANGED');
+   if(evidenceHash(expected)!==evidenceHash(body))deny('REPLACEMENT_REFRESH_MANIFEST_CHANGED');
   }else{
    if(body.scope!=='CST-DEV-B00106-REPLACEMENT'||!hex(body.confirmationRecordSha256)||!hex(body.consentSha256)||!hex(body.issueNonceSha256))
     deny('EXACT_REPLACEMENT_RESERVATION_REQUIRED');
@@ -245,6 +252,20 @@ export function requireCurrentReplacementOtpAuthorization({checkpoint,reviewEvid
  return Object.freeze({checkpoint,reviewEvidence:review,manifest:checkpoint.manifest,manifestSha256:checkpoint.manifestSha256});
 }
 
+// Pure binding only; the authenticated callers below also require the socket
+// and the corresponding admitted WeakSet. Legacy reservation payloads unchanged.
+export function requireReplacementRefreshRuntimePins(checkpoint,env=process.env){
+ const body=checkpoint?.reservation?.payload;
+ if(body?.version!==2)return;
+ if(body.refreshProofDomain!==runtimeRefreshDomain(env)||!commit(body.refreshDeployedSha)||!commit(body.refreshConsentBaseSha)||
+  body.refreshDeployedSha!==env.B00106_REPLACEMENT_REFRESH_DEPLOYED_SHA||
+  body.refreshConsentBaseSha!==env.B00106_REPLACEMENT_REFRESH_CONSENT_BASE_SHA||
+  body.refreshApprovalHead!==env.B00106_REPLACEMENT_REFRESH_CONSENT_HEAD||
+  String(body.refreshApprovalPr)!==env.B00106_REPLACEMENT_REFRESH_CONSENT_PR||
+  body.refreshDeadline!==env.B00106_REPLACEMENT_REFRESH_DEADLINE)
+  deny('REPLACEMENT_REFRESH_RUNTIME_PINS_CHANGED');
+}
+
 // This proof is deliberately not admitted to the OTP or execution WeakSets.
 export function inspectReplacementBlockedReservationCheckpoint(p,now=Date.now()){
  return inspectReplacementCheckpoint(p,now,p?.replacementAbsenceVerified===false,true);
@@ -256,6 +277,7 @@ export async function readB00106ReplacementBlockedReservationCheckpoint(){
  const settings=successorReviewSettings(),config=b006Admission(process.env);
  if(p.candidateSha!==settings.candidateSha||p.mergeSha!==settings.expectedMergeSha||
   config?.sourceCommit!==p.candidateSha||evidenceHash(config)!==p.configSha256)deny('BLOCKED_RESERVATION_REVIEWED_IMAGE_MISMATCH');
+ requireReplacementRefreshRuntimePins(p);
  replacementReservationAdmitted.add(p);return p;
 }
 export function requireCurrentBlockedReservationAuthorization({checkpoint,reviewEvidence,now=Date.now()}={}){
@@ -266,6 +288,7 @@ export function requireCurrentBlockedReservationAuthorization({checkpoint,review
  if(checkpoint.candidateSha!==settings.candidateSha||checkpoint.mergeSha!==settings.expectedMergeSha||
   config?.sourceCommit!==checkpoint.candidateSha||evidenceHash(config)!==checkpoint.configSha256||
   evidenceHash(review)!==checkpoint.manifest.reviewEvidenceSha256)deny('BLOCKED_RESERVATION_REVIEW_CHANGED');
+ requireReplacementRefreshRuntimePins(checkpoint);
  return Object.freeze({checkpoint,reviewEvidence:review,manifest:checkpoint.manifest,manifestSha256:checkpoint.manifestSha256,
   reservation:checkpoint.reservation});
 }
@@ -276,6 +299,7 @@ export async function readB00106ReplacementStateHostCheckpoint(){
  const settings=successorReviewSettings(),config=b006Admission(process.env);
  if(p.candidateSha!==settings.candidateSha||p.mergeSha!==settings.expectedMergeSha||
   config?.sourceCommit!==p.candidateSha||evidenceHash(config)!==p.configSha256)deny('REPLACEMENT_STATE_REVIEWED_IMAGE_MISMATCH');
+ requireReplacementRefreshRuntimePins(p);
  replacementStateAdmitted.add(p);return p;
 }
 export function requireCurrentReplacementStateAuthorization({checkpoint,reviewEvidence,now=Date.now()}={}){
@@ -286,6 +310,7 @@ export function requireCurrentReplacementStateAuthorization({checkpoint,reviewEv
  if(checkpoint.candidateSha!==settings.candidateSha||checkpoint.mergeSha!==settings.expectedMergeSha||
   config?.sourceCommit!==checkpoint.candidateSha||evidenceHash(config)!==checkpoint.configSha256||
   evidenceHash(review)!==checkpoint.manifest.reviewEvidenceSha256)deny('REPLACEMENT_STATE_REVIEW_CHANGED');
+ requireReplacementRefreshRuntimePins(checkpoint);
  return Object.freeze({checkpoint,reviewEvidence:review,manifest:checkpoint.manifest,manifestSha256:checkpoint.manifestSha256,
   reservation:checkpoint.reservation});
 }

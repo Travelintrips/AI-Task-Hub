@@ -64,6 +64,8 @@ JOB08_OFF = frozenset(("AI_DISPATCHER_ENABLED", "AI_DEV_SAFE_WORKERS_ENABLED",
                        "AI_PRODUCTION_WORKERS_ALLOWED"))
 JOB08_UUID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
 
+B00106_CLICK_FLAG = "B00106_REPLACEMENT_CLICK_REVIEW_ENABLED"
+B00106_CLICK_KIND = "CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V2"
 B00106_SOURCE_MERGE = "B00106_SUCCESSOR_SOURCE_MERGE"
 B00106_REFRESH_CONSENT_PR = "B00106_REPLACEMENT_REFRESH_CONSENT_PR"
 B00106_REFRESH_CONSENT_HEAD = "B00106_REPLACEMENT_REFRESH_CONSENT_HEAD"
@@ -339,7 +341,8 @@ def validate_b00106_refresh_manifest(spec, expected, prior_merge_sha):
             "B00106_REFRESH_MANIFEST")
     statement = spec["statement"]
     require(isinstance(statement, dict) and set(statement) == B00106_REFRESH_STATEMENT_KEYS
-            and all(statement.get(k) == v for k, v in B00106_REFRESH_FIXED.items())
+            and statement.get("kind") in (B00106_REFRESH_FIXED["kind"], B00106_CLICK_KIND)
+            and all(statement.get(k) == v for k, v in B00106_REFRESH_FIXED.items() if k != "kind")
             and statement.get("deployedSha") == prior_merge_sha
             and all(isinstance(statement.get(k), str) and SHA.fullmatch(statement[k])
                     for k in ("deployedSha", "consentBaseSha", "candidateSha", "mergeSha"))
@@ -357,10 +360,10 @@ def validate_b00106_refresh_manifest(spec, expected, prior_merge_sha):
 def verify_b00106_refresh_review(data, expected):
     spec = validate_b00106_refresh_manifest(data.get("b00106RefreshActivation"), expected, data["priorMergeSha"])
     js = """import {readFileSync} from 'node:fs';
-            import {readB00106ReplacementRefreshReview} from
-              './artifacts/api-server/src/lib/b00106-replacement-refresh-review.mjs';
+            import {readRuntimeRefreshReview} from
+              './artifacts/api-server/src/lib/b00106-refresh-review-dispatch.mjs';
             const x=JSON.parse(readFileSync(0,'utf8'));
-            await readB00106ReplacementRefreshReview({expected:x.statement,
+            await readRuntimeRefreshReview({expected:x.statement,
               prNumber:x.consentPrNumber,approvalHead:x.approvalHead});"""
     try:
         clean = {k:v for k,v in os.environ.items() if not k.startswith("B00106_GITHUB_APP_")
@@ -368,6 +371,7 @@ def verify_b00106_refresh_review(data, expected):
         clean.update(AUTH_ENV, APP_ENV="development", NODE_ENV="development",
                      CREDENTIALS_DIRECTORY=AUTH_ROOT_DIR,
                      B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED="true")
+        clean[B00106_CLICK_FLAG] = "true" if spec["statement"]["kind"] == B00106_CLICK_KIND else "false"
         subprocess.run(("node", "--input-type=module", "-e", js),
                        input=json.dumps(spec).encode(), stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, env=clean, timeout=45, check=True)
@@ -394,6 +398,11 @@ def b00106_refresh_transition(before, target, old_spec, new_spec, running, expec
     else:
         require(before.get(B00106_SOURCE_MERGE) in (None, "") and target.get(B00106_SOURCE_MERGE) in (None, ""),
                 "B00106_SOURCE_SHA_UNEXPECTED")
+    old_click = old_spec is not None and old_spec["statement"]["kind"] == B00106_CLICK_KIND
+    new_click = new_spec is not None and new_spec["statement"]["kind"] == B00106_CLICK_KIND
+    require((before.get(B00106_CLICK_FLAG) == "true" if old_click else before.get(B00106_CLICK_FLAG) in (None, "false"))
+            and (target.get(B00106_CLICK_FLAG) == "true" if new_click else target.get(B00106_CLICK_FLAG) in (None, "false")),
+            "B00106_CLICK_DOMAIN_BINDING")
     for key in B00106_REFRESH_ON:
         wanted = B00106_REFRESH_ON[key] if new_spec is not None else "false"
         require(target.get(key) == wanted, "B00106_REFRESH_ACTION_SCOPE")
@@ -426,7 +435,8 @@ def b00106_refresh_transition(before, target, old_spec, new_spec, running, expec
             and target.get("AI_DISPATCHER_ENABLED") == "false"
             and target.get("AI_DEV_SAFE_WORKERS_ENABLED") == "false"
             and target.get("AI_PRODUCTION_WORKERS_ALLOWED") == "false", "B00106_REFRESH_GLOBAL_OR_OTP_GATE")
-    return B00106_REFRESH_KEYS if (old_spec is not None or new_spec is not None) else frozenset({B00106_SOURCE_MERGE})
+    keys = B00106_REFRESH_KEYS if (old_spec is not None or new_spec is not None) else frozenset({B00106_SOURCE_MERGE})
+    return keys | ({B00106_CLICK_FLAG} if old_click or new_click else set())
 
 
 def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=frozenset(), expected=None, running=None, disable_only=False):
@@ -435,6 +445,11 @@ def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=froze
             and after.get("RUN_STARTUP_MIGRATIONS") == "false"
             and after.get("ISSUE1968_PANEL_HOLD_ENABLED") != "true", "HOLD_DEV_ONLY")
     allowed_on = set() if disable_only else (set(b00106_delta) & set(B00106_REFRESH_ON))
+    if not disable_only and B00106_CLICK_FLAG in b00106_delta:
+        allowed_on.add(B00106_CLICK_FLAG)
+    require(after.get(B00106_CLICK_FLAG) in (None, "false") or
+            (B00106_CLICK_FLAG in allowed_on and after.get(B00106_CLICK_FLAG) == "true"),
+            "HOLD_CLICK_FLAG")
     require(after.get(HOLD_MARKER) == "true"
             and all(after.get(k) == ("true" if k in allowed_on else "false") for k in HOLD_OFF),
             "HOLD_ACTION_FLAGS")
@@ -493,16 +508,20 @@ def verify_legacy_replacement_exclusion_backup(expected_sha256):
 
 
 def validate_b00106_disable_only_manifest(spec, release):
-    expected = sorted(B00106_DISABLE_ONLY_KEYS)
+    is_v2 = isinstance(spec, dict) and spec.get("kind") == "CST_DEV_B00106_DISABLE_ONLY_V2"
+    expected = sorted(B00106_DISABLE_ONLY_KEYS | ({B00106_CLICK_FLAG} if is_v2 else set()))
     require(isinstance(spec, dict)
             and set(spec) == {"kind", "priorMergeSha", "priorImageId", "keys",
                               "priorTrueKeys", "ownerConsentRef"}
-            and spec.get("kind") == "CST_DEV_B00106_DISABLE_ONLY_V1"
+            and spec.get("kind") in ("CST_DEV_B00106_DISABLE_ONLY_V1", "CST_DEV_B00106_DISABLE_ONLY_V2")
             and spec.get("priorMergeSha") == release.get("priorMergeSha")
             and spec.get("priorImageId") == release.get("priorImageId")
             and spec.get("keys") == expected
             and spec.get("priorTrueKeys") == expected
-            and spec.get("ownerConsentRef") == B00106_DISABLE_ONLY_CONSENT_REF,
+            and (spec.get("ownerConsentRef") == release.get("ownerDecisionRef")
+                 and isinstance(spec.get("ownerConsentRef"), str)
+                 and re.fullmatch(r"[A-Za-z0-9_.:-]{12,180}", spec["ownerConsentRef"])
+                 if is_v2 else spec.get("ownerConsentRef") == B00106_DISABLE_ONLY_CONSENT_REF),
             "B00106_DISABLE_ONLY_MANIFEST")
 
 
@@ -511,7 +530,7 @@ def b00106_disable_only_transition(before, target, spec, release, running, expec
     if spec is None:
         return frozenset()
     validate_b00106_disable_only_manifest(spec, release)
-    keys = B00106_DISABLE_ONLY_KEYS
+    keys = B00106_DISABLE_ONLY_KEYS | ({B00106_CLICK_FLAG} if spec["kind"] == "CST_DEV_B00106_DISABLE_ONLY_V2" else set())
     if same_release:
         require(all(before.get(k) == "false" and target.get(k) == "false" for k in keys),
                 "B00106_DISABLE_ONLY_CURRENT")

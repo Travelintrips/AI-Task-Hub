@@ -994,6 +994,43 @@ class B00106RefreshActivation(unittest.TestCase):
             m.B00106_REFRESH_DEPLOYED_SHA:PRIOR,
             m.B00106_REFRESH_CONSENT_BASE_SHA:NEW}
 
+    def test_new_v2_click_flag_requires_exact_manifest_domain(self):
+        spec={**self.spec,"statement":{**self.statement,"kind":m.B00106_CLICK_KIND}}
+        target={**self.target,m.B00106_CLICK_FLAG:"true"}
+        delta=m.b00106_refresh_transition(self.before,target,None,spec,PRIOR,TARGET)
+        self.assertIn(m.B00106_CLICK_FLAG,delta)
+        m.validate_hold_env(self.before,target,frozenset(),delta,TARGET,PRIOR)
+        with self.assertRaises(m.Hold):
+            m.b00106_refresh_transition(self.before,self.target,None,spec,PRIOR,TARGET)
+        with self.assertRaises(m.Hold):
+            m.b00106_refresh_transition(self.before,target,None,self.spec,PRIOR,TARGET)
+        with self.assertRaises(m.Hold):
+            m.validate_hold_env(self.before,target,frozenset(),m.B00106_REFRESH_KEYS,TARGET,PRIOR)
+
+    def test_new_v2_planner_uses_click_reader_domain(self):
+        spec={**self.spec,"statement":{**self.statement,"kind":m.B00106_CLICK_KIND}}
+        with patch.object(m.subprocess,"run") as run:
+            m.verify_b00106_refresh_review({"priorMergeSha":PRIOR,"b00106RefreshActivation":spec},TARGET)
+        call=run.call_args
+        self.assertEqual(call.kwargs["env"][m.B00106_CLICK_FLAG],"true")
+        self.assertIn("readRuntimeRefreshReview",call.args[0][3])
+        self.assertEqual(json.loads(call.kwargs["input"]),spec)
+
+    def test_new_v2_disable_only_turns_off_all_nine_exact_flags(self):
+        keys=sorted(m.B00106_DISABLE_ONLY_KEYS | {m.B00106_CLICK_FLAG})
+        release={"priorMergeSha":PRIOR,"mergeSha":TARGET,"priorImageId":"sha256:"+"a"*64,
+                 "ownerDecisionRef":"reviewed-v2-disable-only"}
+        spec={"kind":"CST_DEV_B00106_DISABLE_ONLY_V2","priorMergeSha":PRIOR,
+              "priorImageId":release["priorImageId"],"keys":keys,"priorTrueKeys":keys,
+              "ownerConsentRef":release["ownerDecisionRef"]}
+        before={**self.before,**m.B00106_REFRESH_ON,m.B00106_CLICK_FLAG:"true"}
+        after={**self.before,m.B00106_CLICK_FLAG:"false",m.B00106_SOURCE_MERGE:TARGET}
+        self.assertEqual(m.b00106_disable_only_transition(before,after,spec,release,PRIOR,TARGET),set(keys))
+        with self.assertRaises(m.Hold):
+            m.b00106_disable_only_transition(before,{**after,m.B00106_CLICK_FLAG:"true"},spec,release,PRIOR,TARGET)
+        with self.assertRaises(m.Hold):
+            m.b00106_disable_only_transition(before,after,{**spec,"keys":keys[:-1]},release,PRIOR,TARGET)
+
     def test_exact_one_time_refresh_activation_is_scoped(self):
         delta=m.b00106_refresh_transition(self.before,self.target,None,self.spec,PRIOR,TARGET)
         self.assertEqual(delta,m.B00106_REFRESH_KEYS)

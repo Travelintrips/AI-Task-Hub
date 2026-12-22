@@ -1,0 +1,51 @@
+# B001-06 one-click consent V2 — source-only staged design
+
+Master #483 JOB-05. SOP CST Global Development SOP v1.1.0 (Core AI Foundation develop; known SOP blob 49f35f9f6e5efc1dd7de6c808620155b325d828b from existing reviewed record), Hub base `bff145b8e72ac3fcb818149ce6fa92f76e11e1eb`. Sensitive authentication/authorization: human distinct exact-HEAD review required. `docs/ai-kernel-v2.md` absent; no architecture deviation assumed. This draft does not merge/deploy #529 or replace an existing live consent. Scope CST-DEV only, no changes to workers or PROD.
+
+## Stage 1 — dedicated consent review
+
+A dedicated open, unmerged consent-only PR targets exact `develop` and adds exactly one canonical JSON artifact `docs/ops/b00106-replacement-click-consent-v2.json`. Its visible title and body explicitly explain one B001-06 approval. The Owner inspects the single file and clicks Approve; no JSON copy/paste. A read-only GitHub App verifier checks exact canonical bytes, complete added-file diff and Git blob SHA at exact HEAD using existing pull-request read permission (no new contents permission), one added file, Owner account and distinct author, latest review state, objections, PR status, deadline, predecessor ancestry and every scope digest. Statement deadline is no more than four hours from check and no more than four hours from Owner review. V1 review behavior is unchanged. No blank approval on an ordinary code PR or V1 statement can enter V2. The new reader is deliberately source-only and unbound; default OFF, no trust token or runtime grant created. Existing planner/ledger reject V2.
+
+## Stage 2 — blocked until reviewed integration+ledger migration
+
+- Introduce explicit durable V2 protocol domain in the existing consumption ledger via separate exact CST-DEV-only migration after backup and isolated PostgreSQL 17 tests. Preserve V1 constraints and old rows, enforce four-hour V2 maximum in SQL and all readbacks; do not grant additional roles or permit replay. Exact empty-ledger/replacement-absent precondition; rollback before consumption only. No SQL is executed by this draft.
+- Version the planner's input, runtime statement hydration, persisted reservation inspector and root checkpoint/reader with exact domain checks. Existing independent observer credentials remain independently bounded; four-hour consent does not widen observer, worker, or execution-lease permissions.
+- The current checkpoint V1 reconstruction defect (undefined same() and omitted refreshDeployedSha/refreshConsentBaseSha) is corrected in this staged candidate, with exact event reconstruction, additional trusted manifest merge SHA and independently pinned runtime SHA/PR/head/deadline validation on the authenticated socket paths. Focused synthetic checkpoint regression is included; local syntax check only for this test pending repository CI.
+- After exact CI, human review, safe forward HOLD staging and fresh custody, use the one-time atomic ledger and independent reader. Do not run a parallel ordinary HOLD deployment that invalidates the consent base. The existing original scopes, database fence, OTP history, result, receiver and Final ACK remain required. No prior PASS test manually replayed, no job PASS claimed.
+
+This is not an operational approval PR. Do not apply any schema or runtime change from the draft. JOB-05 remains pending until actual authorized lifecycle, independent ACK and original-scope checks.
+
+### Versioned migration proposal (not executable DDL)
+
+A separate reviewed migration must guard CST-DEV PostgreSQL 17, backup plus independent zero-consumption and absent replacement preflight, exact current schema, and lock the scoped ledger during transition. Add an explicit persisted proof_domain with V1 default; preserve exact V1 old window and immutable history, permit V2 only under domain-specific maximum four-hour review-to-deadline/consumption policy. Replace only the relevant named/verified CHECK and deferred trigger comparison so event.refreshProofDomain must equal the ledger row, retaining every RLS, FK, uniqueness, immutable-row and no-extra-grants rule. The independent root/approval readback must verify this persisted domain and enforce the matching policy. Rollback before any V2 consumption only, never mutate historical receipt. Use isolated PG17 to prove V1 unchanged, V2 expiry, atomic unpaired-event rejection, both directions of domain mismatch, duplicate rejection, and rollback denial after consumption. Retain observer and lease validity constraints; four-hour consent is not four-hour credentials or worker grants. This draft contains no migration or executable runtime binding yet.
+## Stage 2 source candidate — runtime integration (no operational authorization)
+
+PR #530 includes the V2 apply/rollback scripts and isolated PG17 fixture, explicit
+V2 selector `B00106_REPLACEMENT_CLICK_REVIEW_ENABLED=true` bound to the exact
+consent manifest and official planner, authenticated dispatch on the reservation
+boundary, explicit V2 ledger INSERT and independent readback, and checkpoint
+domain/time/runtime pin checks. V1 remains default; no active flag is changed.
+Legacy V1 readback can recognize the old pre-migration schema, but V2 requires
+the persisted domain and cannot fall back. V2 observer readback checks the
+existing role's actual validity at read time; no role, credential, lease or
+execution grant is extended by the consent deadline. The disable-only V2
+manifest requires all nine exact flags (the original eight plus the click
+selector) to transition OFF with a separate reviewed release.
+The new CI step exercises the new domain, one-click review, checkpoint and
+versioned PG17 fixture. Operational sequencing remains: exact HEAD CI and
+distinct Owner code review, verified backup/schema and reviewed DEV-only
+migration, fresh custody, one **separate unmerged** consent PR with canonical
+JSON at its exact HEAD, independently verified approval, gated reservation,
+recovery and final ACK. No active migration or release is performed by code.
+
+### Observed historical trigger compatibility
+
+Read-only CST-DEV preflight identified the exact installed legacy function body
+MD5 `b6534ec892b03d35dff36b93e520b26f`, before the six SHA pin checks.
+The migration permits only this exact historical fingerprint or the reviewed
+strengthened V1 fingerprint; unknown or absent functions fail closed. The V2
+apply installs the reviewed strengthened domain-bound trigger. Rollback before
+consumption restores the V1 window and retains the stronger SHA checks rather
+than reinstating the historical missing checks. The disposable legacy fixture
+reconstructs the exact observed body and verifies both directions. Database
+identity, empty ledger, history, RLS, locks and review gates remain unchanged.

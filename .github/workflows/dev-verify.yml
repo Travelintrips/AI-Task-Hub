@@ -661,6 +661,11 @@ jobs:
           docker pull --quiet postgres:17-alpine
           timeout --kill-after=10s 120s bash scripts/dev/test-b00106-refresh-consumption-pg17.sh
           node --test artifacts/api-server/src/lib/b00106-refresh-consumption.test.mjs artifacts/api-server/src/lib/b00106-blocked-reservation-flow.test.mjs
+      - name: Verify dedicated one-click V2 domain and versioned ledger on disposable PG17
+        run: |
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-refresh-consumption-v2-pg17.sh
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-refresh-consumption-v2-pg17.sh --legacy-trigger
+          node --test artifacts/api-server/src/lib/b00106-refresh-domain.test.mjs artifacts/api-server/src/lib/b00106-replacement-click-review.test.mjs artifacts/api-server/src/lib/b00106-successor-checkpoint-refresh-pins.test.mjs
       - name: Verify expired B001-06 initial reconciliation candidate on disposable PG17
         run: |
           docker pull --quiet postgres:17-alpine
