@@ -52,6 +52,8 @@ const STATUS_LABELS: Record<string, string> = {
   done: "Selesai",
   paid: "Selesai",
   failed: "Gagal",
+  error: "Gagal",
+  needs_attention: "Perlu perhatian",
   blocked: "Terhambat",
   cancelled: "Dibatalkan",
   canceled: "Dibatalkan",
@@ -202,7 +204,9 @@ export default function OwnerDashboard() {
     [activeTasks],
   );
 
-  const firstName = user?.name?.trim().split(/\s+/)[0] || "Owner";
+  const summaryLoading = tasksQuery.isLoading || storageQuery.isLoading;
+  const summaryReady = tasksQuery.isSuccess && storageQuery.isSuccess && !tasksQuery.isError && !storageQuery.isError;
+  const firstName = user?.name?.trim().split(/\s+/)[0] || "Pemilik";
 
   return (
     <div className="min-h-full bg-slate-50/70">
@@ -222,6 +226,7 @@ export default function OwnerDashboard() {
           </div>
         </section>
 
+        {summaryReady ? (
         <section aria-label="Ringkasan pekerjaan" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
           <SummaryCard title="Semua pekerjaan" count={summary.total} description="Dalam daftar aktif" icon={BriefcaseBusiness} href="/ai-tasks?ownerFilter=all" />
           <SummaryCard title="Baru masuk" count={summary.fresh} description="Belum mulai dikerjakan" icon={Clock3} href="/ai-tasks?ownerFilter=fresh" tone="blue" />
@@ -229,6 +234,11 @@ export default function OwnerDashboard() {
           <SummaryCard title="Sudah selesai" count={summary.completed} description="Pekerjaan dituntaskan" icon={CheckCircle2} href="/ai-tasks?ownerFilter=completed" tone="green" />
           <SummaryCard title="Perlu perhatian" count={summary.attention} description="Ada kendala yang perlu dicek" icon={AlertCircle} href="/ai-tasks?ownerFilter=attention" tone="red" />
         </section>
+        ) : (
+          <section aria-label="Ringkasan pekerjaan" role={summaryLoading ? "status" : "alert"} className="rounded-xl border bg-white p-4 text-sm text-muted-foreground">
+            {summaryLoading ? "Memuat ringkasan pekerjaan…" : "Ringkasan pekerjaan belum tersedia. Coba muat ulang daftar pekerjaan."}
+          </section>
+        )}
 
         <section className="grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(280px,0.8fr)]">
           <Card className="border-slate-200 shadow-sm">
@@ -312,11 +322,13 @@ export default function OwnerDashboard() {
                 <CardDescription>Ringkasan pekerjaan yang bermasalah.</CardDescription>
               </CardHeader>
               <CardContent>
-                {summary.attention > 0 ? (
+                {!summaryReady ? (
+                  <p className="text-sm text-muted-foreground">{summaryLoading ? "Memuat status pekerjaan…" : "Status pekerjaan belum dapat dipastikan."}</p>
+                ) : summary.attention > 0 ? (
                   <div className="space-y-2">
                     <p className="text-3xl font-semibold text-red-700">{summary.attention}</p>
                     <p className="text-sm text-muted-foreground">Pekerjaan gagal atau terhambat. Periksa penyebabnya sebelum melanjutkan.</p>
-                    <Button asChild variant="outline" size="sm"><Link href="/ai-tasks">Periksa pekerjaan <ArrowRight className="ml-2 h-4 w-4" /></Link></Button>
+                    <Button asChild variant="outline" size="sm"><Link href="/ai-tasks?ownerFilter=attention">Periksa pekerjaan <ArrowRight className="ml-2 h-4 w-4" /></Link></Button>
                   </div>
                 ) : (
                   <div className="flex items-center gap-3 py-2">
