@@ -292,6 +292,27 @@ export function requireCurrentBlockedReservationAuthorization({checkpoint,review
  return Object.freeze({checkpoint,reviewEvidence:review,manifest:checkpoint.manifest,manifestSha256:checkpoint.manifestSha256,
   reservation:checkpoint.reservation});
 }
+// Compare the original admitted absence and the new observation in their entirety,
+ // except the DB observation time. This comparison itself grants no authority.
+export function requireSameAbsentRefreshCheckpoint(previous,fresh){
+ if(previous?.replacementAbsenceVerified!==true||fresh?.replacementAbsenceVerified!==true||
+  previous.reservation!==undefined||fresh.reservation!==undefined)deny('REFRESH_ABSENCE_CHANGED');
+ const {dbObservedAt:oldTime,...oldPins}=previous;
+ const {dbObservedAt:newTime,...newPins}=fresh;
+ if(!Number.isFinite(Date.parse(oldTime))||!Number.isFinite(Date.parse(newTime))||
+  Date.parse(newTime)<Date.parse(oldTime)||evidenceHash(oldPins)!==evidenceHash(newPins))
+  deny('REFRESH_CHECKPOINT_CHANGED');
+}
+// Only a previously admitted root observation may be used as a comparison
+// anchor. Its timestamp never authorizes a write. The new fixed-socket proof
+// must pass the unchanged five-second check and the same review/config pins.
+export async function refreshAbsentBlockedReservationAuthorization(authority){
+ if(!isB00106ReplacementRefreshLiveEnabled()||!replacementReservationAdmitted.has(authority?.checkpoint))
+  deny('AUTHENTICATED_BLOCKED_RESERVATION_REQUIRED');
+ const checkpoint=await readB00106ReplacementBlockedReservationCheckpoint();
+ requireSameAbsentRefreshCheckpoint(authority.checkpoint,checkpoint);
+ return requireCurrentBlockedReservationAuthorization({checkpoint,reviewEvidence:authority.reviewEvidence});
+}
 export async function readB00106ReplacementStateHostCheckpoint(){
  if(arguments.length!==0||!isB00106ReplacementLiveEnabled())deny('REPLACEMENT_STATE_DEFAULT_OFF');
  await secureSocket();
