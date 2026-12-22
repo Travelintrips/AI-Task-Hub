@@ -55,7 +55,7 @@ export default function ReportsPage() {
   return (
     <div className="p-6 space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div><h1 className="text-2xl font-bold flex items-center gap-2"><BarChart2 className="h-6 w-6 text-primary" />Laporan & Analitik</h1><p className="text-muted-foreground text-sm mt-1">Data operasional, team, dan AI</p></div>
+        <div><h1 className="text-2xl font-bold flex items-center gap-2"><BarChart2 className="h-6 w-6 text-primary" />Laporan & Analitik</h1><p className="text-muted-foreground text-sm mt-1">Data operasional, tim, dan AI</p></div>
         <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center gap-2"><Label className="text-sm">Dari:</Label><Input type="date" className="h-8 w-36 text-sm" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
           <div className="flex items-center gap-2"><Label className="text-sm">Sampai:</Label><Input type="date" className="h-8 w-36 text-sm" value={to} onChange={(e) => setTo(e.target.value)} /></div>
@@ -71,7 +71,7 @@ export default function ReportsPage() {
       )}
 
       <Tabs defaultValue="operational">
-        <TabsList><TabsTrigger value="operational">Operasional</TabsTrigger><TabsTrigger value="team">Team</TabsTrigger><TabsTrigger value="customers">Customer</TabsTrigger><TabsTrigger value="ai">AI</TabsTrigger></TabsList>
+        <TabsList className="flex-wrap h-auto gap-1"><TabsTrigger value="operational">Operasional</TabsTrigger><TabsTrigger value="team">Tim</TabsTrigger><TabsTrigger value="customers">Pelanggan</TabsTrigger><TabsTrigger value="ai">AI</TabsTrigger></TabsList>
 
         {/* OPERATIONAL */}
         <TabsContent value="operational" className="space-y-6 mt-4">

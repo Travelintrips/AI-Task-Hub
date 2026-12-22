@@ -642,16 +642,16 @@ export default function CompanyGovernancePage() {
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="flex flex-wrap h-auto gap-1 bg-muted/60 p-1">
-          <TabsTrigger value="governance" className="text-xs"><Building2 className="h-3.5 w-3.5 mr-1" />Governance</TabsTrigger>
-          <TabsTrigger value="health"     className="text-xs"><BarChart3  className="h-3.5 w-3.5 mr-1" />Health Score</TabsTrigger>
+          <TabsTrigger value="governance" className="text-xs"><Building2 className="h-3.5 w-3.5 mr-1" />Tata Kelola</TabsTrigger>
+          <TabsTrigger value="health"     className="text-xs"><BarChart3  className="h-3.5 w-3.5 mr-1" />Skor Kondisi</TabsTrigger>
           <TabsTrigger value="isolation"  className="text-xs"><Database   className="h-3.5 w-3.5 mr-1" />Isolasi DB</TabsTrigger>
-          <TabsTrigger value="safety"     className="text-xs"><Lock       className="h-3.5 w-3.5 mr-1" />Safety Audit</TabsTrigger>
-          <TabsTrigger value="config"     className="text-xs"><FileCheck  className="h-3.5 w-3.5 mr-1" />Config Profile</TabsTrigger>
-          <TabsTrigger value="resources"  className="text-xs"><Activity   className="h-3.5 w-3.5 mr-1" />Resources</TabsTrigger>
+          <TabsTrigger value="safety"     className="text-xs"><Lock       className="h-3.5 w-3.5 mr-1" />Audit Keamanan</TabsTrigger>
+          <TabsTrigger value="config"     className="text-xs"><FileCheck  className="h-3.5 w-3.5 mr-1" />Profil Konfigurasi</TabsTrigger>
+          <TabsTrigger value="resources"  className="text-xs"><Activity   className="h-3.5 w-3.5 mr-1" />Sumber Daya</TabsTrigger>
           {isSuperAdmin && (
-            <TabsTrigger value="executive" className="text-xs"><Eye className="h-3.5 w-3.5 mr-1" />Exec View</TabsTrigger>
+            <TabsTrigger value="executive" className="text-xs"><Eye className="h-3.5 w-3.5 mr-1" />Tampilan Manajemen</TabsTrigger>
           )}
-          <TabsTrigger value="alerts"     className="text-xs"><AlertTriangle   className="h-3.5 w-3.5 mr-1" />Alerts</TabsTrigger>
+          <TabsTrigger value="alerts"     className="text-xs"><AlertTriangle   className="h-3.5 w-3.5 mr-1" />Peringatan</TabsTrigger>
           <TabsTrigger value="validation" className="text-xs"><CheckCircle2    className="h-3.5 w-3.5 mr-1" />Validasi</TabsTrigger>
         </TabsList>
 

@@ -259,10 +259,10 @@ export default function HoldingDashboardPage() {
 
   const tabs = [
     { id: "overview", label: "Ikhtisar", icon: Globe },
-    { id: "health", label: "Health Score", icon: Activity },
+    { id: "health", label: "Skor Kondisi", icon: Activity },
     { id: "comparison", label: "Perbandingan", icon: BarChart2 },
-    { id: "alerts", label: "Alerts", icon: AlertTriangle },
-    { id: "briefing", label: "AI Briefing", icon: Brain },
+    { id: "alerts", label: "Peringatan", icon: AlertTriangle },
+    { id: "briefing", label: "Ringkasan AI", icon: Brain },
   ] as const;
 
   return (

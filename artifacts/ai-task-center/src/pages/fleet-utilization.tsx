@@ -327,8 +327,8 @@ export default function FleetUtilizationPage() {
 
         {/* Tabs */}
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList>
-            <TabsTrigger value="trips">Trip Log ({tripsData?.total ?? 0})</TabsTrigger>
+          <TabsList className="flex-wrap h-auto gap-1">
+            <TabsTrigger value="trips">Riwayat Perjalanan ({tripsData?.total ?? 0})</TabsTrigger>
             <TabsTrigger value="availability">Ketersediaan Unit</TabsTrigger>
           </TabsList>
 

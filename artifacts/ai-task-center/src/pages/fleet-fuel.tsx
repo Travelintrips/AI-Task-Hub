@@ -354,12 +354,12 @@ export default function FleetFuelPage() {
 
         {/* Tabs */}
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList>
+          <TabsList className="flex-wrap h-auto gap-1">
             <TabsTrigger value="logs">Log BBM ({logsData?.total ?? 0})</TabsTrigger>
             <TabsTrigger value="anomalies" className={(anomalies.length > 0) ? "text-red-600" : ""}>
               Anomali {anomalies.length > 0 && <Badge variant="destructive" className="ml-1">{anomalies.length}</Badge>}
             </TabsTrigger>
-            <TabsTrigger value="benchmarks">Benchmark</TabsTrigger>
+            <TabsTrigger value="benchmarks">Tolok Ukur</TabsTrigger>
           </TabsList>
 
           {/* Log BBM Tab */}

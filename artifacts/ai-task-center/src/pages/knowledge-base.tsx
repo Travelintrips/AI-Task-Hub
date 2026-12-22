@@ -978,7 +978,7 @@ export default function KnowledgeBasePage() {
         {canEdit && (
           <Button variant="outline" size="sm" className="gap-2" onClick={() => mutCacheReload.mutate()} disabled={mutCacheReload.isPending}>
             {mutCacheReload.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-            Reload Cache
+            Muat Ulang Cache
           </Button>
         )}
       </div>
@@ -995,13 +995,13 @@ export default function KnowledgeBasePage() {
       {/* Tabs */}
       <Tabs value={tab} onValueChange={handleTabChange}>
         <TabsList className="flex-wrap h-auto gap-1">
-          <TabsTrigger value="intents"       className="gap-1.5 text-xs"><Brain className="h-3.5 w-3.5" />Intent Master</TabsTrigger>
-          <TabsTrigger value="keywords"      className="gap-1.5 text-xs"><Hash className="h-3.5 w-3.5" />Keyword Rules</TabsTrigger>
-          <TabsTrigger value="services"      className="gap-1.5 text-xs"><Package className="h-3.5 w-3.5" />Service Catalog</TabsTrigger>
-          <TabsTrigger value="data-templates"  className="gap-1.5 text-xs"><FileText className="h-3.5 w-3.5" />Data Templates</TabsTrigger>
-          <TabsTrigger value="doc-templates"   className="gap-1.5 text-xs"><FolderOpen className="h-3.5 w-3.5" />Doc Templates</TabsTrigger>
+          <TabsTrigger value="intents"       className="gap-1.5 text-xs"><Brain className="h-3.5 w-3.5" />Master Tujuan Pesan</TabsTrigger>
+          <TabsTrigger value="keywords"      className="gap-1.5 text-xs"><Hash className="h-3.5 w-3.5" />Aturan Kata Kunci</TabsTrigger>
+          <TabsTrigger value="services"      className="gap-1.5 text-xs"><Package className="h-3.5 w-3.5" />Katalog Layanan</TabsTrigger>
+          <TabsTrigger value="data-templates"  className="gap-1.5 text-xs"><FileText className="h-3.5 w-3.5" />Templat Data</TabsTrigger>
+          <TabsTrigger value="doc-templates"   className="gap-1.5 text-xs"><FolderOpen className="h-3.5 w-3.5" />Templat Dokumen</TabsTrigger>
           <TabsTrigger value="simulator"     className="gap-1.5 text-xs"><PlayCircle className="h-3.5 w-3.5" />Simulator</TabsTrigger>
-          <TabsTrigger value="analytics"     className="gap-1.5 text-xs"><BarChart2 className="h-3.5 w-3.5" />Analytics</TabsTrigger>
+          <TabsTrigger value="analytics"     className="gap-1.5 text-xs"><BarChart2 className="h-3.5 w-3.5" />Analisis</TabsTrigger>
         </TabsList>
 
         <TabsContent value="intents"       className="mt-4"><IntentMasterTab  canEdit={canEdit} /></TabsContent>
