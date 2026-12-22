@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import healthRouter from "./health";
 import vpsStorageRouter from "./vps-storage";
 import jobBridgeRouter from "./job-bridge";
+import sopReadQaRouter from "./sop-read-qa";
 
 import tasksRouter from "./tasks";
 import teamRouter from "./team";
@@ -98,6 +99,7 @@ router.use(authRouter);
 router.use(healthRouter);
 router.use(vpsStorageRouter);
 router.use(jobBridgeRouter);
+router.use(sopReadQaRouter);
 
 router.use(tasksRouter);
 router.use(teamRouter);
