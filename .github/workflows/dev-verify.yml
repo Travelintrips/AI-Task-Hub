@@ -686,6 +686,7 @@ jobs:
       - name: Verify draft generation 3 exact V2 ledger compatibility on disposable PG17
         run: |
           timeout --kill-after=10s 120s bash scripts/dev/test-b00106-generation3-ledger-pg17.sh
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-generation3-observer-pg17.sh
           node --test scripts/dev/b00106-r11-generation3-candidate.test.mjs scripts/dev/b00106-r11-historical-readback-candidate.test.mjs
       - name: Verify expired B001-06 initial reconciliation candidate on disposable PG17
         run: |
