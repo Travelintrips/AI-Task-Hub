@@ -10,6 +10,8 @@ import {requireParentDatabaseFence} from '../../artifacts/api-server/src/lib/b00
 import {readIndependentDevHoldReview} from '../../artifacts/api-server/src/lib/b00106-recovery-github-review.mjs';
 import {evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {connectAuthenticatedB00106ObserverClient} from './b00106-postnative-direct-reader.mjs';
+import {readGeneration3RecoveryCustody} from './b00106-generation3-recovery-custody.mjs';
+import {inspectGeneration3OperationalCheckpoint} from '../../artifacts/api-server/src/lib/b00106-generation3-operational-checkpoint.mjs';
 const i=generation3Identity(),deny=x=>{throw Error('B00106_GENERATION3_CONSUMED_STATE_'+x)};
 const noGrants={grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false};
 const one=q=>{if(q.rowCount!==1||q.rows?.length!==1)deny('EXACT_ROW');return q.rows[0]};
@@ -58,7 +60,7 @@ export async function readGeneration3ConsumedStateInTransaction(client,options,t
  const plan=Object.freeze({identity:i,payload,reservationSha256:evidenceHash(payload),receiptId:r.receiptId});
  const ledger=await readGeneration3ConsumptionInTransaction(client,plan.reservationSha256);
  const state=one(await client.query(G3_STATE_SQL,[i.bridgeJobId,i.idempotencyKey,i.externalId]));
- return inspectGeneration3ConsumedState(state,ledger,plan,options,terminal);
+ return Object.freeze({state:inspectGeneration3ConsumedState(state,ledger,plan,options,terminal),reservation:plan});
 }
 // No caller can supply an identity, connection, review or clock.
 export async function readAuthenticatedGeneration3ConsumedStateAndLedger(terminal=false){
@@ -73,9 +75,37 @@ export async function readAuthenticatedGeneration3ConsumedStateAndLedger(termina
  const c=await connectAuthenticatedB00106ObserverClient();let begun=false;
  try{
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;await c.query("SET LOCAL TIME ZONE 'UTC'");
-  const p=await readGeneration3ConsumedStateInTransaction(c,options,terminal);
+  const {state:p,reservation}=await readGeneration3ConsumedStateInTransaction(c,options,terminal);
   await c.query('ROLLBACK');begun=false;
   if(!generation3RuntimeConfigured(process.env,Date.now(),terminal)||Date.now()-Date.parse(p.observedAt)>5000)deny('STALE');
-  return Object.freeze({...p,independentDbAuthenticated:true,reviewEvidenceSha256:evidenceHash(review),candidateSha:options.candidateSha,mergeSha:options.mergeSha});
+  if(reservation.payload.reviewEvidenceSha256!==evidenceHash(review))deny('REVIEW_BINDING');
+  return Object.freeze({...p,reservation,independentDbAuthenticated:true,reviewEvidenceSha256:evidenceHash(review),candidateSha:options.candidateSha,mergeSha:options.mergeSha});
+ }finally{if(begun)await c.query('ROLLBACK').catch(()=>{});await c.end()}
+}
+
+// Separate, no-input root checkpoint for nonterminal lifecycle admission.
+// The root account, authenticated observer and separate stable custody are
+// required. This emits no lease token, native receipt or execution grant.
+export async function readAuthenticatedGeneration3OperationalCheckpoint(){
+ if(arguments.length!==0||process.platform!=='linux'||process.geteuid?.()!==0||
+ !generation3RuntimeConfigured(process.env)||process.env.B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED!=='true'||
+ process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED!=='true')deny('ROOT_DEFAULT_OFF');
+ const e=process.env,settings={review:{prNumber:Number(e.B00106_GENERATION3_RUNTIME_REVIEW_PR),candidateSha:e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD,
+ expectedMergeSha:e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE},consent:{prNumber:Number(e.B00106_GENERATION3_CONSENT_PR),
+ approvalHead:e.B00106_GENERATION3_CONSENT_HEAD,consentBaseSha:e.B00106_GENERATION3_CONSENT_BASE_SHA,deployedSha:e.B00106_GENERATION3_CONSENT_DEPLOYED_SHA,deadline:e.B00106_GENERATION3_CONSENT_DEADLINE}};
+ const review=await readIndependentDevHoldReview(settings.review);
+ if(review.reviewer?.toLowerCase()!=='bizportal')deny('OWNER_REVIEW');
+ const custody=await readGeneration3RecoveryCustody();
+ const options={candidateSha:settings.review.candidateSha,mergeSha:settings.review.expectedMergeSha,consentPr:settings.consent.prNumber,consentHead:settings.consent.approvalHead,deadline:settings.consent.deadline};
+ const c=await connectAuthenticatedB00106ObserverClient();let begun=false;
+ try{
+  await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;await c.query("SET LOCAL TIME ZONE 'UTC'");
+  const {state,reservation}=await readGeneration3ConsumedStateInTransaction(c,options);
+  await c.query('ROLLBACK');begun=false;
+  if(!generation3RuntimeConfigured(process.env))deny('ROOT_DEFAULT_OFF');
+  const proof={kind:'B00106_GENERATION3_OPERATIONAL_CHECKPOINT_V1',environment:'CST-DEV',generation:3,
+   state:{...state,independentDbAuthenticated:true},reservation,custody,reviewEvidenceSha256:evidenceHash(review),
+   candidateSha:options.candidateSha,mergeSha:options.mergeSha,...noGrants};
+  return inspectGeneration3OperationalCheckpoint(proof,settings,evidenceHash(review));
  }finally{if(begun)await c.query('ROLLBACK').catch(()=>{});await c.end()}
 }
