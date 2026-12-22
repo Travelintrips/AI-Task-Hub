@@ -1,0 +1,12 @@
+# B001-06 R11 native blocked: byte readback candidate
+
+CST-DEV source review only, NO-GO for live action. R11 consumed PR #549, reservation 7699bebd-b27e-4a11-96bd-37bc9094021f, replacement 6e65c1b6-1881-4d1d-9804-ad9a188bfe0a. Its one native initial invocation returned BLOCKED, not the expected exit-65 QA failure: text-only native read could not establish original byte hashes while the exact-command restriction prohibited an additional hash command. No replay or lease reset is permitted. The actual preserved capture remains distinct from the historical successful fixture. This code does not reconcile the original claim, create a generation, mutate a ledger, or grant claim, execution, result or ACK.
+
+## Candidate
+- The existing DELL wrapper already performed deterministic manifest and exact pinned raw file checks; now it passes the actual observed byte digests bound to the operation, phase, source and release into the native message. No model-computed digest is treated as authority. Execute additionally requires byte-equal staged solution and proof hash before sending the native message.
+- Native compares the observed values to the pinned values, uses the unchanged single QA command and its actual stdout byte digest fields; textual reads are used for contents only. Missing or conflicting evidence remains BLOCKED. Independent receiver file readback, lease checks, command identity, native provenance, output checks, and once-only intent/capture remain in force.
+- No new shell/hash command, tool grant, source download, credentials, or relaxation of production/worker flags. Existing immutable historical candidate and R11 consent cannot authorize this new source.
+- Local synthetic raw byte fixture covers BOM, UTF-8, CRLF, changed manifest/source, and changed staged plan. Actual DELL native execution with this source is not verified. CI is a separate gate.
+
+## Still required before any live replacement
+Complete #553 disable-only HOLD and independently verify nine switches OFF / global workers OFF / PROD unchanged. Collect actual expired R11 row and events, V2 consumed reservation, root custody of native BLOCKED and independent DELL no-effect exclusion. Review an exact administrative disposition and next-generation policy; preserve old reservation, claim and evidence, never substitute synthetic exit 65 or mark R11 PASS. Obtain separate explicit scope/authority for mutation and separate fresh Owner consent for a genuinely new generation. No live deployment/DB changes from this PR until those gates are met.
