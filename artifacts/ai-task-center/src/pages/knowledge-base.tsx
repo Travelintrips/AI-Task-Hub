@@ -971,7 +971,7 @@ export default function KnowledgeBasePage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
             <Brain className="h-6 w-6 text-purple-600" />
-            Knowledge Base
+            Panduan dan Pengetahuan
           </h1>
           <p className="text-sm text-muted-foreground mt-0.5">Konfigurasi AI — intent, keyword, layanan, dan template</p>
         </div>

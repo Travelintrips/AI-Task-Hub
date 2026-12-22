@@ -272,7 +272,7 @@ export default function HoldingDashboardPage() {
         <div>
           <div className="flex items-center gap-2 mb-1">
             <Globe className="h-5 w-5 text-primary" />
-            <h1 className="text-xl font-bold">Holding Dashboard</h1>
+            <h1 className="text-xl font-bold">Ringkasan Grup</h1>
             <Badge variant="outline" className="text-xs">super_admin</Badge>
           </div>
           <p className="text-sm text-muted-foreground">

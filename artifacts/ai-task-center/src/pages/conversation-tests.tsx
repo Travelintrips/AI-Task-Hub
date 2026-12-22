@@ -296,7 +296,7 @@ export default function ConversationTestsPage() {
     <div className="p-6 space-y-6 max-w-7xl mx-auto">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Conversation Test Suite</h1>
+          <h1 className="text-2xl font-bold">Rangkaian Pengujian Percakapan</h1>
           <p className="text-sm text-muted-foreground mt-1">
             Uji perilaku AI sebelum digunakan di produksi
           </p>

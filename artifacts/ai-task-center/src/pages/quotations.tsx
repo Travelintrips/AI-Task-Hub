@@ -79,19 +79,19 @@ export default function QuotationsPage() {
 
   const createMut = useMutation({
     mutationFn: (data: typeof emptyForm) => apiFetch("/quotations", { method: "POST", body: JSON.stringify(data) }),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["quotations"] }); setDialog(null); toast({ title: "Quotation dibuat" }); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["quotations"] }); setDialog(null); toast({ title: "Penawaran dibuat" }); },
     onError: () => toast({ title: "Gagal membuat quotation", variant: "destructive" }),
   });
 
   const updateMut = useMutation({
     mutationFn: ({ id, data }: { id: number; data: Partial<typeof emptyForm> & { status?: string } }) => apiFetch(`/quotations/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["quotations"] }); setDialog(null); toast({ title: "Quotation diperbarui" }); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["quotations"] }); setDialog(null); toast({ title: "Penawaran diperbarui" }); },
     onError: () => toast({ title: "Gagal memperbarui", variant: "destructive" }),
   });
 
   const deleteMut = useMutation({
     mutationFn: (id: number) => apiFetch(`/quotations/${id}`, { method: "DELETE" }),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["quotations"] }); toast({ title: "Quotation dihapus" }); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["quotations"] }); toast({ title: "Penawaran dihapus" }); },
   });
 
   const openCreate = () => { setForm(emptyForm); setEditTarget(null); setDialog("create"); };
@@ -102,8 +102,8 @@ export default function QuotationsPage() {
   return (
     <div className="p-6 space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div><h1 className="text-2xl font-bold flex items-center gap-2"><DollarSign className="h-6 w-6 text-primary" />Quotation</h1><p className="text-muted-foreground text-sm mt-1">{quotations.length} quotation total</p></div>
-        <Button onClick={openCreate}><Plus className="h-4 w-4 mr-2" />Buat Quotation</Button>
+        <div><h1 className="text-2xl font-bold flex items-center gap-2"><DollarSign className="h-6 w-6 text-primary" />Penawaran</h1><p className="text-muted-foreground text-sm mt-1">{quotations.length} penawaran</p></div>
+        <Button onClick={openCreate}><Plus className="h-4 w-4 mr-2" />Buat Penawaran</Button>
       </div>
 
       <div className="flex gap-3 flex-wrap">
@@ -159,7 +159,7 @@ export default function QuotationsPage() {
 
       <Dialog open={!!dialog} onOpenChange={(v) => !v && setDialog(null)}>
         <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>{dialog === "create" ? "Buat Quotation Baru" : "Edit Quotation"}</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{dialog === "create" ? "Buat Penawaran Baru" : "Ubah Penawaran"}</DialogTitle></DialogHeader>
           <div className="space-y-3">
             <div><Label>Judul *</Label><Input className="mt-1" value={form.title} onChange={f("title")} placeholder="Import FCL - PT. Contoh" /></div>
             <div><Label>Nama Customer</Label><Input className="mt-1" value={form.customerName} onChange={f("customerName")} /></div>

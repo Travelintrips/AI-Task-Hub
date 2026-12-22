@@ -464,7 +464,7 @@ export default function DocumentIntakePage() {
         <div>
           <h1 className="text-xl font-bold flex items-center gap-2">
             <FileCheck className="h-5 w-5 text-primary" />
-            Document Intake & Validation
+            Penerimaan dan Validasi Dokumen
           </h1>
           <p className="text-sm text-muted-foreground mt-0.5">
             AI-powered document validation dengan OpenAI Vision

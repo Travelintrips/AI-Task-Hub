@@ -258,7 +258,7 @@ function SuggestionDialog({
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Brain className="h-5 w-5 text-primary" /> Smart AI Dispatcher
+            <Brain className="h-5 w-5 text-primary" /> Pembagian Pekerjaan AI
           </DialogTitle>
         </DialogHeader>
 
@@ -434,7 +434,7 @@ export default function AiDispatcherPage() {
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <Brain className="h-6 w-6 text-primary" />
-            Smart AI Dispatcher
+            Pembagian Pekerjaan AI
           </h1>
           <p className="text-muted-foreground text-sm mt-1">
             Rule Engine + GPT · Workload Balancing · Skill Matching · Explainable Assignment

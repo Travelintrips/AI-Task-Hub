@@ -172,7 +172,7 @@ export default function FleetRiskPage() {
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <Shield className="h-6 w-6 text-red-600" />
-            Fleet Risk Score
+            Skor Risiko Armada
           </h1>
           <p className="text-muted-foreground text-sm">Skor risiko per unit kendaraan</p>
         </div>

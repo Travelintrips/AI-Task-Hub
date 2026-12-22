@@ -160,7 +160,7 @@ export default function ExportPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
           <FileSpreadsheet className="h-6 w-6 text-violet-600" />
-          Export & Backup Data
+          Ekspor dan Cadangan Data
         </h1>
         <p className="text-sm text-gray-500 mt-1">
           Unduh data ke file Excel (.xlsx) untuk backup atau analisis lebih lanjut.

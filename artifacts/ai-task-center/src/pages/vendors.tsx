@@ -76,7 +76,7 @@ export default function VendorsPage() {
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <Truck className="h-6 w-6 text-primary" />
-            Vendor Memory Center
+            Pusat Informasi Pemasok
           </h1>
           <p className="text-muted-foreground text-sm mt-1">
             Manajemen profil, performa, risiko, dan dokumen vendor
