@@ -159,6 +159,55 @@ function inspectReplacementExclusion({receipt,rootPlan,archiveFacts,now=Date.now
  return Object.freeze({exclusionSha256:evidenceHash(canonicalJson(receipt)+'\n'),
   observedAt:receipt.observedAt,managedScopeOnly:true,grantsClaim:false,grantsExecution:false,grantsAck:false});
 }
+// R11 only: custody can be refreshed without rewriting the consent-bound receipt.
+ // Neither the historical reservation nor the four-hour Owner deadline is renewed.
+const R11_CUSTODY=Object.freeze({
+ exclusion:'34653c8fa9a8d723069474e88592082a6caff8504bbd562ac592d5ce8141369d',
+ original:'e0f290149d2cec763cc68a4853774bd3ee0940aefc5aaef6548c0c956a297cce',
+ renewal:'d48b77b36d9631525ea5ac77601d1db6919ec10d87df6939ec890b6459184b43',
+ receiptId:'7699bebd-b27e-4a11-96bd-37bc9094021f',
+ reservation:'7d27a10a8f363f9adb4bc50d86ac46d31dce94434fcd310001b8044067626a63',
+ proof:'19b84ed8b4fd6c743e6afeb8260ac0c73aa87f1df03224e1142786864ad2570a',
+ manifest:'12dc8638b7e586793480a0f1a595bdd33fb15ae7ad83db009995d50f7441c513',
+ approvalHead:'ef05f8ad97ce44c5ba7362e3304a5413d4d02b01',approvalPr:549,
+ deadline:'2026-12-22T14:47:21.806Z',
+ directory:'administrative-observation-548-20261222T103819Z'});
+export function inspectR11CustodyRenewalPair({original,renewal,receiptObservedAt,now}={}){
+ const parse=b=>{try{return JSON.parse(b.toString('utf8').replace(/^\uFEFF/,''))}catch{deny('R11_CUSTODY_JSON')}};
+ const a=parse(original),b=parse(renewal);
+ if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)||Array.isArray(b))deny('R11_CUSTODY_JSON');
+ const {kind:ak,observedAtUtc:at,...af}=a,{kind:bk,observedAtUtc:bt,...bf}=b;
+ const x=Date.parse(at),y=Date.parse(bt);
+ if(ak!=='B00106_DELL_R11_ADMIN_INDEPENDENT_READONLY'||bk!=='B00106_DELL_R11_RENEWAL_ADMIN_INDEPENDENT_READONLY'||
+  !Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(now)||new Date(x).toISOString()!==receiptObservedAt||
+  y<=x||y>now+5000||now-y>3600000||
+  canonicalJson(af)!==canonicalJson(bf)||bf.archivedSuccessorId!==REPLACEMENT_ARCHIVED_ID||
+  ['managedOldProcessCount','managedOldServiceCount','managedOldExecutionTaskCount'].some(k=>bf[k]!==0)||
+  ['elevatedAdministratorTokenObserved','legacySourcePathAbsent','protectedArchiveAclVerified','programDataParentSafe',
+   'archiveManifestPinned','retirementManifestPinned','noPersistentChanges'].some(k=>bf[k]!==true)||
+  ['grantsClaim','grantsExecution','grantsAck'].some(k=>bf[k]!==false)||bf.releaseDecision!=='NO_GO')
+  deny('R11_CUSTODY_RENEWAL_INVALID');
+ return Object.freeze({observedAt:new Date(y).toISOString(),grantsClaim:false,grantsExecution:false,grantsAck:false});
+}
+export function inspectPinnedR11CustodyRenewal({original,renewal,receiptObservedAt,now}={}){
+ if(evidenceHash(original)!==R11_CUSTODY.original||evidenceHash(renewal)!==R11_CUSTODY.renewal)
+  deny('R11_CUSTODY_PIN');
+ return inspectR11CustodyRenewalPair({original,renewal,receiptObservedAt,now});
+}
+function requireR11ConsumedCustody(event,exclusionSha256,now){
+ const p=event?.payload,r=R11_CUSTODY;
+ if(exclusionSha256!==r.exclusion||event?.id!==r.receiptId||p?.version!==2||
+  evidenceHash(p)!==r.reservation||p.refreshProofSha256!==r.proof||p.authorizationManifestSha256!==r.manifest||
+  p.refreshApprovalHead!==r.approvalHead||p.refreshApprovalPr!==r.approvalPr||p.refreshDeadline!==r.deadline||
+  !Number.isFinite(now)||now>=Date.parse(r.deadline))deny('R11_CUSTODY_CONSUMED_SCOPE');
+}
+function requireR11CustodyLedger(ledger){
+ const r=R11_CUSTODY;
+ if(ledger?.independentReadback!==true||ledger.receiptId!==r.receiptId||ledger.proofSha256!==r.proof||
+  ledger.manifestSha256!==r.manifest||ledger.approvalHead!==r.approvalHead||ledger.approvalPr!==r.approvalPr||
+  ledger.deadline!==r.deadline||['grantsClaim','grantsExecution','grantsAck'].some(k=>ledger[k]!==false))
+  deny('R11_CUSTODY_LEDGER');
+}
 // Existing root plan / exact authenticated TLS observer, current ACK catalog.
 // This CLI is strictly read-only, before OTP or reservation; fixture input
 // cannot reach it. Never creates an activation plan or evidence receipt.
@@ -198,7 +247,15 @@ async function readOperationalReplacement(reserved,reservationOnly=false){
  const settings={prNumber:Number(e.B00106_SUCCESSOR_REVIEW_PR),candidateSha:root.candidateSha,expectedMergeSha:root.mergeSha};
  const {readB00106RecoveryGithubReview}=await import('../../artifacts/api-server/src/lib/b00106-recovery-github-review.mjs');
  const review=await readB00106RecoveryGithubReview(settings);
- return readArchive(true,{...root,receipt,review,settings,reserved,reservationOnly});
+ // Only the original exact consumed receipt may use this supplemental root evidence.
+ let custodyRenewal=null;
+ if(reserved&&!reservationOnly&&evidenceHash(bytes)===R11_CUSTODY.exclusion){
+  const dir=SUCCESSOR_ACTIVATION_ROOT+'/'+R11_CUSTODY.directory;
+  const original=await readSuccessorRootProtectedFile(dir+'/dell-independent-audit-full-r11.json',32768);
+  const renewal=await readSuccessorRootProtectedFile(dir+'/dell-independent-audit-renewal-r11.json',32768);
+  custodyRenewal={original,renewal};
+ }
+ return readArchive(true,{...root,receipt,review,settings,reserved,reservationOnly,custodyRenewal});
 }
 async function readArchive(expanded,operationalRoot=null){
  if(process.env.APP_ENV!=='development'||process.env.NODE_ENV!=='development'||
@@ -273,8 +330,13 @@ async function readArchive(expanded,operationalRoot=null){
    predecessor.acceptanceSha256!==facts.predecessorAcceptanceSha256)deny('HISTORICAL_BINDING_CHANGED');
   let operational;
   if(operationalRoot){
-   const {receipt,review,settings,reserved,reservationOnly,...rootPlan}=operationalRoot;
-   const exclusion=(reservationOnly?inspectReplacementHistoricalExclusion:inspectReplacementAdministrativeExclusion)({receipt,rootPlan,archiveFacts:facts,now:Date.parse(archive.observedAt)});
+   const {receipt,review,settings,reserved,reservationOnly,custodyRenewal,...rootPlan}=operationalRoot;
+   const now=Date.parse(archive.observedAt);
+   const exclusion=(reservationOnly||custodyRenewal?inspectReplacementHistoricalExclusion:inspectReplacementAdministrativeExclusion)({receipt,rootPlan,archiveFacts:facts,now});
+   if(custodyRenewal){
+    requireR11ConsumedCustody(persisted?.event,exclusion.exclusionSha256,now);
+    inspectPinnedR11CustodyRenewal({...custodyRenewal,receiptObservedAt:receipt.observedAt,now});
+   }
    const {requireB00106RecoveryGithubReview}=await import('../../artifacts/api-server/src/lib/b00106-recovery-github-review.mjs');
    requireB00106RecoveryGithubReview(review,settings);
    const proposal=buildReplacementGenerationProposal({scope:pinnedScope,archive,review:{
@@ -288,6 +350,7 @@ async function readArchive(expanded,operationalRoot=null){
      const {readRefreshConsumptionInTransaction,refreshConsumptionExpectedFromReservation}=await import('../../artifacts/api-server/src/lib/b00106-refresh-consumption.mjs');
      const expected=refreshConsumptionExpectedFromReservation(persisted.event);
      const refreshConsumption=await readRefreshConsumptionInTransaction({client,expected,principalRole:'ai_task_b00106_observer_dev'});
+     if(custodyRenewal)requireR11CustodyLedger(refreshConsumption);
      replacementReservation=reservationModule.inspectPersistedReplacementRefreshReservation({manifest:proposal.manifest,
       manifestSha256:proposal.manifestSha256,event:persisted.event,refreshConsumption});
     }else replacementReservation=reservationModule.inspectPersistedReplacementReservation({manifest:proposal.manifest,
