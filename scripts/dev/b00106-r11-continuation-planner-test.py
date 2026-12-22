@@ -32,4 +32,12 @@ class R11(unittest.TestCase):
    with self.assertRaises(m.Hold):m.validate_r11_continuation(d)
   d=copy.deepcopy(self.data);d['b00106RefreshActivation']['consentPrNumber']=550
   with self.assertRaises(m.Hold):m.validate_r11_continuation(d)
+ def test_reconciled_continuation_exact_prior_only(self):
+  d=copy.deepcopy(self.data);d['b00106ConsumedContinuation']=dict(m.R11_RECONCILED);d['priorMergeSha']=m.R11_RECONCILED_RELEASE
+  self.assertEqual(m.validate_r11_continuation(d),self.spec)
+  before={**self.before,m.B00106_SOURCE_MERGE:m.R11_RECONCILED_RELEASE}
+  self.assertIn(m.B00106_SOURCE_MERGE,m.b00106_refresh_transition(before,self.after,self.spec,self.spec,m.R11_RECONCILED_RELEASE,self.target,m.R11_RECONCILED_RELEASE,continuation=m.R11_RECONCILED))
+  for change in [{'priorMergeSha':m.R11_PRIOR_RELEASE},{'b00106ConsumedContinuation':{**m.R11_RECONCILED,'journalSha256':m.R11_CONSUMED['journalSha256']}}]:
+   with self.assertRaises(m.Hold):m.validate_r11_continuation({**d,**change})
+  with self.assertRaises(m.Hold):m.b00106_refresh_transition({**before,'AI_TASK_DEV_B00106_EXECUTE':'false'},self.after,self.spec,self.spec,m.R11_RECONCILED_RELEASE,self.target,m.R11_RECONCILED_RELEASE,continuation=m.R11_RECONCILED)
 if __name__=='__main__':unittest.main()
