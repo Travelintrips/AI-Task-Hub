@@ -1,3 +1,6 @@
+import {inspectGeneration3ObserverCheckpoint} from './b00106-generation3-observer-checkpoint.mjs';
+import {generation3ObserverReviewSettings,isB00106Generation3ObserverEnabled} from './b00106-successor-runtime-gate.mjs';
+import {readIndependentDevHoldReview} from './b00106-recovery-github-review.mjs';
 import {validRefreshDomain,matchesRefreshLedgerDomain,validRefreshConsumptionWindow,runtimeRefreshDomain,maxReservationDeadlineMs} from './b00106-refresh-domain.mjs';
 // Read-only, fixed root-owned local IPC. Never accept a host exclusion,
 // candidate, successor ID, DB evidence or clocks from the HTTP browser.
@@ -74,7 +77,7 @@ export function readCheckpointBody(res,path){
  });
 }
 function read(path='/v1/successor-checkpoint'){
- if(!['/v1/successor-checkpoint','/v1/successor-receiver','/v1/successor-final-readback','/v1/replacement-otp-checkpoint','/v1/replacement-state-checkpoint','/v1/replacement-blocked-reservation','/v1/replacement-receiver','/v1/replacement-final-readback'].includes(path))deny('FIXED_SOCKET_PATH_REQUIRED');
+ if(!['/v1/successor-checkpoint','/v1/successor-receiver','/v1/successor-final-readback','/v1/replacement-otp-checkpoint','/v1/replacement-state-checkpoint','/v1/replacement-blocked-reservation','/v1/replacement-receiver','/v1/replacement-final-readback','/v1/generation3-disposition'].includes(path))deny('FIXED_SOCKET_PATH_REQUIRED');
  return new Promise((resolve,reject)=>{
   const req=request({socketPath:SOCKET,path,method:'GET',
    headers:{Accept:'application/json',Connection:'close'},signal:AbortSignal.timeout(10000)},res=>{
@@ -369,5 +372,26 @@ export function requireB00106ReplacementReceiverProof(p,authority,now=Date.now()
   p.reservationSha256!==a.reservation.reservationSha256||p.candidateSha!==a.checkpoint.candidateSha||
   p.mergeSha!==a.checkpoint.mergeSha||p.configSha256!==a.checkpoint.configSha256||
   p.exclusionSha256!==a.manifest.exclusionSha256)deny('REPLACEMENT_RECEIVER_CHECKPOINT_CHANGED');
+ return p;
+}
+
+// Only the fixed root socket may supply this read-only observation. No public
+// structural inspector or deserialized copy can be used as authenticated input.
+const generation3ObserverAdmitted=new WeakSet();
+export async function readB00106Generation3Disposition(){
+ if(arguments.length!==0||!isB00106Generation3ObserverEnabled())deny('GENERATION3_OBSERVER_DEFAULT_OFF');
+ const settings=generation3ObserverReviewSettings();
+ const review=await readIndependentDevHoldReview(settings);
+ if(review.reviewer?.toLowerCase()!=='bizportal')deny('GENERATION3_OWNER_REVIEW');
+ await secureSocket();
+ const p=inspectGeneration3ObserverCheckpoint(await read('/v1/generation3-disposition'),settings,evidenceHash(review));
+ if(!isB00106Generation3ObserverEnabled())deny('GENERATION3_OBSERVER_DEFAULT_OFF');
+ generation3ObserverAdmitted.add(p);return p;
+}
+export function requireB00106Generation3Disposition(p,now=Date.now()){
+ if(!isB00106Generation3ObserverEnabled()||!generation3ObserverAdmitted.has(p)||
+  !Number.isFinite(now)||Date.parse(p.observedAt)>now||now-Date.parse(p.observedAt)>5000)deny('GENERATION3_AUTHENTICATED_OBSERVER_REQUIRED');
+ const settings=generation3ObserverReviewSettings();
+ if(p.candidateSha!==settings.candidateSha||p.mergeSha!==settings.expectedMergeSha)deny('GENERATION3_AUTHENTICATED_OBSERVER_REQUIRED');
  return p;
 }

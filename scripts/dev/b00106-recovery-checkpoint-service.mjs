@@ -1,5 +1,7 @@
 // Fixed read-only socket service. Existing systemd observer connector is the
 // sole DB connection; no request parameters, credentials, raw events or writes.
+import {generation3ObserverConfigured} from '../../artifacts/api-server/src/lib/b00106-successor-runtime-gate.mjs';
+import {readAuthenticatedGeneration3Disposition} from './b00106-generation3-disposition-db-reader.mjs';
 import {createServer} from 'node:http';
 import {connectAuthenticatedB00106ObserverClient} from './b00106-postnative-direct-reader.mjs';
 import {readB00106RecoveryCurrentCheckpoint} from './b00106-recovery-current-checkpoint.mjs';
@@ -16,20 +18,23 @@ let busy=false;
 const server=createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  res.setHeader('Content-Type','application/json');
- const enabled=process.env.B00106_SUCCESSOR_CHECKPOINT_SERVICE_ENABLED==='true';
+ const g3Mode=process.env.B00106_GENERATION3_OBSERVER_ENABLED==='true'||process.env.B00106_GENERATION3_RUNTIME_ENABLED==='true';
+ const g3=g3Mode&&generation3ObserverConfigured(process.env)&&req.url==='/v1/generation3-disposition';
+ const enabled=!g3Mode&&process.env.B00106_SUCCESSOR_CHECKPOINT_SERVICE_ENABLED==='true';
  const replacementMode=process.env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true';
  const replacement=enabled&&replacementMode&&['/v1/replacement-otp-checkpoint','/v1/replacement-state-checkpoint','/v1/replacement-blocked-reservation'].includes(req.url);
  const replacementReceiver=enabled&&replacementMode&&['/v1/replacement-receiver','/v1/replacement-final-readback'].includes(req.url);
  const successor=req.url==='/v1/successor-checkpoint'&&enabled&&!replacementMode;
  const receiver=enabled&&!replacementMode&&['/v1/successor-receiver','/v1/successor-final-readback'].includes(req.url);
- if(req.method!=='GET'||(!successor&&!receiver&&!replacement&&!replacementReceiver&&req.url!=='/v1/checkpoint')||req.headers['content-length']||req.headers['transfer-encoding']){
+ if(req.method!=='GET'||(!g3&&!successor&&!receiver&&!replacement&&!replacementReceiver&&(g3Mode||req.url!=='/v1/checkpoint'))||req.headers['content-length']||req.headers['transfer-encoding']){
   res.writeHead(404);res.end('{"error":"NOT_FOUND"}');return
  }
  if(busy){res.writeHead(503);res.end('{"error":"BUSY"}');return}
  busy=true;let c;
  try{
   let proof;
-  if(replacement){
+  if(g3)proof=await readAuthenticatedGeneration3Disposition();
+  else if(replacement){
    const reservationOnly=req.url==='/v1/replacement-blocked-reservation';
    const p=await (reservationOnly?readReplacementBlockedReservation():req.url==='/v1/replacement-state-checkpoint'?readReplacementOperationalState():readReplacementOperationalPreflight());
    const reserved=reservationOnly?!p.replacementAbsenceVerified:req.url==='/v1/replacement-state-checkpoint';

@@ -20,6 +20,7 @@ export const R11_ADMIN_REQUIRED_OFF=Object.freeze([
 export function requireR11AdminOffGates(env,apply=false){
  if(env?.APP_ENV!=='development'||env.NODE_ENV!=='development'||env.NODE_TEST_CONTEXT!==undefined||
  env.B00106_R11_ADMIN_ENABLED!=='true'||![undefined,'false'].includes(env.B00106_GENERATION3_RUNTIME_ENABLED)||
+ ![undefined,'false'].includes(env.B00106_GENERATION3_OBSERVER_ENABLED)||
  env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY!==undefined||env.B00106_INITIAL_RECONCILE_FIXTURE!==undefined||
  env.B00106_ARCHIVAL_DISPOSITION_FIXTURE!==undefined||R11_ADMIN_REQUIRED_OFF.some(k=>env[k]!=='false')||
  (apply&&env.B00106_R11_ADMIN_APPLY_ENABLED!=='true'))deny('EXACT_DEV_ADMIN_OFF_GATES');

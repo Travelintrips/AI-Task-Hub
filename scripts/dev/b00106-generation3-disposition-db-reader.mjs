@@ -1,5 +1,8 @@
 // Fixed G3 observer port (source only until reviewed deployment).
 // No caller-selected identity, write, consent grant, raw lease, or credential.
+import {requireParentDatabaseFence} from '../../artifacts/api-server/src/lib/b00106-parent-database-fence.mjs';
+import {generation3ObserverConfigured,generation3ObserverReviewSettings} from '../../artifacts/api-server/src/lib/b00106-successor-runtime-gate.mjs';
+import {readIndependentDevHoldReview} from '../../artifacts/api-server/src/lib/b00106-recovery-github-review.mjs';
 import {r11CandidateScope,R11_SCOPE_SHA} from './b00106-r11-generation3-candidate.mjs';
 import {evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {requireGeneration3ObserverScope} from '../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs';
@@ -77,7 +80,7 @@ export function inspectCommittedR11Disposition(row,ledger,visibility,parent,pred
  parentId:s.parentId,priorId:s.r11Id,nextId:s.nextId,priorStatus:row.status,priorEventCount:row.eventCount,priorSessionCount:row.priorSessionCount,
  priorReservationReceiptId:r.id,priorRefreshProofSha256:s.refreshProofSha256,priorApprovalPr:s.consentPr,
  dispositionEventId:d.id,dispositionSha256:row.dispositionSha256,legacyLedgerSha256:ledger.legacyLedgerSha256,priorConsumptionCount:ledger.priorConsumptionCount,
- nextLedgerRowCount:ledger.nextLedgerRowCount,nextCollisionCount:visibility.nextCollisionCount,nextReservationEventCount:visibility.nextReservationEventCount,
+ nextLedgerRowCount:ledger.nextLedgerRowCount,nextCollisionCount:visibility.nextCollisionCount,nextReservationEventCount:visibility.nextReservationEventCount,nextSessionCount:visibility.nextSessionCount,
  callbackAbsent:row.callbackAbsent,resultVerifiedAbsent:row.resultVerifiedAbsent,parentStatus:parent.bridgeStatus,batchB006:visibility.batchB006,batchB007:visibility.batchB007,
  parentHistorySha256:parent.historySha256,archiveHistorySha256:row.archiveHistorySha256,archivedJobSha256:row.rowSha256,
  predecessorAcceptanceSha256:predecessor.acceptanceSha256,leaseExpiresAt:new Date(row.lease_until).toISOString(),
@@ -85,6 +88,7 @@ export function inspectCommittedR11Disposition(row,ledger,visibility,parent,pred
 }
 export async function readGeneration3DispositionInTransaction(client){
  await requireGeneration3ObserverScope(client);
+ await requireParentDatabaseFence(client);
  const key='b00106-successor-replacement-v1:'+s.historicalArchivedId,next='b00106-successor-replacement-v2:'+s.r11Id;
  const row=one(await client.query(DISPOSITION_STATE_SQL,[s.r11Id,key,key+':'+s.r11Id]));
  if(row.events?.length!==3)deny('DISPOSITION_REQUIRED');
@@ -104,8 +108,11 @@ export async function readGeneration3DispositionInTransaction(client){
 // This establishes database evidence only, not UAC/root custody or authority.
 export async function readAuthenticatedGeneration3Disposition(){
  if(arguments.length!==0||process.platform!=='linux'||process.geteuid?.()!==0||
- process.env.NODE_ENV!=='development'||process.env.APP_ENV!=='development'||
- process.env.B00106_GENERATION3_RUNTIME_ENABLED!=='true'||process.env.NODE_TEST_CONTEXT!==undefined)deny('ROOT_PORT_DEFAULT_OFF');
+ !generation3ObserverConfigured(process.env)||process.env.B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED!=='true'||
+ process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED!=='true')deny('ROOT_PORT_DEFAULT_OFF');
+ const options=generation3ObserverReviewSettings();
+ const review=await readIndependentDevHoldReview(options);
+ if(review.reviewer?.toLowerCase()!=='bizportal')deny('OWNER_REVIEW');
  const {connectAuthenticatedB00106ObserverClient}=await import('./b00106-postnative-direct-reader.mjs');
  const client=await connectAuthenticatedB00106ObserverClient();let begun=false;
  try{
@@ -113,6 +120,8 @@ export async function readAuthenticatedGeneration3Disposition(){
   await client.query("SET LOCAL TIME ZONE 'UTC'");
   const p=await readGeneration3DispositionInTransaction(client);
   await client.query('ROLLBACK');begun=false;
-  return Object.freeze({...p,independentDbAuthenticated:true});
+  if(!generation3ObserverConfigured(process.env)||Date.now()-Date.parse(p.observedAt)>5000||Date.parse(p.observedAt)>Date.now())deny('ROOT_PORT_DEFAULT_OFF_OR_STALE');
+  return Object.freeze({...p,independentDbAuthenticated:true,databaseFenceVerified:true,
+   candidateSha:options.candidateSha,mergeSha:options.expectedMergeSha,reviewEvidenceSha256:evidenceHash(review),reviewVerified:true});
  }finally{if(begun)await client.query('ROLLBACK').catch(()=>{});await client.end()}
 }
