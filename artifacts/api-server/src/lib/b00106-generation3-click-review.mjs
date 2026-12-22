@@ -103,7 +103,7 @@ export async function readClickConsent({expected,prNumber,approvalHead}={}){
  clickConsentStatement(expected);
  need(prNumber===cfg.consent.prNumber&&approvalHead===cfg.consent.approvalHead&&
   expected.candidateSha===cfg.review.candidateSha&&expected.mergeSha===cfg.review.expectedMergeSha&&
-  expected.deployedSha===cfg.review.expectedMergeSha&&expected.consentBaseSha===cfg.consent.consentBaseSha&&
+  expected.deployedSha===cfg.consent.deployedSha&&expected.consentBaseSha===cfg.consent.consentBaseSha&&
   expected.deadline===cfg.consent.deadline,'INPUT');
  const {readB00106GithubAppReviewToken}=await import('./b00106-github-app-review-auth.mjs');
  const token=await readB00106GithubAppReviewToken();need(typeof token==='string'&&token.length>=20,'AUTHENTICATED_READ_REQUIRED');
@@ -130,7 +130,7 @@ export function requireAuthenticatedClickConsent(proof){
  const cfg=generation3RuntimeSettings();
  need(proof.prNumber===cfg.consent.prNumber&&proof.approvalHead===cfg.consent.approvalHead&&
   proof.statement.candidateSha===cfg.review.candidateSha&&proof.statement.mergeSha===cfg.review.expectedMergeSha&&
-  proof.statement.deployedSha===cfg.review.expectedMergeSha&&proof.statement.consentBaseSha===cfg.consent.consentBaseSha&&
+  proof.statement.deployedSha===cfg.consent.deployedSha&&proof.statement.consentBaseSha===cfg.consent.consentBaseSha&&
   proof.statement.deadline===cfg.consent.deadline,'AUTHENTICATED_REVIEW_REQUIRED');
  const now=Date.now(),reviewed=Date.parse(proof.reviewedAt);
  clickConsentStatement(proof.statement,now);

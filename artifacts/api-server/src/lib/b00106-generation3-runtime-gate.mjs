@@ -9,6 +9,15 @@ const pr=x=>typeof x==='string'&&/^[1-9][0-9]{0,8}$/.test(x);
 const token=x=>typeof x==='string'&&x.length>=32&&x.length<=4096;
 const iso=x=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString()===x;
 export const G3_RUNTIME_LEGACY_OFF=Object.freeze(G3_OBSERVER_REQUIRED_OFF.filter(k=>k!=='B00106_GENERATION3_RUNTIME_ENABLED'));
+// New-generation pins do not edit the historical V1/V2 config.
+export function generation3NativeConfig(e){
+ const releaseId=e?.B00106_GENERATION3_RELEASE_ID,sourceCommit=e?.B00106_GENERATION3_RUNTIME_REVIEW_HEAD,
+  model=e?.B00106_GENERATION3_OPENAI_MODEL,node=e?.B00106_GENERATION3_NODE_BIN;
+ if(!/^[a-z0-9._:-]{1,120}$/i.test(releaseId??'')||!sha(sourceCommit)||
+  !/^[a-z0-9._:-]{1,100}$/i.test(model??'')||/codex/i.test(model)||typeof node!=='string'||node.length>260||
+  !/^[a-z]:\\[^\r\n"'<>|]*\\node\.exe$/i.test(node))return null;
+ return Object.freeze({releaseId,sourceCommit,provider:'openai',model,node});
+}
 export function generation3RuntimeConfigured(e,now=Date.now(),terminal=false){
  if(!e||e.NODE_ENV!=='development'||e.APP_ENV!=='development'||e.NODE_TEST_CONTEXT!==undefined||
  e.PUBLIC_APP_BASE_URL!=='https://dev-ai-task.cstlogistic.co.id'||e.AI_TASK_DEV_B00106_ADMIN_HOLD!=='true'||
@@ -20,9 +29,10 @@ export function generation3RuntimeConfigured(e,now=Date.now(),terminal=false){
  !token(e.AI_TASK_BRIDGE_TOKEN)||!token(e.AI_TASK_BRIDGE_ACK_TOKEN)||e.AI_TASK_BRIDGE_TOKEN===e.AI_TASK_BRIDGE_ACK_TOKEN||
  !pr(e.B00106_GENERATION3_RUNTIME_REVIEW_PR)||Number(e.B00106_GENERATION3_RUNTIME_REVIEW_PR)<=555||
  !sha(e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD)||!sha(e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE)||
- e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD===e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE||
+ e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD===e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE||!generation3NativeConfig(e)||
  !pr(e.B00106_GENERATION3_CONSENT_PR)||Number(e.B00106_GENERATION3_CONSENT_PR)<=555||e.B00106_GENERATION3_CONSENT_PR===e.B00106_GENERATION3_RUNTIME_REVIEW_PR||
- !sha(e.B00106_GENERATION3_CONSENT_HEAD)||!sha(e.B00106_GENERATION3_CONSENT_BASE_SHA)||
+ !sha(e.B00106_GENERATION3_CONSENT_HEAD)||!sha(e.B00106_GENERATION3_CONSENT_BASE_SHA)||!sha(e.B00106_GENERATION3_CONSENT_DEPLOYED_SHA)||
+ e.B00106_GENERATION3_CONSENT_DEPLOYED_SHA===e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD||
  [e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD,e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE,e.B00106_GENERATION3_CONSENT_BASE_SHA].includes(e.B00106_GENERATION3_CONSENT_HEAD)||
  !iso(e.B00106_GENERATION3_CONSENT_DEADLINE)||!Number.isFinite(now))return false;
  const deadline=Date.parse(e.B00106_GENERATION3_CONSENT_DEADLINE);
@@ -38,5 +48,5 @@ export function generation3RuntimeSettings(terminal=false){
  if(!isGeneration3RuntimeEnabled(terminal))throw Error('B00106_GENERATION3_RUNTIME_DEFAULT_OFF');
  const e=process.env;
  return Object.freeze({review:Object.freeze({prNumber:Number(e.B00106_GENERATION3_RUNTIME_REVIEW_PR),candidateSha:e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD,expectedMergeSha:e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE}),
- consent:Object.freeze({prNumber:Number(e.B00106_GENERATION3_CONSENT_PR),approvalHead:e.B00106_GENERATION3_CONSENT_HEAD,consentBaseSha:e.B00106_GENERATION3_CONSENT_BASE_SHA,deadline:e.B00106_GENERATION3_CONSENT_DEADLINE})});
+ consent:Object.freeze({prNumber:Number(e.B00106_GENERATION3_CONSENT_PR),approvalHead:e.B00106_GENERATION3_CONSENT_HEAD,consentBaseSha:e.B00106_GENERATION3_CONSENT_BASE_SHA,deployedSha:e.B00106_GENERATION3_CONSENT_DEPLOYED_SHA,deadline:e.B00106_GENERATION3_CONSENT_DEADLINE})});
 }
