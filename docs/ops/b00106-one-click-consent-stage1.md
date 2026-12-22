@@ -323,3 +323,37 @@ and adds only the verified receipt to the existing reserve intent. It may
 then resume the original candidate producer with its existing one-shot
 claim/failure/solution/result/ACK sequence. The consent window and custody
 remain unchanged. Final ACK still requires real independent acceptance.
+
+## 2026-12-22 R11 claim committed; native initial BLOCKED — disable-only HOLD
+
+PR #552 exact merge 80cebc1d passed full DEV CI and PG17; DEV health and
+readiness HTTP 200, global workers and dispatcher OFF, PROD unchanged.
+Actual scoped preflight returned 200 in 25,529 ms with the existing exact
+R11 reservation (one event) and initial observer window ready. One initial
+claim committed for successor 6e65c1b6-1881-4d1d-9804-ad9a188bfe0a;
+lease deadline 2026-12-22T12:16:17.265Z. The existing reservation was not replayed.
+
+The DELL handoff hash 2fbc5736906594105728df912490623cbcf34950abb295c8593bd35a2756dcc8
+matched byte-for-byte. The single native invocation exited 0 at the transport
+layer, but its actual report was B00106_BLOCKED, commandExecuted=false,
+requiresReconciliation=true. The agent read manifest and source text but could
+not verify raw file hashes with its available read tool; the single-command
+restriction disallowed an additional verification command. The worker rejected
+the missing release proof as B00106_NATIVE_RELEASE_MISMATCH and exited 2.
+No original/attempt1/repaired artifact, no authenticated failure proof, result,
+acceptance or ACK. Do not treat transport exit 0 as a successful QA execution.
+
+Protected read-only archive retains exact native intent SHA-256
+15a9d65e7e50e252e77a1c2a39f063c286f29b610d2b1ddb1389763502d756ae,
+capture SHA-256 768a77500129ce4be0055b3dd1d72bbd35e343ee6d82c91a9a309a339ec97dc8,
+and stdout SHA-256 61202ee65aeafdd86269b3172a79ee8f99eee53d7655f09971de4412093050e7.
+GPT02 model restored to its original exact configuration digest. Keep the
+committed claim and native intent immutable; do not retry initial, claim
+remedial without a verified failure, fake a report, or reuse consent R11.
+
+This change is a documentation-only forward HOLD release to disable all nine
+scoped B001-06 switches using the existing disable-only manifest and planner.
+No reservation, lifecycle write, database/credential change, PROD activity,
+global worker or dispatcher enablement. A later recovery requires a separately
+reviewed exact generation and safe reconciliation after the lease expires,
+with a native plan that permits hash verification without exceeding scope.
