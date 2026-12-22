@@ -4,14 +4,13 @@
 import {V2_ATOMIC_RESERVATION_SQL} from './b00106-refresh-consumption.mjs';
 import {CLICK_KIND,clickConsentStatement} from './b00106-generation3-click-review.mjs';
 import {inspectGeneration3DispositionBinding} from './b00106-generation3-disposition-binding.mjs';
-import {scopeFor,evidenceHash} from './b00106-openai-solution.mjs';
+import {evidenceHash} from './b00106-openai-solution.mjs';
+import {generation3Identity} from './b00106-generation3-identity.mjs';
+export {generation3Identity} from './b00106-generation3-identity.mjs';
 const R11='6e65c1b6-1881-4d1d-9804-ad9a188bfe0a',G3='dd5bcc43-1613-4a6d-96af-26b0cd7c6f92';
 const deny=()=>{throw Error('B00106_GENERATION3_ATOMIC_PAIR_BINDING')};
 const sha=(v,n=64)=>typeof v==='string'&&v.length===n&&/^[a-f0-9]+$/.test(v);
 const key='b00106-successor-replacement-v2:'+R11;
-export const generation3Identity=()=>Object.freeze({...scopeFor(G3),environment:'CST-DEV',generation:3,
- parentBridgeId:'978fd789-c82f-487a-8a6c-ba5039f0bf5c',archivedSuccessorId:R11,
- idempotencyKey:key,externalId:key+':'+G3,reservationEventId:'b00106-successor-replacement-reserved-v2:'+R11});
 const v2=V2_ATOMIC_RESERVATION_SQL;
 const oldColumns='max_final_acks,max_acceptances,global_workers,production_changes)';
 const oldValues='$25,$26,$27 FROM receipt';
@@ -46,7 +45,10 @@ export function buildGeneration3AtomicParameters({statement,proof,checkpoint,man
  manifest.parentHistorySha256!==s.parentHistorySha256||manifest.archivedHistorySha256!==s.archiveHistorySha256||
  manifest.predecessorAcceptanceSha256!==s.predecessorAcceptanceSha256||manifest.reviewEvidenceSha256!==s.reviewEvidenceSha256||
  manifest.priorDispositionEventId!==binding.priorDispositionEventId||manifest.priorDispositionSha256!==binding.priorDispositionSha256||
- manifest.priorR11LedgerSha256!==binding.priorR11LedgerSha256)deny();
+ manifest.priorR11LedgerSha256!==binding.priorR11LedgerSha256||manifest.mergeSha!==s.mergeSha||
+ !sha(manifest.archivedJobSha256)||manifest.archivedJobSha256!==checkpoint.archivedJobSha256||
+ !sha(manifest.configSha256)||manifest.configSha256!==checkpoint.configSha256||
+ manifest.parentRowSha256!==checkpoint.parentRowSha256||manifest.parentFenceSha256!==checkpoint.parentFenceSha256)deny();
  const p=Object.freeze({...manifest,...i,kind:'B00106_SUCCESSOR_RESERVED',version:3,scope:'CST-DEV-B00106-GENERATION3-REFRESH',
  refreshProofDomain:s.kind,refreshProofSha256:proof.proofSha256,refreshReviewedAt:proof.reviewedAt,refreshDeadline:s.deadline,
  refreshDeployedSha:s.deployedSha,refreshConsentBaseSha:s.consentBaseSha,refreshApprovalHead:proof.approvalHead,refreshApprovalPr:proof.prNumber,

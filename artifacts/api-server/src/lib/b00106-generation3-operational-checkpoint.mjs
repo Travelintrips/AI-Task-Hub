@@ -1,0 +1,40 @@
+// Pure validation of the exact root projection. No standalone authority:
+// the API client must also authenticate the root socket and current review.
+import {inspectGeneration3LifecyclePlan} from './b00106-generation3-lifecycle-binding.mjs';
+const deny=()=>{throw Error('B00106_GENERATION3_OPERATIONAL_CHECKPOINT_BINDING')};
+const grants=['grantsReservation','grantsClaim','grantsExecution','grantsResult','grantsAck'];
+const noGrants=o=>grants.every(k=>o?.[k]===false);
+const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join('|')===keys.slice().sort().join('|');
+const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(x);
+const stamp=x=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString()===x?Date.parse(x):NaN;
+const freeze=o=>{if(o&&typeof o==='object'){for(const v of Object.values(o))freeze(v);Object.freeze(o)}return o};
+const phase={BLOCKED:[1],RUNNING:[2,4,5],FAILED:[3],WAITING_FOR_ACK:[6]};
+export function inspectGeneration3OperationalCheckpoint(o,settings,reviewDigest,now=Date.now()){
+ if(!exact(o,['kind','environment','generation','state','reservation','custody','reviewEvidenceSha256','candidateSha','mergeSha',...grants])||
+ o.kind!=='B00106_GENERATION3_OPERATIONAL_CHECKPOINT_V1'||o.environment!=='CST-DEV'||o.generation!==3||
+ !hex(reviewDigest)||o.reviewEvidenceSha256!==reviewDigest||o.candidateSha!==settings?.review?.candidateSha||
+ o.mergeSha!==settings?.review?.expectedMergeSha||!noGrants(o)||!Number.isFinite(now))deny();
+ const plan=inspectGeneration3LifecyclePlan(o.reservation),p=plan.payload,s=o.state,c=o.custody,a=settings.consent;
+ if(!exact(plan,['identity','payload','reservationSha256','receiptId'])||!uuid(plan.receiptId)||
+ p.candidateSha!==o.candidateSha||p.mergeSha!==o.mergeSha||p.reviewEvidenceSha256!==reviewDigest||
+ p.refreshApprovalPr!==a.prNumber||p.refreshApprovalHead!==a.approvalHead||p.refreshDeadline!==a.deadline||
+ p.refreshConsentBaseSha!==a.consentBaseSha||p.refreshDeployedSha!==a.deployedSha||!hex(p.authorizationManifestSha256)||
+ !hex(p.exclusionSha256)||!uuid(p.priorDispositionEventId)||p.priorDispositionEventId===plan.receiptId||
+ !Number.isFinite(stamp(p.refreshReviewedAt))||!Number.isFinite(stamp(a.deadline))||
+ stamp(p.refreshReviewedAt)>now||stamp(a.deadline)<=now||stamp(a.deadline)-stamp(p.refreshReviewedAt)>14400000)deny();
+ if(!exact(s,['kind','environment','generation','successorId','reservationSha256','receiptId','priorDispositionEventId','priorDispositionSha256','priorR11LedgerSha256',
+ 'approvalPr','approvalHead','deadline','eventCount','status','batchStatus','nextStatus','observedAt','scopePolicyVerified','ledgerRlsVerified','independentDbAuthenticated','rootCustodyVerified',...grants])||
+ s.kind!=='B00106_GENERATION3_CONSUMED_STATE_V1'||s.environment!=='CST-DEV'||s.generation!==3||s.successorId!==plan.identity.bridgeJobId||
+ s.reservationSha256!==plan.reservationSha256||s.receiptId!==plan.receiptId||s.priorDispositionEventId!==p.priorDispositionEventId||
+ s.priorDispositionSha256!==p.priorDispositionSha256||s.priorR11LedgerSha256!==p.priorR11LedgerSha256||
+ s.approvalPr!==a.prNumber||s.approvalHead!==a.approvalHead||s.deadline!==a.deadline||
+ !Object.hasOwn(phase,s.status)||!phase[s.status].includes(s.eventCount)||s.batchStatus!=='PENDING'||s.nextStatus!=='PENDING'||
+ s.scopePolicyVerified!==true||s.ledgerRlsVerified!==true||s.independentDbAuthenticated!==true||s.rootCustodyVerified!==false||!noGrants(s)||
+ !Number.isFinite(stamp(s.observedAt))||stamp(s.observedAt)>now||now-stamp(s.observedAt)>5000)deny();
+ if(!exact(c,['kind','exclusionSha256','currentObservationSha256','observedAt','expiresAt','rootCustodyVerified','structuralOnly',...grants])||
+ c.kind!=='B00106_G3_RECOVERY_CUSTODY_READBACK_V1'||c.rootCustodyVerified!==true||c.structuralOnly!==false||!noGrants(c)||
+ c.exclusionSha256!==p.exclusionSha256||!hex(c.currentObservationSha256)||!Number.isFinite(stamp(c.observedAt))||
+ !Number.isFinite(stamp(c.expiresAt))||stamp(c.observedAt)>stamp(s.observedAt)||stamp(c.expiresAt)-stamp(c.observedAt)!==900000||stamp(c.expiresAt)<=now)deny();
+ return freeze(structuredClone(o));
+}

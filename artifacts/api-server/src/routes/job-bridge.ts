@@ -2,6 +2,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { createHash } from "node:crypto";
 import { attachB005WorkerRoutes } from "./b00105-failed-recovery";
 import { attachB006WorkerRoutes } from "./b00106-openai-solution";
+import { createGeneration3BridgeHandler } from "../lib/b00106-generation3-runtime.mjs";
 import { createGeneration3ObserverHandler } from "../lib/b00106-generation3-observer-runtime.mjs";
 import { createB00106SuccessorBridgeHandler } from "../lib/b00106-successor-runtime.mjs";
 import { attachB006NoEffectReclaimRoutes } from "./b00106-noeffect-reclaim";
@@ -905,6 +906,16 @@ attachB006WorkerRoutes(router,requireBridge);
 // Fixed new-generation routes, using the existing producer service principal.
 const successorBase="/bridge/dev/batches/"+B006_BATCH+"/jobs/"+B006_JOB+"/successor";
 router.get(successorBase+"/generation3-disposition",requireBridge,createGeneration3ObserverHandler());
+// Generation 3 has a fixed separate route family; default-OFF, root proof and
+// authenticated one-use consent are mandatory for reserve.
+const g3Base=successorBase+"/generation3";
+router.post(g3Base+"/reserve",requireBridge,createGeneration3BridgeHandler("reserve"));
+router.get(g3Base+"/preflight",requireBridge,createGeneration3BridgeHandler("preflight"));
+for(const phase of ["claim-initial","failure","claim-remedial","plan","result"] as const){
+ router.post(g3Base+"/"+phase,requireBridge,createGeneration3BridgeHandler(phase));
+}
+router.post(g3Base+"/complete",requireReceipt,createGeneration3BridgeHandler("complete"));
+router.get(g3Base+"/final-readback",requireReceipt,createGeneration3BridgeHandler("final-readback"));
 router.get(successorBase+"/preflight",requireBridge,createB00106SuccessorBridgeHandler("preflight"));
 for(const phase of ["reserve","claim-initial","failure","claim-remedial","plan","result"] as const){
  router.post(successorBase+"/"+phase,requireBridge,createB00106SuccessorBridgeHandler(phase));

@@ -1,4 +1,4 @@
-import {generation3Identity} from './b00106-generation3-atomic-reservation.mjs';
+import {generation3Identity} from './b00106-generation3-identity.mjs';
 import {CLICK_KIND} from './b00106-generation3-click-review.mjs';
 import {canonicalJson,evidenceHash} from './b00106-openai-solution.mjs';
 import {G3_CONSUMED_LEDGER_SQL,inspectGeneration3FixtureConsumption} from './b00106-generation3-consumed-ledger.mjs';

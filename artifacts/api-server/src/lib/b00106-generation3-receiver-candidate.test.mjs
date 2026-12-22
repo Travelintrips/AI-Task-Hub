@@ -15,12 +15,12 @@ const c={kind:'B00106_GENERATION3_DISPOSITION_READBACK_V3',environment:'CST-DEV'
 import {generation3Identity,buildGeneration3AtomicParameters,V3_ATOMIC_RESERVATION_SQL} from './b00106-generation3-atomic-reservation.mjs';
 import {evidenceHash} from './b00106-openai-solution.mjs';
 const manifest={...generation3Identity(),kind:'B00106_GENERATION3_AUTHORIZATION_MANIFEST_V3',
- candidateSha:expected.candidateSha,exclusionSha256:expected.exclusionSha256,parentHistorySha256:expected.parentHistorySha256,
+ candidateSha:expected.candidateSha,mergeSha:expected.mergeSha,configSha256:'9'.repeat(64),archivedJobSha256:'8'.repeat(64),exclusionSha256:expected.exclusionSha256,parentHistorySha256:expected.parentHistorySha256,
  archivedHistorySha256:expected.archiveHistorySha256,predecessorAcceptanceSha256:expected.predecessorAcceptanceSha256,reviewEvidenceSha256:expected.reviewEvidenceSha256,
  priorDispositionEventId:expected.priorDispositionEventId,priorDispositionSha256:expected.priorDispositionSha256,priorR11LedgerSha256:expected.priorR11LedgerSha256,
  parentRowSha256:'d'.repeat(64),parentFenceSha256:'e'.repeat(64)};
 const statement={...expected,manifestSha256:evidenceHash(manifest)};
-const checkpoint={...c,manifestSha256:statement.manifestSha256};
+const checkpoint={...c,manifestSha256:statement.manifestSha256,archivedJobSha256:manifest.archivedJobSha256,configSha256:manifest.configSha256,parentRowSha256:manifest.parentRowSha256,parentFenceSha256:manifest.parentFenceSha256};
 const proof={kind:CLICK_KIND,proofSha256:'f'.repeat(64),approvalHead:'a'.repeat(40),prNumber:600,ownerId:343134351,reviewId:'500',reviewedAt:new Date(now-60000).toISOString()};
 
 import {inspectGeneration3ReceiverReservation,inspectGeneration3FinalAck,inspectGeneration3ReceiverArchive} from '../../../../scripts/dev/b00106-generation3-receiver-candidate.mjs';

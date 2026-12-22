@@ -1,6 +1,6 @@
 // Dedicated generation-3 consumed-ledger readback. No V1/V2 alias, write,
 // credential grant or runtime activation. Caller owns authenticated observer.
-import {generation3Identity} from './b00106-generation3-atomic-reservation.mjs';
+import {generation3Identity} from './b00106-generation3-identity.mjs';
 import {CLICK_KIND} from './b00106-generation3-click-review.mjs';
 import {evidenceHash} from './b00106-openai-solution.mjs';
 import {requireGeneration3ObserverScope} from './b00106-successor-observer-scope.mjs';
