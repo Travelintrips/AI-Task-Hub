@@ -1,6 +1,7 @@
 // Draft G3 consent reader: separate domain and WeakSet, no route or live authority.
 import {createHash} from 'node:crypto';
 import {Buffer} from 'node:buffer';
+import {isGeneration3RuntimeEnabled,generation3RuntimeSettings} from './b00106-generation3-runtime-gate.mjs';
 import {replacementRefreshScope} from './b00106-replacement-refresh-review.mjs';
 const REPO='Travelintrips/AI-Task-Hub';
 const OWNER_ID=343134351,OWNER_LOGIN='bizportal';
@@ -94,14 +95,16 @@ async function get(path,token){
  need(r.ok&&!r.headers.get('link')?.includes('rel="next"'),'READ_INCOMPLETE');
  const raw=await r.text();need(raw.length<=2000000,'RESPONSE_SIZE');return JSON.parse(raw);
 }
-// Separate source-only reader; no runtime consumer exists. No new credential.
+// Dedicated runtime gate, no caller-selected approval or credentials.
 const authenticatedClickReviews=new WeakSet();
 export async function readClickConsent({expected,prNumber,approvalHead}={}){
- need(process.env.APP_ENV==='development'&&process.env.NODE_ENV==='development'&&
-  process.env.B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED==='true'&&
-  process.env.B00106_REPLACEMENT_CLICK_REVIEW_ENABLED==='true'&&
-  process.env.B00106_GENERATION3_RUNTIME_ENABLED==='true','DISABLED');
- clickConsentStatement(expected);need(id(prNumber)&&prNumber!==549&&sha(approvalHead),'INPUT');
+ need(isGeneration3RuntimeEnabled(),'DISABLED');
+ const cfg=generation3RuntimeSettings();
+ clickConsentStatement(expected);
+ need(prNumber===cfg.consent.prNumber&&approvalHead===cfg.consent.approvalHead&&
+  expected.candidateSha===cfg.review.candidateSha&&expected.mergeSha===cfg.review.expectedMergeSha&&
+  expected.deployedSha===cfg.review.expectedMergeSha&&expected.consentBaseSha===cfg.consent.consentBaseSha&&
+  expected.deadline===cfg.consent.deadline,'INPUT');
  const {readB00106GithubAppReviewToken}=await import('./b00106-github-app-review-auth.mjs');
  const token=await readB00106GithubAppReviewToken();need(typeof token==='string'&&token.length>=20,'AUTHENTICATED_READ_REQUIRED');
  const pr=await get('/pulls/'+prNumber,token);
@@ -123,11 +126,12 @@ export async function readClickConsent({expected,prNumber,approvalHead}={}){
 // deserialized/caller-constructed proof. Re-reading GitHub remains necessary
 // immediately before any future single-use consumption.
 export function requireAuthenticatedClickConsent(proof){
- need(process.env.APP_ENV==='development'&&process.env.NODE_ENV==='development'&&
-  process.env.B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED==='true'&&
-  process.env.B00106_REPLACEMENT_CLICK_REVIEW_ENABLED==='true'&&
-  process.env.B00106_GENERATION3_RUNTIME_ENABLED==='true'&&
-  authenticatedClickReviews.has(proof),'AUTHENTICATED_REVIEW_REQUIRED');
+ need(isGeneration3RuntimeEnabled()&&authenticatedClickReviews.has(proof),'AUTHENTICATED_REVIEW_REQUIRED');
+ const cfg=generation3RuntimeSettings();
+ need(proof.prNumber===cfg.consent.prNumber&&proof.approvalHead===cfg.consent.approvalHead&&
+  proof.statement.candidateSha===cfg.review.candidateSha&&proof.statement.mergeSha===cfg.review.expectedMergeSha&&
+  proof.statement.deployedSha===cfg.review.expectedMergeSha&&proof.statement.consentBaseSha===cfg.consent.consentBaseSha&&
+  proof.statement.deadline===cfg.consent.deadline,'AUTHENTICATED_REVIEW_REQUIRED');
  const now=Date.now(),reviewed=Date.parse(proof.reviewedAt);
  clickConsentStatement(proof.statement,now);
  need(Number.isFinite(reviewed)&&reviewed<=now&&now-reviewed<=FOUR_HOURS_MS&&
