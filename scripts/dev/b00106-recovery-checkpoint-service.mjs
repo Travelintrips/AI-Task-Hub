@@ -4,6 +4,7 @@ import {generation3ObserverConfigured} from '../../artifacts/api-server/src/lib/
 import {readAuthenticatedGeneration3Disposition} from './b00106-generation3-disposition-db-reader.mjs';
 import {generation3RuntimeConfigured} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
 import {readAuthenticatedGeneration3OperationalCheckpoint} from './b00106-generation3-consumed-state-reader.mjs';
+import {readAuthenticatedGeneration3ReservationCheckpoint} from './b00106-generation3-reservation-reader.mjs';
 import {readAuthenticatedGeneration3Receiver} from './b00106-generation3-root-receiver.mjs';
 import {createServer} from 'node:http';
 import {connectAuthenticatedB00106ObserverClient} from './b00106-postnative-direct-reader.mjs';
@@ -23,6 +24,7 @@ const server=createServer(async(req,res)=>{
  res.setHeader('Content-Type','application/json');
  const g3Mode=process.env.B00106_GENERATION3_OBSERVER_ENABLED==='true'||process.env.B00106_GENERATION3_RUNTIME_ENABLED==='true';
  const g3=g3Mode&&generation3ObserverConfigured(process.env)&&req.url==='/v1/generation3-disposition';
+ const g3Reservation=g3Mode&&generation3RuntimeConfigured(process.env)&&req.url==='/v1/generation3-reservation-checkpoint';
  const g3Operational=g3Mode&&generation3RuntimeConfigured(process.env)&&req.url==='/v1/generation3-operational-checkpoint';
  const g3Terminal=req.url==='/v1/generation3-final-readback';
  const g3Receiver=g3Mode&&generation3RuntimeConfigured(process.env,Date.now(),g3Terminal)&&['/v1/generation3-receiver','/v1/generation3-final-readback'].includes(req.url);
@@ -32,7 +34,7 @@ const server=createServer(async(req,res)=>{
  const replacementReceiver=enabled&&replacementMode&&['/v1/replacement-receiver','/v1/replacement-final-readback'].includes(req.url);
  const successor=req.url==='/v1/successor-checkpoint'&&enabled&&!replacementMode;
  const receiver=enabled&&!replacementMode&&['/v1/successor-receiver','/v1/successor-final-readback'].includes(req.url);
- if(req.method!=='GET'||(!g3&&!g3Operational&&!g3Receiver&&!successor&&!receiver&&!replacement&&!replacementReceiver&&(g3Mode||req.url!=='/v1/checkpoint'))||req.headers['content-length']||req.headers['transfer-encoding']){
+ if(req.method!=='GET'||(!g3&&!g3Reservation&&!g3Operational&&!g3Receiver&&!successor&&!receiver&&!replacement&&!replacementReceiver&&(g3Mode||req.url!=='/v1/checkpoint'))||req.headers['content-length']||req.headers['transfer-encoding']){
   res.writeHead(404);res.end('{"error":"NOT_FOUND"}');return
  }
  if(busy){res.writeHead(503);res.end('{"error":"BUSY"}');return}
@@ -40,6 +42,7 @@ const server=createServer(async(req,res)=>{
  try{
   let proof;
   if(g3)proof=await readAuthenticatedGeneration3Disposition();
+  else if(g3Reservation)proof=await readAuthenticatedGeneration3ReservationCheckpoint();
   else if(g3Operational)proof=await readAuthenticatedGeneration3OperationalCheckpoint();
   else if(g3Receiver)proof=await readAuthenticatedGeneration3Receiver(g3Terminal);
   else if(replacement){

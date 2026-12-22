@@ -49,3 +49,29 @@ test('manifest denies historical R11 drift, collisions, old consent, stale custo
  assert.throws(()=>buildGeneration3ConsentArtifact({proposal:{...p,authorityAuthenticated:true},settings,now}));
  assert.throws(()=>buildGeneration3ConsentArtifact({proposal:p,settings:{...settings,consent:{...settings.consent,deadline:iso(now+14400001)}},now}));
 });
+
+test('root reservation checkpoint recomputes manifest and rejects changed independent evidence',async()=>{
+ const {inspectGeneration3ReservationCheckpoint}=await import('./b00106-generation3-reservation-checkpoint.mjs');
+ const a=specimen();a.projection.scopePolicyVerified=true;Object.assign(a.custody,{rootCustodyVerified:true,structuralOnly:false});
+ const p={kind:'B00106_G3_RESERVATION_CHECKPOINT_V1',projection:a.projection,parentFacts:a.parentFacts,custody:a.custody,
+ proposal:buildGeneration3ReservationManifest(a),independentDbAuthenticated:true,databaseFenceVerified:true,reviewVerified:true,...ng};
+ const inspect=x=>inspectGeneration3ReservationCheckpoint(x,settings,config,h,now);
+ const v=inspect(p);assert.equal(v.statement.manifestSha256,p.proposal.manifestSha256);assert.equal(v.grantsReservation,false);
+ for(const mutate of [x=>x.independentDbAuthenticated=false,x=>x.projection.scopePolicyVerified=false,x=>x.custody.rootCustodyVerified=false,
+ x=>x.parentFacts.oldFenceSha256='f'.repeat(64),x=>x.proposal.manifestSha256='f'.repeat(64),x=>x.projection.nextSessionCount=1,x=>x.grantsReservation=true]){
+  const x=structuredClone(p);mutate(x);assert.throws(()=>inspect(x));
+ }
+});
+
+test('writer candidate rejects caller authority and changed locked manifest or predecessor without connecting',async()=>{
+ const {assertGeneration3LockedReservation,reserveGeneration3Once}=await import('./b00106-generation3-reservation-writer.mjs');
+ await assert.rejects(()=>reserveGeneration3Once({client:{query(){throw Error('must not query')}}}),/CALLER_AUTHORITY/);
+ const a=specimen(),p=buildGeneration3ReservationManifest(a),statement=buildGeneration3ConsentArtifact({proposal:p,settings,now});
+ const state={proposal:p,statement},pred={originalPredecessorProofMatched:true,acceptanceSha256:p.manifest.predecessorAcceptanceSha256};
+ assert.equal(assertGeneration3LockedReservation(state,state,a.parentFacts,pred),true);
+ for(const change of [x=>x.proposal.manifestSha256='f'.repeat(64),x=>x.statement.deadline=iso(now+2000)]){
+  const changed=structuredClone(state);change(changed);assert.throws(()=>assertGeneration3LockedReservation(state,changed,a.parentFacts,pred));
+ }
+ assert.throws(()=>assertGeneration3LockedReservation(state,state,{...a.parentFacts,oldFenceSha256:'f'.repeat(64)},pred));
+ assert.throws(()=>assertGeneration3LockedReservation(state,state,a.parentFacts,{...pred,originalPredecessorProofMatched:false}));
+});
