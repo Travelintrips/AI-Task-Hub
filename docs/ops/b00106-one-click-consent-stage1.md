@@ -287,3 +287,39 @@ closed consent, exact journal, all three historical archives, root
 absence and dedicated TLS zero consumption before one-time archive.
 This code review is not consent for a new reservation. PROD unchanged; global
 workers/dispatcher remain OFF. No JOB-05 or Final ACK claim.
+
+### R11 committed reservation with post-commit HTTP 503
+
+Consent-only PR #549 exact HEAD ef05f8ad97ce44c5ba7362e3304a5413d4d02b01,
+authenticated Owner review and both required CI jobs PASS. Exact release
+a3195ca885d0408ff6f5fa3597463c710c4828ab deployed with nine narrow switches
+ON, global workers/dispatcher OFF, readiness 200, PROD unchanged.
+One reservation intent at 10:58:23.266Z returned HTTP 503. The independent
+blocked-reservation and state sockets returned HTTP 200, replacement BLOCKED,
+receipt 7699bebd-b27e-4a11-96bd-37bc9094021f and reservation digest
+7d27a10a8f363f9adb4bc50d86ac46d31dce94434fcd310001b8044067626a63.
+The dedicated TLS approval reader reports exactly one consumption; the
+independently authenticated V2 proof matches #549 and all grants remain false.
+No native call or claim. DELL original model restored and exact original
+configuration digest verified. DO NOT retry reserve, archive as absent, or
+request a second consent for this committed operation.
+
+Read-only app-path diagnostic captured SyntaxError at the checkpoint client's
+JSON.parse. The actual reserved V2 response is 8389 bytes, the state response
+8377, exceeding the legacy 8192-byte cap. Only these two fixed paths now
+allow 16384 bytes; all other caps, schema validation, fixed socket/authentication,
+5-second freshness, proof and consent checks remain unchanged. Overflow,
+incomplete response and invalid JSON fail with static denials.
+
+The incident-specific forward continuation requires the same already-active
+R11 flags and same consent, exact prior image, an immutable journal digest,
+independently verified BLOCKED reservation+consumption from root socket,
+separate exact human review and required CI. No transition from OFF to ON,
+no new reservation, no schema change, no credentials or PROD changes.
+The reserve endpoint rejects this forward runtime (source differs from the
+consumed consent base); all other scopes remain unchanged. The reviewed root
+readback-only reconciliation preserves the original 503 journal byte-for-byte
+and adds only the verified receipt to the existing reserve intent. It may
+then resume the original candidate producer with its existing one-shot
+claim/failure/solution/result/ACK sequence. The consent window and custody
+remain unchanged. Final ACK still requires real independent acceptance.

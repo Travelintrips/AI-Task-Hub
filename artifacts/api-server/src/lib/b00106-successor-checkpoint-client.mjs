@@ -56,17 +56,30 @@ async function secureSocket(){
  const s=await lstat(SOCKET);
  if(!s.isSocket()||s.uid!==0||(s.mode&0o002)!==0||await realpath(SOCKET)!==SOCKET)deny('UNTRUSTED_SOCKET');
 }
+// V2 reserves a larger, strictly validated proof. Bound only these two
+// fixed endpoints, retain the previous bounds for every other proof.
+export function checkpointBodyLimit(path){
+ return ['/v1/replacement-blocked-reservation','/v1/replacement-state-checkpoint'].includes(path)?16384:8192;
+}
+export function readCheckpointBody(res,path){
+ return new Promise((resolve,reject)=>{
+  let size=0,finished=false;const parts=[];
+  const fail=e=>{if(!finished){finished=true;reject(e)}};
+  res.on('data',b=>{if(finished)return;size+=b.length;if(size>checkpointBodyLimit(path)){
+   fail(Error('B00106_SUCCESSOR_CHECKPOINT_TOO_LARGE'));res.destroy();return}parts.push(b)});
+  res.on('error',fail);res.on('aborted',()=>fail(Error('B00106_SUCCESSOR_CHECKPOINT_INCOMPLETE')));
+  res.on('end',()=>{if(finished)return;if(!res.complete)return fail(Error('B00106_SUCCESSOR_CHECKPOINT_INCOMPLETE'));
+   try{const value=JSON.parse(Buffer.concat(parts).toString('utf8'));finished=true;resolve(value)}
+   catch{fail(Error('B00106_SUCCESSOR_CHECKPOINT_INVALID_JSON'))}});
+ });
+}
 function read(path='/v1/successor-checkpoint'){
  if(!['/v1/successor-checkpoint','/v1/successor-receiver','/v1/successor-final-readback','/v1/replacement-otp-checkpoint','/v1/replacement-state-checkpoint','/v1/replacement-blocked-reservation','/v1/replacement-receiver','/v1/replacement-final-readback'].includes(path))deny('FIXED_SOCKET_PATH_REQUIRED');
  return new Promise((resolve,reject)=>{
-  let size=0;const parts=[];
   const req=request({socketPath:SOCKET,path,method:'GET',
    headers:{Accept:'application/json',Connection:'close'},signal:AbortSignal.timeout(10000)},res=>{
    if(res.statusCode!==200){res.resume();reject(Error('B00106_SUCCESSOR_CHECKPOINT_UNAVAILABLE'));return}
-   res.on('data',b=>{size+=b.length;if(size>8192){req.destroy(Error('B00106_SUCCESSOR_CHECKPOINT_TOO_LARGE'));return}parts.push(b)});
-   res.on('error',reject);res.on('aborted',()=>reject(Error('B00106_SUCCESSOR_CHECKPOINT_INCOMPLETE')));
-   res.on('end',()=>{if(!res.complete)return reject(Error('B00106_SUCCESSOR_CHECKPOINT_INCOMPLETE'));
-    try{resolve(JSON.parse(Buffer.concat(parts).toString('utf8')))}catch(e){reject(e)}});
+   readCheckpointBody(res,path).then(resolve,reject);
   });
   req.on('error',reject);req.end();
  });
