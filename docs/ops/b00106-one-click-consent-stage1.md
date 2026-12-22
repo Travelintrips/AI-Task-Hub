@@ -156,3 +156,39 @@ zero-consumption readbacks while retaining the durable lock. Archive the
 old bytes and receipt; do not erase or replay them. Only then may current
 custody and a fresh V2 consent be considered. No JOB-05 pass or Final ACK
 is implied by this review.
+
+### R9 rejected reservation: disable-only HOLD (2026-12-22)
+
+SOP_READ: ChatGPT; 2026-12-22T09:30Z; JOB-05 / B001-06;
+Travelintrips/AI-Task-Hub CST-DEV; global SOP 1.2.0, Core AI Foundation
+`19eba0f8fcfa042a14c1106becb1fcc557b1151a`; AGENTS.md and this runbook at
+base `25fa9dec273106352420869ae8e9eb3401d15902` read. Referenced
+`docs/ai-kernel-v2.md` is absent at this base; retain existing stricter
+reviewed runtime authority, no expansion or speculative runtime change.
+R9 consent PR #543 (HEAD `d729a9735aa7de779e4b79ff78ff6c133039c814`)
+was human-approved and both official CI jobs passed. DEV forward merge
+`25fa9dec273106352420869ae8e9eb3401d15902` deployed with nine scoped flags
+ON; health and database readiness HTTP 200, global worker/dispatcher OFF,
+PROD unchanged. Read-only runtime preflight PASS. DELL connectivity restored,
+exact model config set; observer role covered the required lease.
+Exactly one durable reserve intent returned `B00106_SUCCESSOR_COORDINATOR_HTTP_409`
+via the reviewed 120-second reservation transport, not the R8 timeout.
+Journal SHA-256 `bca39ff77607ccdfef1cb8ff6da886602014bfdf92f12521965ac4110989d450`.
+There is no reservation result, claim intent or native model invocation.
+Root checkpoint at 2026-12-22T09:27:35.717Z verified replacement absence,
+claim/execution/ACK false. Independent dedicated TLS approval reader returned
+consumption count 0. DELL original model/config SHA-256 restored exactly.
+PR #543 closed unmerged; do not retry, reuse consent or rewrite the journal.
+HTTP 409 establishes a rejected response, not the precise server guard reason.
+
+This documentation-only candidate authorizes only the forward disable-only
+HOLD through the existing reviewed planner, after distinct human exact-HEAD
+review and official candidate and merge CI. Verify nine action switches OFF,
+global worker/dispatcher OFF, DEV health/readiness, unchanged PROD and old
+writer stopped. Reconcile independent replacement absence and ledger zero
+and preserve the exact intent via separately reviewed incident-specific
+append-only disposition. Diagnose the exact server denial locally and add
+focused positive/negative regression evidence before fresh consent. No claim,
+execution, ACK, migration, database change, broader dispatch or PROD change
+is authorized by this source review. Preserve all prior applicable PASS
+results; only mandatory exact-SHA CI and necessary new live readback.
