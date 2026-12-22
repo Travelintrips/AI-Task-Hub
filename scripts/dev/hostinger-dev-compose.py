@@ -60,6 +60,11 @@ G3_OBSERVER_PINS = frozenset(("B00106_GENERATION3_REVIEW_PR", "B00106_GENERATION
 G3_OBSERVER_OFF = frozenset(("B00106_GENERATION3_RUNTIME_ENABLED", "B00106_R11_ADMIN_ENABLED",
                             "B00106_R11_ADMIN_APPLY_ENABLED"))
 G3_OBSERVER_KEYS = G3_OBSERVER_OFF | G3_OBSERVER_PINS | {G3_OBSERVER_FLAG}
+G3_RUNTIME_ON = frozenset(("B00106_GENERATION3_RUNTIME_ENABLED", "B00106_GENERATION3_RESERVATION_ENABLED",
+                          "B00106_GENERATION3_EXECUTION_ENABLED", "B00106_GENERATION3_RECEIVER_ENABLED"))
+G3_RUNTIME_PINS = frozenset("B00106_GENERATION3_RUNTIME_REVIEW_PR B00106_GENERATION3_RUNTIME_REVIEW_HEAD B00106_GENERATION3_RUNTIME_REVIEW_MERGE B00106_GENERATION3_CONSENT_PR B00106_GENERATION3_CONSENT_HEAD B00106_GENERATION3_CONSENT_BASE_SHA B00106_GENERATION3_CONSENT_DEPLOYED_SHA B00106_GENERATION3_CONSENT_DEADLINE B00106_GENERATION3_RELEASE_ID B00106_GENERATION3_OPENAI_MODEL B00106_GENERATION3_NODE_BIN".split())
+G3_RUNTIME_KEYS = G3_RUNTIME_ON | G3_RUNTIME_PINS | G3_OBSERVER_KEYS
+
 
 # Exact singleton activation is separate from B001-06 authority. No other env
 # keys, mounts, network changes or permissions may be admitted by this lane.
@@ -570,6 +575,95 @@ def g3_observer_transition(before, after, old_spec, new_spec, running, expected)
     return G3_OBSERVER_KEYS
 
 
+def canonical_digest(value):
+    return digest(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode())
+
+
+def validate_g3_runtime_manifest(spec, release):
+    require(isinstance(spec, dict) and set(spec) == {"kind", "consentPrNumber", "approvalHead", "statement", "manifest", "config"}
+            and spec["kind"] == "CST_DEV_B00106_GENERATION3_RUNTIME_V1"
+            and type(spec["consentPrNumber"]) is int and spec["consentPrNumber"] > 555
+            and spec["consentPrNumber"] != release["prNumber"] and release["prNumber"] > 555
+            and isinstance(spec["approvalHead"], str) and SHA.fullmatch(spec["approvalHead"]), "G3_RUNTIME_MANIFEST")
+    st, m, c = spec["statement"], spec["manifest"], spec["config"]
+    require(isinstance(st, dict) and isinstance(m, dict) and isinstance(c, dict)
+            and st.get("kind") == "CST_DEV_B00106_GENERATION3_AUTHORIZATION_REFRESH_V3"
+            and st.get("generation") == 3 and st.get("environment") == "CST-DEV"
+            and st.get("replacementJobId") == "dd5bcc43-1613-4a6d-96af-26b0cd7c6f92"
+            and st.get("priorDispositionEventId") == "00ee14a0-2cf8-46fa-bc70-41765e5e1708"
+            and st.get("priorDispositionSha256") == "dee83a2f568a9c8bec86fcaa7195afb9843fb38ba1d45b12836653256d88fd83"
+            and st.get("priorR11LedgerSha256") == "87abbbbcd7aeb6abe6444e990f8379c2078adc36e49cdd72572f468c45b3eebe"
+            and st.get("candidateSha") == release["candidateSha"] and st.get("mergeSha") == release["mergeSha"]
+            and st.get("deployedSha") == release["priorMergeSha"] and st.get("consentBaseSha") == release["mergeSha"]
+            and st.get("manifestSha256") == canonical_digest(m)
+            and m.get("kind") == "B00106_GENERATION3_AUTHORIZATION_MANIFEST_V3"
+            and m.get("configSha256") == canonical_digest(c)
+            and all(st.get(k) is False for k in ("globalWorkers", "productionChanges"))
+            and all(m.get(k) is False for k in ("globalWorkers", "productionChanges", "grantsReservation", "grantsClaim", "grantsExecution", "grantsResult", "grantsAck"))
+            and set(c) == {"releaseId", "sourceCommit", "provider", "model", "node"}
+            and c["sourceCommit"] == release["candidateSha"] and c["provider"] == "openai"
+            and all(isinstance(c[k], str) and 0 < len(c[k]) <= 260 for k in ("releaseId","model","node"))
+            and "codex" not in c["model"].lower(), "G3_RUNTIME_BINDING")
+    return spec
+
+
+def verify_g3_runtime_review(release):
+    spec = validate_g3_runtime_manifest(release["b00106Generation3Runtime"], release)
+    js = """import {readFileSync} from 'node:fs';
+      import {readGeneration3PlannerConsent} from './artifacts/api-server/src/lib/b00106-generation3-click-review.mjs';
+      import {buildGeneration3ConsentArtifact} from './artifacts/api-server/src/lib/b00106-generation3-reservation-manifest.mjs';
+      import {canonicalJson,evidenceHash} from './artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+      const x=JSON.parse(readFileSync(0,'utf8')),m=x.manifest,s=x.statement;
+      const no={grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false};
+      const settings={review:{candidateSha:s.candidateSha,expectedMergeSha:s.mergeSha},consent:{deployedSha:s.deployedSha,consentBaseSha:s.consentBaseSha,deadline:s.deadline}};
+      const built=buildGeneration3ConsentArtifact({proposal:{manifest:m,manifestSha256:evidenceHash(m),structuralOnly:true,authorityAuthenticated:false,...no},settings});
+      if(canonicalJson(built)!==canonicalJson(s))throw Error('G3_MANIFEST_MISMATCH');
+      const p=await readGeneration3PlannerConsent({expected:built,prNumber:x.consentPrNumber,approvalHead:x.approvalHead});
+      if(p.plannerReadOnly!==true||p.githubReadAuthenticated!==true||p.grantsReservation!==false)throw Error('G3_REVIEW_INVALID');"""
+    try:
+        clean = {k:v for k,v in os.environ.items() if not k.startswith("B00106_GITHUB_APP_") and k not in ("CREDENTIALS_DIRECTORY","NODE_TEST_CONTEXT")}
+        clean.update(AUTH_ENV, APP_ENV="development", NODE_ENV="development", CREDENTIALS_DIRECTORY=AUTH_ROOT_DIR)
+        subprocess.run(("node","--input-type=module","-e",js), input=json.dumps(spec).encode(),
+                       env=clean, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45, check=True)
+    except (OSError, subprocess.SubprocessError):
+        raise Hold("G3_RUNTIME_CONSENT_UNAVAILABLE_OR_INVALID") from None
+
+
+def g3_runtime_env(settings, spec, release):
+    if spec is None:
+        require(all(settings.get(k) in (None,"false") for k in G3_RUNTIME_ON)
+                and all(k not in settings for k in G3_RUNTIME_PINS), "G3_RUNTIME_UNAPPROVED_ENV")
+        return
+    validate_g3_runtime_manifest(spec, release)
+    st,c=spec["statement"],spec["config"]
+    suffix={"RUNTIME_REVIEW_PR":str(release["prNumber"]), "RUNTIME_REVIEW_HEAD":st["candidateSha"],
+            "RUNTIME_REVIEW_MERGE":st["mergeSha"], "CONSENT_PR":str(spec["consentPrNumber"]),
+            "CONSENT_HEAD":spec["approvalHead"],"CONSENT_BASE_SHA":st["consentBaseSha"],
+            "CONSENT_DEPLOYED_SHA":st["deployedSha"],"CONSENT_DEADLINE":st["deadline"],
+            "RELEASE_ID":c["releaseId"],"OPENAI_MODEL":c["model"],"NODE_BIN":c["node"]}
+    require(all(settings.get(k) == "true" for k in G3_RUNTIME_ON)
+            and all(settings.get("B00106_GENERATION3_"+k) == v for k,v in suffix.items())
+            and settings.get(G3_OBSERVER_FLAG) == "false"
+            and all(settings.get(k) in (None,"false") for k in G3_OBSERVER_OFF-G3_RUNTIME_ON)
+            and all(k not in settings for k in G3_OBSERVER_PINS)
+            and all(settings.get(k) == "false" for k in HOLD_OFF | JOB08_OFF)
+            and settings.get(B00106_CLICK_FLAG) == "false", "G3_RUNTIME_ENV_BINDING")
+
+
+def g3_lane_transition(before, after, old_obs, new_obs, old_runtime, new_runtime, old_release, release, running, expected):
+    require(not (old_obs and old_runtime) and not (new_obs and new_runtime), "G3_LANE_EXCLUSIVE")
+    g3_runtime_env(before, old_runtime, old_release)
+    g3_runtime_env(after, new_runtime, release)
+    if old_runtime is None and new_runtime is None:
+        return g3_observer_transition(before, after, old_obs,new_obs,running,expected)
+    # No direct observer/runtime switch and no runtime replacement. A forward
+    # HOLD release must retire a lane before an independent new activation.
+    require(old_obs is None and new_obs is None, "G3_RUNTIME_OBSERVER_TRANSITION")
+    require(old_runtime is None or new_runtime is None or (running==expected and old_runtime==new_runtime), "G3_RUNTIME_NO_REACTIVATION")
+    require(new_runtime is None or old_runtime is not None or running != expected, "G3_RUNTIME_FORWARD_ONLY")
+    return G3_RUNTIME_KEYS
+
+
 def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=frozenset(), expected=None, running=None, disable_only=False, g3_delta=frozenset()):
     require(after.get("NODE_ENV") == after.get("APP_ENV") == "development"
             and after.get("PUBLIC_APP_BASE_URL") == "https://dev-ai-task.cstlogistic.co.id"
@@ -581,6 +675,9 @@ def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=froze
     if G3_OBSERVER_FLAG in g3_delta and after.get(G3_OBSERVER_FLAG) == "true":
         require(not allowed_on and not job08_delta and not disable_only, "G3_OBSERVER_EXCLUSIVE")
         allowed_on.add(G3_OBSERVER_FLAG)
+    if set(g3_delta) & G3_RUNTIME_ON and after.get("B00106_GENERATION3_RUNTIME_ENABLED") == "true":
+        require(not allowed_on and not job08_delta and not b00106_delta - {B00106_SOURCE_MERGE} and not disable_only, "G3_RUNTIME_EXCLUSIVE")
+        allowed_on.update(G3_RUNTIME_ON)
     require(after.get(B00106_CLICK_FLAG) in (None, "false") or
             (B00106_CLICK_FLAG in allowed_on and after.get(B00106_CLICK_FLAG) == "true"),
             "HOLD_CLICK_FLAG")
@@ -724,7 +821,7 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
                       keys | {"b00106RefreshActivation", "b00106ConsumedContinuation"},
                       keys | {"b00106DisableOnly"},
                       keys | {"b00106DisableOnly", "reviewedMergeSha"},
-                      keys | {"b00106Generation3Observe"})
+                      keys | {"b00106Generation3Observe"}, keys | {"b00106Generation3Runtime"})
     require(isinstance(data, dict) and set(data) in allowed_shapes
             and data["kind"] == "CST_DEV_INDEPENDENT_HOLD_RELEASE"
             and data["version"] == 1 and data["environment"] == "CST-DEV"
@@ -737,6 +834,8 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
             and re.fullmatch(r"[A-Za-z0-9_.:-]{12,180}", data["ownerDecisionRef"])
             and all(data[k] is False for k in ("grantsClaim", "grantsExecution", "grantsAck"))
             and (authority_matches or transition_stamp is not None), "HOLD_MANIFEST_BINDING")
+    if "b00106Generation3Runtime" in data:
+        validate_g3_runtime_manifest(data["b00106Generation3Runtime"],data)
     if "b00106Generation3Observe" in data:
         validate_g3_observer_manifest(data["b00106Generation3Observe"], data)
     if "job08Activation" in data:
@@ -893,6 +992,9 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     old_spec = None
     old_b00106 = None
     old_g3 = None
+    old_g3_runtime = None
+    old_manifest = None
+    new_g3_runtime = manifest.get("b00106Generation3Runtime")
     new_g3 = manifest.get("b00106Generation3Observe")
     old_authority_transition_stamp = None
     new_spec = manifest.get("job08Activation")
@@ -914,6 +1016,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     else:
         require(held, "B00106_DISABLE_ONLY_PRIOR_HOLD_REQUIRED")
         validate_b00106_disable_only_manifest(new_disable, manifest)
+    require(new_g3_runtime is None or (held and new_g3 is None and new_spec is None and new_b00106 is None and new_disable is None and continuation is None), "G3_RUNTIME_EXCLUSIVE")
     require(held or new_g3 is None, "G3_OBSERVER_PRIOR_HOLD_REQUIRED")
     require(new_g3 is None or (new_spec is None and new_b00106 is None and new_disable is None), "G3_OBSERVER_EXCLUSIVE")
     require(held or new_spec is None, "JOB08_PRIOR_HOLD_REQUIRED")
@@ -927,6 +1030,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
         old_spec = old_manifest.get("job08Activation")
         old_b00106 = old_manifest.get("b00106RefreshActivation")
         old_g3 = old_manifest.get("b00106Generation3Observe")
+        old_g3_runtime = old_manifest.get("b00106Generation3Runtime")
         previous_overlay = old_path.with_name("compose-hold.yml")
         previous_overlay_stamp = protected_hold(previous_overlay)
         if running == expected:
@@ -934,11 +1038,13 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
             b00106_delta = b00106_refresh_transition(before, before, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"], disable_only=new_disable is not None, continuation=continuation)
             b00106_disable_only_transition(before, before, new_disable, manifest, running, expected,
                                            same_release=True)
-            g3_delta = g3_observer_transition(before, before, old_g3, new_g3, running, expected)
+            g3_delta = g3_lane_transition(before, before, old_g3, new_g3, old_g3_runtime, new_g3_runtime, old_manifest, manifest, running, expected)
             validate_hold_env(before, before, delta, b00106_delta,
                               expected if before.get(B00106_SOURCE_MERGE) else None, running,
                               disable_only=new_disable is not None, g3_delta=g3_delta)
             verify_hold_review(manifest, expected)
+            if new_g3_runtime is not None:
+                verify_g3_runtime_review(manifest)
             if new_b00106 is not None and continuation is None:
                 verify_b00106_refresh_review(manifest, expected)
             require(keys == auth_custody() and authority == hold_authority(before)
@@ -983,11 +1089,13 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     delta = job08_transition(before, target, old_spec, new_spec, running, expected, core)
     b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"], disable_only=new_disable is not None, continuation=continuation)
     disable_delta = b00106_disable_only_transition(before, target, new_disable, manifest, running, expected)
-    g3_delta = g3_observer_transition(before, target, old_g3, new_g3, running, expected)
+    g3_delta = g3_lane_transition(before, target, old_g3, new_g3, old_g3_runtime, new_g3_runtime, old_manifest, manifest, running, expected)
     validate_hold_env(before, target, delta, b00106_delta, expected, running,
                       disable_only=new_disable is not None, g3_delta=g3_delta)
     require(authority == hold_authority(target), "HOLD_AUTHORITY_CHANGED")
     verify_hold_review(manifest, expected)
+    if new_g3_runtime is not None:
+        verify_g3_runtime_review(manifest)
     if continuation is not None:
         verify_r11_consumed_checkpoint(manifest, old_manifest)
     elif new_b00106 is not None:

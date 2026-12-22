@@ -1,0 +1,56 @@
+"""New G3 runtime planner tests, pure synthetic; no Docker, GitHub or DB."""
+import importlib.util
+from pathlib import Path
+import unittest
+spec = importlib.util.spec_from_file_location("planner",Path(__file__).with_name("hostinger-dev-compose.py"))
+m=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+HEAD,MERGE,PRIOR,CONSENT="a"*40,"b"*40,"c"*40,"d"*40
+RELEASE={"prNumber":560,"candidateSha":HEAD,"mergeSha":MERGE,"priorMergeSha":PRIOR}
+CONFIG={"releaseId":"g3-test","sourceCommit":HEAD,"provider":"openai","model":"qa-model","node":r"C:\qa\node.exe"}
+MANIFEST={"kind":"B00106_GENERATION3_AUTHORIZATION_MANIFEST_V3","configSha256":m.canonical_digest(CONFIG),
+          **dict.fromkeys(("globalWorkers","productionChanges","grantsReservation","grantsClaim","grantsExecution","grantsResult","grantsAck"),False)}
+ST={"kind":"CST_DEV_B00106_GENERATION3_AUTHORIZATION_REFRESH_V3","generation":3,"environment":"CST-DEV",
+    "replacementJobId":"dd5bcc43-1613-4a6d-96af-26b0cd7c6f92","priorDispositionEventId":"00ee14a0-2cf8-46fa-bc70-41765e5e1708",
+    "priorDispositionSha256":"dee83a2f568a9c8bec86fcaa7195afb9843fb38ba1d45b12836653256d88fd83",
+    "priorR11LedgerSha256":"87abbbbcd7aeb6abe6444e990f8379c2078adc36e49cdd72572f468c45b3eebe",
+    "candidateSha":HEAD,"mergeSha":MERGE,"deployedSha":PRIOR,"consentBaseSha":MERGE,"deadline":"2026-12-22T23:00:00.000Z",
+    "manifestSha256":m.canonical_digest(MANIFEST),"globalWorkers":False,"productionChanges":False}
+ACTIVE={"kind":"CST_DEV_B00106_GENERATION3_RUNTIME_V1","consentPrNumber":562,"approvalHead":CONSENT,
+        "statement":ST,"manifest":MANIFEST,"config":CONFIG}
+BASE={**dict.fromkeys(m.HOLD_OFF|m.JOB08_OFF,"false"),m.HOLD_MARKER:"true",m.B00106_CLICK_FLAG:"false",
+      "APP_ENV":"development","NODE_ENV":"development","PUBLIC_APP_BASE_URL":"https://dev-ai-task.cstlogistic.co.id","RUN_STARTUP_MIGRATIONS":"false"}
+PARAMS={"RUNTIME_REVIEW_PR":"560","RUNTIME_REVIEW_HEAD":HEAD,"RUNTIME_REVIEW_MERGE":MERGE,"CONSENT_PR":"562",
+        "CONSENT_HEAD":CONSENT,"CONSENT_BASE_SHA":MERGE,"CONSENT_DEPLOYED_SHA":PRIOR,"CONSENT_DEADLINE":ST["deadline"],
+        "RELEASE_ID":CONFIG["releaseId"],"OPENAI_MODEL":CONFIG["model"],"NODE_BIN":CONFIG["node"]}
+TARGET={**BASE,**dict.fromkeys(m.G3_RUNTIME_ON,"true"),m.G3_OBSERVER_FLAG:"false",
+        **{"B00106_GENERATION3_"+k:v for k,v in PARAMS.items()}}
+class RuntimePlanner(unittest.TestCase):
+    def test_new_lane_forward_current_and_disable(self):
+        def tr(before,after,old,new,running,expected):
+            return m.g3_lane_transition(before,after,None,None,old,new,RELEASE,RELEASE,running,expected)
+        delta=tr(BASE,TARGET,None,ACTIVE,PRIOR,MERGE)
+        self.assertEqual(delta,m.G3_RUNTIME_KEYS)
+        m.validate_hold_env(BASE,TARGET,g3_delta=delta)
+        self.assertEqual(tr(TARGET,TARGET,ACTIVE,ACTIVE,MERGE,MERGE),delta)
+        self.assertEqual(tr(TARGET,BASE,ACTIVE,None,MERGE,PRIOR),delta)
+        m.validate_hold_env(TARGET,BASE,g3_delta=delta)
+        with self.assertRaises(m.Hold):tr(BASE,TARGET,None,ACTIVE,MERGE,MERGE)
+        with self.assertRaises(m.Hold):tr(TARGET,TARGET,ACTIVE,ACTIVE,PRIOR,MERGE)
+    def test_unapproved_and_mixed_legacy_flags_deny(self):
+        with self.assertRaises(m.Hold):m.g3_runtime_env(TARGET,None,RELEASE)
+        for key in m.G3_RUNTIME_ON | m.G3_RUNTIME_PINS:
+            with self.subTest(key=key),self.assertRaises(m.Hold):
+                m.g3_runtime_env({**TARGET,key:"wrong"},ACTIVE,RELEASE)
+        for key in ("AI_DISPATCHER_ENABLED","B00106_REPLACEMENT_RUNTIME_ENABLED",m.G3_OBSERVER_FLAG):
+            with self.subTest(key=key),self.assertRaises(m.Hold):
+                m.g3_runtime_env({**TARGET,key:"true"},ACTIVE,RELEASE)
+        with self.assertRaises(m.Hold):m.validate_hold_env(BASE,TARGET)
+        with self.assertRaises(m.Hold):m.validate_hold_env(BASE,TARGET,job08_delta={"JOB08_DEV_ENABLED"},g3_delta=m.G3_RUNTIME_KEYS)
+    def test_manifest_binding_rejects_mutated_scope(self):
+        for k,v in (("replacementJobId","other"),("globalWorkers",True),("priorDispositionSha256","f"*64),("consentBaseSha",PRIOR),("manifestSha256","f"*64)):
+            with self.subTest(key=k),self.assertRaises(m.Hold):
+                m.validate_g3_runtime_manifest({**ACTIVE,"statement":{**ST,k:v}},RELEASE)
+        with self.assertRaises(m.Hold):
+            m.validate_g3_runtime_manifest({**ACTIVE,"config":{**CONFIG,"model":"other"}},RELEASE)
+if __name__=="__main__":unittest.main(verbosity=2)

@@ -1,5 +1,6 @@
 // Fixed G3 lifecycle HTTP handlers. Producer and ACK authentication are
 // mounted separately in job-bridge.ts; no legacy or generic fallback.
+import {reserveGeneration3Once} from './b00106-generation3-reservation-writer.mjs';
 import {isGeneration3RuntimeEnabled} from './b00106-generation3-runtime-gate.mjs';
 import {connectGeneration3RuntimeWriter} from './b00106-generation3-runtime-db.mjs';
 import {createGeneration3LifecycleRuntime} from './b00106-successor-lifecycle.mjs';
@@ -8,8 +9,9 @@ import {validateSuccessorRuntimeInput} from './b00106-successor-runtime.mjs';
 const data=Object.freeze({failure:'recordFailure',plan:'recordSolution',result:'recordResult'});
 const empty=Object.freeze({preflight:'preflight','claim-initial':'claimInitial','claim-remedial':'claimRemedial'});
 const deny=x=>{throw Error('B00106_G3_RUNTIME_'+x)};
-const supported=x=>x==='complete'||x==='final-readback'||Object.hasOwn(data,x)||Object.hasOwn(empty,x);
+const supported=x=>x==='reserve'||x==='complete'||x==='final-readback'||Object.hasOwn(data,x)||Object.hasOwn(empty,x);
 async function execute(action,input){
+ if(action==='reserve')return reserveGeneration3Once();
  if(action==='final-readback')return readB00106Generation3ReceiverProof(true);
  let writer;
  try{

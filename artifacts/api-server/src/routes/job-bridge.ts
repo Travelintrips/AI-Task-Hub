@@ -906,9 +906,10 @@ attachB006WorkerRoutes(router,requireBridge);
 // Fixed new-generation routes, using the existing producer service principal.
 const successorBase="/bridge/dev/batches/"+B006_BATCH+"/jobs/"+B006_JOB+"/successor";
 router.get(successorBase+"/generation3-disposition",requireBridge,createGeneration3ObserverHandler());
-// Generation 3 is a distinct fixed route family; no legacy aliases and no
-// reserve entrypoint until independent pre-reservation admission is ready.
+// Generation 3 has a fixed separate route family; default-OFF, root proof and
+// authenticated one-use consent are mandatory for reserve.
 const g3Base=successorBase+"/generation3";
+router.post(g3Base+"/reserve",requireBridge,createGeneration3BridgeHandler("reserve"));
 router.get(g3Base+"/preflight",requireBridge,createGeneration3BridgeHandler("preflight"));
 for(const phase of ["claim-initial","failure","claim-remedial","plan","result"] as const){
  router.post(g3Base+"/"+phase,requireBridge,createGeneration3BridgeHandler(phase));

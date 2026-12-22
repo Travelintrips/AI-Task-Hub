@@ -67,7 +67,7 @@ export async function reserveGeneration3Once(){
   if(readback.state.status!=='BLOCKED'||readback.state.eventCount!==1||readback.reservation.receiptId!==r.receiptId||
   readback.reservation.reservationSha256!==pair.reservationSha256)deny('READBACK_MISMATCH');
   return Object.freeze({kind:'B00106_GENERATION3_RESERVATION_COMMITTED',successorId:i.bridgeJobId,receiptId:r.receiptId,
-   reservationSha256:pair.reservationSha256,proofSha256:proof.proofSha256,independentReservationVerified:true,...no});
+   reservationSha256:pair.reservationSha256,authorizationManifestSha256:current.proposal.manifestSha256,proofSha256:proof.proofSha256,independentReservationVerified:true,...no});
  }catch(e){
   if(committing)deny('COMMIT_OUTCOME_UNCERTAIN_NO_RETRY');
   if(committed)deny('COMMITTED_READBACK_REQUIRED_NO_RETRY');

@@ -105,6 +105,20 @@ export async function readClickConsent({expected,prNumber,approvalHead}={}){
   expected.candidateSha===cfg.review.candidateSha&&expected.mergeSha===cfg.review.expectedMergeSha&&
   expected.deployedSha===cfg.consent.deployedSha&&expected.consentBaseSha===cfg.consent.consentBaseSha&&
   expected.deadline===cfg.consent.deadline,'INPUT');
+ const proof=await fetchCurrentClickProof({expected,prNumber,approvalHead});
+ const result=Object.freeze({...proof,githubReadAuthenticated:true});
+ authenticatedClickReviews.add(result);return result;
+}
+
+// Pre-deployment planner can inspect the same authenticated review without
+// admitting it to the runtime WeakSet or requiring the not-yet-built image.
+export async function readGeneration3PlannerConsent({expected,prNumber,approvalHead}={}){
+ need(process.platform==='linux'&&process.geteuid?.()===0&&process.env.NODE_ENV==='development'&&process.env.APP_ENV==='development'&&process.env.B00106_GITHUB_APP_REVIEW_AUTH_ENABLED==='true'&&!process.env.NODE_TEST_CONTEXT,'PLANNER_ROOT_REQUIRED');
+ clickConsentStatement(expected);
+ const proof=await fetchCurrentClickProof({expected,prNumber,approvalHead});
+ return Object.freeze({...proof,githubReadAuthenticated:true,plannerReadOnly:true});
+}
+async function fetchCurrentClickProof({expected,prNumber,approvalHead}){
  const {readB00106GithubAppReviewToken}=await import('./b00106-github-app-review-auth.mjs');
  const token=await readB00106GithubAppReviewToken();need(typeof token==='string'&&token.length>=20,'AUTHENTICATED_READ_REQUIRED');
  const pr=await get('/pulls/'+prNumber,token);
@@ -118,8 +132,7 @@ export async function readClickConsent({expected,prNumber,approvalHead}={}){
  const current=await get('/pulls/'+prNumber,token);
  need(current.head?.sha===approvalHead&&current.base?.sha===expected.consentBaseSha&&current.state==='open'&&
   current.merged===false&&current.draft===false&&current.title===CLICK_TITLE&&current.body===CLICK_BODY&&current.changed_files===1,'PR_CHANGED');
- const result=Object.freeze({...proof,githubReadAuthenticated:true});
- authenticatedClickReviews.add(result);return result;
+ return proof;
 }
 
 // Runtime consumers must use this guard, never the public boolean or a
