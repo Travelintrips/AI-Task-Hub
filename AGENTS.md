@@ -2,7 +2,10 @@
 
 ## CST DEV development SOP
 
-Read the [CST Global Development SOP](https://github.com/Travelintrips/Core-AI-Foundation/blob/develop/CST-GLOBAL-DEVELOPMENT-SOP.md) before classifying a DEV job. Record the SOP version and source commit with the AI Task application commit, job checkpoint, and verification evidence. Use the existing AI Task DEV Verify workflow and record live runtime evidence separately. Use scoped DEV QA data and keep existing signer, issuer, writer, dispatch, and owner approval boundaries in force.
+Read the [CST Global Development SOP](https://github.com/Travelintrips/Core-AI-Foundation/blob/ba367396384838cf99d226d2b68236f690011170/CST-GLOBAL-DEVELOPMENT-SOP.md) before classifying a DEV job. Record the SOP version and source commit with the AI Task application commit, job checkpoint, and verification evidence. Use the existing AI Task DEV Verify workflow and record live runtime evidence separately. Use scoped DEV QA data and keep existing signer, issuer, writer, dispatch, and owner approval boundaries in force.
+
+
+**Adopsi dokumentasi DEV (Owner 22 Desember 2026):** READ FIRST lalu LOCAL FIRST mengikuti SOP v1.2.2 commit `ba367396384838cf99d226d2b68236f690011170`. Catat SOP_READ pada AI Task/checkpoint berizin; catatan pembacaan tidak memerlukan binding baru dan tidak memberi otorisasi baru. Final ACK binding tidak menjadi prasyarat adopsi dokumentasi. Semua gate identitas, izin, lease/fencing, review, CI dan receipt runtime tetap berlaku pada eksekusi terkait; tidak ada perubahan B001-06, worker, database aktif atau PROD. Lihat [catatan adopsi](docs/CST-SOP-ADOPTION-20261222.md).
 
 ## User Preferences
 - Gunakan bahasa Indonesia dalam semua respons kepada pengguna.
