@@ -19,6 +19,8 @@ import {requireParentDatabaseFence} from './b00106-parent-database-fence.mjs';
 import {replacementIdentity,REPLACEMENT_ACTION,REPLACEMENT_ARCHIVED_ID} from './b00106-replacement-generation.mjs';
 import {requireSuccessorObserverScope,requireReplacementLifecycleObserverScopeFixture,requireReplacementAckObserverScope} from './b00106-successor-observer-scope.mjs';
 import {requireSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
+import {requireGeneration3FixturePlan,requireGeneration3FixtureLedger,inspectGeneration3InitialClaim,requireGeneration3Window} from './b00106-generation3-lifecycle-binding.mjs';
+import {requireGeneration3ObserverScope} from './b00106-successor-observer-scope.mjs';
 import {requireCurrentSuccessorAuthorization,requireB00106SuccessorReceiverProof,requireCurrentReplacementStateAuthorization,requireB00106ReplacementReceiverProof} from './b00106-successor-checkpoint-client.mjs';
 import {isB00106SuccessorLifecycleEnabled,isB00106SuccessorExecutionEnabled,isB00106ReplacementLiveEnabled} from './b00106-successor-runtime-gate.mjs';
 const DENY=code=>{throw Error('B00106_SUCCESSOR_LIFECYCLE_'+code)};
@@ -104,6 +106,7 @@ function historyProofs(j,events,config,plan,reconciledFixture){
 }
 function replacementGate(plan){
  fixtureGate();
+ if(plan?.identity?.generation===3)return requireGeneration3FixturePlan(plan);
  if(process.env.APP_ENV!=='development'||process.env.B00106_REPLACEMENT_E2E_FIXTURE!=='true'||
   !plan||!same(plan.identity,replacementIdentity())||plan.payload?.action!==REPLACEMENT_ACTION||
   plan.payload.scope!=='CST-DEV-B00106-REPLACEMENT'||plan.sourceOnly!==true||plan.grantsReservation!==false||
@@ -120,15 +123,16 @@ function rootReplacementReadGate(plan){
   !/^[0-9a-f-]{36}$/.test(plan.receiptId??'')||
   ['grantsReservation','grantsClaim','grantsExecution','grantsAck'].some(k=>plan[k]!==false))DENY('REPLACEMENT_ROOT_READ_DEFAULT_OFF');
 }
-const initialBinding=(plan,reservation,claim,replacement,rootReadOnly=false)=>replacement?
+const initialBinding=(plan,reservation,claim,replacement,rootReadOnly=false)=>replacement?.identity?.generation===3?inspectGeneration3InitialClaim(plan,reservation,claim):replacement?
  (rootReadOnly?inspectReplacementInitialClaimBinding:inspectReplacementInitialClaimBindingFixture)(plan,reservation,claim):inspectSuccessorInitialClaimBinding(plan,reservation,claim);
 async function requireArchivedFixtureUnchanged(c,plan,lock){
+ const archiveId=plan.identity.generation===3?plan.identity.archivedSuccessorId:REPLACEMENT_ARCHIVED_ID;
  const q=one(await c.query(`SELECT status,callback_id IS NULL AND callback_received_at IS NULL AND result_verified_at IS NULL AS no_result,
   encode(sha256(convert_to(to_jsonb(j)::text,'UTF8')),'hex') AS digest
-  FROM ai_task_bridge.jobs j WHERE id=$1`+(lock?' FOR UPDATE':''),[REPLACEMENT_ARCHIVED_ID]));
+  FROM ai_task_bridge.jobs j WHERE id=$1`+(lock?' FOR UPDATE':''),[archiveId]));
  const e=one(await c.query(`SELECT count(*)::int AS n,encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(e) ORDER BY received_at,id)::text,'[]'),'UTF8')),'hex') AS digest
-  FROM ai_task_bridge.job_events e WHERE job_id=$1`,[REPLACEMENT_ARCHIVED_ID]));
- const sessions=one(await c.query('SELECT count(job_id)::int AS n FROM ai_task_bridge.sessions WHERE job_id=$1',[REPLACEMENT_ARCHIVED_ID]));
+  FROM ai_task_bridge.job_events e WHERE job_id=$1`,[archiveId]));
+ const sessions=one(await c.query('SELECT count(job_id)::int AS n FROM ai_task_bridge.sessions WHERE job_id=$1',[archiveId]));
  if(q.status!=='FAILED'||q.no_result!==true||q.digest!==plan.payload.archivedJobSha256||e.n!==3||
   e.digest!==plan.payload.archivedHistorySha256||sessions.n!==0)DENY('REPLACEMENT_ARCHIVE_CHANGED');
 }
@@ -162,6 +166,7 @@ async function load(c,config,{lock=false,terminal=false,allowReconciledFixture=f
  if(first.event_id!==(replacementPlan?replacementPlan.identity.reservationEventId:SUCCESSOR_EVENT_ID)||first.sender!=='cst-dev-successor-producer')DENY('RESERVATION_RECEIPT_REQUIRED');
  const plan=replacementPlan??inspectSuccessorReservationIntent(Object.fromEntries(intentFields.map(k=>[k,p[k]])),first.received_at);
  if(replacementPlan)await requireArchivedFixtureUnchanged(c,plan,lock);
+ if(replacementPlan?.identity?.generation===3)await requireGeneration3FixtureLedger(c,plan);
  if(!same(plan.payload,p)||plan.identity.bridgeJobId!==j.id||((rootReadOnly||liveReplacement)&&first.id!==plan.receiptId))DENY('RESERVATION_CHANGED');
  configCheck(config,p);
  // Logical progress remains PENDING until exact independent ACK acceptance.
@@ -227,7 +232,7 @@ async function tx(c,fn,reader=false,live=false,replacementPlan=null){
  try{
   await c.query(reader?'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY':'BEGIN ISOLATION LEVEL READ COMMITTED');begun=true;
   await c.query("SET LOCAL TIME ZONE 'UTC'");
-  if(reader){if(replacementPlan)await requireReplacementLifecycleObserverScopeFixture(c,replacementPlan.fixtureObserverPolicySha);else await requireSuccessorObserverScope(c)}
+  if(reader){if(replacementPlan?.identity?.generation===3)await requireGeneration3ObserverScope(c);else if(replacementPlan)await requireReplacementLifecycleObserverScopeFixture(c,replacementPlan.fixtureObserverPolicySha);else await requireSuccessorObserverScope(c)}
   const r=await fn(c);await c.query(reader?'ROLLBACK':'COMMIT');begun=false;return r;
  }finally{if(begun)await c.query('ROLLBACK').catch(()=>{})}
 }
@@ -249,6 +254,7 @@ export async function readSuccessorResultRegistry({client,config,terminal=false,
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;
   await client.query("SET LOCAL TIME ZONE 'UTC'");
   if(rootReadOnly)await requireReplacementAckObserverScope(client);
+  else if(replacementPlan?.identity?.generation===3)await requireGeneration3ObserverScope(client);
   else if(replacementPlan)await requireReplacementLifecycleObserverScopeFixture(client,replacementPlan.fixtureObserverPolicySha);else await requireSuccessorObserverScope(client);
   const s=await load(client,config,{terminal,allowReconciledFixture:allowReconciledFixture===true,replacementPlan,rootReadOnly});
   phase(s,terminal?8:6);
@@ -313,6 +319,7 @@ export function assertReplacementLockedRefresh({before,after,lockedStatus,locked
 function createLifecycle({client,config,consentReadback,refreshConsentReadback,authority,refreshAuthority,allowReconciledFixture=false,replacementPlan=null}={},live=false){
  const liveReplacement=live&&replacementPlan!==null;
  if(replacementPlan){
+  if(live&&replacementPlan.identity?.generation===3)DENY('GENERATION3_LIVE_NOT_MOUNTED');
   if(allowReconciledFixture)DENY('REPLACEMENT_FIXTURE_DEFAULT_OFF');
   if(liveReplacement){
    const a=requireCurrentReplacementStateAuthorization(authority);
@@ -348,8 +355,10 @@ function createLifecycle({client,config,consentReadback,refreshConsentReadback,a
     DENY('INDEPENDENT_RESERVATION_READBACK_REQUIRED');
    if(s.events.length>1)await requireDurableSuccessorConsentLive(c,s.plan,s.events[0],s.events[1]);
   }
-  if(replacementPlan&&!liveReplacement)await requireConfirmedReplacementLedgerFixture(c,s.plan,consentReadback);
-  return fn(c,s,await clock(c));
+  if(replacementPlan&&!liveReplacement&&replacementPlan.identity.generation!==3)await requireConfirmedReplacementLedgerFixture(c,s.plan,consentReadback);
+  const at=await clock(c);
+  if(replacementPlan?.identity?.generation===3&&!readOnly)requireGeneration3Window(s.plan,at);
+  return fn(c,s,at);
  },false,live);
  };
  const claim=async(c,s,at,remedial)=>{
@@ -358,17 +367,19 @@ function createLifecycle({client,config,consentReadback,refreshConsentReadback,a
   if(!remedial){
    // Recheck the exact current Owner review, V2 reservation and append-only
    // one-time refresh ledger. The old OTP remains historical evidence only.
-   if(liveReplacement)await requireDurableReplacementRefreshConsentLive(c,s.plan,s.events[0],undefined,authority,refreshConsentReadback);
+   if(replacementPlan?.identity?.generation===3){await requireGeneration3FixtureLedger(c,s.plan);if(stamp(s.plan.payload.refreshDeadline)<=stamp(at))DENY('GENERATION3_CONSENT_EXPIRED');}
+   else if(liveReplacement)await requireDurableReplacementRefreshConsentLive(c,s.plan,s.events[0],undefined,authority,refreshConsentReadback);
    else if(live)await requireConfirmedSuccessorLedgerLive(c,s.plan,consentReadback);
    else if(!replacementPlan)await requireConfirmedSuccessorLedgerFixture(c,s.plan,consentReadback);
   }
   const leaseToken=randomUUID(),leaseUntil=leaseDeadline(at,remedial);
+  if(replacementPlan?.identity?.generation===3)requireGeneration3Window(s.plan,at,leaseUntil);
   // Preflight is advisory; recheck the exact DB-derived deadline under lock.
   if(!await observerCoversLease(c,leaseUntil))DENY('OBSERVER_WINDOW_INSUFFICIENT');
   const task=one(await c.query("UPDATE ai_task_bridge.jobs SET status='RUNNING',owner=$2,lease_token=$3,lease_until=$4,updated_at=$5 WHERE id=$1 RETURNING id,status,owner,lease_token,lease_until",[s.j.id,B006_WORKER,leaseToken,leaseUntil,at]));
   const claimId=await insert(c,s,{eventId:(remedial?'b00106-solution-claimed:':'claimed:')+leaseToken,kind:'JOB_CLAIMED',sender:B006_WORKER,at,
    payload:{candidateSha:config.sourceCommit,reservationSha256:s.plan.reservationSha256,leaseFenceHash:evidenceHash(leaseToken),
-   ...(remedial?{failureProofHash:s.proofs.failure.proofHash}:{initial:true,reservationReceiptId:s.events[0].id,confirmationRecordSha256:liveReplacement?refreshConsentReadback.priorConfirmationRecordSha256:consentReadback.confirmationRecordSha256})}});
+   ...(remedial?{failureProofHash:s.proofs.failure.proofHash}:{initial:true,reservationReceiptId:s.events[0].id,confirmationRecordSha256:replacementPlan?.identity?.generation===3?s.plan.payload.priorConfirmationRecordSha256:liveReplacement?refreshConsentReadback.priorConfirmationRecordSha256:consentReadback.confirmationRecordSha256})}});
   if(!remedial){
    const initial=one(await c.query('SELECT id::text,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE id=$1',[claimId]));
    initialBinding(s.plan,s.events[0],initial,replacementPlan,liveReplacement);

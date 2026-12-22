@@ -52,6 +52,15 @@ B00106_REPLACEMENT_SCOPE_READ_ENABLED B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED
 """.split())
 HOLD_AUTHORITY_FILES = ("plan.json", "exclusion.json", "replacement-exclusion.json")
 
+# A dedicated read-only G3 observer lane, separate from every old
+# execution/consent activation. It can never change historical review pins.
+G3_OBSERVER_FLAG = "B00106_GENERATION3_OBSERVER_ENABLED"
+G3_OBSERVER_PINS = frozenset(("B00106_GENERATION3_REVIEW_PR", "B00106_GENERATION3_REVIEW_HEAD",
+                             "B00106_GENERATION3_REVIEW_MERGE"))
+G3_OBSERVER_OFF = frozenset(("B00106_GENERATION3_RUNTIME_ENABLED", "B00106_R11_ADMIN_ENABLED",
+                            "B00106_R11_ADMIN_APPLY_ENABLED"))
+G3_OBSERVER_KEYS = G3_OBSERVER_OFF | G3_OBSERVER_PINS | {G3_OBSERVER_FLAG}
+
 # Exact singleton activation is separate from B001-06 authority. No other env
 # keys, mounts, network changes or permissions may be admitted by this lane.
 JOB08_KEYS = frozenset("""
@@ -520,7 +529,48 @@ def b00106_refresh_transition(before, target, old_spec, new_spec, running, expec
     return keys | ({B00106_CLICK_FLAG} if old_click or new_click else set())
 
 
-def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=frozenset(), expected=None, running=None, disable_only=False):
+def validate_g3_observer_manifest(spec, manifest):
+    require(isinstance(spec, dict) and set(spec) == {"kind", "candidateSha", "mergeSha",
+                "grantsReservation", "grantsClaim", "grantsExecution", "grantsResult", "grantsAck"}
+            and spec["kind"] == "CST_DEV_B00106_GENERATION3_OBSERVE_ONLY_V1"
+            and manifest.get("prNumber") == 555
+            and isinstance(spec["candidateSha"], str) and isinstance(spec["mergeSha"], str)
+            and SHA.fullmatch(spec["candidateSha"]) and SHA.fullmatch(spec["mergeSha"])
+            and spec["candidateSha"] != spec["mergeSha"]
+            and spec["candidateSha"] == manifest.get("candidateSha")
+            and spec["mergeSha"] == manifest.get("mergeSha")
+            and all(spec[k] is False for k in ("grantsReservation", "grantsClaim", "grantsExecution",
+                                              "grantsResult", "grantsAck")), "G3_OBSERVER_MANIFEST")
+
+
+def g3_observer_env_binding(settings, spec):
+    if spec is None:
+        require(settings.get(G3_OBSERVER_FLAG) in (None, "false")
+                and all(settings.get(k) in (None, "false") for k in G3_OBSERVER_OFF)
+                and all(k not in settings for k in G3_OBSERVER_PINS), "G3_OBSERVER_UNAPPROVED_ENV")
+    else:
+        require(settings.get(G3_OBSERVER_FLAG) == "true"
+                and settings.get("B00106_GENERATION3_REVIEW_PR") == "555"
+                and settings.get("B00106_GENERATION3_REVIEW_HEAD") == spec["candidateSha"]
+                and settings.get("B00106_GENERATION3_REVIEW_MERGE") == spec["mergeSha"]
+                and all(settings.get(k) == "false" for k in G3_OBSERVER_OFF)
+                and all(settings.get(k) == "false" for k in HOLD_OFF | JOB08_OFF)
+                and settings.get(B00106_CLICK_FLAG) == "false", "G3_OBSERVER_ENV_BINDING")
+
+
+def g3_observer_transition(before, after, old_spec, new_spec, running, expected):
+    g3_observer_env_binding(before, old_spec)
+    g3_observer_env_binding(after, new_spec)
+    if old_spec is None and new_spec is None:
+        return frozenset()
+    require(old_spec is None or new_spec is None or
+            (running == expected and old_spec == new_spec), "G3_OBSERVER_NO_REACTIVATION")
+    require(new_spec is None or old_spec is not None or running != expected,
+            "G3_OBSERVER_FORWARD_ONLY")
+    return G3_OBSERVER_KEYS
+
+
+def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=frozenset(), expected=None, running=None, disable_only=False, g3_delta=frozenset()):
     require(after.get("NODE_ENV") == after.get("APP_ENV") == "development"
             and after.get("PUBLIC_APP_BASE_URL") == "https://dev-ai-task.cstlogistic.co.id"
             and after.get("RUN_STARTUP_MIGRATIONS") == "false"
@@ -528,6 +578,9 @@ def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=froze
     allowed_on = set() if disable_only else (set(b00106_delta) & set(B00106_REFRESH_ON))
     if not disable_only and B00106_CLICK_FLAG in b00106_delta:
         allowed_on.add(B00106_CLICK_FLAG)
+    if G3_OBSERVER_FLAG in g3_delta and after.get(G3_OBSERVER_FLAG) == "true":
+        require(not allowed_on and not job08_delta and not disable_only, "G3_OBSERVER_EXCLUSIVE")
+        allowed_on.add(G3_OBSERVER_FLAG)
     require(after.get(B00106_CLICK_FLAG) in (None, "false") or
             (B00106_CLICK_FLAG in allowed_on and after.get(B00106_CLICK_FLAG) == "true"),
             "HOLD_CLICK_FLAG")
@@ -554,7 +607,7 @@ def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=froze
     require(not any(("B00106" in k or "B00107" in k) and v.lower() == "true"
                     and k not in ({HOLD_MARKER, "B00106_GITHUB_APP_REVIEW_AUTH_ENABLED"} | allowed_on)
                     for k, v in after.items()), "HOLD_UNKNOWN_ACTIVE_FLAG")
-    ignored = HOLD_OFF | {HOLD_MARKER} | job08_delta | b00106_delta | {B00106_SOURCE_MERGE,
+    ignored = HOLD_OFF | {HOLD_MARKER} | job08_delta | b00106_delta | g3_delta | {B00106_SOURCE_MERGE,
               B00106_REFRESH_CONSENT_PR, B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE,
               B00106_REFRESH_DEPLOYED_SHA, B00106_REFRESH_CONSENT_BASE_SHA}
     require({k:v for k, v in before.items() if k not in ignored} ==
@@ -670,7 +723,8 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
                       keys | {"b00106RefreshActivation"},
                       keys | {"b00106RefreshActivation", "b00106ConsumedContinuation"},
                       keys | {"b00106DisableOnly"},
-                      keys | {"b00106DisableOnly", "reviewedMergeSha"})
+                      keys | {"b00106DisableOnly", "reviewedMergeSha"},
+                      keys | {"b00106Generation3Observe"})
     require(isinstance(data, dict) and set(data) in allowed_shapes
             and data["kind"] == "CST_DEV_INDEPENDENT_HOLD_RELEASE"
             and data["version"] == 1 and data["environment"] == "CST-DEV"
@@ -683,6 +737,8 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
             and re.fullmatch(r"[A-Za-z0-9_.:-]{12,180}", data["ownerDecisionRef"])
             and all(data[k] is False for k in ("grantsClaim", "grantsExecution", "grantsAck"))
             and (authority_matches or transition_stamp is not None), "HOLD_MANIFEST_BINDING")
+    if "b00106Generation3Observe" in data:
+        validate_g3_observer_manifest(data["b00106Generation3Observe"], data)
     if "job08Activation" in data:
         validate_job08_manifest(data["job08Activation"])
     if "b00106RefreshActivation" in data:
@@ -836,6 +892,8 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     manifest, path, stamp, _ = hold_manifest(expected, authority)
     old_spec = None
     old_b00106 = None
+    old_g3 = None
+    new_g3 = manifest.get("b00106Generation3Observe")
     old_authority_transition_stamp = None
     new_spec = manifest.get("job08Activation")
     new_b00106 = manifest.get("b00106RefreshActivation")
@@ -856,6 +914,8 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     else:
         require(held, "B00106_DISABLE_ONLY_PRIOR_HOLD_REQUIRED")
         validate_b00106_disable_only_manifest(new_disable, manifest)
+    require(held or new_g3 is None, "G3_OBSERVER_PRIOR_HOLD_REQUIRED")
+    require(new_g3 is None or (new_spec is None and new_b00106 is None and new_disable is None), "G3_OBSERVER_EXCLUSIVE")
     require(held or new_spec is None, "JOB08_PRIOR_HOLD_REQUIRED")
     require(held or new_b00106 is None, "B00106_REFRESH_PRIOR_HOLD_REQUIRED")
     if held:
@@ -866,6 +926,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
                 "HOLD_ACTIVE_BINDING")
         old_spec = old_manifest.get("job08Activation")
         old_b00106 = old_manifest.get("b00106RefreshActivation")
+        old_g3 = old_manifest.get("b00106Generation3Observe")
         previous_overlay = old_path.with_name("compose-hold.yml")
         previous_overlay_stamp = protected_hold(previous_overlay)
         if running == expected:
@@ -873,9 +934,10 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
             b00106_delta = b00106_refresh_transition(before, before, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"], disable_only=new_disable is not None, continuation=continuation)
             b00106_disable_only_transition(before, before, new_disable, manifest, running, expected,
                                            same_release=True)
+            g3_delta = g3_observer_transition(before, before, old_g3, new_g3, running, expected)
             validate_hold_env(before, before, delta, b00106_delta,
                               expected if before.get(B00106_SOURCE_MERGE) else None, running,
-                              disable_only=new_disable is not None)
+                              disable_only=new_disable is not None, g3_delta=g3_delta)
             verify_hold_review(manifest, expected)
             if new_b00106 is not None and continuation is None:
                 verify_b00106_refresh_review(manifest, expected)
@@ -921,8 +983,9 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     delta = job08_transition(before, target, old_spec, new_spec, running, expected, core)
     b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"], disable_only=new_disable is not None, continuation=continuation)
     disable_delta = b00106_disable_only_transition(before, target, new_disable, manifest, running, expected)
+    g3_delta = g3_observer_transition(before, target, old_g3, new_g3, running, expected)
     validate_hold_env(before, target, delta, b00106_delta, expected, running,
-                      disable_only=new_disable is not None)
+                      disable_only=new_disable is not None, g3_delta=g3_delta)
     require(authority == hold_authority(target), "HOLD_AUTHORITY_CHANGED")
     verify_hold_review(manifest, expected)
     if continuation is not None:
@@ -938,7 +1001,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     ids = [protected(Path(f)) for f in extra]
     fingerprint = digest(json.dumps([ids, stamp, overlay_stamp, old_stamp, previous_overlay_stamp,
                                      old_authority_transition_stamp, keys, authority, core,
-                                     sorted(disable_delta)]).encode())
+                                     sorted(disable_delta), *([sorted(g3_delta)] if g3_delta else [])]).encode())
     return ["PRESERVE "+live["Id"]+" "+new["image"]+" "+fingerprint, *new_extra]
 
 

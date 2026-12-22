@@ -683,6 +683,20 @@ jobs:
           timeout --kill-after=10s 120s bash scripts/dev/test-b00106-r10-atomic-pair-pg17.sh
           timeout --kill-after=10s 120s bash scripts/dev/test-b00106-freshness-observer-pg17.sh
           node --test artifacts/api-server/src/lib/b00106-refresh-domain.test.mjs artifacts/api-server/src/lib/b00106-replacement-click-review.test.mjs artifacts/api-server/src/lib/b00106-successor-checkpoint-refresh-pins.test.mjs
+      - name: Verify draft generation 3 exact V2 ledger compatibility on disposable PG17
+        run: |
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-generation3-ledger-pg17.sh
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-generation3-observer-pg17.sh
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-r11-registry-disposition-pg17.sh
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-generation3-atomic-source-pg17.sh
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-r11-admin-source-pg17.sh
+          timeout --kill-after=10s 150s bash scripts/dev/test-b00106-generation3-lifecycle-pg17.sh
+          node --test scripts/dev/b00106-generation3-disposition-db-reader.test.mjs artifacts/api-server/src/lib/b00106-generation3-atomic-reservation.test.mjs artifacts/api-server/src/lib/b00106-generation3-receiver-candidate.test.mjs
+          node --test artifacts/api-server/src/lib/b00106-generation3-click-review.test.mjs artifacts/api-server/src/lib/b00106-generation3-disposition-binding.test.mjs
+          node --test scripts/dev/b00106-r11-generation3-candidate.test.mjs scripts/dev/b00106-r11-historical-readback-candidate.test.mjs
+          node --test scripts/dev/b00106-r11-admin-authority.test.mjs artifacts/api-server/src/lib/b00106-generation3-consumed-ledger.test.mjs
+          node --test artifacts/api-server/src/lib/b00106-generation3-observer-checkpoint.test.mjs
+          python3 -I -B scripts/dev/b00106-generation3-observer-planner-test.py
       - name: Verify expired B001-06 initial reconciliation candidate on disposable PG17
         run: |
           docker pull --quiet postgres:17-alpine
