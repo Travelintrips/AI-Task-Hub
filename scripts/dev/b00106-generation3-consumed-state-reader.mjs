@@ -5,6 +5,7 @@ import {readGeneration3RepairReview,requireGeneration3RepairReservation} from '.
 import {generation3RootObserverConfigured} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {G3_CONSUMED_LEDGER_SQL,readGeneration3ConsumptionInTransaction} from '../../artifacts/api-server/src/lib/b00106-generation3-consumed-ledger.mjs';
+import {G3_PRIOR_CLAIM_FENCE_SQL,inspectExactGeneration3PriorClaim} from '../../artifacts/api-server/src/lib/b00106-generation3-prior-claim.mjs';
 import {inspectGeneration3ContinuationHistory} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-history.mjs';
 import {inspectGeneration3LifecyclePlan} from '../../artifacts/api-server/src/lib/b00106-generation3-lifecycle-binding.mjs';
 import {requireGeneration3ObserverScope} from '../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs';
@@ -72,7 +73,13 @@ export async function readGeneration3ConsumedStateInTransaction(client,options,t
  const plan=Object.freeze({identity:i,payload,reservationSha256:evidenceHash(payload),receiptId:r.receiptId});
  const ledger=await readGeneration3ConsumptionInTransaction(client,plan.reservationSha256);
  const state=one(await client.query(G3_STATE_SQL,[i.bridgeJobId,i.idempotencyKey,i.externalId]));
- let continuationHistory=null;
+ let continuationHistory=null,priorClaim=null;
+ if(options.priorClaimReadback===true){
+  if(terminal||state.eventCount!==2)deny('PRIOR_CLAIM_PHASE');
+  const events=(await client.query('SELECT id::text,event_id,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 ORDER BY received_at,id LIMIT 3',[i.bridgeJobId])).rows;
+  const fence=one(await client.query(G3_PRIOR_CLAIM_FENCE_SQL,[i.bridgeJobId]));
+  priorClaim=inspectExactGeneration3PriorClaim({plan,row:state,events,leaseFenceHash:fence.leaseFenceHash});
+ }
  if(options.continuationExpected&&state.eventCount>=4){
   // Read only under the SAME scoped observer transaction; no lease token,
   // new database role, write or caller-specified job identity.
@@ -80,26 +87,38 @@ export async function readGeneration3ConsumedStateInTransaction(client,options,t
   if(events[2]?.kind==='B00106_G3_INITIAL_NO_EFFECT_DISPOSITION')
    continuationHistory=inspectGeneration3ContinuationHistory({plan,events,row:state,noEffectReceiptSha256:options.continuationExpected.noEffectReceiptSha256});
  }
- return Object.freeze({state:inspectGeneration3ConsumedState(state,ledger,plan,options,terminal,Date.now(),continuationHistory),reservation:plan});
+ return Object.freeze({state:inspectGeneration3ConsumedState(state,ledger,plan,options,terminal,Date.now(),continuationHistory),reservation:plan,...(priorClaim?{priorClaim}:{})});
 }
 // No caller can supply an identity, connection, review or clock.
 export async function readAuthenticatedGeneration3ConsumedStateAndLedger(terminal=false){
- if(arguments.length>1||typeof terminal!=='boolean'||process.platform!=='linux'||process.geteuid?.()!==0||
+ if(arguments.length>1||typeof terminal!=='boolean')deny('ROOT_DEFAULT_OFF');
+ return readAuthenticatedConsumed(terminal,false);
+}
+// Fixed incident-only, no-input root readback. Uses the existing scoped
+// observer and review, never exposes the old lease token or authorizes a claim.
+export async function readAuthenticatedGeneration3PriorClaim(){
+ if(arguments.length!==0)deny('ROOT_DEFAULT_OFF');
+ const result=await readAuthenticatedConsumed(false,true);
+ if(!result.priorClaim)deny('PRIOR_CLAIM_REQUIRED');
+ return result.priorClaim;
+}
+async function readAuthenticatedConsumed(terminal,priorClaimReadback){
+ if(process.platform!=='linux'||process.geteuid?.()!==0||
  !generation3RootObserverConfigured(process.env,Date.now(),terminal)||process.env.B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED!=='true'||
  process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED!=='true')deny('ROOT_DEFAULT_OFF');
  const e=process.env,opts={prNumber:Number(e.B00106_GENERATION3_RUNTIME_REVIEW_PR),candidateSha:e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD,
  expectedMergeSha:e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE};
  await readGeneration3RepairReview();const review=await readIndependentDevHoldReview(opts);
  if(review.reviewer?.toLowerCase()!=='bizportal')deny('OWNER_REVIEW');
- const options={candidateSha:opts.candidateSha,mergeSha:opts.expectedMergeSha,consentPr:Number(e.B00106_GENERATION3_CONSENT_PR),consentHead:e.B00106_GENERATION3_CONSENT_HEAD,deadline:e.B00106_GENERATION3_CONSENT_DEADLINE};
+ const options={candidateSha:opts.candidateSha,mergeSha:opts.expectedMergeSha,consentPr:Number(e.B00106_GENERATION3_CONSENT_PR),consentHead:e.B00106_GENERATION3_CONSENT_HEAD,deadline:e.B00106_GENERATION3_CONSENT_DEADLINE,...(priorClaimReadback?{priorClaimReadback:true}:{})};
  const c=await connectAuthenticatedB00106ObserverClient();let begun=false;
  try{
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;await c.query("SET LOCAL TIME ZONE 'UTC'");
-  const {state:p,reservation}=await readGeneration3ConsumedStateInTransaction(c,options,terminal);requireGeneration3RepairReservation(reservation);
+  const {state:p,reservation,priorClaim}=await readGeneration3ConsumedStateInTransaction(c,options,terminal);requireGeneration3RepairReservation(reservation);
   await c.query('ROLLBACK');begun=false;
   if(!generation3RootObserverConfigured(process.env,Date.now(),terminal)||Date.now()-Date.parse(p.observedAt)>(terminal?5000:G3_OPERATIONAL_MAX_AGE_MS))deny('STALE');
   if(reservation.payload.reviewEvidenceSha256!==evidenceHash(review))deny('REVIEW_BINDING');
-  return Object.freeze({...p,reservation,independentDbAuthenticated:true,reviewEvidenceSha256:evidenceHash(review),candidateSha:options.candidateSha,mergeSha:options.mergeSha});
+  return Object.freeze({...p,reservation,...(priorClaim?{priorClaim:Object.freeze({...priorClaim,independentDbAuthenticated:true})}:{}),independentDbAuthenticated:true,reviewEvidenceSha256:evidenceHash(review),candidateSha:options.candidateSha,mergeSha:options.mergeSha});
  }finally{if(begun)await c.query('ROLLBACK').catch(()=>{});await c.end()}
 }
 

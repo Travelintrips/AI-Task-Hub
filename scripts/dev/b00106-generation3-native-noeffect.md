@@ -57,6 +57,10 @@ Remaining implementation in this same draft before requesting review:
   derives a distinct session and five continuation-native paths, but no
   live invocation or write path is mounted. The continuation-aware wrapper and
   receiver structural integration are now tested; exact live admission remains.
+- The existing scoped DB observer now has a fixed, no-input prior-claim
+  readback entry: verifies exactly two events, expired lease, no result,
+  and matches the event fence to the database-computed lease SHA-256.
+  It emits no lease token or grant; it is not yet mounted as live admission.
 - Finish reviewed live scope admission, root custody selection, coordinator
   live writer/receiver integration together. The fixture coordinator now journals
   the original state/receipt digest before one POST, independently checks the
