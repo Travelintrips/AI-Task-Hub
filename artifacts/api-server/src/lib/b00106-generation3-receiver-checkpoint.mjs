@@ -1,6 +1,6 @@
 // Structural validation only. Admission is private to the authenticated
 // Unix socket client, and live ACK requires the separate current checkpoint.
-import {inspectPersistedGeneration3ContinuationReceipt} from './b00106-generation3-continuation-admission.mjs';
+import {inspectPersistedGeneration3ContinuationReceipt,continuationRenewalBinding} from './b00106-generation3-continuation-admission.mjs';
 import {inspectContinuationCheckpointBinding} from './b00106-generation3-continuation-history.mjs';
 import {canonicalJson} from './b00106-openai-solution.mjs';
 import {generation3Identity} from './b00106-generation3-identity.mjs';
@@ -16,6 +16,9 @@ const keys=['kind','generation','environment','successorId','parentBridgeId','ca
  'resultReceiptId','callbackId','summaryHash','observedAt','independentDbAuthenticated','rootCustodyVerified','nativeAndQaCrossMatched','syntheticNativeAllowed',...ng];
 export function inspectGeneration3ReceiverCheckpoint(p,settings,config,terminal=false,now=Date.now()){
  const i=generation3Identity(),continued=p?.continuationContext!==undefined;
+ const renewal=continuationRenewalBinding(settings?.continuationReview,now);
+ // Renewal only observes the persisted continuation; no generic ACK authority.
+ if(renewal&&(!continued||p.continuationReceipt?.renewalProofSha256!==renewal.renewalProofSha256))deny();
  const extension=continued?['continuationContext','continuationReceipt','continuationBindingSha256','physicalEventCount']:[];
  if(continued){
   const expected=inspectPersistedGeneration3ContinuationReceipt(p.continuationReceipt,settings.continuationReview,p.exclusionSha256);
@@ -31,7 +34,7 @@ export function inspectGeneration3ReceiverCheckpoint(p,settings,config,terminal=
  ['exclusionSha256','reservationSha256','priorDispositionSha256','adminReceiptSha256','failureProofHash','solutionProofHash','executionProofHash','summaryHash'].some(k=>!hex(p[k]))||
  ['independentDbAuthenticated','rootCustodyVerified','nativeAndQaCrossMatched'].some(k=>p[k]!==true)||p.syntheticNativeAllowed!==false||ng.some(k=>p[k]!==false)||
  !Number.isFinite(now)||!Number.isFinite(stamp(p.observedAt))||stamp(p.observedAt)>now||now-stamp(p.observedAt)>120000||
- (!terminal&&stamp(settings?.consent?.deadline)<=now))deny();
+ (!terminal&&(!Number.isFinite(stamp(renewal?.renewalDeadline??settings?.consent?.deadline))||stamp(renewal?.renewalDeadline??settings?.consent?.deadline)<=now)))deny();
  if(terminal&&(!uuid(p.ackReceiptId)||!uuid(p.acceptanceReceiptId)||new Set([p.resultReceiptId,p.ackReceiptId,p.acceptanceReceiptId]).size!==3||
  !hex(p.acceptanceProofHash)||p.bridgeStatus!=='COMPLETED'||p.logicalStatus!=='PASS'||p.eventCount!==8))deny();
  const freeze=o=>{if(o&&typeof o==='object'){for(const v of Object.values(o))freeze(v);Object.freeze(o)}return o};

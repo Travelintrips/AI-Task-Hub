@@ -26,9 +26,9 @@ import {G3_CONSUMED_LEDGER_SQL,inspectGeneration3ConsumedLedger,readGeneration3C
 import {isGeneration3RuntimeEnabled,generation3NativeConfig,generation3RootObserverConfigured} from './b00106-generation3-runtime-gate.mjs';
 import {inspectGeneration3ContinuationHistory} from './b00106-generation3-continuation-history.mjs';
 import {generation3ContinuationReviewSettings} from './b00106-generation3-continuation-review.mjs';
-import {assertGeneration3ContinuationLockedAdmission} from './b00106-generation3-continuation-admission.mjs';
+import {assertGeneration3ContinuationLockedAdmission,requireContinuationRenewalLeaseWindow} from './b00106-generation3-continuation-admission.mjs';
 import {requireGeneration3RuntimeWriter} from './b00106-generation3-runtime-db.mjs';
-import {readB00106Generation3OperationalCheckpoint,requireB00106Generation3OperationalCheckpoint,requireB00106Generation3ReceiverProof,readB00106Generation3ContinuationAdmission,requireB00106Generation3ContinuationAdmission} from './b00106-successor-checkpoint-client.mjs';
+import {readB00106Generation3OperationalCheckpoint,requireB00106Generation3OperationalCheckpoint,readAdmittedGeneration3Renewal,requireB00106Generation3ReceiverProof,readB00106Generation3ContinuationAdmission,requireB00106Generation3ContinuationAdmission} from './b00106-successor-checkpoint-client.mjs';
 import {requireCurrentSuccessorAuthorization,requireB00106SuccessorReceiverProof,requireCurrentReplacementStateAuthorization,requireB00106ReplacementReceiverProof} from './b00106-successor-checkpoint-client.mjs';
 import {isB00106SuccessorLifecycleEnabled,isB00106SuccessorExecutionEnabled,isB00106ReplacementLiveEnabled} from './b00106-successor-runtime-gate.mjs';
 const DENY=code=>{throw Error('B00106_SUCCESSOR_LIFECYCLE_'+code)};
@@ -437,7 +437,21 @@ function createLifecycle({client,config,consentReadback,refreshConsentReadback,a
  if(allowReconciledFixture===true){if(live)DENY('RECONCILED_FIXTURE_DEFAULT_OFF');reconciledFixtureGate()}
  if(liveGeneration3){requireGeneration3RuntimeWriter(client);requireB00106Generation3OperationalCheckpoint(authority)}else if(live){requireSuccessorRuntimeWriter(client);if(liveReplacement)requireCurrentReplacementStateAuthorization(authority);else requireCurrentSuccessorAuthorization(authority)}else fixtureGate();
  config=Object.freeze({...config});
- const write=(fn,readOnly=false)=>{
+ // Scope the new consent to the authenticated, locked original reservation.
+ // Before the disposition, only the exact continuation operation may write.
+ const writeWindow=(s,at,purpose,leaseUntil=at)=>{
+  const renewal=liveGeneration3?readAdmittedGeneration3Renewal(authority,stamp(at)):null;
+  if(!renewal)return requireGeneration3Window(s.plan,at,leaseUntil);
+  const state=authority.state;
+  if(purpose==='initial'||(!s.continued&&purpose!=='continuation')||
+     (s.continued&&purpose==='continuation')||
+     (s.continued&&(!state.continuationReceipt||
+       !Object.keys(renewal).every(k=>state.continuationReceipt[k]===renewal[k])))||
+     stamp(leaseUntil)<stamp(at)||stamp(leaseUntil)>stamp(renewal.renewalDeadline))
+   DENY('GENERATION3_RENEWAL_WRITE_SCOPE');
+  return renewal;
+ };
+ const write=(fn,readOnly=false,purpose='lifecycle')=>{
  if(live&&!readOnly&&!(liveGeneration3?isGeneration3RuntimeEnabled():isB00106SuccessorExecutionEnabled()))DENY('EXECUTION_DEFAULT_OFF');
  return tx(client,async c=>{
   const s=await load(c,config,{lock:true,terminal:true,allowReconciledFixture:!live&&allowReconciledFixture===true,allowNoEffectFixture,replacementPlan,liveReplacement,liveGeneration3,continuationState:liveGeneration3?authority.state:null});
@@ -445,6 +459,9 @@ function createLifecycle({client,config,consentReadback,refreshConsentReadback,a
    // Refresh independently after the parent/child/archive rows are locked.
    // A checkpoint fetched before the lock can expire or refer to another phase.
    const a=requireB00106Generation3OperationalCheckpoint(await readB00106Generation3OperationalCheckpoint());
+   const priorRenewal=readAdmittedGeneration3Renewal(authority);
+   const nextRenewal=readAdmittedGeneration3Renewal(a);
+   if(!same(priorRenewal,nextRenewal))DENY('GENERATION3_LOCKED_RENEWAL_CHANGED');
    authority=assertGeneration3LockedCheckpoint({before:authority,after:a,lockedStatus:s.j.status,
     lockedEventCount:s.events.length,lockedPhysicalEventCount:s.continued?s.rawEvents.length:undefined,lockedLeaseExpiresAt:s.j.lease_until,lockedReceiptId:s.events[0].id,lockedReservationHash:s.plan.reservationSha256});
    const l=await readGeneration3LockedLedger(c,s.plan);
@@ -474,9 +491,9 @@ function createLifecycle({client,config,consentReadback,refreshConsentReadback,a
   }
   if(replacementPlan&&!liveReplacement&&replacementPlan.identity.generation!==3)await requireConfirmedReplacementLedgerFixture(c,s.plan,consentReadback);
   const at=await clock(c);
-  if(replacementPlan?.identity?.generation===3&&!readOnly)requireGeneration3Window(s.plan,at);
+  if(replacementPlan?.identity?.generation===3&&!readOnly)writeWindow(s,at,purpose);
   const result=await fn(c,s,at);
-  if(liveGeneration3&&!readOnly){requireGeneration3Window(s.plan,await clock(c));requireB00106Generation3OperationalCheckpoint(authority)}
+  if(liveGeneration3&&!readOnly){writeWindow(s,await clock(c),purpose);requireB00106Generation3OperationalCheckpoint(authority)}
   return result;
  },false,live,null,liveGeneration3);
  };
@@ -492,7 +509,7 @@ function createLifecycle({client,config,consentReadback,refreshConsentReadback,a
    else if(!replacementPlan)await requireConfirmedSuccessorLedgerFixture(c,s.plan,consentReadback);
   }
   const leaseToken=randomUUID(),leaseUntil=leaseDeadline(at,remedial);
-  if(replacementPlan?.identity?.generation===3)requireGeneration3Window(s.plan,at,leaseUntil);
+  if(replacementPlan?.identity?.generation===3)writeWindow(s,at,remedial?'lifecycle':'initial',leaseUntil);
   // Preflight is advisory; recheck the exact DB-derived deadline under lock.
   if(!await observerCoversLease(c,leaseUntil))DENY('OBSERVER_WINDOW_INSUFFICIENT');
   const task=one(await c.query("UPDATE ai_task_bridge.jobs SET status='RUNNING',owner=$2,lease_token=$3,lease_until=$4,updated_at=$5 WHERE id=$1 RETURNING id,status,owner,lease_token,lease_until",[s.j.id,B006_WORKER,leaseToken,leaseUntil,at]));
@@ -551,7 +568,7 @@ function createLifecycle({client,config,consentReadback,refreshConsentReadback,a
     reservationSha256:s.plan.reservationSha256,proofs:s.proofs,config,leaseExpiresAt:s.j.lease_until,
     recoveryEligible,initialObserverWindowReady,remedialObserverWindowReady,eventCount:s.events.length,fixtureOnly:!live};
   },true),
-  claimInitial:()=>write((c,s,at)=>claim(c,s,at,false)),
+  claimInitial:()=>write((c,s,at)=>claim(c,s,at,false),false,'initial'),
   // Disposable integration only. One transaction appends the disposition and
   // the continuation lease under the existing reservation row lock.
   continueInitialNoEffectLive:admission=>write(async(c,s,at)=>{
@@ -561,8 +578,12 @@ function createLifecycle({client,config,consentReadback,refreshConsentReadback,a
    const after=requireB00106Generation3ContinuationAdmission(await readB00106Generation3ContinuationAdmission());
    const current=await clock(c);
    const receipt=assertGeneration3ContinuationLockedAdmission({before,after,plan:s.plan,events:s.rawEvents,job:s.j,at:current});
+   const renewal=readAdmittedGeneration3Renewal(authority,stamp(current));
+   if(renewal?!Object.keys(renewal).every(k=>receipt[k]===renewal[k]):Object.hasOwn(receipt,'renewalProofSha256'))
+    DENY('GENERATION3_RENEWAL_ADMISSION_CHANGED');
    const digest=evidenceHash(receipt),leaseUntil=leaseDeadline(current,false);
-   requireGeneration3Window(s.plan,current,leaseUntil);
+   if(Object.hasOwn(receipt,'renewalProofSha256'))requireContinuationRenewalLeaseWindow({admission:after,plan:s.plan,at:current,leaseUntil});
+   else requireGeneration3Window(s.plan,current,leaseUntil);
    if(!await observerCoversLease(c,leaseUntil))DENY('OBSERVER_WINDOW_INSUFFICIENT');
    const old=s.events[1],dispositionId=await insert(c,s,{eventId:'b00106-g3-noeffect:'+old.id,kind:G3_NOEFFECT,sender:RECONCILED_FIXTURE_SENDER,at:current,payload:{receipt,receiptSha256:digest}});
    const token=randomUUID(),task=one(await c.query("UPDATE ai_task_bridge.jobs SET lease_token=$2,lease_until=$3,updated_at=$4 WHERE id=$1 AND lease_token=$5 AND lease_until<clock_timestamp() AND status='RUNNING' RETURNING id,status,owner,lease_token,lease_until",[s.j.id,token,leaseUntil,current,s.j.lease_token]));
@@ -572,7 +593,7 @@ function createLifecycle({client,config,consentReadback,refreshConsentReadback,a
      noEffectDispositionId:dispositionId,noEffectReceiptSha256:digest}});
    requireB00106Generation3ContinuationAdmission(after);
    return {accepted:true,fixtureOnly:false,reservationSha256:s.plan.reservationSha256,dispositionId,claimReceiptId:id,task:{...task,lease_until:new Date(task.lease_until).toISOString()}};
-  }),
+  },false,'continuation'),
   continueInitialNoEffect:receipt=>write(async(c,s,at)=>{
    if(live||!allowNoEffectFixture)DENY('G3_NOEFFECT_FIXTURE_ONLY');
    requireNoEffectFixture(s.plan);phase(s,2);

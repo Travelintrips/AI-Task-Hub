@@ -106,3 +106,57 @@ test('receiver binds exact reviewed continuation at 8 physical events, terminal 
  const final={...p,kind:'B00106_GENERATION3_FINAL_READBACK_V3',physicalEventCount:10,ackReceiptId:randomUUID(),acceptanceReceiptId:randomUUID(),acceptanceProofHash:h,bridgeStatus:'COMPLETED',logicalStatus:'PASS',eventCount:8};
  assert.equal(inspectGeneration3ReceiverCheckpoint(final,settings,config,true,now).physicalEventCount,10);
 });
+
+test('fresh separate renewal binds immutable old receipt and rejects expiry, substitution and forged projection',async()=>{
+ const {generation3ContinuationRenewalStatement}=await import('./b00106-generation3-continuation-review.mjs');
+ const {canonicalJson}=await import('./b00106-openai-solution.mjs');
+ const v=fixture(),clock=Date.parse('2026-12-23T15:00:00.000Z');
+ const release={prNumber:575,candidateSha:'c'.repeat(40),mergeSha:'d'.repeat(40),baseSha:'9816e9d72b9813dc452719fbd2d628a772f7415e'};
+ const statement=generation3ContinuationRenewalStatement({release,deadline:new Date(clock+3600000).toISOString()});
+ // Synthetic independently authenticated projection; not a real GitHub receipt.
+ const core={kind:'B00106_G3_CONTINUATION_RENEWAL_REVIEW_BINDING_ONLY',statement,prNumber:576,approvalHead:'e'.repeat(40),
+ reviewId:'5',reviewedAt:new Date(clock-1000).toISOString(),artifactSha256:evidenceHash(canonicalJson(statement)+'\n')};
+ const renewal={...core,proofSha256:evidenceHash(core),githubReadAuthenticated:true,...grants};
+ v.review={...v.review,candidateSha:'9d2e56791cd4286fe483b491f9ebae2f3ad3e084',mergeSha:release.baseSha,renewal};
+ v.now=clock;v.native.priorClaim.observedAt=new Date(clock-100).toISOString();
+ v.custody.observedAt=new Date(clock-10000).toISOString();v.custody.expiresAt=new Date(clock+890000).toISOString();
+ const p=buildGeneration3ContinuationAdmission(v);
+ assert.equal(p.receipt.deadline,s.deadline);assert.equal(p.receipt.renewalDeadline,statement.deadline);
+ assert.equal(p.receipt.reservationSha256,s.reservationSha256);assert.equal(p.receipt.renewalProofSha256,renewal.proofSha256);
+ assert.equal(inspectPersistedGeneration3ContinuationReceipt(p.receipt,v.review,v.custody.exclusionSha256).noEffectReceiptSha256,p.receiptSha256);
+ const i=generation3Identity(),r=p.receipt,context={reservationSha256:r.reservationSha256,receiptId:r.reservationReceiptId,
+ oldClaimReceiptId:r.oldClaimReceiptId,newClaimReceiptId:randomUUID(),oldLeaseFenceHash:r.oldLeaseFenceHash,
+ newLeaseFenceHash:'c'.repeat(64),noEffectReceiptSha256:p.receiptSha256};
+ const n=generation3ContinuationNamespace(context),settings={review:{candidateSha:s.historicalCandidate,expectedMergeSha:'2'.repeat(40)},consent:{deadline:s.deadline},continuationReview:v.review};
+ const config={sourceCommit:s.historicalCandidate},phaseBundleSha256={initial:h,solve:h,execute:h};
+ const receiver={kind:'B00106_GENERATION3_RECEIVER_READBACK_V3',generation:3,environment:'CST-DEV',successorId:i.bridgeJobId,parentBridgeId:i.parentBridgeId,
+ candidateSha:settings.review.candidateSha,mergeSha:settings.review.expectedMergeSha,configSha256:evidenceHash(config),exclusionSha256:h,reservationSha256:r.reservationSha256,
+ priorDispositionEventId:randomUUID(),priorDispositionSha256:h,phaseBundleSha256,archiveManifestSha256:evidenceHash(phaseBundleSha256),adminReceiptSha256:h,
+ failureProofHash:h,solutionProofHash:h,executionProofHash:h,resultReceiptId:randomUUID(),callbackId:i.callbackId,summaryHash:h,
+ observedAt:new Date(clock-100).toISOString(),independentDbAuthenticated:true,rootCustodyVerified:true,nativeAndQaCrossMatched:true,syntheticNativeAllowed:false,
+ continuationContext:context,continuationReceipt:r,continuationBindingSha256:n.bindingSha256,physicalEventCount:8,...grants};
+ assert.equal(inspectGeneration3ReceiverCheckpoint(receiver,settings,config,false,clock).grantsAck,false);
+ assert.throws(()=>inspectGeneration3ReceiverCheckpoint(receiver,settings,config,false,Date.parse(statement.deadline)));
+ assert.throws(()=>inspectGeneration3ReceiverCheckpoint({...receiver,continuationReceipt:{...r,renewalProofSha256:h}},settings,config,false,clock));
+ const {continuationContext,continuationReceipt,continuationBindingSha256,physicalEventCount,...ordinary}=receiver;
+ assert.throws(()=>inspectGeneration3ReceiverCheckpoint(ordinary,settings,config,false,clock));
+
+ const {requireContinuationRenewalLeaseWindow}=await import('./b00106-generation3-continuation-admission.mjs');
+ const plan={identity:{bridgeJobId:s.successorId},reservationSha256:s.reservationSha256,receiptId:s.reservationReceiptId,
+ payload:{candidateSha:s.historicalCandidate,refreshDeadline:s.deadline}};
+ const lease={admission:p,plan,at:new Date(clock),leaseUntil:new Date(clock+600000)};
+ assert.equal(requireContinuationRenewalLeaseWindow(lease).leaseUntil,lease.leaseUntil.toISOString());
+ for(const invalid of [{leaseUntil:new Date(clock+600001)},{leaseUntil:new Date(clock-1)},
+  {at:new Date(Date.parse(statement.deadline)-1000),leaseUntil:new Date(Date.parse(statement.deadline)+1)},
+  {plan:{...plan,reservationSha256:h}},{plan:{...plan,payload:{...plan.payload,refreshDeadline:statement.deadline}}},
+  {admission:{...p,receipt:{...p.receipt,renewalDeadline:new Date(clock+7200000).toISOString()}}}])
+  assert.throws(()=>requireContinuationRenewalLeaseWindow({...lease,...invalid}),/B00106_/);
+ assert.throws(()=>buildGeneration3ContinuationAdmission({...v,now:Date.parse(statement.deadline)}),/RENEWAL_PROOF/);
+ for(const bad of [{githubReadAuthenticated:false},{proofSha256:h},{statement:{...statement,reservationSha256:h}},{statement:{...statement,maxAdditionalReservations:1}}]){
+  assert.throws(()=>buildGeneration3ContinuationAdmission({...v,review:{...v.review,renewal:{...renewal,...bad}}}),/B00106_/);
+ }
+ assert.throws(()=>inspectPersistedGeneration3ContinuationReceipt({...p.receipt,renewalDeadline:new Date(clock+7200000).toISOString()},v.review,v.custody.exclusionSha256),/PERSISTED_RECEIPT_CHANGED/);
+ const old={...v.review};delete old.renewal;
+ assert.throws(()=>buildGeneration3ContinuationAdmission({...v,review:old}),/REVIEW/);
+ assert.throws(()=>inspectPersistedGeneration3ContinuationReceipt(p.receipt,old,v.custody.exclusionSha256),/PERSISTED_RECEIPT_CHANGED/);
+});

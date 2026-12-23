@@ -6,7 +6,8 @@ import {generation3RootObserverConfigured} from '../../artifacts/api-server/src/
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {G3_CONSUMED_LEDGER_SQL,readGeneration3ConsumptionInTransaction} from '../../artifacts/api-server/src/lib/b00106-generation3-consumed-ledger.mjs';
 import {G3_PRIOR_CLAIM_FENCE_SQL,inspectExactGeneration3PriorClaim} from '../../artifacts/api-server/src/lib/b00106-generation3-prior-claim.mjs';
-import {inspectPersistedGeneration3ContinuationReceipt} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-admission.mjs';
+import {inspectPersistedGeneration3ContinuationReceipt,continuationRenewalBinding} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-admission.mjs';
+import {G3_REPAIR} from '../../artifacts/api-server/src/lib/b00106-generation3-repair.mjs';
 import {generation3ContinuationReviewSettings,readGeneration3ContinuationReview} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-review.mjs';
 import {inspectGeneration3ContinuationHistory,inspectGeneration3ContinuationLease} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-history.mjs';
 import {inspectGeneration3LifecyclePlan} from '../../artifacts/api-server/src/lib/b00106-generation3-lifecycle-binding.mjs';
@@ -36,7 +37,14 @@ SELECT j.id::text AS id,j.status,j.owner,j.lease_token IS NOT NULL AS "hasLease"
 FROM ai_task_bridge.jobs j WHERE j.id=$1::uuid AND j.source='OPENCLAW' AND j.idempotency_key=$2 AND j.external_id=$3`;
 export function inspectGeneration3ConsumedState(row,ledger,plan,options,terminal=false,now=Date.now(),continuationHistory=null){
  inspectGeneration3LifecyclePlan(plan);
- const p=plan.payload;
+ const p=plan.payload,renewal=continuationRenewalBinding(options.continuationReview,terminal?undefined:now);
+ if(renewal&&(plan.identity.bridgeJobId!==G3_REPAIR.successorId||plan.reservationSha256!==G3_REPAIR.reservationSha256||
+  plan.receiptId!==G3_REPAIR.receiptId||p.refreshDeadline!==G3_REPAIR.deadline||
+  (!continuationHistory&&(terminal||row?.status!=='RUNNING'||row.eventCount!==2||!Number.isFinite(at(row.leaseUntil))||at(row.leaseUntil)>=now))))deny('RENEWAL_EXACT_RESERVATION');
+ if(renewal&&continuationHistory){
+  const expected=inspectPersistedGeneration3ContinuationReceipt(continuationHistory.continuationReceipt,options.continuationReview,p.exclusionSha256);
+  if(expected.noEffectReceiptSha256!==options.continuationExpected?.noEffectReceiptSha256)deny('RENEWAL_RECEIPT');
+ }
  if(!row||row.id!==i.bridgeJobId||row.identityCount!==1||row.sessionCount!==0||row.parentStatus!=='BLOCKED'||row.nextStatus!=='PENDING'||
  !ledger||ledger.scopePolicyVerified!==true||ledger.ledgerRlsVerified!==true||ledger.receiptId!==plan.receiptId||ledger.reservationSha256!==plan.reservationSha256||
  ledger.approvalPr!==options.consentPr||ledger.approvalHead!==options.consentHead||ledger.deadline!==options.deadline||
@@ -45,7 +53,7 @@ export function inspectGeneration3ConsumedState(row,ledger,plan,options,terminal
  p.priorReservationReceiptId!=='7699bebd-b27e-4a11-96bd-37bc9094021f'||
  p.priorRefreshProofSha256!=='19b84ed8b4fd6c743e6afeb8260ac0c73aa87f1df03224e1142786864ad2570a'||
  !Number.isFinite(at(row.observedAt))||at(row.observedAt)>now||now-at(row.observedAt)>(terminal?5000:G3_OPERATIONAL_MAX_AGE_MS)||
- (!terminal&&at(ledger.deadline)<=now))deny('EXACT_BINDING');
+ (!terminal&&at(renewal?.renewalDeadline??ledger.deadline)<=now))deny('EXACT_BINDING');
  // Logical count only after the exact physical history has been verified
  // against the selected continuation receipt. Preserve both in the output.
  if(continuationHistory){
@@ -94,7 +102,7 @@ export async function readGeneration3ConsumedStateInTransaction(client,options,t
    continuationHistory=inspectGeneration3ContinuationHistory({plan,events,row:state,noEffectReceiptSha256:expected.noEffectReceiptSha256});
    if(state.eventCount===4){
     const fence=one(await client.query(G3_PRIOR_CLAIM_FENCE_SQL,[i.bridgeJobId]));
-    continuationHistory={...continuationHistory,continuationLeaseExpiresAt:inspectGeneration3ContinuationLease({history:continuationHistory,row:state,claim:events[3],leaseFenceHash:fence.leaseFenceHash,deadline:plan.payload.refreshDeadline})};
+    continuationHistory={...continuationHistory,continuationLeaseExpiresAt:inspectGeneration3ContinuationLease({history:continuationHistory,row:state,claim:events[3],leaseFenceHash:fence.leaseFenceHash,deadline:continuationRenewalBinding(options.continuationReview,terminal?undefined:Date.now())?.renewalDeadline??plan.payload.refreshDeadline})};
    }
    if(options.continuationReview)continuationHistory={...continuationHistory,continuationReceipt:receipt};
   }

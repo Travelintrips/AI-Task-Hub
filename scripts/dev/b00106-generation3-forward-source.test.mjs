@@ -51,3 +51,23 @@ test('reviewed corrected checkout is separate from the immutable historical nati
  {forwardBinding:{...forwardBinding,sourcePairSha256:'f'.repeat(64)}}])
   assert.throws(()=>inspectGeneration3ForwardCheckoutBinding({...v,...change}),/FORWARD_CHECKOUT_BINDING/);
 });
+
+test('renewal selects exact new reviewed checkout while keeping original source manifest immutable',async()=>{
+ const {generation3ContinuationRenewalStatement}=await import('../../artifacts/api-server/src/lib/b00106-generation3-continuation-review.mjs');
+ const {G3_REPAIR}=await import('../../artifacts/api-server/src/lib/b00106-generation3-repair.mjs');
+ const clock=Date.parse('2026-12-23T15:00:00.000Z'),iso=n=>new Date(n).toISOString();
+ const release={prNumber:575,candidateSha:'c'.repeat(40),mergeSha:'d'.repeat(40),baseSha:'9816e9d72b9813dc452719fbd2d628a772f7415e'};
+ const statement=generation3ContinuationRenewalStatement({release,deadline:iso(clock+3600000)});
+ const core={kind:'B00106_G3_CONTINUATION_RENEWAL_REVIEW_BINDING_ONLY',statement,prNumber:576,approvalHead:'e'.repeat(40),reviewId:'5',reviewedAt:iso(clock-1000),artifactSha256:evidenceHash(canonicalJson(statement)+'\n')};
+ const ng={grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false};
+ const review={kind:'B00106_G3_CONTINUATION_REVIEW_BINDING_ONLY',githubReadAuthenticated:true,candidateSha:'9d2e56791cd4286fe483b491f9ebae2f3ad3e084',mergeSha:release.baseSha,deadline:G3_REPAIR.deadline,...ng,
+ renewal:{...core,proofSha256:evidenceHash(core),githubReadAuthenticated:true,...ng}};
+ const f=source(),forwardBinding=inspectGeneration3ForwardSource(f),files=f.correctedFiles;
+ const v={review,head:release.candidateSha,clean:true,currentFiles:files,candidateFiles:files,mergedFiles:files,forwardBinding,now:clock};
+ const b=inspectGeneration3ForwardCheckoutBinding(v);
+ assert.equal(b.candidateSha,release.candidateSha);assert.equal(b.mergeSha,release.mergeSha);
+ assert.equal(b.historicalContinuationMergeSha,release.baseSha);assert.equal(b.historicalManifestSha256,f.manifestSha256);
+ assert.equal(b.grantsExecution,false);
+ for(const change of [{head:review.candidateSha},{now:clock+3600000},{mergedFiles:f.originalFiles},{review:{...review,renewal:{...review.renewal,proofSha256:'0'.repeat(64)}}}])
+  assert.throws(()=>inspectGeneration3ForwardCheckoutBinding({...v,...change}));
+});

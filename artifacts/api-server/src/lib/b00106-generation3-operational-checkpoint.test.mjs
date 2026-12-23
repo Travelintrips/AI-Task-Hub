@@ -58,3 +58,21 @@ test('G3 timing budget admits measured nonterminal latency but strictly expires 
  o.custody.observedAt=iso(now-900000);o.custody.expiresAt=iso(now);
  assert.throws(()=>inspectGeneration3OperationalCheckpoint(o,settings,h,now),/OPERATIONAL_CHECKPOINT_BINDING/);
 });
+
+test('renewal projection cannot adopt a different consumed reservation or an expired ordinary checkpoint',async()=>{
+ const {generation3ContinuationRenewalStatement}=await import('./b00106-generation3-continuation-review.mjs');
+ const {canonicalJson}=await import('./b00106-openai-solution.mjs');
+ const {G3_REPAIR}=await import('./b00106-generation3-repair.mjs');
+ const clock=Date.parse('2026-12-23T15:00:00.000Z'),release={prNumber:575,candidateSha:'c'.repeat(40),mergeSha:'d'.repeat(40),baseSha:'9816e9d72b9813dc452719fbd2d628a772f7415e'};
+ const statement=generation3ContinuationRenewalStatement({release,deadline:iso(clock+3600000)});
+ const core={kind:'B00106_G3_CONTINUATION_RENEWAL_REVIEW_BINDING_ONLY',statement,prNumber:576,approvalHead:'e'.repeat(40),reviewId:'5',reviewedAt:iso(clock-1000),artifactSha256:evidenceHash(canonicalJson(statement)+'\n')};
+ const continuationReview={candidateSha:'9d2e56791cd4286fe483b491f9ebae2f3ad3e084',mergeSha:release.baseSha,deadline:G3_REPAIR.deadline,
+ renewal:{...core,proofSha256:evidenceHash(core),githubReadAuthenticated:true,...ng}};
+ const o=specimen();
+ o.state.observedAt=iso(clock-100);o.custody.observedAt=iso(clock-1000);o.custody.expiresAt=iso(clock+899000);
+ for(const [status,eventCount] of [['BLOCKED',1],['RUNNING',2],['FAILED',3]]){
+  Object.assign(o.state,{status,eventCount});
+  assert.throws(()=>inspectGeneration3OperationalCheckpoint(o,{...settings,continuationReview},h,clock));
+  assert.throws(()=>inspectGeneration3OperationalCheckpoint(o,settings,h,clock));
+ }
+});

@@ -46,3 +46,17 @@ test('G3 nonterminal reader admits measured latency while terminal retains 5s',(
  assert.throws(()=>inspectGeneration3ConsumedState({...row('COMPLETED',8),observedAt},l,plan,o,true,now),/EXACT_BINDING/);
  assert.throws(()=>inspectGeneration3ConsumedState({...blocked,observedAt:new Date(now-15001).toISOString()},l,plan,o,false,now),/EXACT_BINDING/);
 });
+
+test('renewal observer cannot select an unrelated reservation or reinterpret the historic ledger deadline',async()=>{
+ const {generation3ContinuationRenewalStatement}=await import('../../artifacts/api-server/src/lib/b00106-generation3-continuation-review.mjs');
+ const {canonicalJson}=await import('../../artifacts/api-server/src/lib/b00106-openai-solution.mjs');
+ const {G3_REPAIR}=await import('../../artifacts/api-server/src/lib/b00106-generation3-repair.mjs');
+ const clock=Date.parse('2026-12-23T15:00:00.000Z'),release={prNumber:575,candidateSha:'c'.repeat(40),mergeSha:'d'.repeat(40),baseSha:'9816e9d72b9813dc452719fbd2d628a772f7415e'};
+ const statement=generation3ContinuationRenewalStatement({release,deadline:new Date(clock+3600000).toISOString()});
+ const core={kind:'B00106_G3_CONTINUATION_RENEWAL_REVIEW_BINDING_ONLY',statement,prNumber:576,approvalHead:'e'.repeat(40),reviewId:'5',reviewedAt:new Date(clock-1000).toISOString(),artifactSha256:evidenceHash(canonicalJson(statement)+'\n')};
+ const continuationReview={candidateSha:'9d2e56791cd4286fe483b491f9ebae2f3ad3e084',mergeSha:release.baseSha,deadline:G3_REPAIR.deadline,
+ renewal:{...core,proofSha256:evidenceHash(core),githubReadAuthenticated:true,grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false}};
+ const current={...row('RUNNING',2),observedAt:new Date(clock-100).toISOString()};
+ assert.throws(()=>inspectGeneration3ConsumedState(current,l,plan,{...o,continuationReview},false,clock),/RENEWAL_EXACT_RESERVATION/);
+ assert.throws(()=>inspectGeneration3ConsumedState(current,{...l,deadline:statement.deadline},plan,o,false,clock),/EXACT_BINDING/);
+});

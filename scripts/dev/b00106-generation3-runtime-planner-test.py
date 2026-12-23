@@ -27,6 +27,67 @@ PARAMS={"RUNTIME_REVIEW_PR":"560","RUNTIME_REVIEW_HEAD":HEAD,"RUNTIME_REVIEW_MER
 TARGET={**BASE,**dict.fromkeys(m.G3_OBSERVER_OFF-m.G3_RUNTIME_ON,"false"),**dict.fromkeys(m.G3_RUNTIME_ON,"true"),m.G3_OBSERVER_FLAG:"false",
         **{"B00106_GENERATION3_"+k:v for k,v in PARAMS.items()}}
 class RuntimePlanner(unittest.TestCase):
+    def test_renewal_manifest_only_forward_exact_scope_and_no_reservation(self):
+        prior=m.G3_REPAIR_PRIOR
+        old_consent="12a1e2a2d831e912271347c1e8f37ae162505338"
+        original_deadline="2026-12-23T12:59:24.771Z"
+        cfg={**CONFIG,"sourceCommit":prior["candidateSha"]}
+        historical={**ACTIVE,"consentPrNumber":570,"approvalHead":old_consent,"config":cfg,
+          "statement":{**ST,"candidateSha":prior["candidateSha"],"mergeSha":prior["mergeSha"],
+            "consentBaseSha":prior["mergeSha"],"deployedSha":prior["priorMergeSha"],"deadline":original_deadline}}
+        release={"prNumber":575,"candidateSha":"a"*40,"mergeSha":"b"*40,
+          "priorMergeSha":m.G3_CONTINUATION_PRIOR["mergeSha"],"b00106Generation3Runtime":historical}
+        statement={"kind":"CST_DEV_B00106_G3_CONTINUATION_RENEWAL_V1","environment":"CST-DEV",
+          "successorId":"dd5bcc43-1613-4a6d-96af-26b0cd7c6f92","reservationReceiptId":m.G3_REPAIR["reservationReceiptId"],
+          "reservationSha256":m.G3_REPAIR["reservationSha256"],"originalConsentPr":570,"originalConsentHead":old_consent,
+          "originalDeadline":original_deadline,"originalContinuationPr":574,"originalContinuationMerge":m.G3_CONTINUATION_PRIOR["mergeSha"],
+          "originalContinuationScopeSha256":"6cc8ff002e5da1f10808eced0ccbc50de0dd671cbea7b7d91b00b2491df09773",
+          "reviewedReleasePr":575,"reviewedReleaseHead":release["candidateSha"],"reviewedReleaseMerge":release["mergeSha"],
+          "deadline":"2026-12-23T16:00:00.000Z","maxAdditionalReservations":0,"maxNoEffectContinuations":1,
+          "globalWorkers":False,"productionChanges":False}
+        renewal={"kind":"CST_DEV_B00106_G3_CONTINUATION_RENEWAL_MANIFEST_V1","consentPrNumber":576,
+                 "approvalHead":"c"*40,"statement":statement}
+        release[m.G3_RENEWAL_FIELD]=renewal
+        # The historical manifest is verified by the existing prior validator.
+        # Isolate this new contract without inventing historical authorization bytes.
+        with patch.object(m,"validate_g3_repair_release",return_value=historical):
+            self.assertEqual(m.validate_g3_renewal_release(release),historical)
+            for k,v in (("maxAdditionalReservations",1),("globalWorkers",True),("productionChanges",True),
+                        ("originalDeadline",statement["deadline"]),("reviewedReleaseMerge","f"*40)):
+                with self.subTest(k=k),self.assertRaises(m.Hold):
+                    m.validate_g3_renewal_release({**release,m.G3_RENEWAL_FIELD:{**renewal,"statement":{**statement,k:v}}})
+            pins=m.g3_renewal_env_pins(release)
+            target={**TARGET,**pins,m.G3_RESERVE_FLAG:"false",
+              "B00106_GENERATION3_REPAIR_REVIEW_PR":"572",
+              "B00106_GENERATION3_REPAIR_REVIEW_HEAD":m.G3_REVIEWED_REPAIR["candidateSha"],
+              "B00106_GENERATION3_REPAIR_REVIEW_MERGE":m.G3_REVIEWED_REPAIR["mergeSha"],
+              **{"B00106_GENERATION3_"+k:v for k,v in {
+                "RUNTIME_REVIEW_PR":"569","RUNTIME_REVIEW_HEAD":prior["candidateSha"],"RUNTIME_REVIEW_MERGE":prior["mergeSha"],
+                "CONSENT_PR":"570","CONSENT_HEAD":old_consent,"CONSENT_BASE_SHA":prior["mergeSha"],
+                "CONSENT_DEPLOYED_SHA":prior["priorMergeSha"],"CONSENT_DEADLINE":original_deadline}.items()}}
+            m.g3_runtime_env(target,historical,release)
+            for k in pins:
+                with self.subTest(k=k),self.assertRaises(m.Hold): m.g3_runtime_env({**target,k:"wrong"},historical,release)
+            with self.assertRaises(m.Hold):m.g3_runtime_env({**target,m.G3_RESERVE_FLAG:"true"},historical,release)
+            with self.assertRaises(m.Hold):m.g3_runtime_env({**target,m.G3_RENEWAL_PREFIX+"HANDOFF_SHA256":"a"*64},historical,release)
+            old=m.G3_CONTINUATION_PRIOR
+            delta=m.g3_lane_transition(BASE,target,None,None,None,historical,old,release,old["mergeSha"],release["mergeSha"])
+            self.assertEqual(delta,m.G3_RENEWAL_KEYS)
+            m.validate_hold_env(BASE,target,g3_delta=delta)
+            with self.assertRaises(m.Hold): m.validate_hold_env(BASE,{**target,m.G3_RESERVE_FLAG:"true"},g3_delta=delta)
+            with self.assertRaises(m.Hold):m.g3_lane_transition(BASE,target,None,None,None,historical,old,release,release["mergeSha"],release["mergeSha"])
+            self.assertEqual(m.g3_lane_transition(target,BASE,None,None,historical,None,release,{},release["mergeSha"],"f"*40),delta)
+            # New renewal verifier, not the expired consent verifier.
+            with patch.object(m,"verify_g3_renewal_review") as verify:
+                m.verify_g3_runtime_review(release)
+                verify.assert_called_once_with(release)
+    def test_renewal_pins_never_inherit_old_runtime_or_hold_manifest(self):
+        for suffix in ("RELEASE_PR","RELEASE_HEAD","RELEASE_MERGE","CONSENT_PR","CONSENT_HEAD","DEADLINE","HANDOFF_SHA256"):
+            key=m.G3_RENEWAL_PREFIX+suffix
+            with self.subTest(key=key):
+                for settings,active in ((BASE,None),(TARGET,ACTIVE)):
+                    with self.assertRaisesRegex(m.Hold,"G3_RENEWAL_MANIFEST_REQUIRED"):
+                        m.g3_runtime_env({**settings,key:"synthetic"},active,RELEASE)
     def test_new_lane_forward_current_and_disable(self):
         def tr(before,after,old,new,running,expected):
             return m.g3_lane_transition(before,after,None,None,old,new,RELEASE,RELEASE,running,expected)

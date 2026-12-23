@@ -69,3 +69,28 @@ test('G3 continuation selects distinct exact reviewed build without substituting
   assert.equal(generation3RuntimeConfigured({...selected,...patch},at),false);
  }
 });
+
+test('renewal configuration selects only exact forward release with reservation OFF and fresh authorization window',async()=>{
+ const {G3_REPAIR:r}=await import('./b00106-generation3-repair.mjs');
+ const {generation3RenewalActionAllowed}=await import('./b00106-generation3-runtime.mjs');
+ const at=Date.parse('2026-12-23T15:00:00.000Z');
+ const cfg={...e,B00106_GENERATION3_RESERVATION_ENABLED:'false',B00106_GENERATION3_RUNTIME_REVIEW_PR:String(r.priorPr),
+ B00106_GENERATION3_RUNTIME_REVIEW_HEAD:r.priorHead,B00106_GENERATION3_RUNTIME_REVIEW_MERGE:r.priorMerge,
+ B00106_GENERATION3_CONSENT_PR:String(r.consentPr),B00106_GENERATION3_CONSENT_HEAD:r.consentHead,
+ B00106_GENERATION3_CONSENT_BASE_SHA:r.priorMerge,B00106_GENERATION3_CONSENT_DEPLOYED_SHA:r.priorDeployed,
+ B00106_GENERATION3_CONSENT_DEADLINE:r.deadline,B00106_GENERATION3_REPAIR_REVIEW_PR:String(r.repairPr),
+ B00106_GENERATION3_REPAIR_REVIEW_HEAD:'5'.repeat(40),B00106_GENERATION3_REPAIR_REVIEW_MERGE:'6'.repeat(40),
+ B00106_GENERATION3_CONTINUATION_REVIEW_PR:'574',B00106_GENERATION3_CONTINUATION_REVIEW_HEAD:'9d2e56791cd4286fe483b491f9ebae2f3ad3e084',
+ B00106_GENERATION3_CONTINUATION_REVIEW_MERGE:'9816e9d72b9813dc452719fbd2d628a772f7415e',
+ B00106_GENERATION3_CONTINUATION_RENEWAL_RELEASE_PR:'575',B00106_GENERATION3_CONTINUATION_RENEWAL_RELEASE_HEAD:'a'.repeat(40),
+ B00106_GENERATION3_CONTINUATION_RENEWAL_RELEASE_MERGE:'b'.repeat(40),B00106_GENERATION3_CONTINUATION_RENEWAL_CONSENT_PR:'576',
+ B00106_GENERATION3_CONTINUATION_RENEWAL_CONSENT_HEAD:'c'.repeat(40),B00106_GENERATION3_CONTINUATION_RENEWAL_DEADLINE:new Date(at+3600000).toISOString()};
+ assert.equal(generation3ReviewedBuild(cfg),'b'.repeat(40));
+ assert.equal(generation3RuntimeConfigured(cfg,at),true); // configuration only, no authority
+ assert.equal(generation3RuntimeConfigured(cfg,Date.parse(cfg.B00106_GENERATION3_CONTINUATION_RENEWAL_DEADLINE)),false);
+ for(const bad of [{B00106_GENERATION3_RESERVATION_ENABLED:'true'},{B00106_GENERATION3_CONTINUATION_RENEWAL_CONSENT_HEAD:undefined},
+ {B00106_GENERATION3_CONSENT_DEADLINE:cfg.B00106_GENERATION3_CONTINUATION_RENEWAL_DEADLINE},{APP_ENV:'production'}])
+  assert.equal(generation3RuntimeConfigured({...cfg,...bad},at),false);
+ for(const bad of ['reserve','claim-initial','unknown'])assert.equal(generation3RenewalActionAllowed(bad),false);
+ assert.equal(generation3RenewalActionAllowed('continue-native-noeffect'),true);
+});
