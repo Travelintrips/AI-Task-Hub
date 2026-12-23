@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {inspectNativeNoEffect,inspectExactG3NativeNoEffect,NOEFFECT_NAMES} from './b00106-generation3-noeffect.mjs';
+import {inspectNativeNoEffect,inspectExactG3NativeNoEffect,inspectNativeNoEffectFromPriorClaim,inspectExactG3NativeNoEffectFromPriorClaim,NOEFFECT_NAMES} from './b00106-generation3-noeffect.mjs';
 import {canonicalJson,evidenceHash,scopeFor,releaseContext,artifactPath,B006_WORKER,parseInitialFailure} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 const enc=x=>Buffer.from(canonicalJson(x)+'\n');
@@ -54,4 +54,21 @@ test('no-effect classification rejects live lease, advanced ledger, wrong reserv
  ])assert.throws(()=>inspectNativeNoEffect(fixture(change)),/B00106_/);
  const v=fixture();v.bundle.files[NOEFFECT_NAMES[3]]=enc({changed:true}).toString('base64');
  assert.throws(()=>inspectNativeNoEffect(v),/CAPTURE/);
+});
+
+test('observer fingerprint binds no-effect bytes without lease token, rejects stale or changed readback',()=>{
+ const v=fixture(),priorClaim={kind:'B00106_G3_PRIOR_CLAIM_READBACK_V1',reservationSha256:v.reservation.reservationSha256,successorId:v.reservation.successorId,
+ receiptId:randomUUID(),oldClaimReceiptId:randomUUID(),oldLeaseFenceHash:evidenceHash(v.claimTask.lease_token),oldLeaseExpiresAt:v.claimTask.lease_until,
+ observedAt:new Date(v.now-100).toISOString(),eventCount:2,rootCustodyVerified:false,independentDbAuthenticated:false,
+ grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false};
+ const {claimTask,preflight,...input}=v;
+ assert.deepEqual(inspectNativeNoEffectFromPriorClaim({...input,priorClaim}),inspectNativeNoEffect(v));
+ for(const patch of [{oldLeaseFenceHash:'c'.repeat(64)},{eventCount:3},{observedAt:new Date(v.now-16000).toISOString()},{grantsClaim:true},{oldLeaseExpiresAt:new Date(v.now+100).toISOString()}])
+  assert.throws(()=>inspectNativeNoEffectFromPriorClaim({...input,priorClaim:{...priorClaim,...patch}}),/B00106_/);
+ assert.throws(()=>inspectExactG3NativeNoEffectFromPriorClaim({...input,priorClaim}),/INCIDENT_CHANGED/);
+});
+test('native no-effect protected receiver readback denies ordinary test and injected contexts',async()=>{
+ const {readAuthenticatedGeneration3NativeNoEffect}=await import('./b00106-generation3-native-noeffect-root.mjs');
+ await assert.rejects(readAuthenticatedGeneration3NativeNoEffect(),/DEFAULT_OFF/);
+ await assert.rejects(readAuthenticatedGeneration3NativeNoEffect({bundle:{}}),/DEFAULT_OFF/);
 });

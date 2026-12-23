@@ -15,18 +15,36 @@ const incident=Object.freeze({
  'initial-native.stdout.json':'de3891917cb01aaffd720ece3b883a86a605a85be53f92e48eed80a2e271ad9f'
 });
 const json=(b,canonical=true)=>{let x;try{x=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(b))}catch{deny('JSON')};if(canonical&&!b.equals(Buffer.from(canonicalJson(x)+'\n')))deny('CANONICAL');return x};
-export function inspectNativeNoEffect({bundle,config,reservation,instruction,claimTask,preflight,now=Date.now()}={}){
+export function inspectNativeNoEffect(input={}){
+ const t=input.claimTask;
+ if(typeof t?.lease_token!=='string')deny('CLAIM_STATE');
+ return inspectBoundNativeNoEffect({...input,claimFence:{id:t.id,status:t.status,owner:t.owner,leaseUntil:t.lease_until,leaseFenceHash:evidenceHash(t.lease_token)}});
+}
+// Independent database observer may supply only a fingerprint, not a raw token.
+// This remains a structural classifier; a caller cannot mint origin authority.
+export function inspectNativeNoEffectFromPriorClaim({bundle,config,reservation,instruction,priorClaim,now=Date.now()}={}){
+ const p=priorClaim;
+ if(p?.kind!=='B00106_G3_PRIOR_CLAIM_READBACK_V1'||p.reservationSha256!==reservation?.reservationSha256||
+ p.successorId!==reservation.successorId||p.eventCount!==2||!p.receiptId||!p.oldClaimReceiptId||
+ !/^[a-f0-9]{64}$/.test(p.oldLeaseFenceHash??'')||Object.keys(p).some(k=>k.startsWith('grants')&&p[k]!==false)||
+ p.rootCustodyVerified!==false||!Number.isFinite(Date.parse(p.observedAt))||Date.parse(p.observedAt)>now||now-Date.parse(p.observedAt)>15000)deny('PRIOR_CLAIM_BINDING');
+ return inspectBoundNativeNoEffect({bundle,config,reservation,instruction,now,
+  claimFence:{id:p.successorId,status:'RUNNING',owner:B006_WORKER,leaseUntil:p.oldLeaseExpiresAt,leaseFenceHash:p.oldLeaseFenceHash},
+  preflight:{fixtureOnly:false,...reservation,config,bridgeStatus:'RUNNING',eventCount:2,leaseExpiresAt:p.oldLeaseExpiresAt,proofs:{}}});
+}
+function inspectBoundNativeNoEffect({bundle,config,reservation,instruction,claimFence,preflight,now=Date.now()}={}){
+
  const id=generation3Identity(),scope=scopeFor(id.bridgeJobId);
  if(reservation?.successorId!==id.bridgeJobId||reservation.parentBridgeId!==id.parentBridgeId||
   !/^[a-f0-9]{64}$/.test(reservation.reservationSha256??'')||!same(instruction?.successorReservation,reservation)||
   !same(instruction?.config,config)||instruction.phase!=='initial')deny('SCOPE');
  if(preflight?.fixtureOnly!==false||preflight.successorId!==id.bridgeJobId||preflight.parentBridgeId!==id.parentBridgeId||
   preflight.reservationSha256!==reservation.reservationSha256||!same(preflight.config,config)||
-  preflight.eventCount!==2||preflight.bridgeStatus!=='RUNNING'||Date.parse(preflight.leaseExpiresAt)!==Date.parse(claimTask?.lease_until)||
+  preflight.eventCount!==2||preflight.bridgeStatus!=='RUNNING'||Date.parse(preflight.leaseExpiresAt)!==Date.parse(claimFence?.leaseUntil)||
   !exact(preflight.proofs,[])||
-  claimTask?.id!==id.bridgeJobId||claimTask.status!=='RUNNING'||claimTask.owner!==B006_WORKER||typeof claimTask.lease_token!=='string'||!Number.isFinite(Date.parse(claimTask.lease_until))||
-  Date.parse(claimTask.lease_until)>=now||Date.parse(instruction.release?.leaseExpiresAt)!==Date.parse(claimTask.lease_until)||
-  instruction.release?.leaseFenceHash!==evidenceHash(claimTask.lease_token))deny('CLAIM_STATE');
+  claimFence?.id!==id.bridgeJobId||claimFence.status!=='RUNNING'||claimFence.owner!==B006_WORKER||!/^[a-f0-9]{64}$/.test(claimFence.leaseFenceHash??'')||!Number.isFinite(Date.parse(claimFence.leaseUntil))||
+  Date.parse(claimFence.leaseUntil)>=now||Date.parse(instruction.release?.leaseExpiresAt)!==Date.parse(claimFence.leaseUntil)||
+  instruction.release?.leaseFenceHash!==claimFence.leaseFenceHash)deny('CLAIM_STATE');
  validateRelease(instruction.release,scope,'initial',config);
  if(!exact(bundle,['kind','files','directoryEntries'])||bundle.kind!=='B00106_G3_NATIVE_NOEFFECT_BYTES_V1'||
   !Array.isArray(bundle.directoryEntries)||!same([...bundle.directoryEntries].sort(),[...NOEFFECT_NAMES].sort())||
@@ -58,8 +76,14 @@ export function inspectNativeNoEffect({bundle,config,reservation,instruction,cla
   grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsAck:false});
 }
 export function inspectExactG3NativeNoEffect(input){
- const out=inspectNativeNoEffect(input);
- if(input.config.sourceCommit!==G3_REPAIR.priorHead||out.reservationSha256!==G3_REPAIR.reservationSha256||
+ return exactIncident(inspectNativeNoEffect(input),input.config);
+}
+export function inspectExactG3NativeNoEffectFromPriorClaim(input){
+ if(input.priorClaim?.receiptId!==G3_REPAIR.receiptId)deny('INCIDENT_CHANGED');
+ return exactIncident(inspectNativeNoEffectFromPriorClaim(input),input.config);
+}
+function exactIncident(out,config){
+ if(config.sourceCommit!==G3_REPAIR.priorHead||out.reservationSha256!==G3_REPAIR.reservationSha256||
   !same(out.filesSha256,incident)||out.runId!=='915d4d1b-6276-4bab-9030-cfee6807056c'||out.sessionId!=='055280f2-c92a-4dee-9693-493ad01486ca')deny('INCIDENT_CHANGED');
  return out;
 }

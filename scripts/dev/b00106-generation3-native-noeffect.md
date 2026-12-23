@@ -61,6 +61,10 @@ Remaining implementation in this same draft before requesting review:
   readback entry: verifies exactly two events, expired lease, no result,
   and matches the event fence to the database-computed lease SHA-256.
   It emits no lease token or grant; it is not yet mounted as live admission.
+- The root readback now combines the existing protected receiver bundle,
+  fixed Git source pair, and independent prior claim fingerprint without
+  exposing the lease token. It verifies protected bytes, not Windows ACL or
+  independent producer provenance; no live admission or disposition yet.
 - Finish reviewed live scope admission, root custody selection, coordinator
   live writer/receiver integration together. The fixture coordinator now journals
   the original state/receipt digest before one POST, independently checks the
