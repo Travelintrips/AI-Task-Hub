@@ -204,6 +204,10 @@ function nativeJson(bytes) {
 // Byte evidence is produced by the deterministic DELL wrapper, never by model text.
 export async function verifyNativeByteEvidence(instruction,{read=readBounded}={}) {
   const {sourcePlan,phase,release}=instruction;
+  // The canonical worker instruction binds the commit under config, not at its top level.
+  const sourceCommit=instruction.config?.sourceCommit;
+  if(!/^[a-f0-9]{40}$/.test(sourceCommit??'')||release?.sourceCommit!==sourceCommit||
+     sourcePlan?.manifest?.sourceCommit!==sourceCommit)fail('B00106_WORKER_SOURCE_COMMIT_MISMATCH');
   const manifestBytes=await read(sourcePlan.manifestPath);
   const manifestSha256=evidenceHash(manifestBytes);
   if(manifestSha256!==sourcePlan.manifestSha256||manifestBytes.toString()!==canonicalJson(sourcePlan.manifest)+'\n')fail('B00106_WORKER_MANIFEST_CHANGED');
@@ -222,7 +226,7 @@ export async function verifyNativeByteEvidence(instruction,{read=readBounded}={}
     solution={path,sha256};
   }
   return {kind:'B00106_DETERMINISTIC_BYTE_READBACK',phase,operationId:instruction.operationId,
-    sourceCommit:instruction.sourceCommit,releaseHash:release.releaseHash,manifestSha256,files,solution};
+    sourceCommit,releaseHash:release.releaseHash,manifestSha256,files,solution};
 }
 export async function runB006Worker({phase,operationId,sourceCommit,env=process.env,platform=process.platform,runNative,now=Date.now}) {
   if(platform!=='win32'||env.AI_TASK_DEV_B00106_WORKER_EXECUTE!=='true')fail('B00106_WORKER_EXECUTION_DISABLED');

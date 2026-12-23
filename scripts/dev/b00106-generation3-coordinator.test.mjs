@@ -78,10 +78,12 @@ test('G3 conflict labels preserve only known public codes',async()=>{
 // database, or native call. Reconstruct the pre-repair bytes in memory.
 test('G3 consumed repair performs at most one synthetic retry and never reserves again',async()=>{
  const {G3_REPAIR:R}=await import('../../artifacts/api-server/src/lib/b00106-generation3-repair.mjs');
- const {readFileSync}=await import('node:fs');
  const {canonicalJson}=await import('../../artifacts/api-server/src/lib/b00106-openai-solution.mjs');
  const cfg={model:'gpt-6-astra',node:String.raw`C:\Users\user\AppData\Local\OpenClaw\deps\node24-compatible\node-v24.22.1-win-x64\node.exe`,provider:'openai',releaseId:'b00106-g3-pr569-3610241a',sourceCommit:R.priorHead};
- const mf=sourceManifest(cfg.sourceCommit,Object.fromEntries(B006_SOURCE_FILES.map(p=>[p,readFileSync(new URL('../../'+p,import.meta.url))])));
+ // Historical synthetic journal binds PR #569 bytes, not mutable test-checkout bytes.
+ const historicalHashes=['86cff0cec44a411d9d3f328f9e0b9ae4167647c6fdbc565ae0f78d0e857bfcb8','5a54fbe9cdbda970ea26ead3bf43f9bcffeb735be5c30fb242c2c54c4257509a','e0c8110f84918b93dadaeb941d7f4300c34e203d254316b0b62bcdcd9d0599f4'];
+ const mf={kind:'B00106_SOURCE_MANIFEST',sourceCommit:R.priorHead,files:B006_SOURCE_FILES.map((path,index)=>({path,sha256:historicalHashes[index]}))};
+ assert.equal(evidenceHash(canonicalJson(mf)+'\n'),'7af229d68ec0fd8a563bf88186fc84cb4609eb85b279fbbe42a0ccebafb8c65d');
  const old={intent:true,inputHash:'769f156c5738cdcd82b051711fe2953fe4a23643b1b06c588446923cbd48e564',requestedAt:'2026-12-23T09:17:57.144Z',error:'B00106_SUCCESSOR_COORDINATOR_HTTP_409'};
  const fixture={version:1,planHash:'af064db0b675275493539ab1333637812b7fef6abcdbfb4e90a639d380bf6555',steps:{'claim-initial':old,reserve:{intent:true,inputHash:'6a55248be2d7a4e4ecac09e07daa984df6f97693e7451857fde8e503034fee0f',requestedAt:'2026-12-23T09:16:56.735Z',result:{authorizationManifestSha256:R.manifestSha256,grantsAck:false,grantsClaim:false,grantsExecution:false,grantsReservation:false,grantsResult:false,independentReservationVerified:true,kind:'B00106_GENERATION3_RESERVATION_COMMITTED',proofSha256:'aadcd998d1395031b371345fc851f00e7d8eb48637c77799319e9038a757f698',receiptId:R.receiptId,reservationSha256:R.reservationSha256,successorId:R.successorId}}}};
  assert.equal(evidenceHash(canonicalJson(fixture)+'\n'),R.journalSha256);

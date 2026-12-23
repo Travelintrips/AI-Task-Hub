@@ -8,7 +8,7 @@ import {join} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {
   workerEnvironment,matchesExistingOpenAIModel,validateWorkerInstruction,pinnedWorkerSessionKey,captureNativeOnce,nativeRunner,
-  windowsCommandLength,assertNativeArgumentBudget,runB006Worker,nativeLaunchArgs,nativeLaunchEnvironment,G3_NATIVE_PROFILE,verifyG3GatewayConfig,
+  windowsCommandLength,assertNativeArgumentBudget,runB006Worker,nativeLaunchArgs,nativeLaunchEnvironment,G3_NATIVE_PROFILE,verifyG3GatewayConfig,verifyNativeByteEvidence,
 } from './b00106-openai-solution-worker.mjs';
 import {
   B006_SOURCE_FILES,B006_MINIMUM_SECONDS,sourceManifest,workerInstruction,
@@ -458,4 +458,26 @@ test('distinct successor binds each native session to its exact new operation; o
    env:{AI_TASK_DEV_B00106_WORKER_EXECUTE:'true'},runNative:async()=>{nativeCalls++;throw Error('unexpected native invocation')}}),code('B00106_RETIRED_OPERATION_NO_GO'));
  }
  assert.equal(nativeCalls,0);
+});
+
+// Regression for the actual G3 native prompt: no top-level sourceCommit exists.
+test('native byte evidence serializes the pinned config commit and rejects divergent commit bindings',async()=>{
+  const ins=instruction('initial');
+  assert.equal(Object.hasOwn(ins,'sourceCommit'),false);
+  const read=async path=>{
+    if(path===ins.sourcePlan.manifestPath)return Buffer.from(canonicalJson(ins.sourcePlan.manifest)+'\n');
+    const f=ins.sourcePlan.manifest.files.find(f=>path.replaceAll('\\','/').endsWith('/'+f.path));
+    assert.ok(f);return Buffer.from('synthetic source bytes: '+f.path);
+  };
+  const evidence=await verifyNativeByteEvidence(ins,{read});
+  const prompt=JSON.parse(JSON.stringify({...ins,byteEvidence:evidence}));
+  assert.equal(prompt.byteEvidence.sourceCommit,sourceCommit);
+  assert.equal(prompt.byteEvidence.sourceCommit,prompt.config.sourceCommit);
+  assert.equal(prompt.byteEvidence.sourceCommit,prompt.release.sourceCommit);
+  assert.equal(prompt.byteEvidence.sourceCommit,prompt.sourcePlan.manifest.sourceCommit);
+  for(const bad of [{...ins,config:{...ins.config,sourceCommit:undefined}},
+      {...ins,release:{...ins.release,sourceCommit:'a'.repeat(40)}},
+      {...ins,sourcePlan:{...ins.sourcePlan,manifest:{...ins.sourcePlan.manifest,sourceCommit:'a'.repeat(40)}}}]){
+    await assert.rejects(verifyNativeByteEvidence(bad,{read}),code('B00106_WORKER_SOURCE_COMMIT_MISMATCH'));
+  }
 });
