@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {mkdtemp,writeFile,readFile,rm,readdir} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,rm,readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {canonicalJson,evidenceHash,scopeFor,B006_INPUT} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
@@ -10,8 +10,8 @@ import {G3_REVIEWED_FORWARD_SOURCE as p} from '../../artifacts/api-server/src/li
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {workerInstruction} from './b00106-openai-solution-orchestration.mjs';
 import {CONFIG,fixtureTask,initialFixture,fixtureNative} from './b00106-evidence-fixture.mjs';
-import {prepareGeneration3ContinuationInstruction,captureGeneration3ContinuationFixture,G3_OLD_NATIVE_RUN,G3_OLD_NATIVE_SESSION} from './b00106-generation3-continuation-worker.mjs';
-import {inspectSuccessorNativePhase} from './b00106-successor-native-readback.mjs';
+import {prepareGeneration3ContinuationInstruction,captureGeneration3ContinuationFixture,continuationNativeIntent,G3_OLD_NATIVE_RUN,G3_OLD_NATIVE_SESSION} from './b00106-generation3-continuation-worker.mjs';
+import {inspectSuccessorNativePhase,readSuccessorDellPhase} from './b00106-successor-native-readback.mjs';
 const enc=v=>Buffer.from(canonicalJson(v)+'\n');
 function fixture(){
  const i=generation3Identity(),scope=scopeFor(i.bridgeJobId),config={...CONFIG,sourceCommit:G3_REPAIR.priorHead},task=fixtureTask(scope),now=Date.now();
@@ -71,4 +71,27 @@ test('native result that reuses old run/session fails closed and never re-invoke
  await assert.rejects(captureGeneration3ContinuationFixture(opts),/OLD_NATIVE_REPLAY/);
  await assert.rejects(captureGeneration3ContinuationFixture(opts),/OLD_NATIVE_REPLAY/);
  assert.equal(calls,1);assert.ok(!(await readdir(root)).some(n=>n.endsWith('native.receipt.json')));
+});
+
+test('DELL collector selects only continuation native filenames and never falls back to historical initial bytes',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'g3-continuation-collector-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const v=fixture(),dir=join(root,v.scope.operationId);await mkdir(dir);
+ const intent=continuationNativeIntent(v.instruction,v.context,v.now),raw=enc(v.initial.workerRun);
+ const nativeFiles={'instruction.json':enc(v.instruction),'native-intent.json':enc(intent),
+  'native.stdout.json':raw,'native.capture.json':enc({...intent,kind:'B00106_NATIVE_CAPTURE',exitCode:0,uncertain:false,stdoutSha256:evidenceHash(raw)}),
+  'native.receipt.json':raw};
+ for(const [name,bytes] of Object.entries(nativeFiles)){
+  await writeFile(join(dir,'initial-'+name),'historical-'+name);
+  await writeFile(join(dir,'initial-continuation-'+name),bytes);
+ }
+ await writeFile(join(dir,'original.json'),B006_INPUT);
+ await writeFile(join(dir,'attempt1.json'),v.initial.observation.artifactBytes);
+ await writeFile(join(dir,'initial-intent.json'),enc({kind:'B00106_INITIAL_INTENT',operationId:v.scope.operationId,sourceCommit:v.config.sourceCommit,inputSha256:evidenceHash(B006_INPUT)}));
+ const opts={phase:'initial-continuation',successorId:v.scope.operationId,root};
+ const b=await readSuccessorDellPhase(opts);
+ assert.equal(b.phase,'initial');assert.equal(b.filesSha256['initial-instruction.json'],evidenceHash(nativeFiles['instruction.json']));
+ assert.equal(inspectSuccessorNativePhase({bundle:b,phase:'initial',config:v.config,reservation:v.reservation,continuationContext:v.context}).parsed.report.outcome,'FAILED');
+ await rm(join(dir,'initial-continuation-native.stdout.json'));
+ await assert.rejects(readSuccessorDellPhase(opts));
+ assert.equal(await readFile(join(dir,'initial-native.stdout.json'),'utf8'),'historical-native.stdout.json');
 });

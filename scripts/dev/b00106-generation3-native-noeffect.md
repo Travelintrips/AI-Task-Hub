@@ -100,3 +100,13 @@ physical count (8 at ACK admission, 10 at terminal readback), and logical count
 into checkpoint validation. This does not enable live producer transport,
 renew consent or custody, or substitute for runtime JOB-05/Final ACK evidence.
 The coordinator live handoff and exact reviewed release remain outstanding.
+
+The independent DELL collector now accepts the explicit G3-only
+`initial-continuation` readback phase. It reads the five distinct
+continuation native files and the unchanged QA artifact namespace, double
+reads the same paths, and normalizes only the bundle field names for the
+existing native validator. Missing continuation files fail closed without
+falling back to old native files. Its context is structural evidence from
+the instruction; the root receiver must independently bind it to the
+persisted reviewed context. No live native wrapper or coordinator mutation
+is enabled by this collector.

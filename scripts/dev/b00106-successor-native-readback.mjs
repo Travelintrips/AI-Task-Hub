@@ -108,6 +108,8 @@ async function bounded(path){
  }finally{await fd.close()}
 }
 export async function readSuccessorDellPhase({phase,successorId,root=B006_EVIDENCE}={}){
+ const continuation=phase==='initial-continuation';
+ if(continuation){if(successorId!==generation3Identity().bridgeJobId)deny('CONTINUATION_SCOPE');phase='initial'}
  if(!phases.includes(phase))deny('PHASE_REQUIRED');
  const identity=(successorId===REPLACEMENT_ID?replacementIdentity():successorIdentity(successorId));
  if(process.platform!=='win32'&&process.env.NODE_ENV!=='test')deny('DELL_ONLY');
@@ -116,7 +118,12 @@ export async function readSuccessorDellPhase({phase,successorId,root=B006_EVIDEN
  if(!st.isDirectory()||st.isSymbolicLink()||await realpath(dir)!==dir)deny('UNSAFE_DIRECTORY');
  const before=await readdir(dir);
  if(phase==='initial'&&absentInitial.some(n=>before.includes(n)))deny('INITIAL_ALREADY_ADVANCED');
- const bytes=Object.fromEntries(await Promise.all(names(phase).map(async n=>[n,await bounded(join(dir,n))])));
+ // Wire-format names remain unchanged; the five native files are read only
+ // from the distinct continuation namespace. QA files retain the original
+ // operation namespace. Never fall back to historical initial native bytes.
+ const nativeNames=new Set(['instruction.json','native-intent.json','native.stdout.json','native.capture.json','native.receipt.json'].map(n=>'initial-'+n));
+ const diskName=n=>continuation&&nativeNames.has(n)?'initial-continuation-'+n.slice('initial-'.length):n;
+ const bytes=Object.fromEntries(await Promise.all(names(phase).map(async n=>[n,await bounded(join(dir,diskName(n)))])));
  const ins=canonical(bytes[phase+'-instruction.json']),reservation=ins.successorReservation;
  if(reservation?.successorId!==successorId)deny('RESERVATION_REQUIRED');
  const bundle={kind:'B00106_SUCCESSOR_PHASE_BYTES_V1',version:1,phase,successorId,sourceCommit:ins.config.sourceCommit,
@@ -125,10 +132,12 @@ export async function readSuccessorDellPhase({phase,successorId,root=B006_EVIDEN
   filesSha256:Object.fromEntries(Object.entries(bytes).map(([n,b])=>[n,evidenceHash(b)]))};
  // Verify all files again and verify initial absence again. This is evidence
  // from this read, not an authenticated independent OS identity.
- for(const [n,b] of Object.entries(bytes))if(!(await bounded(join(dir,n))).equals(b))deny('FILE_CHANGED');
+ for(const [n,b] of Object.entries(bytes))if(!(await bounded(join(dir,diskName(n)))).equals(b))deny('FILE_CHANGED');
  const after=await readdir(dir);
  if(phase==='initial'&&absentInitial.some(n=>after.includes(n)))deny('INITIAL_ALREADY_ADVANCED');
- inspectSuccessorNativePhase({bundle,phase,config:ins.config,reservation,failure:ins.failureProof,solution:ins.solutionProof});
+ if(continuation&&!ins.continuation)deny('CONTINUATION_CONTEXT_REQUIRED');
+ inspectSuccessorNativePhase({bundle,phase,config:ins.config,reservation,failure:ins.failureProof,solution:ins.solutionProof,
+  ...(continuation?{continuationContext:ins.continuation}:{})});
  return bundle;
 }
 
