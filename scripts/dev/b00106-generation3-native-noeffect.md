@@ -34,6 +34,19 @@ Continuation wrapper and receiver candidate (new focused tests):
   history. Existing ordinary readback rejects continuation without context.
 - Synthetic wrapper tests 3/3 and receiver binding tests 2/2 PASS. No live ACK.
 
+Observer/checkpoint continuation integration (source-only):
+- Independent consumed-state reader has an explicit continuation-selected
+  physical history read using the same scoped DB transaction and fixed G3
+  identity. History validator checks original reservation/claim, disposition,
+  distinct continuation claim, later failure/solution/result/ACK linkage and
+  logical versus physical counts. No raw lease token is returned.
+- Operational checkpoint accepts the extension only with independently
+  selected expected continuation receipt; the normal gate stays fail-closed.
+  Locked state comparison includes continuation context, digest and count.
+- New history and checkpoint tests 4/4 PASS. This is structure/fixtures, not an
+  authenticated live observation. Existing runtime settings do NOT yet select
+  this variant; live route and DELL invocation remain unmounted.
+
 Remaining implementation in this same draft before requesting review:
 - Bind the fixture transition to admitted live no-effect custody, exact existing
   claim and separately reviewed continuation scope; do not reinterpret the
@@ -44,9 +57,9 @@ Remaining implementation in this same draft before requesting review:
   derives a distinct session and five continuation-native paths, but no
   live invocation or write path is mounted. The continuation-aware wrapper and
   receiver structural integration are now tested; exact live admission remains.
-- Extend live checkpoint/observer/receiver history validation together; physical
-  count must not be misrepresented as the historical 8-event receipt. Validate
-  continuation-specific ambiguity, consent and source gates before activation.
+- Finish reviewed live scope admission, root custody selection, coordinator
+  durable continuation handoff, and live writer/receiver integration together.
+  Keep physical count separate from historical 8-event receipt; no blind retry.
 - Keep old consent expiry, worker global OFF and PROD HOLD; no live continuation
   unless official gate accepts the exact reviewed transition and current custody.
 

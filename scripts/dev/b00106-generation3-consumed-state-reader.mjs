@@ -5,6 +5,7 @@ import {readGeneration3RepairReview,requireGeneration3RepairReservation} from '.
 import {generation3RootObserverConfigured} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {G3_CONSUMED_LEDGER_SQL,readGeneration3ConsumptionInTransaction} from '../../artifacts/api-server/src/lib/b00106-generation3-consumed-ledger.mjs';
+import {inspectGeneration3ContinuationHistory} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-history.mjs';
 import {inspectGeneration3LifecyclePlan} from '../../artifacts/api-server/src/lib/b00106-generation3-lifecycle-binding.mjs';
 import {requireGeneration3ObserverScope} from '../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs';
 import {requireParentDatabaseFence} from '../../artifacts/api-server/src/lib/b00106-parent-database-fence.mjs';
@@ -30,7 +31,7 @@ SELECT j.id::text AS id,j.status,j.owner,j.lease_token IS NOT NULL AS "hasLease"
  (SELECT status FROM ai_task_bridge.jobs WHERE id='978fd789-c82f-487a-8a6c-ba5039f0bf5c') AS "parentStatus",
  transaction_timestamp() AS "observedAt"
 FROM ai_task_bridge.jobs j WHERE j.id=$1::uuid AND j.source='OPENCLAW' AND j.idempotency_key=$2 AND j.external_id=$3`;
-export function inspectGeneration3ConsumedState(row,ledger,plan,options,terminal=false,now=Date.now()){
+export function inspectGeneration3ConsumedState(row,ledger,plan,options,terminal=false,now=Date.now(),continuationHistory=null){
  inspectGeneration3LifecyclePlan(plan);
  const p=plan.payload;
  if(!row||row.id!==i.bridgeJobId||row.identityCount!==1||row.sessionCount!==0||row.parentStatus!=='BLOCKED'||row.nextStatus!=='PENDING'||
@@ -42,6 +43,15 @@ export function inspectGeneration3ConsumedState(row,ledger,plan,options,terminal
  p.priorRefreshProofSha256!=='19b84ed8b4fd6c743e6afeb8260ac0c73aa87f1df03224e1142786864ad2570a'||
  !Number.isFinite(at(row.observedAt))||at(row.observedAt)>now||now-at(row.observedAt)>(terminal?5000:G3_OPERATIONAL_MAX_AGE_MS)||
  (!terminal&&at(ledger.deadline)<=now))deny('EXACT_BINDING');
+ // Logical count only after the exact physical history has been verified
+ // against the selected continuation receipt. Preserve both in the output.
+ if(continuationHistory){
+  if(!options.continuationExpected||continuationHistory.reservationSha256!==plan.reservationSha256||
+   continuationHistory.receiptId!==plan.receiptId||continuationHistory.physicalEventCount!==row.eventCount||
+   continuationHistory.status!==row.status||continuationHistory.continuationContext.noEffectReceiptSha256!==options.continuationExpected.noEffectReceiptSha256)
+   deny('CONTINUATION_HISTORY');
+  row={...row,eventCount:continuationHistory.eventCount};
+ }
  const phase={BLOCKED:[1],RUNNING:[2,4,5],FAILED:[3],WAITING_FOR_ACK:[6],COMPLETED:[8]};
  if(!phase[row.status]?.includes(row.eventCount)||row.batchStatus!==(row.status==='COMPLETED'?'PASS':'PENDING')||
  terminal!==(row.status==='COMPLETED')||
@@ -52,6 +62,7 @@ export function inspectGeneration3ConsumedState(row,ledger,plan,options,terminal
  reservationSha256:plan.reservationSha256,receiptId:plan.receiptId,priorDispositionEventId:p.priorDispositionEventId,
  priorDispositionSha256:p.priorDispositionSha256,priorR11LedgerSha256:p.priorR11LedgerSha256,approvalPr:ledger.approvalPr,
  approvalHead:ledger.approvalHead,deadline:ledger.deadline,eventCount:row.eventCount,status:row.status,batchStatus:row.batchStatus,
+ ...(continuationHistory?{physicalEventCount:continuationHistory.physicalEventCount,continuationContext:continuationHistory.continuationContext,continuationBindingSha256:continuationHistory.continuationBindingSha256}:{}),
  nextStatus:row.nextStatus,observedAt:new Date(row.observedAt).toISOString(),scopePolicyVerified:true,ledgerRlsVerified:true,
  independentDbAuthenticated:false,rootCustodyVerified:false,...noGrants});
 }
@@ -61,7 +72,15 @@ export async function readGeneration3ConsumedStateInTransaction(client,options,t
  const plan=Object.freeze({identity:i,payload,reservationSha256:evidenceHash(payload),receiptId:r.receiptId});
  const ledger=await readGeneration3ConsumptionInTransaction(client,plan.reservationSha256);
  const state=one(await client.query(G3_STATE_SQL,[i.bridgeJobId,i.idempotencyKey,i.externalId]));
- return Object.freeze({state:inspectGeneration3ConsumedState(state,ledger,plan,options,terminal),reservation:plan});
+ let continuationHistory=null;
+ if(options.continuationExpected&&state.eventCount>=4){
+  // Read only under the SAME scoped observer transaction; no lease token,
+  // new database role, write or caller-specified job identity.
+  const events=(await client.query('SELECT id::text,event_id,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 ORDER BY received_at,id LIMIT 11',[i.bridgeJobId])).rows;
+  if(events[2]?.kind==='B00106_G3_INITIAL_NO_EFFECT_DISPOSITION')
+   continuationHistory=inspectGeneration3ContinuationHistory({plan,events,row:state,noEffectReceiptSha256:options.continuationExpected.noEffectReceiptSha256});
+ }
+ return Object.freeze({state:inspectGeneration3ConsumedState(state,ledger,plan,options,terminal,Date.now(),continuationHistory),reservation:plan});
 }
 // No caller can supply an identity, connection, review or clock.
 export async function readAuthenticatedGeneration3ConsumedStateAndLedger(terminal=false){

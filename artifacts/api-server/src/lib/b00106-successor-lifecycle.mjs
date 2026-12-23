@@ -390,6 +390,9 @@ export function assertReplacementLockedRefresh({before,after,lockedStatus,locked
 export function assertGeneration3LockedCheckpoint({before,after,lockedStatus,lockedEventCount,lockedReceiptId,lockedReservationHash}={}){
  if(!before||!after||!same(before.reservation,after.reservation)||
  before.state.status!==after.state.status||before.state.eventCount!==after.state.eventCount||
+ before.state.physicalEventCount!==after.state.physicalEventCount||
+ before.state.continuationBindingSha256!==after.state.continuationBindingSha256||
+ !same(before.state.continuationContext??null,after.state.continuationContext??null)||
  after.state.status!==lockedStatus||after.state.eventCount!==lockedEventCount||
  after.reservation.receiptId!==lockedReceiptId||after.reservation.reservationSha256!==lockedReservationHash||
  before.custody.exclusionSha256!==after.custody.exclusionSha256||
