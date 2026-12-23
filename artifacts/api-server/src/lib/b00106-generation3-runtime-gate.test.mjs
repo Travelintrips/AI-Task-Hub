@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {G3_RUNTIME_LEGACY_OFF,generation3RuntimeConfigured,generation3RootObserverConfigured,isGeneration3RuntimeEnabled,generation3RuntimeSettings} from './b00106-generation3-runtime-gate.mjs';
+import {G3_RUNTIME_LEGACY_OFF,generation3ReviewedBuild,generation3RuntimeConfigured,generation3RootObserverConfigured,isGeneration3RuntimeEnabled,generation3RuntimeSettings} from './b00106-generation3-runtime-gate.mjs';
 import {successorReleaseConfigured} from './b00106-successor-runtime-gate.mjs';
 const now=Date.parse('2026-12-22T15:00:00.000Z');
 const e={...Object.fromEntries(G3_RUNTIME_LEGACY_OFF.map(k=>[k,'false'])),NODE_ENV:'development',APP_ENV:'development',
@@ -46,4 +46,26 @@ test('root observer is independent: exact scope without producer, receiver or wr
  assert.equal(generation3RootObserverConfigured(expired,now),false);
  assert.equal(generation3RootObserverConfigured(expired,now,true),true);
  assert.equal(generation3RootObserverConfigured(e,now),false);
+});
+
+test('G3 continuation selects distinct exact reviewed build without substituting native source or extending consent',async()=>{
+ const {G3_REPAIR:r}=await import('./b00106-generation3-repair.mjs');
+ const {generation3NativeConfig}=await import('./b00106-generation3-runtime-gate.mjs');
+ const at=Date.parse(r.deadline)-600000;
+ const repair={...e,B00106_GENERATION3_RUNTIME_REVIEW_PR:String(r.priorPr),B00106_GENERATION3_RUNTIME_REVIEW_HEAD:r.priorHead,
+  B00106_GENERATION3_RUNTIME_REVIEW_MERGE:r.priorMerge,B00106_GENERATION3_CONSENT_PR:String(r.consentPr),
+  B00106_GENERATION3_CONSENT_HEAD:r.consentHead,B00106_GENERATION3_CONSENT_BASE_SHA:r.priorMerge,
+  B00106_GENERATION3_CONSENT_DEPLOYED_SHA:r.priorDeployed,B00106_GENERATION3_CONSENT_DEADLINE:r.deadline,
+  B00106_GENERATION3_REPAIR_REVIEW_PR:String(r.repairPr),B00106_GENERATION3_REPAIR_REVIEW_HEAD:'5'.repeat(40),B00106_GENERATION3_REPAIR_REVIEW_MERGE:'6'.repeat(40)};
+ const selected={...repair,B00106_GENERATION3_CONTINUATION_REVIEW_PR:'574',B00106_GENERATION3_CONTINUATION_REVIEW_HEAD:'7'.repeat(40),B00106_GENERATION3_CONTINUATION_REVIEW_MERGE:'8'.repeat(40)};
+ assert.equal(generation3ReviewedBuild(repair),'6'.repeat(40));
+ assert.equal(generation3ReviewedBuild(selected),'8'.repeat(40));
+ assert.equal(generation3NativeConfig(selected).sourceCommit,r.priorHead);
+ assert.equal(generation3RuntimeConfigured(selected,at),true);
+ assert.equal(generation3RuntimeConfigured(selected,Date.parse(r.deadline)),false);
+ for(const patch of [{B00106_GENERATION3_CONTINUATION_REVIEW_MERGE:undefined},{B00106_GENERATION3_CONTINUATION_REVIEW_MERGE:'6'.repeat(40)},
+  {B00106_GENERATION3_REPAIR_REVIEW_HEAD:undefined},{B00106_GENERATION3_CONSENT_DEADLINE:new Date(at+3600000).toISOString()}]){
+  assert.equal(generation3ReviewedBuild({...selected,...patch}),null);
+  assert.equal(generation3RuntimeConfigured({...selected,...patch},at),false);
+ }
 });

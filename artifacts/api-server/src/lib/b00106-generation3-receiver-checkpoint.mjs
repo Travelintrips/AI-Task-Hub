@@ -1,5 +1,8 @@
 // Structural validation only. Admission is private to the authenticated
 // Unix socket client, and live ACK requires the separate current checkpoint.
+import {inspectPersistedGeneration3ContinuationReceipt} from './b00106-generation3-continuation-admission.mjs';
+import {inspectContinuationCheckpointBinding} from './b00106-generation3-continuation-history.mjs';
+import {canonicalJson} from './b00106-openai-solution.mjs';
 import {generation3Identity} from './b00106-generation3-identity.mjs';
 import {evidenceHash} from './b00106-openai-solution.mjs';
 const deny=()=>{throw Error('B00106_GENERATION3_RECEIVER_CHECKPOINT_BINDING')};
@@ -12,8 +15,14 @@ const keys=['kind','generation','environment','successorId','parentBridgeId','ca
  'priorDispositionEventId','priorDispositionSha256','phaseBundleSha256','archiveManifestSha256','adminReceiptSha256','failureProofHash','solutionProofHash','executionProofHash',
  'resultReceiptId','callbackId','summaryHash','observedAt','independentDbAuthenticated','rootCustodyVerified','nativeAndQaCrossMatched','syntheticNativeAllowed',...ng];
 export function inspectGeneration3ReceiverCheckpoint(p,settings,config,terminal=false,now=Date.now()){
- const i=generation3Identity();
- if(typeof terminal!=='boolean'||!exact(p,terminal?[...keys,'ackReceiptId','acceptanceReceiptId','acceptanceProofHash','bridgeStatus','logicalStatus','eventCount']:keys)||
+ const i=generation3Identity(),continued=p?.continuationContext!==undefined;
+ const extension=continued?['continuationContext','continuationReceipt','continuationBindingSha256','physicalEventCount']:[];
+ if(continued){
+  const expected=inspectPersistedGeneration3ContinuationReceipt(p.continuationReceipt,settings.continuationReview,p.exclusionSha256);
+  inspectContinuationCheckpointBinding({reservationSha256:p.reservationSha256,receiptId:expected.receiptId,continuationContext:p.continuationContext,
+   continuationBindingSha256:p.continuationBindingSha256,physicalEventCount:p.physicalEventCount,eventCount:terminal?8:6,status:terminal?'COMPLETED':'WAITING_FOR_ACK'},expected,{terminal});
+ }
+ if(typeof terminal!=='boolean'||!exact(p,terminal?[...keys,...extension,'ackReceiptId','acceptanceReceiptId','acceptanceProofHash','bridgeStatus','logicalStatus','eventCount']:[...keys,...extension])||
  p.kind!==(terminal?'B00106_GENERATION3_FINAL_READBACK_V3':'B00106_GENERATION3_RECEIVER_READBACK_V3')||p.environment!=='CST-DEV'||p.generation!==3||
  p.successorId!==i.bridgeJobId||p.parentBridgeId!==i.parentBridgeId||p.callbackId!==i.callbackId||
  p.candidateSha!==settings?.review?.candidateSha||p.mergeSha!==settings?.review?.expectedMergeSha||!config||p.configSha256!==evidenceHash(config)||
@@ -25,14 +34,18 @@ export function inspectGeneration3ReceiverCheckpoint(p,settings,config,terminal=
  (!terminal&&stamp(settings?.consent?.deadline)<=now))deny();
  if(terminal&&(!uuid(p.ackReceiptId)||!uuid(p.acceptanceReceiptId)||new Set([p.resultReceiptId,p.ackReceiptId,p.acceptanceReceiptId]).size!==3||
  !hex(p.acceptanceProofHash)||p.bridgeStatus!=='COMPLETED'||p.logicalStatus!=='PASS'||p.eventCount!==8))deny();
- return Object.freeze({...p,phaseBundleSha256:Object.freeze({...p.phaseBundleSha256})});
+ const freeze=o=>{if(o&&typeof o==='object'){for(const v of Object.values(o))freeze(v);Object.freeze(o)}return o};
+ return freeze(structuredClone(p));
 }
 export function assertGeneration3ReceiverBindsCurrentState(proof,checkpoint,now=Date.now()){
  const r=checkpoint?.reservation,s=checkpoint?.state,p=r?.payload;
  if(!proof||!p||s.status!=='WAITING_FOR_ACK'||s.eventCount!==6||
  proof.kind!=='B00106_GENERATION3_RECEIVER_READBACK_V3'||proof.reservationSha256!==r.reservationSha256||
  proof.priorDispositionEventId!==p.priorDispositionEventId||proof.priorDispositionSha256!==p.priorDispositionSha256||
- proof.exclusionSha256!==p.exclusionSha256||proof.candidateSha!==p.candidateSha||proof.mergeSha!==p.mergeSha||
+ proof.exclusionSha256!==p.exclusionSha256||
+ proof.physicalEventCount!==s.physicalEventCount||proof.continuationBindingSha256!==s.continuationBindingSha256||
+ canonicalJson(proof.continuationContext??null)!==canonicalJson(s.continuationContext??null)||
+ canonicalJson(proof.continuationReceipt??null)!==canonicalJson(s.continuationReceipt??null)||proof.candidateSha!==p.candidateSha||proof.mergeSha!==p.mergeSha||
  !Number.isFinite(stamp(proof.observedAt))||!Number.isFinite(now)||stamp(proof.observedAt)>now||now-stamp(proof.observedAt)>120000)deny();
  return proof;
 }

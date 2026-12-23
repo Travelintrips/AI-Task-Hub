@@ -910,6 +910,9 @@ router.get(successorBase+"/generation3-disposition",requireBridge,createGenerati
 // authenticated one-use consent are mandatory for reserve.
 const g3Base=successorBase+"/generation3";
 router.post(g3Base+"/reserve",requireBridge,createGeneration3BridgeHandler("reserve"));
+// Exact G3 producer only. Root independently supplies continuation admission.
+router.post(g3Base+"/continue-native-noeffect",requireBridge,createGeneration3BridgeHandler("continue-native-noeffect"));
+router.get(g3Base+"/continuation-readback",requireBridge,createGeneration3BridgeHandler("continuation-readback"));
 router.get(g3Base+"/preflight",requireBridge,createGeneration3BridgeHandler("preflight"));
 for(const phase of ["claim-initial","failure","claim-remedial","plan","result"] as const){
  router.post(g3Base+"/"+phase,requireBridge,createGeneration3BridgeHandler(phase));

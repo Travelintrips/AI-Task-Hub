@@ -9,6 +9,8 @@ import {G3_REPAIR} from '../../artifacts/api-server/src/lib/b00106-generation3-r
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {successorIdentity} from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
 import {sourcePlan,workerInstruction,assertBudget} from './b00106-openai-solution-orchestration.mjs';
+import {continueGeneration3FixtureLocked,continueGeneration3TransportLocked,inspectGeneration3TransportHandoff,G3_TRANSPORT_JOURNAL} from './b00106-generation3-continuation-coordinator.mjs';
+import {inspectExactG3NativeNoEffect} from './b00106-generation3-noeffect.mjs';
 import {inspectSuccessorNativePhase} from './b00106-successor-native-readback.mjs';
 const prefix='/api/bridge/dev/batches/'+B006_BATCH+'/jobs/'+B006_JOB+'/successor';
 export const SUCCESSOR_INTERNAL_BASE='http://127.0.0.1:18181';
@@ -63,8 +65,10 @@ export function successorTransport({token,kind,enabled,generation=1,fetchImpl=fe
  if(![1,3].includes(generation)||enabled!==true||!['producer','receiver'].includes(kind)||typeof token!=='string'||token.length<32||token.length>4096)
   deny('TRANSPORT_DISABLED');
  return async(action,body)=>{
-  const get=kind==='producer'&&action==='preflight'||kind==='receiver'&&action==='final-readback';
-  if(!get&&!(kind==='producer'?producerActions:receiverActions).includes(action))deny('PRINCIPAL_PATH_DENIED');
+  const get=kind==='producer'&&(action==='preflight'||generation===3&&action==='continuation-readback')||kind==='receiver'&&action==='final-readback';
+  const continuation=action==='continue-native-noeffect'&&kind==='producer'&&generation===3;
+  if(!get&&!continuation&&!(kind==='producer'?producerActions:receiverActions).includes(action))deny('PRINCIPAL_PATH_DENIED');
+  if(continuation&&body!==undefined&&!exact(body,[]))deny('CALLER_AUTHORITY_FORBIDDEN');
   if(get&&body!==undefined)deny('READ_ONLY_BODY_DENIED');
   let r;
   try{r=await fetchImpl(SUCCESSOR_INTERNAL_BASE+prefix+(generation===3?'/generation3':'')+'/'+action,{method:get?'GET':'POST',
@@ -77,11 +81,12 @@ export function successorTransport({token,kind,enabled,generation=1,fetchImpl=fe
   try{return JSON.parse(raw)}catch{deny('RESPONSE_UNCERTAIN_RECONCILE')}
  };
 }
-export function createSuccessorCoordinator({config,manifest,successorId,store,request,readBundle,writeHandoff,stageSolution,expectedManifestSha256,repair=null,now=Date.now}={}){
+export function createSuccessorCoordinator({config,manifest,successorId,store,request,readBundle,readForwardSource,writeHandoff,stageSolution,expectedManifestSha256,repair=null,continuationFixture=null,continuationTransport=false,now=Date.now}={}){
  const g3=successorId===generation3Identity().bridgeJobId;
  const identity=g3?generation3Identity():(successorId===REPLACEMENT_ID?replacementIdentity():successorIdentity(successorId)),scope=scopeFor(successorId);
  if(g3&&!hex(expectedManifestSha256))deny("G3_MANIFEST_REQUIRED");
  if(repair!==null&&(!g3||repair!==G3_REPAIR||expectedManifestSha256!==repair.manifestSha256||config.sourceCommit!==repair.priorHead||typeof store?.write!=='function'))deny('REPAIR_SCOPE');
+ if(continuationTransport!==false&&(!g3||!repair||continuationTransport!==true||continuationFixture!==null))deny('CONTINUATION_TRANSPORT_SCOPE');
  const plan=sourcePlan(config,manifest),planHash=evidenceHash({config,plan,identity,...(g3?{expectedManifestSha256}:{})});
  if(!store?.readEntry||!store?.writeState||!store?.withLock||typeof request!=='function'||typeof now!=='function')
   deny('DURABLE_STORE_REQUIRED');
@@ -152,12 +157,13 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
    instructionSha256:h.instructionSha256,pending:true};
   s.steps[key].result=result;await save();return result;
  }
- async function record(s,save,phase,key,proofKey,task,failure,solution){
+ async function record(s,save,phase,key,proofKey,task,failure,solution,continued){
   if(typeof readBundle!=='function')deny('INDEPENDENT_FILE_ADAPTER_REQUIRED');
   if(s.steps[key]?.result)return s.steps[key].result;
-  const handoff=required(s,'handoff-'+phase),ins=s.steps['handoff-'+phase].instruction;
-  const bundle=await readBundle(phase);
-  const c=inspectSuccessorNativePhase({bundle,phase,config,reservation:reservation(s),failure,solution});
+  const handoff=continued??required(s,'handoff-'+phase),ins=continued?.instruction??s.steps['handoff-'+phase].instruction;
+  const bundle=await readBundle(continued?'initial-continuation':phase);
+  const c=inspectSuccessorNativePhase({bundle,phase,config,reservation:reservation(s),failure,solution,...(continued?{continuationContext:continued.context}:{})});
+  if(continued&&c.continuationBindingSha256!==continued.bindingSha256)deny('CONTINUATION_NATIVE_BINDING');
   if(c.filesSha256[phase+'-instruction.json']!==handoff.instructionSha256||
     c.parsed.report.release.releaseHash!==ins.release.releaseHash)deny('HANDOFF_NATIVE_MISMATCH');
   const body={...c.observed,leaseToken:task.lease_token};
@@ -167,6 +173,7 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
    const p=findProof([JSON.stringify(r?.proof)],proofKind,scope,config);
    if(p.inputHash!==inputHash||p.report.release.releaseHash!==ins.release.releaseHash||
     !same(p.native,c.parsed.native))deny('RECORD_PROOF_CHANGED');
+   if(continued&&(p.normalClaimReceiptId!==continued.context.newClaimReceiptId||p.leaseFenceHash!==continued.context.newLeaseFenceHash))deny('CONTINUATION_FAILURE_BINDING');
    if(phase==='solve'&&p.solutionHash!==c.parsed.solutionHash)deny('SOLUTION_PROOF_CHANGED');
    if(phase==='execute'&&p.resultReceiptId!==r.receiptId)deny('RESULT_RECEIPT_CHANGED');
    return r;
@@ -245,7 +252,47 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
    // Retain the original requestedAt/inputHash/error; append the one result.
    old.result=result;await save();return handoff(s,save,'initial',result.task);
   }),
-  'record-initial':()=>locked((s,save)=>record(s,save,'initial','failure','failure',required(s,'claim-initial').task)),
+  // A consumed claim with no QA command is not a failed QA attempt.
+  // No POST, fresh reservation, journal mutation, or same-intent replay.
+  'reconcile-native-noeffect':()=>locked(async s=>{
+   if(!repair||typeof readBundle!=='function'||typeof readForwardSource!=='function')deny('NATIVE_NOEFFECT_REVIEW_REQUIRED');
+   const r=required(s,'reserve'),c=required(s,'claim-initial'),h=required(s,'handoff-initial');
+   if(r.receiptId!==repair.receiptId||r.reservationSha256!==repair.reservationSha256||
+      Object.keys(s.steps).some(k=>!['reserve','claim-initial','handoff-initial'].includes(k)))deny('NATIVE_NOEFFECT_JOURNAL');
+   const retry=await store.readEntry('initial-retry.json');
+   if(!retry.found||retry.value?.intent!==true||!same(retry.value.result,c))deny('NATIVE_NOEFFECT_RETRY_JOURNAL');
+   const instruction=s.steps['handoff-initial'].instruction;
+   if(h.instructionSha256!==evidenceHash(canonicalJson(instruction)+'\n'))deny('NATIVE_NOEFFECT_HANDOFF');
+   const p=checkedPreflight(await request('preflight'),s);
+   const proof=inspectExactG3NativeNoEffect({bundle:await readBundle('native-noeffect'),config,reservation:reservation(s),
+    instruction,claimTask:c.task,preflight:p,now:now()});
+   const forwardSource=await readForwardSource();
+   if(forwardSource?.kind!=='B00106_G3_FORWARD_SOURCE_BINDING_ONLY'||forwardSource.reservationSha256!==r.reservationSha256||forwardSource.receiptId!==r.receiptId||forwardSource.sourceCommit!==config.sourceCommit||forwardSource.grantsClaim!==false||forwardSource.grantsExecution!==false)deny('NATIVE_NOEFFECT_FORWARD_SOURCE');
+   return {waiting:true,reason:'B00106_G3_NATIVE_NOEFFECT_TRANSITION_REVIEW_REQUIRED',reconciliation:{...proof,receiptId:r.receiptId,forwardSource}};
+  }),
+  // The fixture and explicit reviewed transport use distinct journals. The
+  // original reservation, claim and handoff are never rewritten.
+  'continue-native-noeffect-fixture':()=>locked(async s=>{
+   if(!g3||!repair||!continuationFixture)deny('CONTINUATION_FIXTURE_REQUIRED');
+   const {receipt,postOnce,readCommitted,writeHandoff:writeContinuationHandoff}=continuationFixture;
+   return continueGeneration3FixtureLocked({store,originalJournal:s,receipt,postOnce,readCommitted,now,
+    buildBase:task=>workerInstruction({config,manifest,scope,phase:'initial',task,successorReservation:reservation(s),now:now()}),
+    writeHandoff:writeContinuationHandoff});
+  }),
+  'continue-native-noeffect':()=>locked(async s=>{
+   if(!continuationTransport||typeof writeHandoff!=='function')deny('CONTINUATION_TRANSPORT_REQUIRED');
+   return continueGeneration3TransportLocked({store,originalJournal:s,request,now,
+    buildBase:task=>workerInstruction({config,manifest,scope,phase:'initial',task,successorReservation:reservation(s),now:now()}),
+    writeHandoff:(_namespace,ins)=>writeHandoff('initial-continuation',ins)});
+  }),
+  'record-initial':()=>locked(async(s,save)=>{
+   if(!g3||!repair)return record(s,save,'initial','failure','failure',required(s,'claim-initial').task);
+   const entry=await store.readEntry(G3_TRANSPORT_JOURNAL);
+   if(!entry.found){if(continuationTransport)deny('CONTINUATION_HANDOFF_REQUIRED');return record(s,save,'initial','failure','failure',required(s,'claim-initial').task);}
+   if(!continuationTransport)deny('CONTINUATION_TRANSPORT_REQUIRED');
+   const h=inspectGeneration3TransportHandoff(s,entry.value);
+   return record(s,save,'initial','failure','failure',h.task,undefined,undefined,h);
+  }),
   solve:()=>locked(async(s,save)=>{
    const failure=required(s,'failure').proof;
    if(!s.steps['claim-remedial']?.intent){

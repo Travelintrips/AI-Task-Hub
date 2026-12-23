@@ -1,5 +1,7 @@
 // Pure validation of the exact root projection. No standalone authority:
 // the API client must also authenticate the root socket and current review.
+import {inspectPersistedGeneration3ContinuationReceipt} from './b00106-generation3-continuation-admission.mjs';
+import {inspectContinuationCheckpointBinding} from './b00106-generation3-continuation-history.mjs';
 import {inspectGeneration3LifecyclePlan} from './b00106-generation3-lifecycle-binding.mjs';
 // Nonterminal G3 only: account for authenticated observer and writer round trips.
 // Keep the observation timestamp, exact authority, and terminal checks unchanged.
@@ -19,6 +21,13 @@ export function inspectGeneration3OperationalCheckpoint(o,settings,reviewDigest,
  !hex(reviewDigest)||o.reviewEvidenceSha256!==reviewDigest||o.candidateSha!==settings?.review?.candidateSha||
  o.mergeSha!==settings?.review?.expectedMergeSha||!noGrants(o)||!Number.isFinite(now))deny();
  const plan=inspectGeneration3LifecyclePlan(o.reservation),p=plan.payload,s=o.state,c=o.custody,a=settings.consent;
+ const continued=s?.physicalEventCount!==undefined;
+ if(continued){
+  const selected=settings.continuationReview?inspectPersistedGeneration3ContinuationReceipt(s.continuationReceipt,settings.continuationReview,p.exclusionSha256):settings.continuationExpected;
+  inspectContinuationCheckpointBinding(s,selected);
+  if(s.physicalEventCount===4&&stamp(s.continuationLeaseExpiresAt)>stamp(a.deadline))deny();
+ }
+
  if(!exact(plan,['identity','payload','reservationSha256','receiptId'])||!uuid(plan.receiptId)||
  p.candidateSha!==o.candidateSha||p.mergeSha!==o.mergeSha||p.reviewEvidenceSha256!==reviewDigest||
  p.refreshApprovalPr!==a.prNumber||p.refreshApprovalHead!==a.approvalHead||p.refreshDeadline!==a.deadline||
@@ -27,7 +36,7 @@ export function inspectGeneration3OperationalCheckpoint(o,settings,reviewDigest,
  !Number.isFinite(stamp(p.refreshReviewedAt))||!Number.isFinite(stamp(a.deadline))||
  stamp(p.refreshReviewedAt)>now||stamp(a.deadline)<=now||stamp(a.deadline)-stamp(p.refreshReviewedAt)>14400000)deny();
  if(!exact(s,['kind','environment','generation','successorId','reservationSha256','receiptId','priorDispositionEventId','priorDispositionSha256','priorR11LedgerSha256',
- 'approvalPr','approvalHead','deadline','eventCount','status','batchStatus','nextStatus','observedAt','scopePolicyVerified','ledgerRlsVerified','independentDbAuthenticated','rootCustodyVerified',...grants])||
+ 'approvalPr','approvalHead','deadline','eventCount','status','batchStatus','nextStatus','observedAt','scopePolicyVerified','ledgerRlsVerified','independentDbAuthenticated','rootCustodyVerified',...(continued?['physicalEventCount','continuationContext','continuationBindingSha256',...(settings.continuationReview?['continuationReceipt']:[]),...(s.physicalEventCount===4?['continuationLeaseExpiresAt']:[])]:[]),...grants])||
  s.kind!=='B00106_GENERATION3_CONSUMED_STATE_V1'||s.environment!=='CST-DEV'||s.generation!==3||s.successorId!==plan.identity.bridgeJobId||
  s.reservationSha256!==plan.reservationSha256||s.receiptId!==plan.receiptId||s.priorDispositionEventId!==p.priorDispositionEventId||
  s.priorDispositionSha256!==p.priorDispositionSha256||s.priorR11LedgerSha256!==p.priorR11LedgerSha256||

@@ -40,7 +40,7 @@ export function inspectGeneration3ReceiverReservation({plan,registry,reservation
 export function inspectGeneration3ReceiverArchive(input={}){
  const binding=inspectGeneration3ReceiverReservation(input);
  // Reuse actual byte-level native/QA proof matching, not a new weaker verifier.
- const a=inspectSuccessorReceiverArchive({plan:input.plan,registry:input.registry,bundles:input.bundles,receipt:input.receipt,now:input.now});
+ const a=inspectSuccessorReceiverArchive({plan:input.plan,registry:input.registry,bundles:input.bundles,receipt:input.receipt,continuationContext:input.continuationContext,now:input.now});
  if(a.successorId!==binding.successorId||a.reservationSha256!==binding.reservationSha256)deny('ARCHIVE_CHAIN');
  return Object.freeze({...a,kind:'B00106_GENERATION3_RECEIVER_ARCHIVE_BINDING_ONLY',generation:3,
  priorDispositionEventId:binding.priorDispositionEventId,priorDispositionSha256:binding.priorDispositionSha256,
@@ -54,6 +54,7 @@ export function inspectGeneration3FinalAck(input={}){
  ack.priorDispositionEventId!==a.priorDispositionEventId||ack.priorDispositionSha256!==a.priorDispositionSha256||
  !same(ack.phaseBundleSha256,a.phaseBundleSha256)||ack.archiveManifestSha256!==a.archiveManifestSha256||ack.adminReceiptSha256!==a.adminReceiptSha256||
  ack.resultReceiptId!==a.resultReceiptId||ack.executionProofHash!==a.executionProofHash||
+ (a.continuationBindingSha256!==undefined&&(ack.continuationBindingSha256!==a.continuationBindingSha256||ack.physicalEventCount!==8))||
  ack.callbackId!==r.callbackId||ack.summaryHash!==a.summaryHash||ack.syntheticNativeAllowed!==false)deny('FINAL_ACK_CHAIN');
  return Object.freeze({...a,kind:'B00106_GENERATION3_FINAL_ACK_BINDING_ONLY',ackReceiptId:r.ackReceiptId,
  acceptanceReceiptId:r.acceptanceReceiptId,acceptanceProofHash:r.acceptanceProofHash,

@@ -31,13 +31,14 @@ export async function readAuthenticatedGeneration3Receiver(terminal=false){
  p.candidateSha!==checkpoint.candidateSha||p.mergeSha!==checkpoint.mergeSha||p.reviewEvidenceSha256!==checkpoint.reviewEvidenceSha256||p.configSha256!==evidenceHash(config))deny('EXACT_REGISTRY_STATE');
  const plan={successorId:i.bridgeJobId,generation:3,environment:'CST-DEV',candidateSha:p.candidateSha,mergeSha:p.mergeSha,exclusionSha256:p.exclusionSha256,config};
  const dir=join(SUCCESSOR_ACTIVATION_ROOT,'receiver',i.bridgeJobId),phases=['initial','solve','execute'];
- const paths=phases.map(x=>join(dir,x+'.json')).concat(join(dir,'receipt.json'));
+ const continuationContext=state.continuationContext;
+ const paths=phases.map(x=>join(dir,(x==='initial'&&continuationContext?'initial-continuation':x)+'.json')).concat(join(dir,'receipt.json'));
  const read=()=>Promise.all(paths.map((x,n)=>canonicalRead(x,n===3?32768:4194304)));
  const files=await read(),bundles=Object.fromEntries(phases.map((x,n)=>[x,files[n].value])),receipt=files[3].value;
  const c=await connectAuthenticatedB00106ObserverClient();
  try{
-  const registry=await readSuccessorResultRegistry({client:c,config,terminal,rootGeneration3Plan:reservationPlan});
-  const input={plan,registry,reservation:registry.generation3Reservation,consumption:registry.generation3Consumption,bundles,receipt,terminal};
+  const registry=await readSuccessorResultRegistry({client:c,config,terminal,rootGeneration3Plan:reservationPlan,rootContinuationState:continuationContext?state:null});
+  const input={plan,registry,reservation:registry.generation3Reservation,consumption:registry.generation3Consumption,bundles,receipt,terminal,...(continuationContext?{continuationContext}:{})};
   const a=terminal?inspectGeneration3FinalAck(input):inspectGeneration3ReceiverArchive(input);
   if((await read()).some((x,n)=>!x.bytes.equals(files[n].bytes)))deny('ARCHIVE_CHANGED');
   if(!generation3RootObserverConfigured(process.env,Date.now(),terminal)||Date.now()-Date.parse(registry.dbObservedAt)>5000||Date.parse(registry.dbObservedAt)>Date.now())deny('STALE');
@@ -47,7 +48,7 @@ export async function readAuthenticatedGeneration3Receiver(terminal=false){
    phaseBundleSha256:a.phaseBundleSha256,archiveManifestSha256:a.archiveManifestSha256,adminReceiptSha256:a.adminReceiptSha256,
    failureProofHash:a.failureProofHash,solutionProofHash:a.solutionProofHash,executionProofHash:a.executionProofHash,resultReceiptId:a.resultReceiptId,
    callbackId:a.callbackId,summaryHash:a.summaryHash,observedAt:registry.dbObservedAt,independentDbAuthenticated:true,rootCustodyVerified:true,
-   nativeAndQaCrossMatched:true,syntheticNativeAllowed:false,...ng};
+   nativeAndQaCrossMatched:true,syntheticNativeAllowed:false,...(continuationContext?{continuationContext,continuationReceipt:state.continuationReceipt,continuationBindingSha256:a.continuationBindingSha256,physicalEventCount:registry.physicalEventCount}:{}),...ng};
   if(terminal)Object.assign(proof,{ackReceiptId:a.ackReceiptId,acceptanceReceiptId:a.acceptanceReceiptId,acceptanceProofHash:a.acceptanceProofHash,
    bridgeStatus:'COMPLETED',logicalStatus:'PASS',eventCount:8});
   return Object.freeze(proof);
