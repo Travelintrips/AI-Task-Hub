@@ -24,6 +24,8 @@ import {requireGeneration3ObserverScope} from './b00106-successor-observer-scope
 import {inspectGeneration3LifecyclePlan} from './b00106-generation3-lifecycle-binding.mjs';
 import {G3_CONSUMED_LEDGER_SQL,inspectGeneration3ConsumedLedger,readGeneration3ConsumptionInTransaction} from './b00106-generation3-consumed-ledger.mjs';
 import {isGeneration3RuntimeEnabled,generation3NativeConfig,generation3RootObserverConfigured} from './b00106-generation3-runtime-gate.mjs';
+import {inspectGeneration3ContinuationHistory} from './b00106-generation3-continuation-history.mjs';
+import {generation3ContinuationReviewSettings} from './b00106-generation3-continuation-review.mjs';
 import {assertGeneration3ContinuationLockedAdmission} from './b00106-generation3-continuation-admission.mjs';
 import {requireGeneration3RuntimeWriter} from './b00106-generation3-runtime-db.mjs';
 import {readB00106Generation3OperationalCheckpoint,requireB00106Generation3OperationalCheckpoint,requireB00106Generation3ReceiverProof,readB00106Generation3ContinuationAdmission,requireB00106Generation3ContinuationAdmission} from './b00106-successor-checkpoint-client.mjs';
@@ -186,7 +188,7 @@ function requireRootGeneration3Read(plan,terminal=false){
  process.env.B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED!=='true'||process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED!=='true')DENY('GENERATION3_ROOT_READ_DEFAULT_OFF');
  return inspectGeneration3LifecyclePlan(plan);
 }
-async function load(c,config,{lock=false,terminal=false,allowReconciledFixture=false,allowNoEffectFixture=false,replacementPlan=null,rootReadOnly=false,liveReplacement=false,liveGeneration3=false,rootGeneration3=false}={}){
+async function load(c,config,{lock=false,terminal=false,allowReconciledFixture=false,allowNoEffectFixture=false,replacementPlan=null,rootReadOnly=false,liveReplacement=false,liveGeneration3=false,rootGeneration3=false,continuationState=null}={}){
  if(liveGeneration3){
   requireGeneration3RuntimeWriter(c);
   if(!lock||rootReadOnly||liveReplacement||allowReconciledFixture||!isGeneration3RuntimeEnabled())DENY('GENERATION3_LIVE_CONTEXT');
@@ -211,9 +213,24 @@ async function load(c,config,{lock=false,terminal=false,allowReconciledFixture=f
  const s=replacementPlan?replacementPlan.identity:successorIdentity(j.id);
  if(j.id!==s.bridgeJobId||j.external_id!==s.externalId)DENY('CHILD_IDENTITY_CHANGED');
  if(allowNoEffectFixture){if(liveGeneration3||liveReplacement||rootReadOnly||rootGeneration3||allowReconciledFixture)DENY('G3_NOEFFECT_FIXTURE_ONLY');requireNoEffectFixture(replacementPlan)}
- const rawEvents=(await c.query('SELECT id::text,event_id,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 ORDER BY received_at,id LIMIT '+(allowNoEffectFixture?'11':'9'),[j.id])).rows;
- const continued=allowNoEffectFixture&&rawEvents[2]?.kind===G3_NOEFFECT;
- const events=continued?projectNoEffectFixtureHistory(rawEvents,replacementPlan):rawEvents;
+ const liveContinuation=Boolean((liveGeneration3||rootGeneration3)&&continuationState?.continuationContext&&generation3ContinuationReviewSettings(process.env));
+ if(continuationState?.continuationContext&&!liveContinuation)DENY('G3_CONTINUATION_CONTEXT');
+ const rawEvents=(await c.query('SELECT id::text,event_id,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 ORDER BY received_at,id LIMIT '+(allowNoEffectFixture||liveContinuation?'11':'9'),[j.id])).rows;
+ const continuedFixture=allowNoEffectFixture&&rawEvents[2]?.kind===G3_NOEFFECT;
+ let continuationHistory=null;
+ if(liveContinuation){
+  const next=one(await c.query("SELECT status FROM public.autonomous_batch_jobs WHERE batch_id=$1 AND job_key='B001-07'",[B006_BATCH]));
+  if(!same(rawEvents[2]?.payload?.receipt,continuationState.continuationReceipt))DENY('G3_CONTINUATION_RECEIPT_CHANGED');
+  continuationHistory=inspectGeneration3ContinuationHistory({plan:replacementPlan,events:rawEvents,
+   row:{id:j.id,eventCount:rawEvents.length,status:j.status,batchStatus:parent.batchStatus,nextStatus:next.status,hasResult:j.result_summary!==null,
+    hasCallback:j.callback_id!==null,callbackReceived:j.callback_received_at!==null,resultVerified:j.result_verified_at!==null},
+   noEffectReceiptSha256:continuationState.continuationContext.noEffectReceiptSha256});
+  if(continuationHistory.physicalEventCount!==continuationState.physicalEventCount||
+   continuationHistory.continuationBindingSha256!==continuationState.continuationBindingSha256||
+   !same(continuationHistory.continuationContext,continuationState.continuationContext))DENY('G3_CONTINUATION_HISTORY_CHANGED');
+ }
+ const continued=continuedFixture||liveContinuation;
+ const events=continuedFixture?projectNoEffectFixtureHistory(rawEvents,replacementPlan):liveContinuation?[rawEvents[0],rawEvents[3],...rawEvents.slice(4)]:rawEvents;
  // Archival administrative disposition is not a native failure proof, even
  // when disposable reconciliation compatibility was explicitly enabled.
  if(events[2]?.kind===RECONCILED_FIXTURE_EVENT&&
@@ -249,7 +266,7 @@ async function load(c,config,{lock=false,terminal=false,allowReconciledFixture=f
  for(const idx of [2,4,5])if(events[idx]&&events[idx].sender!==(reconciledFixture&&idx===2?RECONCILED_FIXTURE_SENDER:B006_WORKER))DENY('WORKER_SENDER_CHANGED');
  if(events.length>=7&&(events[6].sender!==RECEIVER||events[6].payload.callbackId!==s.callbackId))DENY('RECEIVER_CHAIN_CHANGED');
  const proofs=historyProofs(j,events,config,plan,reconciledFixture);
- return {j,s,events,rawEvents,continued,plan,parent,proofs,predecessor};
+ return {j,s,events,rawEvents,continued,continuationHistory,plan,parent,proofs,predecessor};
 }
 function lease(s,input,report,at,claim){
  const j=s.j;
@@ -301,7 +318,7 @@ const publicProof=(s)=>Object.freeze({successorId:s.j.id,parentBridgeId:PARENT,s
 const admittedReceiver=new WeakMap();
 // Read-only result view for the independent observer. No raw token, writable
 // connection, claim or ACK. The root connector separately authenticates TLS.
-export async function readSuccessorResultRegistry({client,config,terminal=false,allowReconciledFixture=false,allowNoEffectFixture=false,replacementPlan=null,rootReplacementPlan=null,rootGeneration3Plan=null}={}){
+export async function readSuccessorResultRegistry({client,config,terminal=false,allowReconciledFixture=false,allowNoEffectFixture=false,replacementPlan=null,rootReplacementPlan=null,rootGeneration3Plan=null,rootContinuationState=null}={}){
  const rootReadOnly=rootReplacementPlan!==null,rootGeneration3=rootGeneration3Plan!==null;
  if(rootGeneration3){
   if(rootReadOnly||replacementPlan||allowReconciledFixture)DENY('GENERATION3_ROOT_READ_ONLY');
@@ -320,7 +337,7 @@ export async function readSuccessorResultRegistry({client,config,terminal=false,
   if(rootReadOnly)await requireReplacementAckObserverScope(client);
   else if(replacementPlan?.identity?.generation===3)await requireGeneration3ObserverScope(client);
   else if(replacementPlan)await requireReplacementLifecycleObserverScopeFixture(client,replacementPlan.fixtureObserverPolicySha);else await requireSuccessorObserverScope(client);
-  const s=await load(client,config,{terminal,allowReconciledFixture:allowReconciledFixture===true,allowNoEffectFixture,replacementPlan,rootReadOnly,rootGeneration3});
+  const s=await load(client,config,{terminal,allowReconciledFixture:allowReconciledFixture===true,allowNoEffectFixture,replacementPlan,rootReadOnly,rootGeneration3,continuationState:rootContinuationState});
   phase(s,terminal?8:6);
   const p=s.proofs;
   initialBinding(s.plan,s.events[0],s.events[1],replacementPlan,rootReadOnly);
@@ -329,7 +346,7 @@ export async function readSuccessorResultRegistry({client,config,terminal=false,
    exclusionSha256:s.plan.payload.exclusionSha256,candidateSha:s.plan.payload.candidateSha,
    failureProof:p.failure,solutionProof:p.solution,executionProof:p.execution,
    resultReceiptId:p.execution.resultReceiptId,callbackId:s.s.callbackId,summaryHash:evidenceHash(s.j.result_summary),
-   eventCount:s.events.length,...(s.continued?{physicalEventCount:s.rawEvents.length}:{}),dbObservedAt:(await clock(client)).toISOString(),
+   eventCount:s.events.length,...(s.continued?{physicalEventCount:s.rawEvents.length}:{}),...(s.continuationHistory?{continuationContext:s.continuationHistory.continuationContext,continuationBindingSha256:s.continuationHistory.continuationBindingSha256}:{}),dbObservedAt:(await clock(client)).toISOString(),
    independentDbAuthenticated:false,grantsClaim:false,grantsExecution:false,grantsAck:false};
   if(rootGeneration3){
    const l=await readGeneration3ConsumptionInTransaction(client,s.plan.reservationSha256),e=s.events[0];
@@ -388,13 +405,14 @@ export function assertReplacementLockedRefresh({before,after,lockedStatus,locked
 }
 // Structural compare under writer row lock. Authentication is performed
 // by the caller using the fixed-root checkpoint WeakSet, not this helper.
-export function assertGeneration3LockedCheckpoint({before,after,lockedStatus,lockedEventCount,lockedReceiptId,lockedReservationHash}={}){
+export function assertGeneration3LockedCheckpoint({before,after,lockedStatus,lockedEventCount,lockedReceiptId,lockedReservationHash,lockedPhysicalEventCount}={}){
  if(!before||!after||!same(before.reservation,after.reservation)||
  before.state.status!==after.state.status||before.state.eventCount!==after.state.eventCount||
  before.state.physicalEventCount!==after.state.physicalEventCount||
  before.state.continuationBindingSha256!==after.state.continuationBindingSha256||
  !same(before.state.continuationContext??null,after.state.continuationContext??null)||
  after.state.status!==lockedStatus||after.state.eventCount!==lockedEventCount||
+ (after.state.physicalEventCount!==undefined&&after.state.physicalEventCount!==lockedPhysicalEventCount)||
  after.reservation.receiptId!==lockedReceiptId||after.reservation.reservationSha256!==lockedReservationHash||
  before.custody.exclusionSha256!==after.custody.exclusionSha256||
  before.reviewEvidenceSha256!==after.reviewEvidenceSha256)DENY('GENERATION3_LOCKED_CHECKPOINT_CHANGED');
@@ -420,13 +438,13 @@ function createLifecycle({client,config,consentReadback,refreshConsentReadback,a
  const write=(fn,readOnly=false)=>{
  if(live&&!readOnly&&!(liveGeneration3?isGeneration3RuntimeEnabled():isB00106SuccessorExecutionEnabled()))DENY('EXECUTION_DEFAULT_OFF');
  return tx(client,async c=>{
-  const s=await load(c,config,{lock:true,terminal:true,allowReconciledFixture:!live&&allowReconciledFixture===true,allowNoEffectFixture,replacementPlan,liveReplacement,liveGeneration3});
+  const s=await load(c,config,{lock:true,terminal:true,allowReconciledFixture:!live&&allowReconciledFixture===true,allowNoEffectFixture,replacementPlan,liveReplacement,liveGeneration3,continuationState:liveGeneration3?authority.state:null});
   if(liveGeneration3){
    // Refresh independently after the parent/child/archive rows are locked.
    // A checkpoint fetched before the lock can expire or refer to another phase.
    const a=requireB00106Generation3OperationalCheckpoint(await readB00106Generation3OperationalCheckpoint());
    authority=assertGeneration3LockedCheckpoint({before:authority,after:a,lockedStatus:s.j.status,
-    lockedEventCount:s.events.length,lockedReceiptId:s.events[0].id,lockedReservationHash:s.plan.reservationSha256});
+    lockedEventCount:s.events.length,lockedPhysicalEventCount:s.continued?s.rawEvents.length:undefined,lockedReceiptId:s.events[0].id,lockedReservationHash:s.plan.reservationSha256});
    const l=await readGeneration3LockedLedger(c,s.plan);
    if(l.approvalPr!==a.state.approvalPr||l.approvalHead!==a.state.approvalHead||l.deadline!==a.state.deadline||
     l.priorDispositionEventId!==a.state.priorDispositionEventId||l.priorDispositionSha256!==a.state.priorDispositionSha256)DENY('GENERATION3_LOCKED_LEDGER_CHANGED');

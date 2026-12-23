@@ -89,3 +89,14 @@ Remaining implementation in this same draft before requesting review:
 The reconciliation CLI remains subject to existing exact reviewed-source gate;
 this draft does not extend it or deploy code. No new reservation is allowed.
 No evidence of live JOB-05 or Final ACK PASS is asserted here.
+
+Post-transition observer and receiver integration (source only): the persisted
+continuation receipt must bind the exact authenticated review and original
+exclusion. The observer and locked writer independently validate physical
+history before projecting logical events; original reservation and prior claim
+remain in the immutable audit history. The root receiver selects the distinct
+`initial-continuation.json` archive and binds the receipt, continuation context,
+physical count (8 at ACK admission, 10 at terminal readback), and logical count
+into checkpoint validation. This does not enable live producer transport,
+renew consent or custody, or substitute for runtime JOB-05/Final ACK evidence.
+The coordinator live handoff and exact reviewed release remain outstanding.

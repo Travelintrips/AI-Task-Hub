@@ -68,3 +68,22 @@ export function assertGeneration3ContinuationLockedAdmission({before,after,plan,
  job.result_summary!==null||job.callback_id!==null||job.callback_received_at!==null||job.result_verified_at!==null)deny('LOCKED_CLAIM_CHANGED');
  return r;
 }
+
+// A committed disposition must refer to the very same exact reviewed scope.
+// Once appended, the digest is reconstructed from the independent ledger,
+// not supplied by an HTTP caller or chosen from a different receipt.
+export function inspectPersistedGeneration3ContinuationReceipt(r,review,exclusionSha256){
+ const exactKeys=['kind','fixtureOnly','independentOriginAuthenticated','successorId','reservationSha256','reservationReceiptId',
+ 'oldClaimReceiptId','oldLeaseFenceHash','oldLeaseExpiresAt','nativeRunId','nativeCaptureSha256','nativeBundleSha256','sourcePairSha256',
+ 'sourceCommit','commandExecuted','qaArtifactAbsent','continuationScopeSha256','continuationReviewEvidenceSha256','reviewedCandidateSha','reviewedMergeSha','exclusionSha256','deadline',...Object.keys(grants)];
+ if(!r||!same(Object.keys(r).sort(),exactKeys.sort())||r.kind!=='B00106_G3_NATIVE_NOEFFECT_DISPOSITION_V1'||r.fixtureOnly!==false||
+ r.independentOriginAuthenticated!==false||r.successorId!==scope.successorId||r.reservationSha256!==scope.reservationSha256||
+ r.reservationReceiptId!==scope.reservationReceiptId||!uuid(r.oldClaimReceiptId)||r.oldClaimReceiptId===r.reservationReceiptId||!hex(r.oldLeaseFenceHash)||
+ r.oldLeaseExpiresAt!=='2026-12-23T10:42:23.229Z'||r.nativeRunId!=='915d4d1b-6276-4bab-9030-cfee6807056c'||
+ r.nativeCaptureSha256!==scope.nativeCaptureSha256||r.nativeBundleSha256!==scope.nativeBundleSha256||r.sourcePairSha256!==scope.sourcePairSha256||
+ r.sourceCommit!==scope.historicalCandidate||r.commandExecuted!==false||r.qaArtifactAbsent!==true||!ng(r)||
+ review?.githubReadAuthenticated!==true||review.scopeSha256!==evidenceHash(continuationScopeBytes())||r.continuationScopeSha256!==review.scopeSha256||
+ r.continuationReviewEvidenceSha256!==review.reviewEvidenceSha256||r.reviewedCandidateSha!==review.candidateSha||
+ r.reviewedMergeSha!==review.mergeSha||r.exclusionSha256!==exclusionSha256||!hex(exclusionSha256)||r.deadline!==scope.deadline||review.deadline!==scope.deadline)deny('PERSISTED_RECEIPT_CHANGED');
+ return Object.freeze({reservationSha256:r.reservationSha256,receiptId:r.reservationReceiptId,noEffectReceiptSha256:evidenceHash(r)});
+}

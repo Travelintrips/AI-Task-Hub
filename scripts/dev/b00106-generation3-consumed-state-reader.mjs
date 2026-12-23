@@ -6,6 +6,8 @@ import {generation3RootObserverConfigured} from '../../artifacts/api-server/src/
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {G3_CONSUMED_LEDGER_SQL,readGeneration3ConsumptionInTransaction} from '../../artifacts/api-server/src/lib/b00106-generation3-consumed-ledger.mjs';
 import {G3_PRIOR_CLAIM_FENCE_SQL,inspectExactGeneration3PriorClaim} from '../../artifacts/api-server/src/lib/b00106-generation3-prior-claim.mjs';
+import {inspectPersistedGeneration3ContinuationReceipt} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-admission.mjs';
+import {generation3ContinuationReviewSettings,readGeneration3ContinuationReview} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-review.mjs';
 import {inspectGeneration3ContinuationHistory} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-history.mjs';
 import {inspectGeneration3LifecyclePlan} from '../../artifacts/api-server/src/lib/b00106-generation3-lifecycle-binding.mjs';
 import {requireGeneration3ObserverScope} from '../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs';
@@ -63,7 +65,7 @@ export function inspectGeneration3ConsumedState(row,ledger,plan,options,terminal
  reservationSha256:plan.reservationSha256,receiptId:plan.receiptId,priorDispositionEventId:p.priorDispositionEventId,
  priorDispositionSha256:p.priorDispositionSha256,priorR11LedgerSha256:p.priorR11LedgerSha256,approvalPr:ledger.approvalPr,
  approvalHead:ledger.approvalHead,deadline:ledger.deadline,eventCount:row.eventCount,status:row.status,batchStatus:row.batchStatus,
- ...(continuationHistory?{physicalEventCount:continuationHistory.physicalEventCount,continuationContext:continuationHistory.continuationContext,continuationBindingSha256:continuationHistory.continuationBindingSha256}:{}),
+ ...(continuationHistory?{physicalEventCount:continuationHistory.physicalEventCount,continuationContext:continuationHistory.continuationContext,continuationBindingSha256:continuationHistory.continuationBindingSha256,...(continuationHistory.continuationReceipt?{continuationReceipt:continuationHistory.continuationReceipt}:{})}:{}),
  nextStatus:row.nextStatus,observedAt:new Date(row.observedAt).toISOString(),scopePolicyVerified:true,ledgerRlsVerified:true,
  independentDbAuthenticated:false,rootCustodyVerified:false,...noGrants});
 }
@@ -80,12 +82,18 @@ export async function readGeneration3ConsumedStateInTransaction(client,options,t
   const fence=one(await client.query(G3_PRIOR_CLAIM_FENCE_SQL,[i.bridgeJobId]));
   priorClaim=inspectExactGeneration3PriorClaim({plan,row:state,events,leaseFenceHash:fence.leaseFenceHash});
  }
- if(options.continuationExpected&&state.eventCount>=4){
+ if((options.continuationReview||options.continuationExpected)&&state.eventCount>=4){
   // Read only under the SAME scoped observer transaction; no lease token,
   // new database role, write or caller-specified job identity.
   const events=(await client.query('SELECT id::text,event_id,kind,sender,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 ORDER BY received_at,id LIMIT 11',[i.bridgeJobId])).rows;
-  if(events[2]?.kind==='B00106_G3_INITIAL_NO_EFFECT_DISPOSITION')
-   continuationHistory=inspectGeneration3ContinuationHistory({plan,events,row:state,noEffectReceiptSha256:options.continuationExpected.noEffectReceiptSha256});
+  if(events[2]?.kind==='B00106_G3_INITIAL_NO_EFFECT_DISPOSITION'){
+   const receipt=events[2].payload?.receipt;
+   const expected=options.continuationReview?inspectPersistedGeneration3ContinuationReceipt(receipt,options.continuationReview,plan.payload.exclusionSha256):options.continuationExpected;
+   if(options.continuationExpected&&expected.noEffectReceiptSha256!==options.continuationExpected.noEffectReceiptSha256)deny('CONTINUATION_RECEIPT');
+   options={...options,continuationExpected:expected};
+   continuationHistory=inspectGeneration3ContinuationHistory({plan,events,row:state,noEffectReceiptSha256:expected.noEffectReceiptSha256});
+   if(options.continuationReview)continuationHistory={...continuationHistory,continuationReceipt:receipt};
+  }
  }
  return Object.freeze({state:inspectGeneration3ConsumedState(state,ledger,plan,options,terminal,Date.now(),continuationHistory),reservation:plan,...(priorClaim?{priorClaim}:{})});
 }
@@ -111,6 +119,9 @@ async function readAuthenticatedConsumed(terminal,priorClaimReadback){
  await readGeneration3RepairReview();const review=await readIndependentDevHoldReview(opts);
  if(review.reviewer?.toLowerCase()!=='bizportal')deny('OWNER_REVIEW');
  const options={candidateSha:opts.candidateSha,mergeSha:opts.expectedMergeSha,consentPr:Number(e.B00106_GENERATION3_CONSENT_PR),consentHead:e.B00106_GENERATION3_CONSENT_HEAD,deadline:e.B00106_GENERATION3_CONSENT_DEADLINE,...(priorClaimReadback?{priorClaimReadback:true}:{})};
+ const continuationSettings=generation3ContinuationReviewSettings(e);
+ if(continuationSettings===false)deny('CONTINUATION_REVIEW_CONFIG');
+ if(continuationSettings){options.continuationReview=await readGeneration3ContinuationReview();}
  const c=await connectAuthenticatedB00106ObserverClient();let begun=false;
  try{
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;await c.query("SET LOCAL TIME ZONE 'UTC'");
@@ -136,6 +147,9 @@ export async function readAuthenticatedGeneration3OperationalCheckpoint(){
  if(review.reviewer?.toLowerCase()!=='bizportal')deny('OWNER_REVIEW');
  const custody=await readGeneration3RecoveryCustody();
  const options={candidateSha:settings.review.candidateSha,mergeSha:settings.review.expectedMergeSha,consentPr:settings.consent.prNumber,consentHead:settings.consent.approvalHead,deadline:settings.consent.deadline};
+ const continuationSettings=generation3ContinuationReviewSettings(e);
+ if(continuationSettings===false)deny('CONTINUATION_REVIEW_CONFIG');
+ if(continuationSettings){options.continuationReview=await readGeneration3ContinuationReview();}
  const c=await connectAuthenticatedB00106ObserverClient();let begun=false;
  try{
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;await c.query("SET LOCAL TIME ZONE 'UTC'");
@@ -145,6 +159,6 @@ export async function readAuthenticatedGeneration3OperationalCheckpoint(){
   const proof={kind:'B00106_GENERATION3_OPERATIONAL_CHECKPOINT_V1',environment:'CST-DEV',generation:3,
    state:{...state,independentDbAuthenticated:true},reservation,custody,reviewEvidenceSha256:evidenceHash(review),
    candidateSha:options.candidateSha,mergeSha:options.mergeSha,...noGrants};
-  return inspectGeneration3OperationalCheckpoint(proof,settings,evidenceHash(review));
+  return inspectGeneration3OperationalCheckpoint(proof,{...settings,...(options.continuationReview?{continuationReview:options.continuationReview}:{})},evidenceHash(review));
  }finally{if(begun)await c.query('ROLLBACK').catch(()=>{});await c.end()}
 }

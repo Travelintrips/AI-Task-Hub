@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {generation3ContinuationNamespace} from './b00106-generation3-forward-source.mjs';
+import {inspectGeneration3ReceiverCheckpoint,assertGeneration3ReceiverBindsCurrentState} from './b00106-generation3-receiver-checkpoint.mjs';
+import {assertGeneration3LockedCheckpoint} from './b00106-successor-lifecycle.mjs';
 import {randomUUID} from 'node:crypto';
 import {generation3Identity} from './b00106-generation3-identity.mjs';
 import {CLICK_KIND} from './b00106-generation3-click-review.mjs';
 import {evidenceHash} from './b00106-openai-solution.mjs';
 import {G3_CONTINUATION_SCOPE as s,continuationScopeBytes} from './b00106-generation3-continuation-review.mjs';
-import {buildGeneration3ContinuationAdmission,inspectGeneration3ContinuationAdmission,assertGeneration3ContinuationLockedAdmission} from './b00106-generation3-continuation-admission.mjs';
+import {buildGeneration3ContinuationAdmission,inspectGeneration3ContinuationAdmission,assertGeneration3ContinuationLockedAdmission,inspectPersistedGeneration3ContinuationReceipt} from './b00106-generation3-continuation-admission.mjs';
 import {readB00106Generation3ContinuationAdmission,requireB00106Generation3ContinuationAdmission,checkpointBodyLimit} from './b00106-successor-checkpoint-client.mjs';
 import {readAuthenticatedGeneration3ContinuationAdmission} from '../../../../scripts/dev/b00106-generation3-continuation-admission-root.mjs';
 const grants={grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false};
@@ -67,4 +70,39 @@ test('locked continuation compares the fresh admitted receipt to the exact exist
  for(const patch of [{events:[...events,events[1]]},{after:{...after,receiptSha256:'b'.repeat(64)}},{job:{...job,lease_token:randomUUID()}},
  {job:{...job,result_summary:'changed'}},{job:{...job,lease_until:stamp(1000)}},{at:s.deadline}])
   assert.throws(()=>assertGeneration3ContinuationLockedAdmission({...input,...patch}),/B00106_/);
+});
+
+test('persisted reviewed receipt selects exact continuation digest; rejects altered scope or substituted review',()=>{
+ const v=fixture(),p=buildGeneration3ContinuationAdmission(v);
+ const expected=inspectPersistedGeneration3ContinuationReceipt(p.receipt,v.review,v.custody.exclusionSha256);
+ assert.equal(expected.noEffectReceiptSha256,p.receiptSha256);
+ for(const patch of [{nativeCaptureSha256:'b'.repeat(64)},{reviewedMergeSha:'c'.repeat(40)},{oldLeaseExpiresAt:stamp(-1000)},{grantsExecution:true},{extra:true}])
+ assert.throws(()=>inspectPersistedGeneration3ContinuationReceipt({...p.receipt,...patch},v.review,v.custody.exclusionSha256),/PERSISTED_RECEIPT_CHANGED/);
+ assert.throws(()=>inspectPersistedGeneration3ContinuationReceipt(p.receipt,{...v.review,reviewEvidenceSha256:'c'.repeat(64)},v.custody.exclusionSha256),/PERSISTED_RECEIPT_CHANGED/);
+});
+test('receiver binds exact reviewed continuation at 8 physical events, terminal at 10, and lock cannot hide two events',()=>{
+ const v=fixture(),a=buildGeneration3ContinuationAdmission(v),i=generation3Identity(),r=a.receipt;
+ const context={reservationSha256:r.reservationSha256,receiptId:r.reservationReceiptId,oldClaimReceiptId:r.oldClaimReceiptId,newClaimReceiptId:randomUUID(),
+ oldLeaseFenceHash:r.oldLeaseFenceHash,newLeaseFenceHash:'c'.repeat(64),noEffectReceiptSha256:a.receiptSha256};
+ const n=generation3ContinuationNamespace(context);
+ const settings={review:{candidateSha:'1'.repeat(40),expectedMergeSha:'2'.repeat(40)},consent:{deadline:s.deadline},continuationReview:v.review},config={sourceCommit:settings.review.candidateSha};
+ const phaseBundleSha256={initial:h,solve:h,execute:h},priorDispositionEventId=randomUUID(),resultReceiptId=randomUUID();
+ const p={kind:'B00106_GENERATION3_RECEIVER_READBACK_V3',generation:3,environment:'CST-DEV',successorId:i.bridgeJobId,parentBridgeId:i.parentBridgeId,
+ candidateSha:settings.review.candidateSha,mergeSha:settings.review.expectedMergeSha,configSha256:evidenceHash(config),exclusionSha256:h,reservationSha256:r.reservationSha256,
+ priorDispositionEventId,priorDispositionSha256:h,phaseBundleSha256,archiveManifestSha256:evidenceHash(phaseBundleSha256),adminReceiptSha256:h,
+ failureProofHash:h,solutionProofHash:h,executionProofHash:h,resultReceiptId,callbackId:i.callbackId,summaryHash:h,observedAt:stamp(-100),
+ independentDbAuthenticated:true,rootCustodyVerified:true,nativeAndQaCrossMatched:true,syntheticNativeAllowed:false,
+ continuationContext:context,continuationReceipt:r,continuationBindingSha256:n.bindingSha256,physicalEventCount:8,...grants};
+ const cp={reservation:{receiptId:context.receiptId,reservationSha256:r.reservationSha256,payload:{priorDispositionEventId,priorDispositionSha256:h,exclusionSha256:h,candidateSha:p.candidateSha,mergeSha:p.mergeSha}},
+ state:{status:'WAITING_FOR_ACK',eventCount:6,physicalEventCount:8,continuationReceipt:r,continuationContext:context,continuationBindingSha256:n.bindingSha256},custody:{exclusionSha256:h},reviewEvidenceSha256:h};
+ const proof=inspectGeneration3ReceiverCheckpoint(p,settings,config,false,now);
+ assert.equal(assertGeneration3ReceiverBindsCurrentState(proof,cp,now),proof);
+ const lock={before:cp,after:structuredClone(cp),lockedStatus:'WAITING_FOR_ACK',lockedEventCount:6,lockedPhysicalEventCount:8,lockedReceiptId:context.receiptId,lockedReservationHash:r.reservationSha256};
+ assert.equal(assertGeneration3LockedCheckpoint(lock),lock.after);
+ assert.throws(()=>assertGeneration3LockedCheckpoint({...lock,lockedPhysicalEventCount:6}),/LOCKED_CHECKPOINT_CHANGED/);
+ assert.throws(()=>inspectGeneration3ReceiverCheckpoint({...p,physicalEventCount:6},settings,config,false,now),/B00106_/);
+ assert.throws(()=>inspectGeneration3ReceiverCheckpoint(p,{...settings,continuationReview:undefined},config,false,now),/B00106_/);
+ assert.throws(()=>assertGeneration3ReceiverBindsCurrentState(proof,{...cp,state:{...cp.state,physicalEventCount:6}},now),/B00106_/);
+ const final={...p,kind:'B00106_GENERATION3_FINAL_READBACK_V3',physicalEventCount:10,ackReceiptId:randomUUID(),acceptanceReceiptId:randomUUID(),acceptanceProofHash:h,bridgeStatus:'COMPLETED',logicalStatus:'PASS',eventCount:8};
+ assert.equal(inspectGeneration3ReceiverCheckpoint(final,settings,config,true,now).physicalEventCount,10);
 });
