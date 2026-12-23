@@ -1,5 +1,7 @@
 import {inspectGeneration3ReservationCheckpoint} from './b00106-generation3-reservation-checkpoint.mjs';
 import {inspectGeneration3ReceiverCheckpoint,assertGeneration3ReceiverBindsCurrentState} from './b00106-generation3-receiver-checkpoint.mjs';
+import {generation3ContinuationReviewSettings,readGeneration3ContinuationReview} from './b00106-generation3-continuation-review.mjs';
+import {inspectGeneration3ContinuationAdmission} from './b00106-generation3-continuation-admission.mjs';
 import {inspectGeneration3OperationalCheckpoint} from './b00106-generation3-operational-checkpoint.mjs';
 import {isGeneration3RuntimeEnabled,generation3RuntimeSettings,generation3NativeConfig} from './b00106-generation3-runtime-gate.mjs';
 import {inspectGeneration3ObserverCheckpoint} from './b00106-generation3-observer-checkpoint.mjs';
@@ -66,7 +68,7 @@ async function secureSocket(){
 // V2 reserves a larger, strictly validated proof. Bound only these two
 // fixed endpoints, retain the previous bounds for every other proof.
 export function checkpointBodyLimit(path){
- return ['/v1/replacement-blocked-reservation','/v1/replacement-state-checkpoint','/v1/generation3-operational-checkpoint','/v1/generation3-reservation-checkpoint'].includes(path)?16384:8192;
+ return ['/v1/replacement-blocked-reservation','/v1/replacement-state-checkpoint','/v1/generation3-operational-checkpoint','/v1/generation3-continuation-admission','/v1/generation3-reservation-checkpoint'].includes(path)?16384:8192;
 }
 export function readCheckpointBody(res,path){
  return new Promise((resolve,reject)=>{
@@ -81,10 +83,10 @@ export function readCheckpointBody(res,path){
  });
 }
 function read(path='/v1/successor-checkpoint'){
- if(!['/v1/successor-checkpoint','/v1/successor-receiver','/v1/successor-final-readback','/v1/replacement-otp-checkpoint','/v1/replacement-state-checkpoint','/v1/replacement-blocked-reservation','/v1/replacement-receiver','/v1/replacement-final-readback','/v1/generation3-disposition','/v1/generation3-operational-checkpoint','/v1/generation3-reservation-checkpoint','/v1/generation3-receiver','/v1/generation3-final-readback'].includes(path))deny('FIXED_SOCKET_PATH_REQUIRED');
+ if(!['/v1/successor-checkpoint','/v1/successor-receiver','/v1/successor-final-readback','/v1/replacement-otp-checkpoint','/v1/replacement-state-checkpoint','/v1/replacement-blocked-reservation','/v1/replacement-receiver','/v1/replacement-final-readback','/v1/generation3-disposition','/v1/generation3-operational-checkpoint','/v1/generation3-continuation-admission','/v1/generation3-reservation-checkpoint','/v1/generation3-receiver','/v1/generation3-final-readback'].includes(path))deny('FIXED_SOCKET_PATH_REQUIRED');
  return new Promise((resolve,reject)=>{
   const req=request({socketPath:SOCKET,path,method:'GET',
-   headers:{Accept:'application/json',Connection:'close'},signal:AbortSignal.timeout(10000)},res=>{
+   headers:{Accept:'application/json',Connection:'close'},signal:AbortSignal.timeout(path==='/v1/generation3-continuation-admission'?45000:10000)},res=>{
    if(res.statusCode!==200){res.resume();reject(Error('B00106_SUCCESSOR_CHECKPOINT_UNAVAILABLE'));return}
    readCheckpointBody(res,path).then(resolve,reject);
   });
@@ -402,6 +404,25 @@ export function requireB00106Generation3Disposition(p,now=Date.now()){
 
 // No caller-supplied observer, plan, credentials, scope or timestamp at
 // admission. Even a byte-identical copied proof cannot pass this WeakSet.
+const g3ContinuationAdmitted=new WeakSet();
+function requireContinuationRelease(p){
+ const settings=generation3ContinuationReviewSettings(process.env);
+ if(!settings||p.review.candidateSha!==settings.candidateSha||p.review.mergeSha!==settings.expectedMergeSha)deny('GENERATION3_CONTINUATION_REVIEW_CHANGED');
+}
+export async function readB00106Generation3ContinuationAdmission(){
+ if(arguments.length!==0||!isGeneration3RuntimeEnabled()||!generation3ContinuationReviewSettings(process.env))deny('GENERATION3_CONTINUATION_DEFAULT_OFF');
+ const review=await readGeneration3ContinuationReview();
+ await secureSocket();
+ const p=inspectGeneration3ContinuationAdmission(await read('/v1/generation3-continuation-admission'),review);
+ await secureSocket();
+ if(!isGeneration3RuntimeEnabled()||!generation3ContinuationReviewSettings(process.env))deny('GENERATION3_CONTINUATION_DEFAULT_OFF');
+ requireContinuationRelease(p);g3ContinuationAdmitted.add(p);return p;
+}
+export function requireB00106Generation3ContinuationAdmission(p){
+ if(arguments.length!==1||!isGeneration3RuntimeEnabled()||!generation3ContinuationReviewSettings(process.env)||!g3ContinuationAdmitted.has(p))deny('GENERATION3_CONTINUATION_AUTHENTICATED_REQUIRED');
+ requireContinuationRelease(p);inspectGeneration3ContinuationAdmission(p,p.review);
+ return p;
+}
 const g3OperationalAdmitted=new WeakSet();
 export async function readB00106Generation3OperationalCheckpoint(){
  if(arguments.length!==0||!isGeneration3RuntimeEnabled())deny('GENERATION3_RUNTIME_DEFAULT_OFF');

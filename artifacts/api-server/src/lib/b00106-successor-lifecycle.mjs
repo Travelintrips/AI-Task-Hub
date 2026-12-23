@@ -24,8 +24,9 @@ import {requireGeneration3ObserverScope} from './b00106-successor-observer-scope
 import {inspectGeneration3LifecyclePlan} from './b00106-generation3-lifecycle-binding.mjs';
 import {G3_CONSUMED_LEDGER_SQL,inspectGeneration3ConsumedLedger,readGeneration3ConsumptionInTransaction} from './b00106-generation3-consumed-ledger.mjs';
 import {isGeneration3RuntimeEnabled,generation3NativeConfig,generation3RootObserverConfigured} from './b00106-generation3-runtime-gate.mjs';
+import {assertGeneration3ContinuationLockedAdmission} from './b00106-generation3-continuation-admission.mjs';
 import {requireGeneration3RuntimeWriter} from './b00106-generation3-runtime-db.mjs';
-import {readB00106Generation3OperationalCheckpoint,requireB00106Generation3OperationalCheckpoint,requireB00106Generation3ReceiverProof} from './b00106-successor-checkpoint-client.mjs';
+import {readB00106Generation3OperationalCheckpoint,requireB00106Generation3OperationalCheckpoint,requireB00106Generation3ReceiverProof,readB00106Generation3ContinuationAdmission,requireB00106Generation3ContinuationAdmission} from './b00106-successor-checkpoint-client.mjs';
 import {requireCurrentSuccessorAuthorization,requireB00106SuccessorReceiverProof,requireCurrentReplacementStateAuthorization,requireB00106ReplacementReceiverProof} from './b00106-successor-checkpoint-client.mjs';
 import {isB00106SuccessorLifecycleEnabled,isB00106SuccessorExecutionEnabled,isB00106ReplacementLiveEnabled} from './b00106-successor-runtime-gate.mjs';
 const DENY=code=>{throw Error('B00106_SUCCESSOR_LIFECYCLE_'+code)};
@@ -533,6 +534,25 @@ function createLifecycle({client,config,consentReadback,refreshConsentReadback,a
   claimInitial:()=>write((c,s,at)=>claim(c,s,at,false)),
   // Disposable integration only. One transaction appends the disposition and
   // the continuation lease under the existing reservation row lock.
+  continueInitialNoEffectLive:admission=>write(async(c,s,at)=>{
+   if(!liveGeneration3||!live||allowNoEffectFixture)DENY('G3_NOEFFECT_LIVE_DEFAULT_OFF');
+   const before=requireB00106Generation3ContinuationAdmission(admission);
+   phase(s,2);
+   const after=requireB00106Generation3ContinuationAdmission(await readB00106Generation3ContinuationAdmission());
+   const current=await clock(c);
+   const receipt=assertGeneration3ContinuationLockedAdmission({before,after,plan:s.plan,events:s.rawEvents,job:s.j,at:current});
+   const digest=evidenceHash(receipt),leaseUntil=leaseDeadline(current,false);
+   requireGeneration3Window(s.plan,current,leaseUntil);
+   if(!await observerCoversLease(c,leaseUntil))DENY('OBSERVER_WINDOW_INSUFFICIENT');
+   const old=s.events[1],dispositionId=await insert(c,s,{eventId:'b00106-g3-noeffect:'+old.id,kind:G3_NOEFFECT,sender:RECONCILED_FIXTURE_SENDER,at:current,payload:{receipt,receiptSha256:digest}});
+   const token=randomUUID(),task=one(await c.query("UPDATE ai_task_bridge.jobs SET lease_token=$2,lease_until=$3,updated_at=$4 WHERE id=$1 AND lease_token=$5 AND lease_until<clock_timestamp() AND status='RUNNING' RETURNING id,status,owner,lease_token,lease_until",[s.j.id,token,leaseUntil,current,s.j.lease_token]));
+   const id=await insert(c,s,{eventId:'b00106-g3-noeffect-claimed:'+old.id,kind:'JOB_CLAIMED',sender:B006_WORKER,at:current,
+    payload:{candidateSha:config.sourceCommit,reservationSha256:s.plan.reservationSha256,leaseFenceHash:evidenceHash(token),initial:true,
+     reservationReceiptId:s.events[0].id,confirmationRecordSha256:s.plan.payload.priorConfirmationRecordSha256,
+     noEffectDispositionId:dispositionId,noEffectReceiptSha256:digest}});
+   requireB00106Generation3ContinuationAdmission(after);
+   return {accepted:true,fixtureOnly:false,reservationSha256:s.plan.reservationSha256,dispositionId,claimReceiptId:id,task:{...task,lease_until:new Date(task.lease_until).toISOString()}};
+  }),
   continueInitialNoEffect:receipt=>write(async(c,s,at)=>{
    if(live||!allowNoEffectFixture)DENY('G3_NOEFFECT_FIXTURE_ONLY');
    requireNoEffectFixture(s.plan);phase(s,2);

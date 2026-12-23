@@ -69,6 +69,13 @@ Remaining implementation in this same draft before requesting review:
   source review file; exact current Owner review, candidate and merge CI,
   #573 base, immutable scope and original deadline are required by the new
   reader. Source approval does not independently grant execution.
+- Existing root socket now exposes a fixed, read-only continuation admission
+  projection after exact review, current R11 custody, and native/DB binding.
+  The client uses separate WeakSet admission and an immutable receipt digest.
+  A live lifecycle method is source-wired to recheck admission under the
+  existing row locks before one atomic disposition plus lease rotation. It
+  is intentionally not mounted on producer transport until downstream live
+  history and ACK paths are complete; original fixture remains isolated.
 - Finish reviewed live scope admission, root custody selection, coordinator
   live writer/receiver integration together. The fixture coordinator now journals
   the original state/receipt digest before one POST, independently checks the
