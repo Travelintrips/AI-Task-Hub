@@ -77,6 +77,24 @@ class RuntimePlanner(unittest.TestCase):
             with self.assertRaises(m.Hold): m.validate_hold_env(BASE,{**target,m.G3_RESERVE_FLAG:"true"},g3_delta=delta)
             with self.assertRaises(m.Hold):m.g3_lane_transition(BASE,target,None,None,None,historical,old,release,release["mergeSha"],release["mergeSha"])
             self.assertEqual(m.g3_lane_transition(target,BASE,None,None,historical,None,release,{},release["mergeSha"],"f"*40),delta)
+            previous={**release,"candidateSha":"e7425dea8a04639eb309b60576b4da6b0001dba1","mergeSha":m.G3_TRANSPORT_RECOVERY_BASE,
+                 m.G3_RENEWAL_FIELD:{**renewal,"approvalHead":"5e1857d429443054756a1f0af9260e0f3b4cf477",
+                 "statement":{**statement,"reviewedReleaseHead":"e7425dea8a04639eb309b60576b4da6b0001dba1","reviewedReleaseMerge":m.G3_TRANSPORT_RECOVERY_BASE}}}
+            previous_target={**target,**m.g3_renewal_env_pins(previous)}
+            recovery={**release,"prNumber":577,"candidateSha":"d"*40,"mergeSha":"e"*40,"priorMergeSha":m.G3_TRANSPORT_RECOVERY_BASE}
+            recovery[m.G3_RENEWAL_FIELD]={**renewal,"consentPrNumber":578,"statement":{**statement,"reviewedReleasePr":577,
+                "reviewedReleaseHead":recovery["candidateSha"],"reviewedReleaseMerge":recovery["mergeSha"],
+                "transportRecovery":m.G3_TRANSPORT_RECOVERY_SCOPE}}
+            self.assertEqual(m.validate_g3_renewal_release(recovery),historical)
+            recovery_target={**target,**m.g3_renewal_env_pins(recovery)}
+            m.g3_runtime_env(recovery_target,historical,recovery)
+            self.assertEqual(m.g3_lane_transition(previous_target,recovery_target,None,None,historical,historical,previous,recovery,
+                  previous["mergeSha"],recovery["mergeSha"]),m.G3_RENEWAL_KEYS)
+            for operation in (
+                lambda: m.validate_g3_renewal_release({**recovery,m.G3_RENEWAL_FIELD:{**recovery[m.G3_RENEWAL_FIELD],"statement":statement}}),
+                lambda: m.g3_lane_transition(previous_target,recovery_target,None,None,historical,historical,{**previous,"prNumber":574},recovery,previous["mergeSha"],recovery["mergeSha"]),
+                lambda: m.g3_lane_transition(previous_target,recovery_target,None,None,None,historical,previous,recovery,previous["mergeSha"],recovery["mergeSha"])):
+                with self.assertRaises(m.Hold): operation()
             # New renewal verifier, not the expired consent verifier.
             with patch.object(m,"verify_g3_renewal_review") as verify:
                 m.verify_g3_runtime_review(release)

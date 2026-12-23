@@ -617,15 +617,25 @@ G3_CONTINUATION_PRIOR = {"prNumber":574,"candidateSha":"9d2e56791cd4286fe483b491
 G3_REVIEWED_REPAIR = {"prNumber":572,"candidateSha":"7858e50ccd78fd67d0ea828c23f2ede205b82615",
                      "mergeSha":"19a716fa5830c8e48b7b3a76b8f20216f596b7e7"}
 
+G3_TRANSPORT_RECOVERY_BASE = "42016902a78890542b6cbac279989a5fc04acc22"
+G3_TRANSPORT_RECOVERY_SCOPE = {
+    "kind":"CST_DEV_B00106_G3_TRANSPORT_RECOVERY_V1","priorReleasePr":575,"priorConsentPr":576,
+    "priorReleaseMerge":G3_TRANSPORT_RECOVERY_BASE,
+    "originalCoordinatorJournalFileSha256":"f8a1f0605e191b83a9776dfeb5f9201583d920c9352d92722c078280b429d836",
+    "originalTransportIntentFileSha256":"7fbcb5b6cc6411a5649bde95e2f57021e9a60965f44936ad500ff26260512b17",
+    "maxRecoveryTransportAttempts":1,"requiresIndependentUncommittedReadback":True,
+    "preserveOriginalJournal":True,"grantsExecution":False}
+
 def validate_g3_renewal_release(release):
     r = release.get(G3_RENEWAL_FIELD)
+    recovery = release.get("priorMergeSha")==G3_TRANSPORT_RECOVERY_BASE
     require(isinstance(r,dict) and set(r)=={"kind","consentPrNumber","approvalHead","statement"}
             and r["kind"]=="CST_DEV_B00106_G3_CONTINUATION_RENEWAL_MANIFEST_V1"
-            and type(release.get("prNumber")) is int and release["prNumber"]>574
+            and type(release.get("prNumber")) is int and (release["prNumber"]>576 if recovery else release["prNumber"]==575)
             and type(r["consentPrNumber"]) is int and r["consentPrNumber"]>release["prNumber"]
             and all(isinstance(x,str) and SHA.fullmatch(x) for x in
                 (r["approvalHead"],release.get("candidateSha"),release.get("mergeSha")))
-            and release.get("priorMergeSha")==G3_CONTINUATION_PRIOR["mergeSha"]
+            and release.get("priorMergeSha") in (G3_CONTINUATION_PRIOR["mergeSha"],G3_TRANSPORT_RECOVERY_BASE)
             and len({r["approvalHead"],release["candidateSha"],release["mergeSha"],release["priorMergeSha"],
                      G3_REPAIR_PRIOR["candidateSha"],G3_REPAIR_PRIOR["mergeSha"],
                      G3_CONTINUATION_PRIOR["candidateSha"],"12a1e2a2d831e912271347c1e8f37ae162505338"})==8,
@@ -652,6 +662,9 @@ def validate_g3_renewal_release(release):
       "reviewedReleasePr":release["prNumber"],"reviewedReleaseHead":release["candidateSha"],
       "reviewedReleaseMerge":release["mergeSha"],"deadline":st["deadline"],"maxAdditionalReservations":0,
       "maxNoEffectContinuations":1,"globalWorkers":False,"productionChanges":False}
+    if recovery:
+        wanted["transportRecovery"]=G3_TRANSPORT_RECOVERY_SCOPE
+        require(release["candidateSha"]!=G3_CONTINUATION_PRIOR["mergeSha"] and release["mergeSha"]!=G3_CONTINUATION_PRIOR["mergeSha"],"G3_RECOVERY_SOURCE")
     require(canonical_digest(st)==canonical_digest(wanted),"G3_RENEWAL_SCOPE")
     return historical
 
@@ -735,7 +748,7 @@ def verify_g3_renewal_review(release):
       if(p.reservation.payload.authorizationManifestSha256!==s.manifestSha256)throw Error('G3_RENEWAL_MANIFEST');"""
     try:
         parents=output("git","show","-s","--format=%P",release["mergeSha"]).decode().split()
-        require(parents==[G3_CONTINUATION_PRIOR["mergeSha"],release["candidateSha"]],"G3_RENEWAL_FORWARD_PARENT")
+        require(parents==[release["priorMergeSha"],release["candidateSha"]],"G3_RENEWAL_FORWARD_PARENT")
         clean={k:v for k,v in os.environ.items() if not k.startswith("B00106_GITHUB_APP_") and not k.startswith(G3_RENEWAL_PREFIX)
                and k not in ("CREDENTIALS_DIRECTORY","NODE_TEST_CONTEXT")}
         clean.update(AUTH_ENV,APP_ENV="development",NODE_ENV="development",CREDENTIALS_DIRECTORY=AUTH_ROOT_DIR)
@@ -871,7 +884,13 @@ def g3_lane_transition(before, after, old_obs, new_obs, old_runtime, new_runtime
         validate_g3_renewal_release(release)
         require(new_runtime is not None and ((running==expected and old_release==release and old_runtime==new_runtime)
                 or (running==G3_CONTINUATION_PRIOR["mergeSha"] and expected==release["mergeSha"]
-                    and old_release is not None and old_release.get("mergeSha")==running and old_runtime is None)),
+                    and old_release is not None and old_release.get("mergeSha")==running and old_runtime is None)
+                or (running==G3_TRANSPORT_RECOVERY_BASE and expected==release["mergeSha"]
+                    and release.get("priorMergeSha")==running and old_renewal and old_runtime==new_runtime
+                    and old_release.get("prNumber")==575 and old_release.get("candidateSha")=="e7425dea8a04639eb309b60576b4da6b0001dba1"
+                    and old_release.get("mergeSha")==running and old_release[G3_RENEWAL_FIELD].get("consentPrNumber")==576
+                    and old_release[G3_RENEWAL_FIELD].get("approvalHead")=="5e1857d429443054756a1f0af9260e0f3b4cf477"
+                    and canonical_digest(old_runtime)==canonical_digest(release.get("b00106Generation3Runtime")))),
                 "G3_RENEWAL_TRANSITION")
         return G3_RENEWAL_KEYS
     repair=release is not None and "b00106Generation3ConsumedRepair" in release

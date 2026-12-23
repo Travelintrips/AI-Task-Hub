@@ -11,7 +11,7 @@ import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-gen
 import {workerInstruction,sourcePlan} from './b00106-openai-solution-orchestration.mjs';
 import {CONFIG,fixtureTask,initialFixture} from './b00106-evidence-fixture.mjs';
 import {openPrivateStore} from './b00105-initial-cli.mjs';
-import {continueGeneration3FixtureLocked,continueGeneration3TransportLocked,inspectGeneration3TransportHandoff} from './b00106-generation3-continuation-coordinator.mjs';
+import {continueGeneration3FixtureLocked,continueGeneration3TransportLocked,inspectGeneration3TransportHandoff,reconcileGeneration3TransportFixtureLocked,G3_TRANSPORT_JOURNAL,G3_TRANSPORT_RECOVERY_QA_JOURNAL} from './b00106-generation3-continuation-coordinator.mjs';
 async function fixture(t){
  const root=await mkdtemp(join(tmpdir(),'g3-sidecar-'));t.after(()=>rm(root,{recursive:true,force:true}));
  const store=await openPrivateStore(root,{owner:{uid:process.getuid(),gid:process.getgid()}});
@@ -143,5 +143,66 @@ test('coordinator transport, exclusive native capture, receiver byte parsing and
  const recorded=await coordinator['record-initial']();assert.equal(recorded.proof.normalClaimReceiptId,v.claim.claimReceiptId);
  assert.equal((await coordinator['record-initial']()).proof.proofHash,proof.proofHash);assert.equal(posts,1);
  const saved=await store.readState();for(const k of Object.keys(original.steps))assert.deepEqual(saved.steps[k],original.steps[k]);
+ assert.equal(v.counts()[0],1);
+});
+
+
+async function recoveryFixture(t){
+ const v=await transportFixture(t),store=v.f.store,originalJournal=v.f.originalJournal;
+ const r=originalJournal.steps.reserve.result;
+ const binding={journalSha256:evidenceHash(originalJournal),reservationSha256:r.reservationSha256,receiptId:r.receiptId};
+ const intent={version:1,binding,requestedAt:new Date(v.opts.now()-10000).toISOString()};
+ await store.write(G3_TRANSPORT_JOURNAL,intent);
+ const recoveryFixture={kind:'B00106_G3_RECOVERY_QA_FIXTURE',fixtureOnly:true,originalIntentSha256:evidenceHash(intent),...binding,
+  grantsClaim:false,grantsExecution:false,grantsAck:false};
+ return {...v,store,intent,recoveryFixture,runRecovery:patch=>store.withLock(()=>reconcileGeneration3TransportFixtureLocked({...v.opts,recoveryFixture,...patch}))};
+}
+test('QA recovery preserves original intent and historical state; one synthetic claim only',async t=>{
+ const v=await recoveryFixture(t);
+ assert.match((await v.run()).reason,/UNRESOLVED/);
+ assert.equal(v.counts()[0],0);
+ const a=await v.runRecovery(),b=await v.runRecovery();
+ assert.equal(a.pending,true);assert.deepEqual(a,b);assert.equal(v.counts()[0],1);
+ assert.deepEqual((await v.store.readEntry(G3_TRANSPORT_JOURNAL)).value,v.intent);
+ assert.deepEqual(await v.store.readState(),v.f.originalJournal);
+ assert.equal((await v.store.readEntry(G3_TRANSPORT_RECOVERY_QA_JOURNAL)).found,true);
+});
+test('QA recovery denies changed approval, unauthenticated evidence and already committed phase',async t=>{
+ const v=await recoveryFixture(t);
+ await assert.rejects(v.runRecovery({recoveryFixture:{...v.recoveryFixture,originalIntentSha256:'a'.repeat(64)}}),/RECOVERY_FIXTURE_BINDING/);
+ await assert.rejects(v.runRecovery({request:async()=>({...v.before,independentDbAuthenticated:false})}),/TRANSPORT_READBACK/);
+ assert.match((await v.runRecovery({request:async()=>v.after})).reason,/ALREADY_COMMITTED/);
+ assert.equal((await v.store.readEntry(G3_TRANSPORT_RECOVERY_QA_JOURNAL)).found,false);
+ assert.equal(v.counts()[0],0);
+});
+test('QA recovery loss of response remains fail closed without a second retry',async t=>{
+ const v=await recoveryFixture(t);let attempts=0;
+ const request=async(action,body)=>{if(action==='continue-native-noeffect'){attempts++;throw Error('synthetic failure')}return v.request(action,body)};
+ assert.match((await v.runRecovery({request})).reason,/UNCERTAIN/);
+ assert.match((await v.runRecovery({request})).reason,/UNRESOLVED/);
+ assert.equal(attempts,1);
+ assert.deepEqual((await v.store.readEntry(G3_TRANSPORT_JOURNAL)).value,v.intent);
+});
+
+test('QA recovered handoff uses existing fresh-fence inspector; historical intent cannot serve as handoff',async t=>{
+ const v=await recoveryFixture(t);
+ await v.runRecovery();
+ const entry=(await v.store.readEntry(G3_TRANSPORT_RECOVERY_QA_JOURNAL)).value;
+ const inspected=inspectGeneration3TransportHandoff(v.f.originalJournal,entry.transport);
+ assert.equal(inspected.task.lease_token,v.claim.task.lease_token);
+ assert.notEqual(inspected.task.lease_token,v.f.originalJournal.steps['claim-initial'].result.task.lease_token);
+ assert.equal(inspected.context.newClaimReceiptId,v.claim.claimReceiptId);
+ assert.throws(()=>inspectGeneration3TransportHandoff(v.f.originalJournal,v.intent),/TRANSPORT_RECORD_BINDING/);
+ assert.throws(()=>inspectGeneration3TransportHandoff(v.f.originalJournal,{...entry.transport,handoff:{instructionSha256:'f'.repeat(64)}}),/TRANSPORT_RECORD_BINDING/);
+});
+test('QA recovery denies changed persisted binding and changed historical intent without additional POST',async t=>{
+ const v=await recoveryFixture(t);
+ await v.runRecovery();
+ const entry=(await v.store.readEntry(G3_TRANSPORT_RECOVERY_QA_JOURNAL)).value;
+ await v.store.write(G3_TRANSPORT_RECOVERY_QA_JOURNAL,{...entry,recoveryBinding:'a'.repeat(64)});
+ await assert.rejects(v.runRecovery(),/RECOVERY_JOURNAL_CHANGED/);
+ await v.store.write(G3_TRANSPORT_RECOVERY_QA_JOURNAL,entry);
+ await v.store.write(G3_TRANSPORT_JOURNAL,{...v.intent,requestedAt:new Date(v.opts.now()-20000).toISOString()});
+ await assert.rejects(v.runRecovery(),/RECOVERY_FIXTURE_BINDING/);
  assert.equal(v.counts()[0],1);
 });

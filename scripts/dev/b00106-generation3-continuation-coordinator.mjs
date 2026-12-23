@@ -1,6 +1,7 @@
 // Executed inside the existing coordinator lock. The fixture and authenticated
 // transport journals are separate; neither grants authority or starts a worker.
 import {canonicalJson,evidenceHash,B006_WORKER} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {requireAuthenticatedGeneration3TransportRecovery} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-review.mjs';
 import {G3_REPAIR} from '../../artifacts/api-server/src/lib/b00106-generation3-repair.mjs';
 import {prepareGeneration3ContinuationInstruction,inspectGeneration3ContinuationInstruction,validateContinuationContext} from './b00106-generation3-continuation-worker.mjs';
 const deny=x=>{throw Error('B00106_G3_CONTINUATION_COORDINATOR_'+x)};
@@ -120,6 +121,86 @@ export async function continueGeneration3TransportLocked({store,originalJournal,
   j.handoff={instructionSha256:digest};await persist()}
  return {pending:true,instructionSha256:digest,continuationBindingSha256:namespace.bindingSha256,
   grantsClaim:false,grantsExecution:false,grantsAck:false};
+}
+
+// The approved incident gets exactly one separate durable transport journal.
+// The old intent remains immutable and is never renamed or repurposed.
+export const G3_TRANSPORT_RECOVERY_JOURNAL='native-continuation-transport-recovery.json';
+async function approvedRecoveryStore({store,originalJournal,review,now=Date.now},recording=false){
+ const approval=requireAuthenticatedGeneration3TransportRecovery(review,now()),scope=approval.statement.transportRecovery;
+ const first=['reserve','claim-initial','handoff-initial'],steps=originalJournal?.steps;
+ if(!steps||first.some(k=>!steps[k]?.result)||(!recording&&Object.keys(steps).length!==3))deny('RECOVERY_ORIGINAL_STATE');
+ const historical={...originalJournal,steps:Object.fromEntries(first.map(k=>[k,steps[k]]))};
+ if(evidenceHash(canonicalJson(historical)+'\n')!==scope.originalCoordinatorJournalFileSha256)deny('RECOVERY_ORIGINAL_STATE');
+ const checkOriginal=async()=>{
+  const previous=await store.readEntry(G3_TRANSPORT_JOURNAL),j=previous.value;
+  const r=historical.steps.reserve.result;
+  if(!previous.found||j?.version!==1||Object.keys(j).sort().join(',')!=='binding,requestedAt,version'||
+   !Number.isFinite(Date.parse(j.requestedAt))||!same(j.binding,{journalSha256:evidenceHash(historical),reservationSha256:r.reservationSha256,receiptId:r.receiptId})||
+   evidenceHash(canonicalJson(j)+'\n')!==scope.originalTransportIntentFileSha256)deny('RECOVERY_ORIGINAL_INTENT');
+ };
+ await checkOriginal();
+ const binding={approvalProofSha256:approval.proofSha256,originalIntentFileSha256:scope.originalTransportIntentFileSha256,
+  originalStateFileSha256:scope.originalCoordinatorJournalFileSha256};
+ const read=async()=>{
+  await checkOriginal();
+  const x=await store.readEntry(G3_TRANSPORT_RECOVERY_JOURNAL);
+  if(!x.found)return x;
+  if(Object.keys(x.value).sort().join(',')!=='binding,transport'||!same(x.value.binding,binding))deny('RECOVERY_BINDING_CHANGED');
+  return {found:true,value:x.value.transport};
+ };
+ return {readEntry:async name=>{if(name!==G3_TRANSPORT_JOURNAL)deny('RECOVERY_JOURNAL_SCOPE');return read()},
+  write:async(name,value)=>{
+   if(name!==G3_TRANSPORT_JOURNAL||recording)deny('RECOVERY_JOURNAL_SCOPE');
+   requireAuthenticatedGeneration3TransportRecovery(review,now());
+   await checkOriginal();
+   await store.write(G3_TRANSPORT_RECOVERY_JOURNAL,{binding,transport:value});
+  }};
+}
+export async function reconcileGeneration3TransportLocked({store,originalJournal,review,now=Date.now,...opts}={}){
+ const adapter=await approvedRecoveryStore({store,originalJournal,review,now});
+ return continueGeneration3TransportLocked({...opts,originalJournal,now,store:adapter});
+}
+export async function readGeneration3RecoveryHandoffLocked({store,originalJournal,review,now=Date.now}={}){
+ const adapter=await approvedRecoveryStore({store,originalJournal,review,now},true);
+ const entry=await adapter.readEntry(G3_TRANSPORT_JOURNAL);
+ if(!entry.found)deny('RECOVERY_HANDOFF_REQUIRED');
+ return inspectGeneration3TransportHandoff(originalJournal,entry.value);
+}
+
+// QA-only reconciliation candidate. Production remains fail-closed until
+// the original transport intent has an independently reviewed recovery approval.
+// Reuse the existing transport and its transactional claim; isolate its journal.
+export const G3_TRANSPORT_RECOVERY_QA_JOURNAL='native-continuation-transport-recovery-qa.json';
+export async function reconcileGeneration3TransportFixtureLocked({store,originalJournal,recoveryFixture,...opts}={}){
+ if(process.env.NODE_ENV!=='test'||process.env.NODE_TEST_CONTEXT!=='child-v8')deny('RECOVERY_FIXTURE_ONLY');
+ const previous=await store.readEntry(G3_TRANSPORT_JOURNAL);
+ const j=previous.value,r=originalJournal?.steps?.reserve?.result;
+ const binding={journalSha256:evidenceHash(originalJournal),reservationSha256:r?.reservationSha256,receiptId:r?.receiptId};
+ if(!previous.found||j?.version!==1||!same(j.binding,binding)||
+  !Number.isFinite(Date.parse(j.requestedAt))||Object.keys(j).sort().join(',')!=='binding,requestedAt,version')deny('RECOVERY_ORIGINAL_INTENT');
+ const originalIntentSha256=evidenceHash(j);
+ const approval={kind:'B00106_G3_RECOVERY_QA_FIXTURE',fixtureOnly:true,originalIntentSha256,
+  ...binding,grantsClaim:false,grantsExecution:false,grantsAck:false};
+ if(!same(recoveryFixture,approval))deny('RECOVERY_FIXTURE_BINDING');
+ const recoveryBinding=evidenceHash(approval);
+ const read=async()=>{
+  const entry=await store.readEntry(G3_TRANSPORT_RECOVERY_QA_JOURNAL);
+  if(!entry.found)return entry;
+  if(entry.value?.recoveryBinding!==recoveryBinding||Object.keys(entry.value).sort().join(',')!=='recoveryBinding,transport')
+   deny('RECOVERY_JOURNAL_CHANGED');
+  return {found:true,value:entry.value.transport};
+ };
+ const adapter={
+  readEntry:async name=>{if(name!==G3_TRANSPORT_JOURNAL)deny('RECOVERY_JOURNAL_SCOPE');return read()},
+  write:async(name,value)=>{
+   if(name!==G3_TRANSPORT_JOURNAL)deny('RECOVERY_JOURNAL_SCOPE');
+   const original=await store.readEntry(G3_TRANSPORT_JOURNAL);
+   if(!original.found||evidenceHash(original.value)!==originalIntentSha256)deny('RECOVERY_ORIGINAL_CHANGED');
+   await store.write(G3_TRANSPORT_RECOVERY_QA_JOURNAL,{recoveryBinding,transport:value});
+  }
+ };
+ return continueGeneration3TransportLocked({...opts,originalJournal,store:adapter});
 }
 
 // The recording step uses the new sidecar, not the expired historical claim.

@@ -5,11 +5,12 @@
 import {B006_BATCH,B006_JOB,B006_WORKER,B006_RETIRED_OPERATION,scopeFor,canonicalJson,evidenceHash,findProof,artifactPath}
  from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {REPLACEMENT_ID,replacementIdentity} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
+import {requireAuthenticatedGeneration3TransportRecovery} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-review.mjs';
 import {G3_REPAIR} from '../../artifacts/api-server/src/lib/b00106-generation3-repair.mjs';
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {successorIdentity} from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
 import {sourcePlan,workerInstruction,assertBudget} from './b00106-openai-solution-orchestration.mjs';
-import {continueGeneration3FixtureLocked,continueGeneration3TransportLocked,inspectGeneration3TransportHandoff,G3_TRANSPORT_JOURNAL} from './b00106-generation3-continuation-coordinator.mjs';
+import {continueGeneration3FixtureLocked,continueGeneration3TransportLocked,inspectGeneration3TransportHandoff,G3_TRANSPORT_JOURNAL,reconcileGeneration3TransportLocked,readGeneration3RecoveryHandoffLocked} from './b00106-generation3-continuation-coordinator.mjs';
 import {inspectExactG3NativeNoEffect} from './b00106-generation3-noeffect.mjs';
 import {inspectSuccessorNativePhase} from './b00106-successor-native-readback.mjs';
 const prefix='/api/bridge/dev/batches/'+B006_BATCH+'/jobs/'+B006_JOB+'/successor';
@@ -61,32 +62,42 @@ async function conflictSuffix(r){
  }catch{/* A malformed or interrupted reply remains a generic conflict. */}
  return '';
 }
-export function successorTransport({token,kind,enabled,generation=1,fetchImpl=fetch}={}){
+export function successorTransport({token,kind,enabled,generation=1,fetchImpl=fetch,recoveryReview=null}={}){
  if(![1,3].includes(generation)||enabled!==true||!['producer','receiver'].includes(kind)||typeof token!=='string'||token.length<32||token.length>4096)
   deny('TRANSPORT_DISABLED');
+ if(recoveryReview!==null){
+  if(generation!==3||kind!=='producer')deny('TRANSPORT_RECOVERY_SCOPE');
+  requireAuthenticatedGeneration3TransportRecovery(recoveryReview);
+ }
  return async(action,body)=>{
   const get=kind==='producer'&&(action==='preflight'||generation===3&&action==='continuation-readback')||kind==='receiver'&&action==='final-readback';
   const continuation=action==='continue-native-noeffect'&&kind==='producer'&&generation===3;
   if(!get&&!continuation&&!(kind==='producer'?producerActions:receiverActions).includes(action))deny('PRINCIPAL_PATH_DENIED');
   if(continuation&&body!==undefined&&!exact(body,[]))deny('CALLER_AUTHORITY_FORBIDDEN');
   if(get&&body!==undefined)deny('READ_ONLY_BODY_DENIED');
+  // Recovery POST includes multiple independent checkpoint/admission reads.
+  // Four reads can each consume up to 45 seconds; leave 30 seconds for DB
+  // work/response, without changing default GET or other mutation deadlines.
+  const recoveryPost=continuation&&recoveryReview!==null;
+  if(recoveryPost)requireAuthenticatedGeneration3TransportRecovery(recoveryReview);
   let r;
   try{r=await fetchImpl(SUCCESSOR_INTERNAL_BASE+prefix+(generation===3?'/generation3':'')+'/'+action,{method:get?'GET':'POST',
    redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+token,Accept:'application/json',
    ...(!get?{'Content-Type':'application/json'}:{})},...(!get?{body:JSON.stringify(body??{})}:{}),
-   signal:AbortSignal.timeout(45000)});}
+   signal:AbortSignal.timeout(recoveryPost?210000:45000)});}
   catch{deny('TRANSPORT_UNCERTAIN_RECONCILE')}
   if(!r.ok)deny('HTTP_'+r.status+(r.status===409?await conflictSuffix(r):''));
   const raw=await r.text();if(raw.length>1048576)deny('RESPONSE_LIMIT');
   try{return JSON.parse(raw)}catch{deny('RESPONSE_UNCERTAIN_RECONCILE')}
  };
 }
-export function createSuccessorCoordinator({config,manifest,successorId,store,request,readBundle,readForwardSource,writeHandoff,stageSolution,expectedManifestSha256,repair=null,continuationFixture=null,continuationTransport=false,now=Date.now}={}){
+export function createSuccessorCoordinator({config,manifest,successorId,store,request,readBundle,readForwardSource,writeHandoff,stageSolution,expectedManifestSha256,repair=null,continuationFixture=null,continuationTransport=false,continuationRecoveryReview=null,now=Date.now}={}){
  const g3=successorId===generation3Identity().bridgeJobId;
  const identity=g3?generation3Identity():(successorId===REPLACEMENT_ID?replacementIdentity():successorIdentity(successorId)),scope=scopeFor(successorId);
  if(g3&&!hex(expectedManifestSha256))deny("G3_MANIFEST_REQUIRED");
  if(repair!==null&&(!g3||repair!==G3_REPAIR||expectedManifestSha256!==repair.manifestSha256||config.sourceCommit!==repair.priorHead||typeof store?.write!=='function'))deny('REPAIR_SCOPE');
  if(continuationTransport!==false&&(!g3||!repair||continuationTransport!==true||continuationFixture!==null))deny('CONTINUATION_TRANSPORT_SCOPE');
+ if(continuationRecoveryReview!==null&&!continuationTransport)deny('CONTINUATION_RECOVERY_SCOPE');
  const plan=sourcePlan(config,manifest),planHash=evidenceHash({config,plan,identity,...(g3?{expectedManifestSha256}:{})});
  if(!store?.readEntry||!store?.writeState||!store?.withLock||typeof request!=='function'||typeof now!=='function')
   deny('DURABLE_STORE_REQUIRED');
@@ -281,7 +292,8 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
   }),
   'continue-native-noeffect':()=>locked(async s=>{
    if(!continuationTransport||typeof writeHandoff!=='function')deny('CONTINUATION_TRANSPORT_REQUIRED');
-   return continueGeneration3TransportLocked({store,originalJournal:s,request,now,
+   const resume=continuationRecoveryReview?reconcileGeneration3TransportLocked:continueGeneration3TransportLocked;
+   return resume({store,originalJournal:s,request,now,review:continuationRecoveryReview,
     buildBase:task=>workerInstruction({config,manifest,scope,phase:'initial',task,successorReservation:reservation(s),now:now()}),
     writeHandoff:(_namespace,ins)=>writeHandoff('initial-continuation',ins)});
   }),
@@ -290,7 +302,7 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
    const entry=await store.readEntry(G3_TRANSPORT_JOURNAL);
    if(!entry.found){if(continuationTransport)deny('CONTINUATION_HANDOFF_REQUIRED');return record(s,save,'initial','failure','failure',required(s,'claim-initial').task);}
    if(!continuationTransport)deny('CONTINUATION_TRANSPORT_REQUIRED');
-   const h=inspectGeneration3TransportHandoff(s,entry.value);
+   const h=continuationRecoveryReview?await readGeneration3RecoveryHandoffLocked({store,originalJournal:s,review:continuationRecoveryReview,now}):inspectGeneration3TransportHandoff(s,entry.value);
    return record(s,save,'initial','failure','failure',h.task,undefined,undefined,h);
   }),
   solve:()=>locked(async(s,save)=>{
