@@ -7,6 +7,7 @@ import {readSuccessorResultRegistry} from '../../artifacts/api-server/src/lib/b0
 import {connectAuthenticatedB00106ObserverClient} from './b00106-postnative-direct-reader.mjs';
 import {loadSuccessorRootPlan,readSuccessorRootProtectedFile,SUCCESSOR_ACTIVATION_ROOT} from './b00106-successor-host-checkpoint.mjs';
 import {REPLACEMENT_ID} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
+import {inspectGeneration3ContinuationReceiverBinding} from './b00106-generation3-continuation-receiver.mjs';
 import {inspectSuccessorNativePhase} from './b00106-successor-native-readback.mjs';
 const deny=x=>{throw Error('B00106_SUCCESSOR_ROOT_RECEIVER_'+x)};
 const exact=(o,ks)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join('|')===ks.slice().sort().join('|');
@@ -14,18 +15,20 @@ const same=(a,b)=>canonicalJson(a)===canonicalJson(b);
 const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const at=x=>{const n=Date.parse(x);if(!Number.isFinite(n))deny('CLOCK_INVALID');return n};
 const phases=['initial','solve','execute'];
-export function inspectSuccessorReceiverArchive({plan,registry,bundles,receipt,now=Date.now()}={}){
+export function inspectSuccessorReceiverArchive({plan,registry,bundles,receipt,continuationContext,now=Date.now()}={}){
  if(!plan||registry?.successorId!==plan.successorId||registry.candidateSha!==plan.candidateSha||
   registry.exclusionSha256!==plan.exclusionSha256||!hex(registry.reservationSha256)||
   !['WAITING_FOR_ACK','COMPLETED'].includes(registry.bridgeStatus)||
   !(registry.bridgeStatus==='WAITING_FOR_ACK'?registry.logicalStatus==='PENDING'&&registry.eventCount===6:
     registry.logicalStatus==='PASS'&&registry.eventCount===8)||!exact(bundles,phases))
   deny('EXACT_REGISTRY_REQUIRED');
+ if(continuationContext===undefined&&(registry.continuationContext!==undefined||registry.physicalEventCount!==undefined))deny('CONTINUATION_CONTEXT_REQUIRED');
  const reservation={parentBridgeId:registry.parentBridgeId,successorId:registry.successorId,reservationSha256:registry.reservationSha256};
  const proofs=[registry.failureProof,registry.solutionProof,registry.executionProof],checks=[];
  for(const [i,phase] of phases.entries()){
   const c=inspectSuccessorNativePhase({bundle:bundles[phase],phase,config:plan.config,reservation,
-    failure:phase==='initial'?undefined:proofs[0],solution:phase==='execute'?proofs[1]:undefined});
+    failure:phase==='initial'?undefined:proofs[0],solution:phase==='execute'?proofs[1]:undefined,
+    ...(phase==='initial'&&continuationContext!==undefined?{continuationContext}:{})});
   const proof=proofs[i];
   if(!same(c.parsed.native,proof.native)||!same(c.parsed.report,proof.report)||
     (phase==='solve'?c.parsed.solutionBytes!==proof.solutionBytes:!same(c.parsed.observation,proof.observation))||
@@ -38,9 +41,10 @@ export function inspectSuccessorReceiverArchive({plan,registry,bundles,receipt,n
     checks[0].filesSha256['original.json']!==checks[2].filesSha256['original.json'])
    deny('DISTINCT_PHASES_AND_IMMUTABLE_ORIGINAL_REQUIRED');
  const phaseHashes=Object.fromEntries(checks.map(x=>[x.phase,x.bundleSha256]));
+ const continuation=continuationContext===undefined?null:inspectGeneration3ContinuationReceiverBinding({registry,receipt,context:continuationContext,initialReadback:checks[0]});
  if(!exact(receipt,['kind','version','environment','host','successorId','candidateSha','mergeSha','exclusionSha256',
   'reservationSha256','resultReceiptId','phaseBundleSha256','observationId','observedAt','captureMethod',
-  'independentAdministratorReadback','initialAbsenceObservedBeforeRepair','nativeAndQaBytesCollected','grantsClaim','grantsExecution','grantsAck'])||
+  'independentAdministratorReadback','initialAbsenceObservedBeforeRepair','nativeAndQaBytesCollected','grantsClaim','grantsExecution','grantsAck',...(continuation?['continuationBindingSha256','noEffectReceiptSha256']:[])])||
   receipt.kind!=='B00106_SUCCESSOR_ADMINISTRATIVE_RECEIVER_RECEIPT'||receipt.version!==1||receipt.environment!=='CST-DEV'||
   receipt.host!=='DELL'||receipt.successorId!==registry.successorId||receipt.candidateSha!==plan.candidateSha||
   receipt.mergeSha!==plan.mergeSha||receipt.exclusionSha256!==plan.exclusionSha256||receipt.reservationSha256!==registry.reservationSha256||
@@ -55,7 +59,7 @@ export function inspectSuccessorReceiverArchive({plan,registry,bundles,receipt,n
   archiveManifestSha256:evidenceHash(phaseHashes),adminReceiptSha256:evidenceHash(canonicalJson(receipt)+'\n'),
   failureProofHash:proofs[0].proofHash,solutionProofHash:proofs[1].proofHash,executionProofHash:proofs[2].proofHash,
   resultReceiptId:registry.resultReceiptId,callbackId:registry.callbackId,summaryHash:registry.summaryHash,
-  sourceConsistencyVerified:true,independentOriginAuthenticated:false,grantsClaim:false,grantsExecution:false,grantsAck:false});
+  sourceConsistencyVerified:true,independentOriginAuthenticated:false,...(continuation?{continuationBindingSha256:continuation.continuationBindingSha256,physicalEventCount:continuation.physicalEventCount}:{}),grantsClaim:false,grantsExecution:false,grantsAck:false});
 }
 async function readCanonical(path,max){
  const b=await readSuccessorRootProtectedFile(path,max);

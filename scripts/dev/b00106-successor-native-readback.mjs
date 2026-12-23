@@ -12,6 +12,7 @@ import {successorIdentity} from '../../artifacts/api-server/src/lib/b00106-succe
 import {sourcePlan} from './b00106-openai-solution-orchestration.mjs';
 import {NOEFFECT_NAMES} from './b00106-generation3-noeffect.mjs';
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
+import {inspectGeneration3ContinuationInstruction,continuationNativeIntent,G3_OLD_NATIVE_RUN,G3_OLD_NATIVE_SESSION} from './b00106-generation3-continuation-worker.mjs';
 import {pinnedWorkerSessionKey} from './b00106-openai-solution-worker.mjs';
 const deny=x=>{throw Error('B00106_SUCCESSOR_NATIVE_READBACK_'+x)};
 const exact=(o,ks)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join('|')===ks.slice().sort().join('|');
@@ -34,7 +35,7 @@ function bytesMap(bundle,phase){
   return [n,b];
  }));
 }
-export function inspectSuccessorNativePhase({bundle,phase,config,reservation,failure,solution}={}){
+export function inspectSuccessorNativePhase({bundle,phase,config,reservation,failure,solution,continuationContext}={}){
  if(!phases.includes(phase)||!exact(reservation,['parentBridgeId','successorId','reservationSha256'])||!hex(reservation.reservationSha256))deny('RESERVATION_REQUIRED');
  const ident=(reservation.successorId===REPLACEMENT_ID?replacementIdentity():successorIdentity(reservation.successorId)),scope=scopeFor(ident.bridgeJobId);
  if(ident.parentBridgeId!==reservation.parentBridgeId||
@@ -47,20 +48,29 @@ export function inspectSuccessorNativePhase({bundle,phase,config,reservation,fai
  if(!same(hashes,bundle.filesSha256))deny('FILE_HASH_CHANGED');
  const ins=canonical(bytes[phase+'-instruction.json']),intent=canonical(bytes[phase+'-native-intent.json']),
   cap=canonical(bytes[phase+'-native.capture.json']),raw=bytes[phase+'-native.stdout.json'];
+ let continuationNamespace;
+ if(continuationContext!==undefined){
+  if(phase!=='initial'||reservation.successorId!==generation3Identity().bridgeJobId)deny('CONTINUATION_SCOPE');
+  // Historical release may have expired by independent readback. Validate its
+  // original issuance budget, not a new execution authority.
+  continuationNamespace=inspectGeneration3ContinuationInstruction(ins,continuationContext,at(ins.release?.issuedAt));
+ }else if(ins.continuation!==undefined)deny('CONTINUATION_CONTEXT_REQUIRED');
  if(ins.kind!=='B00106_WORKER_INSTRUCTION'||ins.version!==1||ins.phase!==phase||
   Object.entries(scope).some(([k,v])=>ins[k]!==v)||!same(ins.config,config)||!same(ins.successorReservation,reservation)||
-  ins.openClaw?.agent!==B006_WORKER||ins.openClaw.sessionKey!==pinnedWorkerSessionKey(ins,{phase,operationId:scope.operationId,sourceCommit:config.sourceCommit})||
+  ins.openClaw?.agent!==B006_WORKER||ins.openClaw.sessionKey!==(continuationNamespace?.sessionKey??pinnedWorkerSessionKey(ins,{phase,operationId:scope.operationId,sourceCommit:config.sourceCommit}))||
   ins.openClaw.timeoutSeconds!==(phase==='solve'?240:300)||!same(sourcePlan(config,ins.sourcePlan?.manifest),ins.sourcePlan)||
   !same(ins.command,phase==='solve'?null:b006Command({scope,sourceCommit:config.sourceCommit,node:config.node,phase}))||
   (phase==='initial'?(ins.failureProof!==undefined||ins.solutionProof!==undefined):
     !same(ins.failureProof,failure)|| (phase==='solve'?ins.solutionProof!==undefined:!same(ins.solutionProof,solution))))
   deny('PINNED_INSTRUCTION_CHANGED');
  validateRelease(ins.release,scope,phase,config);
- const expected={kind:'B00106_NATIVE_ONCE_INTENT',phase,operationId:scope.operationId,sourceCommit:config.sourceCommit,
+ const expected=continuationNamespace?continuationNativeIntent(ins,continuationContext,at(ins.release.issuedAt)):
+  {kind:'B00106_NATIVE_ONCE_INTENT',phase,operationId:scope.operationId,sourceCommit:config.sourceCommit,
   instructionHash:hashes[phase+'-instruction.json'],releaseHash:ins.release.releaseHash};
  if(!same(intent,expected)||!same(cap,{...expected,kind:'B00106_NATIVE_CAPTURE',exitCode:0,uncertain:false,stdoutSha256:evidenceHash(raw)}))
   deny('NATIVE_CAPTURE_CHANGED');
  const native=projectB006Native(decode(raw),phase,config);
+ if(continuationNamespace&&(native.runId===G3_OLD_NATIVE_RUN||native.result.meta.agentMeta.terminalReceipt.sessionId===G3_OLD_NATIVE_SESSION))deny('OLD_NATIVE_REPLAY');
  if(!same(native,canonical(bytes[phase+'-native.receipt.json'])))deny('RAW_NATIVE_RECEIPT_CHANGED');
  const report=JSON.parse(native.result.payloads[0].text);
  if(report.release?.releaseHash!==ins.release.releaseHash||at(bundle.capturedAt)<at(ins.release.issuedAt))deny('RELEASE_MISMATCH');
@@ -84,7 +94,7 @@ export function inspectSuccessorNativePhase({bundle,phase,config,reservation,fai
   if(at(bundle.capturedAt)<at(parsed.artifact.recordedAt))deny('OBSERVATION_PRECEDES_QA');
  }
  return Object.freeze({observed,parsed,phase,filesSha256:Object.freeze(hashes),bundleSha256:evidenceHash(bundle),
-  capturedAt:bundle.capturedAt,independentOriginAuthenticated:false});
+  capturedAt:bundle.capturedAt,...(continuationNamespace?{continuationBindingSha256:continuationNamespace.bindingSha256}:{}),independentOriginAuthenticated:false});
 }
 async function bounded(path){
  const valid=s=>s.isFile()&&!s.isSymbolicLink()&&s.nlink===1n&&s.size>0n&&s.size<=BigInt(max);

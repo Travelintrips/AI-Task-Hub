@@ -22,6 +22,18 @@ Implemented and exercised in disposable PostgreSQL 17 only (new focused test):
   lifecycle stages. No next-job dispatch; R11 and parent remain unchanged.
 - Existing live route and root observer deny this fixture-specific variant.
 
+Continuation wrapper and receiver candidate (new focused tests):
+- Normal QA command and manifest are retained; continuation instruction has
+  new lease fence, fixed distinct session and five separate native files.
+- Disposable capture uses existing exclusive native intent: concurrent request
+  invokes at most once, cached capture is read back, old files remain unchanged,
+  old native run/session rejected. No live DELL launch is mounted.
+- Independent byte inspector requires exact continuation context and checks
+  original QA artifact contract. Receiver structural binding rejects old claim,
+  stale fence, mismatch of no-effect digest, wrong run/session, and hidden physical
+  history. Existing ordinary readback rejects continuation without context.
+- Synthetic wrapper tests 3/3 and receiver binding tests 2/2 PASS. No live ACK.
+
 Remaining implementation in this same draft before requesting review:
 - Bind the fixture transition to admitted live no-effect custody, exact existing
   claim and separately reviewed continuation scope; do not reinterpret the
@@ -30,8 +42,8 @@ Remaining implementation in this same draft before requesting review:
   historical source, #573 candidate and #573 merge. Preserves manifest
   `7af229d6…`; exact QA and validator bytes unchanged. New namespace helper
   derives a distinct session and five continuation-native paths, but no
-  invocation or write path is mounted. The continuation-aware wrapper still
-  requires source review and exact runtime admission.
+  live invocation or write path is mounted. The continuation-aware wrapper and
+  receiver structural integration are now tested; exact live admission remains.
 - Extend live checkpoint/observer/receiver history validation together; physical
   count must not be misrepresented as the historical 8-event receipt. Validate
   continuation-specific ambiguity, consent and source gates before activation.
