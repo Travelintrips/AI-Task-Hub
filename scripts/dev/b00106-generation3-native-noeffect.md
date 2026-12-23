@@ -58,7 +58,11 @@ Remaining implementation in this same draft before requesting review:
   live invocation or write path is mounted. The continuation-aware wrapper and
   receiver structural integration are now tested; exact live admission remains.
 - Finish reviewed live scope admission, root custody selection, coordinator
-  durable continuation handoff, and live writer/receiver integration together.
+  live writer/receiver integration together. The fixture coordinator now journals
+  the original state/receipt digest before one POST, independently checks the
+  committed claim before preparing a distinct handoff, and never POSTs after
+  an uncertain response; missing raw lease token causes HOLD. This adapter is
+  test-only, and is not registered on the live transport.
   Keep physical count separate from historical 8-event receipt; no blind retry.
 - Keep old consent expiry, worker global OFF and PROD HOLD; no live continuation
   unless official gate accepts the exact reviewed transition and current custody.

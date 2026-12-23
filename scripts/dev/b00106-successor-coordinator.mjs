@@ -9,6 +9,7 @@ import {G3_REPAIR} from '../../artifacts/api-server/src/lib/b00106-generation3-r
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {successorIdentity} from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
 import {sourcePlan,workerInstruction,assertBudget} from './b00106-openai-solution-orchestration.mjs';
+import {continueGeneration3FixtureLocked} from './b00106-generation3-continuation-coordinator.mjs';
 import {inspectExactG3NativeNoEffect} from './b00106-generation3-noeffect.mjs';
 import {inspectSuccessorNativePhase} from './b00106-successor-native-readback.mjs';
 const prefix='/api/bridge/dev/batches/'+B006_BATCH+'/jobs/'+B006_JOB+'/successor';
@@ -78,7 +79,7 @@ export function successorTransport({token,kind,enabled,generation=1,fetchImpl=fe
   try{return JSON.parse(raw)}catch{deny('RESPONSE_UNCERTAIN_RECONCILE')}
  };
 }
-export function createSuccessorCoordinator({config,manifest,successorId,store,request,readBundle,readForwardSource,writeHandoff,stageSolution,expectedManifestSha256,repair=null,now=Date.now}={}){
+export function createSuccessorCoordinator({config,manifest,successorId,store,request,readBundle,readForwardSource,writeHandoff,stageSolution,expectedManifestSha256,repair=null,continuationFixture=null,now=Date.now}={}){
  const g3=successorId===generation3Identity().bridgeJobId;
  const identity=g3?generation3Identity():(successorId===REPLACEMENT_ID?replacementIdentity():successorIdentity(successorId)),scope=scopeFor(successorId);
  if(g3&&!hex(expectedManifestSha256))deny("G3_MANIFEST_REQUIRED");
@@ -263,6 +264,15 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
    const forwardSource=await readForwardSource();
    if(forwardSource?.kind!=='B00106_G3_FORWARD_SOURCE_BINDING_ONLY'||forwardSource.reservationSha256!==r.reservationSha256||forwardSource.receiptId!==r.receiptId||forwardSource.sourceCommit!==config.sourceCommit||forwardSource.grantsClaim!==false||forwardSource.grantsExecution!==false)deny('NATIVE_NOEFFECT_FORWARD_SOURCE');
    return {waiting:true,reason:'B00106_G3_NATIVE_NOEFFECT_TRANSITION_REVIEW_REQUIRED',reconciliation:{...proof,receiptId:r.receiptId,forwardSource}};
+  }),
+  // Only the disposable adapter can enter this path; no runtime transport
+  // action is registered and the historical claim journal remains immutable.
+  'continue-native-noeffect-fixture':()=>locked(async s=>{
+   if(!g3||!repair||!continuationFixture)deny('CONTINUATION_FIXTURE_REQUIRED');
+   const {receipt,postOnce,readCommitted,writeHandoff:writeContinuationHandoff}=continuationFixture;
+   return continueGeneration3FixtureLocked({store,originalJournal:s,receipt,postOnce,readCommitted,now,
+    buildBase:task=>workerInstruction({config,manifest,scope,phase:'initial',task,successorReservation:reservation(s),now:now()}),
+    writeHandoff:writeContinuationHandoff});
   }),
   'record-initial':()=>locked((s,save)=>record(s,save,'initial','failure','failure',required(s,'claim-initial').task)),
   solve:()=>locked(async(s,save)=>{

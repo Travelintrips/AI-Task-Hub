@@ -2,6 +2,13 @@
 # New G3 only, no preceding lifecycle regression scenarios.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# Each scenario seeds the same fixed parent and archived identities. A fresh
+# disposable registry per scenario preserves the actual frozen-parent guard.
+if [[ $# == 0 ]]; then
+  bash scripts/dev/test-b00106-generation3-lifecycle-pg17.sh --normal-only
+  exec bash scripts/dev/test-b00106-generation3-lifecycle-pg17.sh --noeffect-only
+fi
+if [[ $# != 1 || ( "$1" != "--normal-only" && "$1" != "--noeffect-only" ) ]]; then exit 2; fi
 c="b00106-g3-lifecycle-qa-$$-$RANDOM"
 trap 'docker rm -f "$c" >/dev/null 2>&1 || true' EXIT
 docker run --pull=never --detach --name "$c" -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=256m -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=b00106_refresh_qa postgres:17-alpine >/dev/null
@@ -33,5 +40,5 @@ docker exec "$c" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'ALTER DA
 port=$(docker port "$c" 5432/tcp | sed -n 's/^127\.0\.0\.1:\([0-9][0-9]*\)$/\1/p')
 [[ "$port" =~ ^[0-9]+$ ]]
 test_args=()
-if [[ "${1:-}" == "--noeffect-only" ]]; then test_args+=(--test-name-pattern='G3 no-effect continuation'); elif [[ $# != 0 ]]; then exit 2; fi
+if [[ "$1" == "--noeffect-only" ]]; then test_args+=(--test-name-pattern='G3 no-effect continuation'); else test_args+=(--test-name-pattern='new G3 actual isolated lifecycle'); fi
 env -i PATH="$PATH" HOME=/tmp NODE_PATH="${NODE_PATH:-}" NODE_ENV=test APP_ENV=development B00106_SUCCESSOR_DISPOSABLE_REGISTRY=true B00106_GENERATION3_LIFECYCLE_FIXTURE=true B00106_G3_NATIVE_NOEFFECT_FIXTURE=true B00106_SUCCESSOR_TEST_DSN="postgres://postgres@127.0.0.1:$port/b00106_successor_registry_qa" timeout 110 node --test "${test_args[@]}" scripts/dev/b00106-generation3-lifecycle-pg.qa.mjs
