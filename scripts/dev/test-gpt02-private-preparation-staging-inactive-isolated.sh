@@ -2,7 +2,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NAME="gpt02-inactive-schema-$$";WORK="$(mktemp -d)"
-cleanup() { docker rm -f "$NAME" >/dev/null 2>&1||true;rm -rf "$WORK";}
+cleanup() { docker rm -fv "$NAME" >/dev/null 2>&1||true;rm -rf "$WORK";}
 trap cleanup EXIT
 docker run -d --name "$NAME" --network none -e POSTGRES_PASSWORD=fixture-only postgres:16-alpine >/dev/null
 ready=false
