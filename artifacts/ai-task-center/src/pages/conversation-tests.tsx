@@ -312,7 +312,7 @@ export default function ConversationTestsPage() {
             ) : (
               <Play className="h-4 w-4 mr-2" />
             )}
-            Jalankan Semua Test
+            Jalankan Semua Pengujian
           </Button>
         </div>
       </div>
@@ -352,18 +352,18 @@ export default function ConversationTestsPage() {
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList>
-          <TabsTrigger value="cases">Test Cases</TabsTrigger>
-          <TabsTrigger value="runs">Test Runs</TabsTrigger>
+        <TabsList className="flex-wrap h-auto gap-1">
+          <TabsTrigger value="cases">Kasus Uji</TabsTrigger>
+          <TabsTrigger value="runs">Riwayat Pengujian</TabsTrigger>
           <TabsTrigger value="failed">Kasus Gagal</TabsTrigger>
-          <TabsTrigger value="gate">Quality Gate</TabsTrigger>
+          <TabsTrigger value="gate">Gerbang Kualitas</TabsTrigger>
         </TabsList>
 
         {/* ── Test Cases Tab ── */}
         <TabsContent value="cases" className="mt-4">
           <div className="flex justify-end mb-3">
             <Button size="sm" onClick={openCreate}>
-              <Plus className="h-4 w-4 mr-1" /> Tambah Test Case
+              <Plus className="h-4 w-4 mr-1" /> Tambah Kasus Uji
             </Button>
           </div>
           {casesQ.isLoading ? (
@@ -419,7 +419,7 @@ export default function ConversationTestsPage() {
               </table>
               {casesQ.data?.length === 0 && (
                 <div className="text-center py-8 text-muted-foreground text-sm">
-                  Belum ada test case. Klik "Tambah Test Case" atau jalankan migrasi seed.
+                  Belum ada kasus uji. Klik "Tambah Kasus Uji" atau jalankan migrasi seed.
                 </div>
               )}
             </div>
@@ -433,7 +433,7 @@ export default function ConversationTestsPage() {
               <div className="text-center py-12 text-muted-foreground">Memuat...</div>
             ) : runsQ.data?.length === 0 ? (
               <div className="text-center py-8 text-muted-foreground text-sm">
-                Belum ada test run. Klik "Jalankan Semua Test" untuk memulai.
+                Belum ada riwayat pengujian. Klik "Jalankan Semua Pengujian" untuk memulai.
               </div>
             ) : (
               runsQ.data?.map((run) => (
@@ -648,7 +648,7 @@ export default function ConversationTestsPage() {
       <Dialog open={caseDialog} onOpenChange={setCaseDialog}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{editingCase ? "Edit Test Case" : "Tambah Test Case"}</DialogTitle>
+            <DialogTitle>{editingCase ? "Ubah Kasus Uji" : "Tambah Kasus Uji"}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div>

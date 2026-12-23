@@ -305,7 +305,7 @@ export default function FleetDashboardPage() {
           <CardHeader className="flex flex-row items-center justify-between pb-3">
             <CardTitle className="text-base flex items-center gap-2">
               <BarChart2 className="h-4 w-4 text-purple-500" />
-              Cost per KM — Tren Bulanan
+              Biaya per Kilometer — Tren Bulanan
             </CardTitle>
             <Link href="/fleet/cost">
               <Button variant="ghost" size="sm" className="text-xs">
@@ -344,7 +344,7 @@ export default function FleetDashboardPage() {
           <CardHeader className="flex flex-row items-center justify-between pb-3">
             <CardTitle className="text-base flex items-center gap-2">
               <User className="h-4 w-4 text-blue-500" />
-              Driver Leaderboard
+              Peringkat Pengemudi
             </CardTitle>
             <Link href="/fleet/drivers">
               <Button variant="ghost" size="sm" className="text-xs">
@@ -386,9 +386,9 @@ export default function FleetDashboardPage() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {[
               { type: "daily_fleet_summary", label: "Ringkasan Harian", icon: Activity },
-              { type: "critical_alert", label: "Critical Alert", icon: AlertTriangle },
+              { type: "critical_alert", label: "Peringatan Kritis", icon: AlertTriangle },
               { type: "weekly_performance", label: "Performa Mingguan", icon: TrendingUp },
-              { type: "maintenance_approval", label: "Approval Servis", icon: Wrench },
+              { type: "maintenance_approval", label: "Persetujuan Servis", icon: Wrench },
             ].map((btn) => (
               <Button
                 key={btn.type}

@@ -144,7 +144,7 @@ function CorrectionQueueTab() {
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={() => bulkExport.mutate()} disabled={bulkExport.isPending}>
             <Download className="h-3.5 w-3.5 mr-1.5" />
-            Ekspor ke Dataset
+            Ekspor ke Data Pelatihan
           </Button>
         </div>
       </div>
@@ -496,7 +496,7 @@ function PromptVersionsTab() {
   return (
     <div className="space-y-4">
       <div className="flex justify-between items-center">
-        <h3 className="font-semibold">Prompt Versions</h3>
+        <h3 className="font-semibold">Versi Instruksi</h3>
         {(user?.role === "company_admin" || user?.role === "super_admin") && (
           <Button size="sm" onClick={() => setCreating(true)}>
             <Plus className="h-3.5 w-3.5 mr-1.5" />Buat Draft Baru
@@ -862,18 +862,18 @@ export default function TrainingPage() {
       </div>
 
       <Tabs defaultValue="corrections" className="w-full">
-        <TabsList className="grid w-full grid-cols-6">
+        <TabsList className="flex w-full flex-wrap h-auto gap-1">
           <TabsTrigger value="corrections" className="flex items-center gap-1.5 text-xs">
             <Brain className="h-3.5 w-3.5" />Antrian Koreksi
           </TabsTrigger>
           <TabsTrigger value="dataset" className="flex items-center gap-1.5 text-xs">
-            <GitBranch className="h-3.5 w-3.5" />Dataset
+            <GitBranch className="h-3.5 w-3.5" />Data Pelatihan
           </TabsTrigger>
           <TabsTrigger value="accuracy" className="flex items-center gap-1.5 text-xs">
             <BarChart3 className="h-3.5 w-3.5" />Akurasi
           </TabsTrigger>
           <TabsTrigger value="prompts" className="flex items-center gap-1.5 text-xs">
-            <GitBranch className="h-3.5 w-3.5" />Prompt Versions
+            <GitBranch className="h-3.5 w-3.5" />Versi Instruksi
           </TabsTrigger>
           <TabsTrigger value="experiments" className="flex items-center gap-1.5 text-xs">
             <Beaker className="h-3.5 w-3.5" />Eksperimen

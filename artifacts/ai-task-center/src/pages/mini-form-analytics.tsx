@@ -160,13 +160,13 @@ export default function MiniFormAnalyticsPage() {
         <div>
           <h1 className="text-xl font-bold text-foreground flex items-center gap-2">
             <BarChart3 className="w-5 h-5 text-blue-600" />
-            Mini Form Analytics
+            Analisis Formulir
           </h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Statistik routing: conversation vs mini form vs hybrid
+            Statistik alur: percakapan, formulir singkat, dan gabungan
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {([7, 14, 30, 60] as const).map((d) => (
             <Button
               key={d}
@@ -174,7 +174,7 @@ export default function MiniFormAnalyticsPage() {
               size="sm"
               onClick={() => setDays(d)}
             >
-              {d}h
+              {d} hari
             </Button>
           ))}
           <Button
@@ -195,28 +195,28 @@ export default function MiniFormAnalyticsPage() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard
           icon={<Layers className="w-5 h-5" />}
-          title="Total Intake Sessions"
+          title="Total Sesi Penerimaan"
           value={summary.total}
           sub={`${days} hari terakhir`}
           color="blue"
         />
         <StatCard
           icon={<FileText className="w-5 h-5" />}
-          title="Mini Form Dikirim"
+          title="Formulir Dikirim"
           value={summary.miniFormTotal}
           sub={`${summary.total > 0 ? Math.round((summary.miniFormTotal / summary.total) * 100) : 0}% dari total`}
           color="amber"
         />
         <StatCard
           icon={<CheckCircle2 className="w-5 h-5" />}
-          title="Submission Rate"
+          title="Tingkat Pengiriman"
           value={`${summary.submissionRate}%`}
           sub={`${summary.miniFormSubmitted} dari ${summary.miniFormTotal} form`}
           color="green"
         />
         <StatCard
           icon={<MessageSquare className="w-5 h-5" />}
-          title="Conversation Flow"
+          title="Alur Percakapan"
           value={summary.conversationTotal}
           sub={`${summary.hybridTotal} hybrid`}
           color="purple"
@@ -227,13 +227,13 @@ export default function MiniFormAnalyticsPage() {
       <div className="grid md:grid-cols-2 gap-4">
         <Card>
           <CardHeader className="pb-3">
-            <CardTitle className="text-base font-semibold">Distribusi Flow</CardTitle>
+            <CardTitle className="text-base font-semibold">Distribusi Alur</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             {[
-              { label: "💬 Conversation", value: summary.conversationTotal, color: "#8b5cf6" },
-              { label: "📋 Mini Form", value: summary.miniFormTotal, color: "#f59e0b" },
-              { label: "🔀 Hybrid", value: summary.hybridTotal, color: "#3b82f6" },
+              { label: "💬 Percakapan", value: summary.conversationTotal, color: "#8b5cf6" },
+              { label: "📋 Formulir Singkat", value: summary.miniFormTotal, color: "#f59e0b" },
+              { label: "🔀 Gabungan", value: summary.hybridTotal, color: "#3b82f6" },
             ].map((f) => (
               <div key={f.label} className="space-y-1">
                 <div className="flex justify-between text-sm">
@@ -287,7 +287,7 @@ export default function MiniFormAnalyticsPage() {
       {Object.keys(byFormType).length > 0 && (
         <Card>
           <CardHeader className="pb-3">
-            <CardTitle className="text-base font-semibold">Breakdown Per Tipe Form</CardTitle>
+            <CardTitle className="text-base font-semibold">Rincian per Jenis Formulir</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -340,7 +340,7 @@ export default function MiniFormAnalyticsPage() {
           <CardHeader className="pb-3">
             <CardTitle className="text-base font-semibold">
               <TrendingUp className="w-4 h-4 inline mr-1.5 text-muted-foreground" />
-              Intent Terpopuler
+              Tujuan Pesan Terpopuler
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
@@ -395,7 +395,7 @@ export default function MiniFormAnalyticsPage() {
                             {d.mini_form > 0 && (
                               <div
                                 className="bg-amber-400 h-full"
-                                title={`Mini Form: ${d.mini_form}`}
+                                title={`Formulir Singkat: ${d.mini_form}`}
                                 style={{ width: `${(d.mini_form / maxDaily) * 100}%` }}
                               />
                             )}
@@ -415,7 +415,7 @@ export default function MiniFormAnalyticsPage() {
                 <div className="w-3 h-3 rounded bg-purple-400" /> Conversation
               </div>
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <div className="w-3 h-3 rounded bg-amber-400" /> Mini Form
+                <div className="w-3 h-3 rounded bg-amber-400" /> Formulir Singkat
               </div>
             </div>
           </CardContent>

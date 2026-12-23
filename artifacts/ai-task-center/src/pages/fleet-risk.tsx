@@ -203,7 +203,7 @@ export default function FleetRiskPage() {
                 : "bg-muted border-muted text-muted-foreground hover:bg-muted/70"
             }`}
           >
-            {level} ({counts[level as keyof typeof counts]})
+            {{ ALL: "Semua", CRITICAL: "Kritis", HIGH: "Tinggi", MEDIUM: "Sedang", LOW: "Rendah" }[level]} ({counts[level as keyof typeof counts]})
           </button>
         ))}
       </div>

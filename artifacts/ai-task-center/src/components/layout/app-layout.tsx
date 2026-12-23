@@ -10,6 +10,8 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarProvider,
+  SidebarTrigger,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import {
   LayoutDashboard,
@@ -59,7 +61,13 @@ import { Button } from "@/components/ui/button";
 import { Link as WouterLink } from "wouter";
 
 export function AppLayout({ children }: { children: ReactNode }) {
+  return <SidebarProvider><AppLayoutContent>{children}</AppLayoutContent></SidebarProvider>;
+}
+
+function AppLayoutContent({ children }: { children: ReactNode }) {
   const [location] = useLocation();
+  const { isMobile, setOpenMobile } = useSidebar();
+  const closeMobileMenu = () => { if (isMobile) setOpenMobile(false); };
   const { user, logout } = useAuth();
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -202,7 +210,6 @@ export function AppLayout({ children }: { children: ReactNode }) {
   );
 
   return (
-    <SidebarProvider>
       <div className="flex h-screen w-full bg-background overflow-hidden">
         <Sidebar>
           <SidebarHeader className="h-16 flex items-center border-b">
@@ -214,7 +221,10 @@ export function AppLayout({ children }: { children: ReactNode }) {
                   <span className="block text-[10px] font-normal text-muted-foreground">Pusat pekerjaan CST</span>
                 </div>
               </div>
-              <NotificationsBell />
+              <div className="flex shrink-0 items-center gap-1">
+                <NotificationsBell />
+                <SidebarTrigger className="md:hidden h-10 w-10" aria-label="Tutup menu navigasi" title="Tutup menu navigasi" />
+              </div>
             </div>
           </SidebarHeader>
           <SidebarContent>
@@ -226,7 +236,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                     return (
                       <SidebarMenuItem key={item.name}>
                         <SidebarMenuButton asChild isActive={isActive} tooltip={item.name}>
-                          <Link href={item.href} className="flex items-center gap-2 w-full" data-testid={`nav-${item.name.toLowerCase()}`}>
+                          <Link href={item.href} onClick={closeMobileMenu} className="flex items-center gap-2 w-full" data-testid={`nav-${item.name.toLowerCase()}`}>
                             <item.icon className="h-4 w-4" />
                             <span>{item.name}</span>
                           </Link>
@@ -250,7 +260,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                     return (
                       <SidebarMenuItem key={item.name}>
                         <SidebarMenuButton asChild isActive={isActive} tooltip={label}>
-                          <Link href={item.href} className="flex items-center gap-2 w-full" data-testid={`nav-${item.name.toLowerCase()}`}>
+                          <Link href={item.href} onClick={closeMobileMenu} className="flex items-center gap-2 w-full" data-testid={`nav-${item.name.toLowerCase()}`}>
                             <item.icon className="h-4 w-4" />
                             <span>{label}</span>
                           </Link>
@@ -265,7 +275,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
 
           {user && (
             <div className="border-t p-3 space-y-1">
-              <WouterLink href="/profile">
+              <WouterLink href="/profile" onClick={closeMobileMenu}>
                 <div className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-accent cursor-pointer transition-colors">
                   <div className="h-7 w-7 rounded-full bg-primary/10 flex items-center justify-center text-primary text-xs font-bold shrink-0">
                     {user.name.split(" ").map(n => n[0]).join("").substring(0, 2).toUpperCase()}
@@ -290,10 +300,13 @@ export function AppLayout({ children }: { children: ReactNode }) {
           )}
         </Sidebar>
 
-        <main className="flex-1 overflow-auto flex flex-col">
+        <main className="min-w-0 flex-1 overflow-auto flex flex-col">
+          <header className="sticky top-0 z-20 flex shrink-0 items-center gap-2 border-b bg-background px-3 py-2 md:hidden">
+            <SidebarTrigger className="h-10 w-10" aria-label="Buka menu navigasi" title="Buka menu navigasi" />
+            <span className="font-semibold">AI Task</span>
+          </header>
           {children}
         </main>
       </div>
-    </SidebarProvider>
   );
 }

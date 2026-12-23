@@ -370,7 +370,7 @@ export default function CreativeAiPage() {
       {/* Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         {[
-          { label: "Total Request",  value: stats.total,      icon: <Sparkles className="h-4 w-4" />, color: "purple" },
+          { label: "Total Permintaan",  value: stats.total,      icon: <Sparkles className="h-4 w-4" />, color: "purple" },
           { label: "Selesai",        value: stats.completed,  icon: <CheckCircle2 className="h-4 w-4" />, color: "green" },
           { label: "Memproses",      value: stats.processing, icon: <Clock className="h-4 w-4" />, color: "blue" },
           { label: "Gagal",          value: stats.failed,     icon: <AlertTriangle className="h-4 w-4" />, color: "red" },

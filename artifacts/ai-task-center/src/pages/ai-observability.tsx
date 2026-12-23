@@ -185,7 +185,7 @@ function HealthTab() {
     <div className="space-y-6">
       {/* Header action */}
       <div className="flex items-center justify-between">
-        <h2 className="text-base font-semibold text-gray-800">AI Health — Hari Ini</h2>
+        <h2 className="text-base font-semibold text-gray-800">Kondisi AI — Hari Ini</h2>
         <Button size="sm" variant="outline" onClick={() => refetch()} disabled={isFetching}>
           <RefreshCw className={`h-3.5 w-3.5 mr-1 ${isFetching ? "animate-spin" : ""}`} />
           Refresh
@@ -250,7 +250,7 @@ function HealthTab() {
             <CardTitle className="text-sm">Tren 7 Hari (dari performance_daily)</CardTitle>
           </CardHeader>
           <CardContent>
-            {!data?.trend?.length ? <EmptyState label="Belum ada data trend" /> : (
+            {!data?.trend?.length ? <EmptyState label="Belum ada data tren" /> : (
               <div className="overflow-auto">
                 <table className="w-full text-xs">
                   <thead>
@@ -567,7 +567,7 @@ function ErrorsTab() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h2 className="text-base font-semibold text-gray-800">Error & Fallback Monitor</h2>
+        <h2 className="text-base font-semibold text-gray-800">Pemantauan Kesalahan & Cadangan</h2>
         <div className="flex gap-1">
           {[1, 3, 7, 14].map((d) => (
             <Button key={d} size="sm" variant={days === d ? "default" : "outline"} onClick={() => setDays(d)} className="text-xs px-3">
@@ -855,18 +855,18 @@ export default function AiObservabilityPage() {
       </div>
 
       <Tabs defaultValue="health">
-        <TabsList className="grid w-full grid-cols-5">
+        <TabsList className="flex w-full flex-wrap h-auto gap-1">
           <TabsTrigger value="health" className="text-xs flex items-center gap-1">
-            <Zap className="h-3.5 w-3.5" /> Health
+            <Zap className="h-3.5 w-3.5" /> Kondisi
           </TabsTrigger>
           <TabsTrigger value="accuracy" className="text-xs flex items-center gap-1">
             <TrendingUp className="h-3.5 w-3.5" /> Akurasi
           </TabsTrigger>
           <TabsTrigger value="cost" className="text-xs flex items-center gap-1">
-            <BarChart2 className="h-3.5 w-3.5" /> Usage
+            <BarChart2 className="h-3.5 w-3.5" /> Penggunaan
           </TabsTrigger>
           <TabsTrigger value="errors" className="text-xs flex items-center gap-1">
-            <AlertTriangle className="h-3.5 w-3.5" /> Errors
+            <AlertTriangle className="h-3.5 w-3.5" /> Kesalahan
           </TabsTrigger>
           <TabsTrigger value="experiments" className="text-xs flex items-center gap-1">
             <FlaskConical className="h-3.5 w-3.5" /> Eksperimen

@@ -359,7 +359,7 @@ export default function ConversationIntakePage() {
         {!sessionsQ.isLoading && sessions.length === 0 && (
           <div className="text-center py-12 text-muted-foreground">
             <MessageSquare className="w-10 h-10 mx-auto mb-3 opacity-30" />
-            <p>Tidak ada sesi intake</p>
+            <p>Tidak ada sesi penerimaan</p>
           </div>
         )}
         {sessions.map((s) => (

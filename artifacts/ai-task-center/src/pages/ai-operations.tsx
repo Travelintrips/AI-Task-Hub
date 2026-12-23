@@ -187,13 +187,13 @@ interface TabDef {
 }
 
 const TABS: TabDef[] = [
-  { id: "overview",     label: "Overview" },
-  { id: "registry",    label: "Registry" },
-  { id: "analytics",   label: "Analytics" },
-  { id: "quality",     label: "Quality" },
-  { id: "failures",    label: "Failures" },
-  { id: "leaderboard", label: "Leaderboard" },
-  { id: "holding",     label: "Holding", superAdminOnly: true },
+  { id: "overview",     label: "Ringkasan" },
+  { id: "registry",    label: "Daftar Asisten" },
+  { id: "analytics",   label: "Analisis" },
+  { id: "quality",     label: "Kualitas" },
+  { id: "failures",    label: "Kegagalan" },
+  { id: "leaderboard", label: "Peringkat" },
+  { id: "holding",     label: "Grup", superAdminOnly: true },
 ];
 
 type TabId = "overview" | "registry" | "analytics" | "quality" | "failures" | "leaderboard" | "holding";
@@ -224,7 +224,7 @@ function OverviewTab({ health, registry }: { health: HealthData | null; registry
 
       <div className="grid md:grid-cols-2 gap-4">
         <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm">AI Health Breakdown</CardTitle></CardHeader>
+          <CardHeader className="pb-2"><CardTitle className="text-sm">Rincian Kondisi AI</CardTitle></CardHeader>
           <CardContent className="space-y-3">
             {[
               { label: "Success Rate", value: breakdown.successRate, color: "bg-green-500" },
@@ -518,7 +518,7 @@ function FailuresTab({ failures }: { failures: FailureData | null }) {
         </Card>
       ) : (
         <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm">AI Failure Center</CardTitle></CardHeader>
+          <CardHeader className="pb-2"><CardTitle className="text-sm">Pusat Kegagalan AI</CardTitle></CardHeader>
           <CardContent>
             <table className="w-full text-sm">
               <thead>

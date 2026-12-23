@@ -459,7 +459,7 @@ export default function IntakeSessionsPage() {
       ) : sessions.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
           <MessageSquare className="w-10 h-10 mb-2 opacity-30" />
-          <p>Tidak ada intake session ditemukan</p>
+          <p>Tidak ada sesi penerimaan ditemukan</p>
         </div>
       ) : (
         <div className="rounded-lg border overflow-hidden">

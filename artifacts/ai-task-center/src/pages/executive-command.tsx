@@ -518,7 +518,7 @@ function ConversationIntakeWidget() {
   return (
     <section>
       <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">
-        Conversation Intake
+        Penerimaan Percakapan
       </h2>
       <Card className="border shadow-sm">
         <CardContent className="pt-4">
@@ -883,7 +883,7 @@ export default function ExecutiveCommandPage() {
         {/* ── AI Quality Gate Widget ─────────────────────────────────────── */}
         <section>
           <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">
-            AI Quality Gate
+            Gerbang Kualitas AI
           </h2>
           <Card className="border shadow-sm">
             <CardContent className="pt-4">
@@ -2095,7 +2095,7 @@ function WaAdoptionWidget() {
     <section className="mt-10">
       <div className="flex items-center gap-2 mb-4">
         <MessageSquare className="h-5 w-5 text-green-600" />
-        <h2 className="text-xl font-bold">WhatsApp First Operations</h2>
+        <h2 className="text-xl font-bold">Operasi Utama WhatsApp</h2>
         <Badge variant="outline" className="ml-2 text-xs">Sprint 10A-1</Badge>
       </div>
 

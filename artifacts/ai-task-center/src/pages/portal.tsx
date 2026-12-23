@@ -67,14 +67,14 @@ function LoginForm({ onLogin }: { onLogin: (token: string, name: string) => void
       <Card className="w-full max-w-md shadow-lg">
         <CardHeader className="text-center pb-2">
           <div className="h-14 w-14 rounded-2xl bg-primary flex items-center justify-center mx-auto mb-3"><Shield className="h-7 w-7 text-white" /></div>
-          <CardTitle className="text-xl">Portal Customer</CardTitle>
+          <CardTitle className="text-xl">Portal Pelanggan</CardTitle>
           <p className="text-sm text-muted-foreground mt-1">Masuk untuk melihat status pengiriman Anda</p>
         </CardHeader>
         <CardContent className="space-y-4 pt-4">
           <div><Label>Nomor WhatsApp *</Label><Input className="mt-1" placeholder="Contoh: 6281234567890" value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
-          <div><Label>Nomor Task (Opsional)</Label><Input className="mt-1" placeholder="Contoh: WA-2601-1234" value={taskNumber} onChange={(e) => setTaskNumber(e.target.value)} /></div>
+          <div><Label>Nomor Pekerjaan (Opsional)</Label><Input className="mt-1" placeholder="Contoh: WA-2601-1234" value={taskNumber} onChange={(e) => setTaskNumber(e.target.value)} /></div>
           <Button className="w-full" onClick={handleLogin} disabled={loading || !phone}><LogIn className="h-4 w-4 mr-2" />{loading ? "Memverifikasi..." : "Masuk"}</Button>
-          <p className="text-xs text-center text-muted-foreground">Login menggunakan nomor WhatsApp yang Anda daftarkan</p>
+          <p className="text-xs text-center text-muted-foreground">Masuk menggunakan nomor WhatsApp yang Anda daftarkan</p>
         </CardContent>
       </Card>
     </div>
@@ -90,7 +90,7 @@ function TaskList({ token, name, onSelect, onLogout }: { token: string; name: st
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="bg-white border-b px-4 py-3 flex items-center justify-between sticky top-0 z-10 shadow-sm">
-        <div className="flex items-center gap-2"><div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center"><Shield className="h-4 w-4 text-primary" /></div><div><p className="font-semibold text-sm">Portal Customer</p><p className="text-xs text-muted-foreground">{name}</p></div></div>
+        <div className="flex items-center gap-2"><div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center"><Shield className="h-4 w-4 text-primary" /></div><div><p className="font-semibold text-sm">Portal Pelanggan</p><p className="text-xs text-muted-foreground">{name}</p></div></div>
         <Button variant="ghost" size="sm" onClick={onLogout} className="text-xs">Keluar</Button>
       </div>
       <div className="max-w-2xl mx-auto p-4 space-y-4">
@@ -147,7 +147,7 @@ function TaskDetail({ token, taskId, onBack }: { token: string; taskId: number; 
         </CardContent></Card>
 
         {task.trackings?.length > 0 && (
-          <Card><CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><Ship className="h-4 w-4" />Tracking Pengiriman</CardTitle></CardHeader>
+          <Card><CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><Ship className="h-4 w-4" />Pelacakan Pengiriman</CardTitle></CardHeader>
             <CardContent className="space-y-3">{task.trackings.map((tr: { id: number; trackingNumber: string | null; vesselName: string | null; portOfLoading: string | null; portOfDischarge: string | null; currentStatus: string | null; eta: string | null }) => (
               <div key={tr.id} className="text-sm space-y-1">
                 {tr.trackingNumber && <p className="font-mono font-medium">{tr.trackingNumber}</p>}
@@ -160,7 +160,7 @@ function TaskDetail({ token, taskId, onBack }: { token: string; taskId: number; 
         )}
 
         {task.events?.length > 0 && (
-          <Card><CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><History className="h-4 w-4" />Timeline Pengiriman</CardTitle></CardHeader>
+          <Card><CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><History className="h-4 w-4" />Riwayat Pengiriman</CardTitle></CardHeader>
             <CardContent><div className="space-y-3">
               {task.events.map((ev: { id: number; eventDescription: string; location: string | null; eventTime: string }) => (
                 <div key={ev.id} className="flex gap-3 text-sm">

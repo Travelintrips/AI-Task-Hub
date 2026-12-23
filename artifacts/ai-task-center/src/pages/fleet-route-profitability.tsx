@@ -87,7 +87,7 @@ export default function FleetRouteProfitabilityPage() {
         </div>
         <div className="flex gap-2 items-center">
           <Link href="/fleet/dashboard">
-            <Button variant="outline" size="sm">← Dashboard</Button>
+            <Button variant="outline" size="sm">← Ringkasan Armada</Button>
           </Link>
           <input
             type="month"

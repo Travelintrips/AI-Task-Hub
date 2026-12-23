@@ -850,13 +850,13 @@ export default function GovernancePage() {
 
       <div className="flex-1 overflow-auto p-6">
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList className="mb-6">
-            <TabsTrigger value="routing" className="gap-1.5"><GitBranch className="h-3.5 w-3.5" />Routing</TabsTrigger>
-            <TabsTrigger value="sla" className="gap-1.5"><Clock className="h-3.5 w-3.5" />SLA Matrix</TabsTrigger>
+          <TabsList className="mb-6 flex-wrap h-auto gap-1">
+            <TabsTrigger value="routing" className="gap-1.5"><GitBranch className="h-3.5 w-3.5" />Pengarahan</TabsTrigger>
+            <TabsTrigger value="sla" className="gap-1.5"><Clock className="h-3.5 w-3.5" />Matriks SLA</TabsTrigger>
             <TabsTrigger value="escalation" className="gap-1.5"><AlertTriangle className="h-3.5 w-3.5" />Eskalasi</TabsTrigger>
-            <TabsTrigger value="approval" className="gap-1.5"><CheckCircle2 className="h-3.5 w-3.5" />Approval</TabsTrigger>
+            <TabsTrigger value="approval" className="gap-1.5"><CheckCircle2 className="h-3.5 w-3.5" />Persetujuan</TabsTrigger>
             {canSimulate && <TabsTrigger value="simulator" className="gap-1.5"><PlayCircle className="h-3.5 w-3.5" />Simulator</TabsTrigger>}
-            <TabsTrigger value="logs" className="gap-1.5"><ScrollText className="h-3.5 w-3.5" />Logs</TabsTrigger>
+            <TabsTrigger value="logs" className="gap-1.5"><ScrollText className="h-3.5 w-3.5" />Riwayat</TabsTrigger>
           </TabsList>
 
           <TabsContent value="routing"><RoutingMatrixTab canEdit={canEdit} /></TabsContent>

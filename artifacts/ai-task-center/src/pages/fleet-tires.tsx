@@ -304,10 +304,10 @@ export default function FleetTiresPage() {
 
         {/* Tabs */}
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList>
+          <TabsList className="flex-wrap h-auto gap-1">
             <TabsTrigger value="inventory">Inventaris ({tires.length})</TabsTrigger>
             <TabsTrigger value="lifecycle" className={criticalCount > 0 ? "text-red-600" : ""}>
-              Lifecycle {criticalCount > 0 && <Badge variant="destructive" className="ml-1">{criticalCount}</Badge>}
+              Siklus Pemakaian {criticalCount > 0 && <Badge variant="destructive" className="ml-1">{criticalCount}</Badge>}
             </TabsTrigger>
           </TabsList>
 
