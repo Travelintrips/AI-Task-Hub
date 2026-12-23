@@ -111,3 +111,76 @@ test('new G3 actual isolated lifecycle and atomic independent ACK',async t=>{
  const l=inspectGeneration3FixtureConsumption(await one(observer,G3_CONSUMED_LEDGER_SQL),plan.reservationSha256);assert.equal(l.approvalPr,1000);assert.equal(l.independentDbAuthenticated,false);
  console.log('G3_FULL_ISOLATED_LIFECYCLE_ACK_PASS; actual PG17 scoped observer, QA byte effects, immutable R11, atomic ACK and PASS; synthetic native and consent only');
 });
+
+// New recovery branch only: expired claim without QA effect. All evidence is
+// synthetic, database is disposable, live gate is deliberately unavailable.
+test('G3 no-effect continuation is atomic, single-use and reaches isolated final ACK',async t=>{
+ const admin=await open(),writer=await open(),racer=await open(),root=await mkdtemp(join(tmpdir(),'g3-noeffect-fixture-'));let observer;
+ t.after(async()=>{await Promise.allSettled([admin.end(),writer.end(),racer.end(),observer?.end()]);await rm(root,{recursive:true,force:true})});
+ const {plan,preserved,history,parent,facts}=await seed(admin);
+ await admin.query("ALTER ROLE ai_task_b00106_observer_dev VALID UNTIL '"+new Date(Date.now()+3600000).toISOString()+"'");
+ observer=await open('ai_task_b00106_observer_dev');
+ const opts={config:CONFIG,replacementPlan:plan,allowNoEffectFixture:true};
+ const life=createSuccessorLifecycleFixture({client:writer,...opts}),other=createSuccessorLifecycleFixture({client:racer,...opts});
+ const normal=(await life.claimInitial()).task;
+ const row=()=>one(admin,"SELECT id::text,kind,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 AND kind='JOB_CLAIMED' ORDER BY received_at LIMIT 1",[i.bridgeJobId]);
+ const old=await row();
+ const snapshot=()=>one(admin,"SELECT (SELECT jsonb_agg(to_jsonb(e) ORDER BY received_at,id) FROM ai_task_bridge.job_events e WHERE job_id=j.id) AS events,to_jsonb(j) AS job FROM ai_task_bridge.jobs j WHERE id=$1",[i.bridgeJobId]);
+ const receipt={kind:'B00106_G3_NOEFFECT_SYNTHETIC_RECEIPT',fixtureOnly:true,independentOriginAuthenticated:false,successorId:i.bridgeJobId,
+  reservationSha256:plan.reservationSha256,reservationReceiptId:plan.receiptId,oldClaimReceiptId:old.id,oldLeaseFenceHash:evidenceHash(normal.lease_token),
+  oldLeaseExpiresAt:normal.lease_until,nativeRunId:randomUUID(),nativeCaptureSha256:'a'.repeat(64),commandExecuted:false,qaArtifactAbsent:true,
+  sourceCommit:CONFIG.sourceCommit,grantsClaim:false,grantsExecution:false,grantsAck:false};
+ await assert.rejects(life.continueInitialNoEffect(receipt),/ALREADY_CONTINUED_OR_EFFECT/);
+ // Simulate expired original lease in fixture only, preserving its claim event.
+ const expired=await one(admin,"UPDATE ai_task_bridge.jobs SET lease_until=GREATEST($2::timestamptz,clock_timestamp()-interval '1 millisecond') WHERE id=$1 RETURNING lease_until",[i.bridgeJobId,old.received_at]);receipt.oldLeaseExpiresAt=expired.lease_until.toISOString();
+ await new Promise(r=>setTimeout(r,30));
+ const before=await snapshot();
+ for(const bad of [{commandExecuted:true},{qaArtifactAbsent:false},{oldLeaseFenceHash:'b'.repeat(64)},{reservationSha256:'b'.repeat(64)},{sourceCommit:'b'.repeat(40)},{fixtureOnly:false},{grantsClaim:true}]){
+  await assert.rejects(life.continueInitialNoEffect({...receipt,...bad}),/G3_NOEFFECT_/);assert.deepEqual(await snapshot(),before);
+ }
+ // Force failure of the second append: disposition and lease must roll back too.
+ await admin.query("ALTER TABLE ai_task_bridge.job_events ADD CONSTRAINT g3_noeffect_reject_second CHECK(event_id NOT LIKE 'b00106-g3-noeffect-claimed:%')");
+ try{await assert.rejects(life.continueInitialNoEffect(receipt),e=>e.code==='23514')}finally{await admin.query('ALTER TABLE ai_task_bridge.job_events DROP CONSTRAINT g3_noeffect_reject_second')}
+ assert.deepEqual(await snapshot(),before);
+ const replies=await Promise.allSettled([life.continueInitialNoEffect(receipt),other.continueInitialNoEffect(receipt)]);
+ assert.equal(replies.filter(r=>r.status==='fulfilled').length,1);
+ assert.match(replies.find(r=>r.status==='rejected').reason.message,/G3_NOEFFECT_ALREADY_CONTINUED_OR_EFFECT/);
+ const continued=replies.find(r=>r.status==='fulfilled').value,task=continued.task;
+ assert.equal(continued.reservationSha256,plan.reservationSha256);assert.notEqual(task.lease_token,normal.lease_token);
+ const after=await snapshot();assert.equal(after.events.length,4);assert.deepEqual(after.events.slice(0,2),before.events);
+ assert.deepEqual(await row(),old);
+ await assert.rejects(life.claimInitial(),/PHASE_ORDER/);
+ await assert.rejects(life.continueInitialNoEffect(receipt),/G3_NOEFFECT_ALREADY_CONTINUED_OR_EFFECT/);
+ // Default (non-continuation) reader MUST fail closed on the additional history.
+ const ordinary=createSuccessorLifecycleFixture({client:racer,config:CONFIG,replacementPlan:plan});
+ await assert.rejects(ordinary.preflight(),/EXACT_HISTORY_REQUIRED/);
+ const scope=scopeFor(i.bridgeJobId),initial=initialFixture({scope,config:CONFIG,task});
+ const first=await runB006Qa({root,operationId:i.bridgeJobId,sourceCommit:CONFIG.sourceCommit,phase:'initial'});
+ assert.equal(first.exitCode,65);
+ initial.observation={exitCode:65,artifactBytes:await readFile(join(root,'attempt1.json'),'utf8'),originalSha256:first.originalSha256,outputAbsent:true};
+ initial.report.artifact.sha256=evidenceHash(initial.observation.artifactBytes);initial.workerRun=fixtureNative(initial.report,'initial',{config:CONFIG});
+ await assert.rejects(life.recordFailure({...initial,leaseToken:normal.lease_token}),/ACTIVE_EXACT_LEASE_REQUIRED/);
+ const failed=await life.recordFailure({...initial,leaseToken:task.lease_token});assert.equal(failed.proof.normalClaimReceiptId,continued.claimReceiptId);
+ const oldLease=await one(admin,"UPDATE ai_task_bridge.jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1 RETURNING id",[i.bridgeJobId]);assert.equal(oldLease.id,i.bridgeJobId);
+ const remedial=(await life.claimRemedial()).task,solve=solverFixture(failed.proof,{config:CONFIG,task:remedial});
+ const solved=await life.recordSolution({...solve,leaseToken:remedial.lease_token});
+ await stageB006Solution({root,operationId:i.bridgeJobId,sourceCommit:CONFIG.sourceCommit,solutionBytes:solved.proof.solutionBytes});
+ const exec=executionFixture(failed.proof,solved.proof,{config:CONFIG,task:remedial});
+ const effect=await runB006Qa({root,operationId:i.bridgeJobId,sourceCommit:CONFIG.sourceCommit,phase:'execute'});
+ assert.equal(effect.effectPerformed,true);assert.equal(effect.exitCode,0);
+ exec.observation={exitCode:0,artifactBytes:await readFile(join(root,'attempt2.json'),'utf8'),originalSha256:effect.originalSha256,outputSha256:effect.outputSha256,solutionBytes:await readFile(join(root,'solution.json'),'utf8')};
+ exec.report.artifact.sha256=evidenceHash(exec.observation.artifactBytes);exec.workerRun=fixtureNative(exec.report,'execute',{config:CONFIG});
+ await life.recordResult({...exec,leaseToken:remedial.lease_token});
+ const pre=await readSuccessorResultRegistry({client:observer,...opts});assert.equal(pre.eventCount,6);assert.equal(pre.physicalEventCount,8);
+ const observed={initial:{workerRun:initial.workerRun,observation:initial.observation},solve:{workerRun:solve.workerRun,observation:{solutionBytes:await readFile(join(root,'solution.json'),'utf8')}},execute:{workerRun:exec.workerRun,observation:exec.observation}};
+ const receiver=await observeSuccessorResultFixture({client:observer,...opts,observed});
+ await assert.rejects(life.complete({...receiver}),/INDEPENDENT_CURRENT_RECEIVER_REQUIRED/);
+ const result=await life.complete(receiver);assert.equal(result.status,'PASS');assert.equal(result.nextJobIntentQueued,false);
+ await assert.rejects(life.complete(receiver),/PHASE_ORDER/);
+ const final=await readSuccessorResultRegistry({client:observer,...opts,terminal:true});
+ assert.equal(final.physicalEventCount,10);assert.equal(final.eventCount,8);assert.equal(final.logicalStatus,'PASS');assert.equal(final.ackReceiptId,result.ackReceiptId);
+ assert.deepEqual((await snapshot()).events.slice(0,4),after.events);assert.deepEqual(await history(),preserved);
+ const end=await facts();for(const k of ['parentRowSha256','historySha256','oldFenceSha256','bridgeStatus'])assert.equal(end[k],parent[k]);
+ assert.equal((await one(admin,"SELECT status FROM public.autonomous_batch_jobs WHERE batch_id=$1 AND job_key='B001-07'",[B006_BATCH])).status,'PENDING');
+ console.log('G3_NOEFFECT_SINGLE_CONTINUATION_FIXTURE_PASS: physical 10 events, one original reservation, one continuation, actual synthetic QA bytes, independent observer and atomic final ACK; NOT live PASS');
+});

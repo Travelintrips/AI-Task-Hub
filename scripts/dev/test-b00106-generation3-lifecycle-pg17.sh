@@ -32,4 +32,6 @@ docker exec "$c" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'ALTER DA
 } | docker exec -i "$c" psql -h 127.0.0.1 -X -v ON_ERROR_STOP=1 -U postgres -d b00106_successor_registry_qa >/dev/null
 port=$(docker port "$c" 5432/tcp | sed -n 's/^127\.0\.0\.1:\([0-9][0-9]*\)$/\1/p')
 [[ "$port" =~ ^[0-9]+$ ]]
-env -i PATH="$PATH" HOME=/tmp NODE_PATH="${NODE_PATH:-}" NODE_ENV=test APP_ENV=development B00106_SUCCESSOR_DISPOSABLE_REGISTRY=true B00106_GENERATION3_LIFECYCLE_FIXTURE=true B00106_SUCCESSOR_TEST_DSN="postgres://postgres@127.0.0.1:$port/b00106_successor_registry_qa" timeout 110 node --test scripts/dev/b00106-generation3-lifecycle-pg.qa.mjs
+test_args=()
+if [[ "${1:-}" == "--noeffect-only" ]]; then test_args+=(--test-name-pattern='G3 no-effect continuation'); elif [[ $# != 0 ]]; then exit 2; fi
+env -i PATH="$PATH" HOME=/tmp NODE_PATH="${NODE_PATH:-}" NODE_ENV=test APP_ENV=development B00106_SUCCESSOR_DISPOSABLE_REGISTRY=true B00106_GENERATION3_LIFECYCLE_FIXTURE=true B00106_G3_NATIVE_NOEFFECT_FIXTURE=true B00106_SUCCESSOR_TEST_DSN="postgres://postgres@127.0.0.1:$port/b00106_successor_registry_qa" timeout 110 node --test "${test_args[@]}" scripts/dev/b00106-generation3-lifecycle-pg.qa.mjs

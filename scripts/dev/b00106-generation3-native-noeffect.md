@@ -12,15 +12,26 @@ instruction, lease fence, terminal provenance, exact directory contents and
 two-event state. It emits no grants and cannot reserve, claim, execute or ACK.
 The native origin still needs independently authenticated readback.
 
+Implemented and exercised in disposable PostgreSQL 17 only (new focused test):
+- Atomic append of a no-effect disposition and one continuation claim under
+  existing row lock. Existing reservation and old claim events preserved.
+- Concurrent requests admit exactly one continuation; failed second append
+  rolls back entire transaction; stale lease, changed receipt and replay denied.
+- Existing real synthetic QA bytes, independent read-only observer and atomic
+  callback/acceptance reach logical PASS, with 10 physical events and 8 logical
+  lifecycle stages. No next-job dispatch; R11 and parent remain unchanged.
+- Existing live route and root observer deny this fixture-specific variant.
+
 Remaining implementation in this same draft before requesting review:
-- Define an append-only no-effect disposition and exactly one fenced continuation
-  of the consumed reservation. Reconcile unknown outcomes by readback only.
+- Bind the fixture transition to admitted live no-effect custody, exact existing
+  claim and separately reviewed continuation scope; do not reinterpret the
+  historical maxInitialClaims=1 grant. Unknown outcomes must use readback only.
 - Review forward binding for corrected source (#573) without rewriting historical
   manifest or instruction. Use separate new invocation intent and phase namespace;
   existing artifacts and original attempt must remain immutable.
-- Update lifecycle, checkpoint/observer/receiver history validation together and
-  exercise the transition on disposable DEV fixtures, including duplicate,
-  ambiguous outcome, expired consent, concurrency and replay rejection.
+- Extend live checkpoint/observer/receiver history validation together; physical
+  count must not be misrepresented as the historical 8-event receipt. Validate
+  continuation-specific ambiguity, consent and source gates before activation.
 - Keep old consent expiry, worker global OFF and PROD HOLD; no live continuation
   unless official gate accepts the exact reviewed transition and current custody.
 
