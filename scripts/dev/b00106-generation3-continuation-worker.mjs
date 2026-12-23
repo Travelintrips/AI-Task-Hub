@@ -7,6 +7,8 @@ import {execFileSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {canonicalJson,evidenceHash,projectB006Native,B006_WORKER,B006_SOURCE,B006_EVIDENCE} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {G3_REPAIR} from '../../artifacts/api-server/src/lib/b00106-generation3-repair.mjs';
+import {generation3ContinuationRenewalSettings} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-review.mjs';
+import {continuationRenewalBinding} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-admission.mjs';
 import {generation3ContinuationNamespace,G3_REVIEWED_FORWARD_SOURCE} from '../../artifacts/api-server/src/lib/b00106-generation3-forward-source.mjs';
 import {G3_NATIVE_NOEFFECT_FILE_HASHES} from './b00106-generation3-noeffect.mjs';
 import {validateWorkerInstruction,captureNativeOnce,verifyNativeByteEvidence,verifyG3GatewayConfig,nativeRunner,nativeLaunchArgs,assertNativeArgumentBudget,matchesExistingOpenAIModel,G3_NATIVE_PROFILE} from './b00106-openai-solution-worker.mjs';
@@ -76,18 +78,46 @@ async function captureContinuation({instruction,context,invoke,now,paths,fixture
  return Object.freeze({fixtureOnly,cached:c.cached,runId:native.runId,sessionId:native.result.meta.agentMeta.terminalReceipt.sessionId,paths,grantsExecution:false,grantsAck:false});
 }
 
+// Non-secret, exact handoff produced on VPS after authenticated review and
+// independent continuation readback. DELL must separately pin its digest
+// from the administrator's verified VPS readback; this is not a credential.
+export function buildGeneration3RenewalHandoff(instruction,review,now=Date.now()){
+ const binding=continuationRenewalBinding(review,now);
+ const n=inspectGeneration3ContinuationInstruction(instruction,instruction?.continuation,now);
+ if(!binding||review.kind!=='B00106_G3_CONTINUATION_REVIEW_BINDING_ONLY'||
+ review.githubReadAuthenticated!==true||Date.parse(instruction.release.leaseExpiresAt)>Date.parse(binding.renewalDeadline))deny('RENEWAL_HANDOFF_SCOPE');
+ return Object.freeze({kind:'B00106_G3_RENEWAL_HANDOFF_BINDING_ONLY',environment:'CST-DEV',successorId:G3_REPAIR.successorId,
+ reservationSha256:G3_REPAIR.reservationSha256,receiptId:G3_REPAIR.receiptId,review,
+ continuationBindingSha256:n.bindingSha256,instructionSha256:evidenceHash(canonicalJson(instruction)+'\n'),
+ leaseExpiresAt:instruction.release.leaseExpiresAt,grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false});
+}
+export function inspectGeneration3RenewalHandoff({handoff,instruction,settings,expectedSha256,now=Date.now()}={}){
+ if(!settings||!handoff||! /^[a-f0-9]{64}$/.test(expectedSha256??'')||
+ evidenceHash(canonicalJson(handoff)+'\n')!==expectedSha256)deny('RENEWAL_HANDOFF_DIGEST');
+ const want=buildGeneration3RenewalHandoff(instruction,handoff.review,now),r=handoff.review.renewal;
+ if(!same(want,handoff)||r.prNumber!==settings.prNumber||r.approvalHead!==settings.approvalHead||
+ r.statement.deadline!==settings.deadline||r.statement.reviewedReleasePr!==settings.release.prNumber||
+ r.statement.reviewedReleaseHead!==settings.release.candidateSha||r.statement.reviewedReleaseMerge!==settings.release.mergeSha)
+ deny('RENEWAL_HANDOFF_CHANGED');
+ return want;
+}
+
 // Fixed DELL launch only. The historical QA source and original native files
 // remain unchanged; the reviewed corrected wrapper supplies byteEvidence.
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{40}$/.test(x);
 export function generation3ContinuationWorkerConfigured(env,platform,now=Date.now()){
- const p=G3_REVIEWED_FORWARD_SOURCE;
+ const p=G3_REVIEWED_FORWARD_SOURCE,renewal=generation3ContinuationRenewalSettings(env);
+ if(renewal===false)return false;
+ const pin=env.B00106_GENERATION3_CONTINUATION_RENEWAL_HANDOFF_SHA256;
+ const window=renewal?Number.isFinite(now)&&now>=Date.parse(G3_REPAIR.deadline)&&now<Date.parse(renewal.deadline)&&
+  /^[a-f0-9]{64}$/.test(pin??''):pin===undefined&&Number.isFinite(now)&&now<Date.parse(G3_REPAIR.deadline);
  return platform==='win32'&&env.NODE_TEST_CONTEXT===undefined&&env.NODE_ENV==='development'&&
  env.AI_TASK_DEV_B00106_WORKER_EXECUTE==='true'&&env.B00106_GENERATION3_CONTINUATION_WORKER_ENABLED==='true'&&
  env.B00106_GENERATION3_CONTINUATION_REVIEW_PR==='574'&&sha(env.B00106_GENERATION3_CONTINUATION_REVIEW_HEAD)&&
  sha(env.B00106_GENERATION3_CONTINUATION_REVIEW_MERGE)&&
  env.B00106_GENERATION3_CONTINUATION_REVIEW_HEAD!==env.B00106_GENERATION3_CONTINUATION_REVIEW_MERGE&&
  ![p.head,p.merge,p.historicalHead].includes(env.B00106_GENERATION3_CONTINUATION_REVIEW_HEAD)&&
- env.B00106_GENERATION3_CONSENT_DEADLINE===G3_REPAIR.deadline&&Number.isFinite(now)&&now<Date.parse(G3_REPAIR.deadline);
+ env.B00106_GENERATION3_CONSENT_DEADLINE===G3_REPAIR.deadline&&window;
 }
 async function exactFile(path,max=1048576){
  const st=await lstat(path);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<1||st.size>max||
@@ -100,7 +130,10 @@ async function exactFile(path,max=1048576){
 }
 async function verifyLiveCheckout(env){
  const root=fileURLToPath(new URL('../../',import.meta.url)).replace(/[\\/]$/,'');
- const head=env.B00106_GENERATION3_CONTINUATION_REVIEW_HEAD,merge=env.B00106_GENERATION3_CONTINUATION_REVIEW_MERGE;
+ const renewal=generation3ContinuationRenewalSettings(env);
+ if(renewal===false)deny('LIVE_RENEWAL_CONFIG');
+ const head=renewal?.release.candidateSha??env.B00106_GENERATION3_CONTINUATION_REVIEW_HEAD,
+ merge=renewal?.release.mergeSha??env.B00106_GENERATION3_CONTINUATION_REVIEW_MERGE;
  if(root.toLowerCase()!==(B006_SOURCE+head).toLowerCase()||(await realpath(root)).toLowerCase()!==root.toLowerCase())deny('LIVE_SOURCE_ROOT');
  const git=args=>execFileSync('git',args,{cwd:root,timeout:10000,maxBuffer:1048576,stdio:['ignore','pipe','ignore']});
  if(git(['rev-parse','HEAD']).toString().trim()!==head||git(['status','--porcelain=v1','--untracked-files=no']).toString().trim())deny('LIVE_CHECKOUT');
@@ -108,7 +141,11 @@ async function verifyLiveCheckout(env){
  const pinned={...p.reservedHashes,...p.dependencyHashes,[worker]:p.correctedWrapperSha256};
  const paths=[...Object.keys(pinned),'scripts/dev/b00106-generation3-continuation-worker.mjs','scripts/dev/b00106-generation3-noeffect.mjs',
  'artifacts/api-server/src/lib/b00106-generation3-forward-source.mjs','artifacts/api-server/src/lib/b00106-generation3-repair.mjs',
- 'artifacts/api-server/src/lib/b00106-generation3-identity.mjs'];
+ 'artifacts/api-server/src/lib/b00106-generation3-identity.mjs',
+ ...(renewal?['artifacts/api-server/src/lib/b00106-generation3-continuation-review.mjs',
+ 'artifacts/api-server/src/lib/b00106-generation3-continuation-admission.mjs',
+ 'artifacts/api-server/src/lib/b00106-recovery-github-review.mjs',
+ 'artifacts/api-server/src/lib/b00106-github-app-review-auth.mjs']:[])];
  for(const path of paths){
   const live=await exactFile(win32.join(root,path)),a=git(['show',head+':'+path]),b=git(['show',merge+':'+path]);
   if(!live.equals(a)||!a.equals(b)||pinned[path]&&evidenceHash(a)!==pinned[path])deny('LIVE_SOURCE_BYTES');
@@ -128,7 +165,18 @@ export async function runGeneration3ContinuationWorker(){
  const bytes=await exactFile(win32.join(dir,'initial-continuation-instruction.json')),instruction=JSON.parse(bytes.toString('utf8'));
  if(bytes.toString('utf8')!==canonicalJson(instruction)+'\n')deny('LIVE_INSTRUCTION');
  const context=instruction.continuation,n=inspectGeneration3ContinuationInstruction(instruction,context);
- if(stampDeadline(instruction.release.leaseExpiresAt)>Date.parse(G3_REPAIR.deadline))deny('LIVE_CONSENT_DEADLINE');
+ const renewal=generation3ContinuationRenewalSettings(env),pin=env.B00106_GENERATION3_CONTINUATION_RENEWAL_HANDOFF_SHA256;
+ const handoffPath=win32.join(dir,'initial-continuation-renewal-handoff.json');
+ const checkRenewal=async()=>{
+  if(renewal===false||!same(renewal,generation3ContinuationRenewalSettings(env))||pin!==env.B00106_GENERATION3_CONTINUATION_RENEWAL_HANDOFF_SHA256)deny('LIVE_RENEWAL_CHANGED');
+  if(renewal){
+   const raw=await exactFile(handoffPath),handoff=JSON.parse(raw.toString('utf8'));
+   if(raw.toString('utf8')!==canonicalJson(handoff)+'\n')deny('LIVE_RENEWAL_HANDOFF_BYTES');
+   inspectGeneration3RenewalHandoff({handoff,instruction,settings:renewal,expectedSha256:pin});
+  }
+  if(stampDeadline(instruction.release.leaseExpiresAt)>Date.parse(renewal?.deadline??G3_REPAIR.deadline))deny('LIVE_CONSENT_DEADLINE');
+ };
+ await checkRenewal();
  await verifyOriginalNative(dir);
  const profile=win32.join(String.raw`C:\Users\user`,'.openclaw-'+G3_NATIVE_PROFILE),profileStat=await lstat(profile);
  if(!profileStat.isDirectory()||profileStat.isSymbolicLink()||(await realpath(profile)).toLowerCase()!==profile.toLowerCase())deny('LIVE_PROFILE');
@@ -145,6 +193,7 @@ export async function runGeneration3ContinuationWorker(){
   if(['original.json','attempt1.json','initial-intent.json','repaired.json','solution.json','attempt2.json','repair-intent.json','initial-native.receipt.json'].some(x=>names.includes(x)))deny('LIVE_QA_ALREADY_EFFECTED');
   if(!generation3ContinuationWorkerConfigured(env,process.platform)||!(await exactFile(n.filePaths['instruction.json'])).equals(bytes))deny('LIVE_AUTHORITY_CHANGED');
   inspectGeneration3ContinuationInstruction(instruction,context);
+  await checkRenewal();
   if(!same(await verifyNativeByteEvidence(instruction,{read:exactFile}),byteEvidence))deny('LIVE_SOURCE_CHANGED');
   return runner(nativeArgs);
  }});

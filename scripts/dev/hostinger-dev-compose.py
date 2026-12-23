@@ -2,6 +2,7 @@
 Never store or log a Docker inspection, resolved config, or activation document.
 """
 import hashlib
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -64,7 +65,16 @@ G3_RUNTIME_ON = frozenset(("B00106_GENERATION3_RUNTIME_ENABLED", "B00106_GENERAT
                           "B00106_GENERATION3_EXECUTION_ENABLED", "B00106_GENERATION3_RECEIVER_ENABLED"))
 G3_RUNTIME_PINS = frozenset("B00106_GENERATION3_RUNTIME_REVIEW_PR B00106_GENERATION3_RUNTIME_REVIEW_HEAD B00106_GENERATION3_RUNTIME_REVIEW_MERGE B00106_GENERATION3_CONSENT_PR B00106_GENERATION3_CONSENT_HEAD B00106_GENERATION3_CONSENT_BASE_SHA B00106_GENERATION3_CONSENT_DEPLOYED_SHA B00106_GENERATION3_CONSENT_DEADLINE B00106_GENERATION3_RELEASE_ID B00106_GENERATION3_OPENAI_MODEL B00106_GENERATION3_NODE_BIN".split())
 G3_REPAIR_PINS = frozenset("B00106_GENERATION3_REPAIR_REVIEW_PR B00106_GENERATION3_REPAIR_REVIEW_HEAD B00106_GENERATION3_REPAIR_REVIEW_MERGE".split())
+# Renewal is a distinct consent lane, never an implicit extension of the
+# consumed repair manifest. Reject pins without the dedicated exact manifest.
+G3_RENEWAL_PREFIX = "B00106_GENERATION3_CONTINUATION_RENEWAL_"
+G3_RENEWAL_FIELD = "b00106Generation3ContinuationRenewal"
+G3_RENEWAL_PINS = frozenset(G3_RENEWAL_PREFIX + k for k in
+    ("RELEASE_PR","RELEASE_HEAD","RELEASE_MERGE","CONSENT_PR","CONSENT_HEAD","DEADLINE"))
+G3_CONTINUATION_PINS = frozenset("B00106_GENERATION3_CONTINUATION_REVIEW_" + k for k in ("PR","HEAD","MERGE"))
 G3_RUNTIME_KEYS = G3_RUNTIME_ON | G3_RUNTIME_PINS | G3_REPAIR_PINS | G3_OBSERVER_KEYS
+G3_RENEWAL_KEYS = G3_RUNTIME_KEYS | G3_RENEWAL_PINS | G3_CONTINUATION_PINS
+G3_RESERVE_FLAG = "B00106_GENERATION3_RESERVATION_ENABLED"
 
 
 # Exact singleton activation is separate from B001-06 authority. No other env
@@ -602,7 +612,62 @@ def validate_g3_repair_release(release):
             and st["deadline"] == "2026-12-23T12:59:24.771Z", "G3_REPAIR_ORIGINAL_CONSENT")
     return spec
 
+G3_CONTINUATION_PRIOR = {"prNumber":574,"candidateSha":"9d2e56791cd4286fe483b491f9ebae2f3ad3e084",
+                         "mergeSha":"9816e9d72b9813dc452719fbd2d628a772f7415e"}
+G3_REVIEWED_REPAIR = {"prNumber":572,"candidateSha":"7858e50ccd78fd67d0ea828c23f2ede205b82615",
+                     "mergeSha":"19a716fa5830c8e48b7b3a76b8f20216f596b7e7"}
+
+def validate_g3_renewal_release(release):
+    r = release.get(G3_RENEWAL_FIELD)
+    require(isinstance(r,dict) and set(r)=={"kind","consentPrNumber","approvalHead","statement"}
+            and r["kind"]=="CST_DEV_B00106_G3_CONTINUATION_RENEWAL_MANIFEST_V1"
+            and type(release.get("prNumber")) is int and release["prNumber"]>574
+            and type(r["consentPrNumber"]) is int and r["consentPrNumber"]>release["prNumber"]
+            and all(isinstance(x,str) and SHA.fullmatch(x) for x in
+                (r["approvalHead"],release.get("candidateSha"),release.get("mergeSha")))
+            and release.get("priorMergeSha")==G3_CONTINUATION_PRIOR["mergeSha"]
+            and len({r["approvalHead"],release["candidateSha"],release["mergeSha"],release["priorMergeSha"],
+                     G3_REPAIR_PRIOR["candidateSha"],G3_REPAIR_PRIOR["mergeSha"],
+                     G3_CONTINUATION_PRIOR["candidateSha"],"12a1e2a2d831e912271347c1e8f37ae162505338"})==8,
+            "G3_RENEWAL_RELEASE")
+    historical=validate_g3_repair_release({**G3_REVIEWED_REPAIR,
+        "priorMergeSha":G3_REPAIR_PRIOR["mergeSha"],"b00106Generation3ConsumedRepair":G3_REPAIR,
+        "b00106Generation3Runtime":release.get("b00106Generation3Runtime")})
+    st=r["statement"]
+    require(isinstance(st,dict) and isinstance(st.get("deadline"),str)
+            and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z",st["deadline"]),
+            "G3_RENEWAL_CLOCK")
+    try:
+        deadline=datetime.fromisoformat(st["deadline"].replace("Z","+00:00"))
+        old=datetime.fromisoformat(historical["statement"]["deadline"].replace("Z","+00:00"))
+    except ValueError:
+        raise Hold("G3_RENEWAL_CLOCK") from None
+    require(deadline>old,"G3_RENEWAL_CLOCK")
+    wanted={"kind":"CST_DEV_B00106_G3_CONTINUATION_RENEWAL_V1","environment":"CST-DEV",
+      "successorId":"dd5bcc43-1613-4a6d-96af-26b0cd7c6f92","reservationReceiptId":G3_REPAIR["reservationReceiptId"],
+      "reservationSha256":G3_REPAIR["reservationSha256"],"originalConsentPr":historical["consentPrNumber"],
+      "originalConsentHead":historical["approvalHead"],"originalDeadline":historical["statement"]["deadline"],
+      "originalContinuationPr":574,"originalContinuationMerge":G3_CONTINUATION_PRIOR["mergeSha"],
+      "originalContinuationScopeSha256":"6cc8ff002e5da1f10808eced0ccbc50de0dd671cbea7b7d91b00b2491df09773",
+      "reviewedReleasePr":release["prNumber"],"reviewedReleaseHead":release["candidateSha"],
+      "reviewedReleaseMerge":release["mergeSha"],"deadline":st["deadline"],"maxAdditionalReservations":0,
+      "maxNoEffectContinuations":1,"globalWorkers":False,"productionChanges":False}
+    require(canonical_digest(st)==canonical_digest(wanted),"G3_RENEWAL_SCOPE")
+    return historical
+
+def g3_renewal_env_pins(release):
+    validate_g3_renewal_release(release)
+    r=release[G3_RENEWAL_FIELD]
+    return {**{G3_RENEWAL_PREFIX+k:v for k,v in zip(
+        ("RELEASE_PR","RELEASE_HEAD","RELEASE_MERGE","CONSENT_PR","CONSENT_HEAD","DEADLINE"),
+        (str(release["prNumber"]),release["candidateSha"],release["mergeSha"],str(r["consentPrNumber"]),r["approvalHead"],r["statement"]["deadline"]))},
+        **{"B00106_GENERATION3_CONTINUATION_REVIEW_"+k:v for k,v in zip(("PR","HEAD","MERGE"),
+        ("574",G3_CONTINUATION_PRIOR["candidateSha"],G3_CONTINUATION_PRIOR["mergeSha"]))}}
+
 def validate_g3_runtime_manifest(spec, release):
+    if G3_RENEWAL_FIELD in release:
+        require(spec==release.get("b00106Generation3Runtime"),"G3_RENEWAL_SPEC_CHANGED")
+        return validate_g3_renewal_release(release)
     if "b00106Generation3ConsumedRepair" in release:
         require(spec == release.get("b00106Generation3Runtime"),"G3_REPAIR_SPEC_CHANGED")
         return validate_g3_repair_release(release)
@@ -633,7 +698,59 @@ def validate_g3_runtime_manifest(spec, release):
     return spec
 
 
+def verify_g3_renewal_review(release):
+    # Read-only planner: the corrected release must already be reviewed, and
+    # the protected root service must independently admit the consumed scope.
+    spec=validate_g3_renewal_release(release)
+    r=release[G3_RENEWAL_FIELD]
+    s=spec["statement"]
+    pins=g3_renewal_env_pins(release)
+    pins.update({"B00106_GENERATION3_RUNTIME_REVIEW_HEAD":s["candidateSha"],
+                 "B00106_GENERATION3_CONSENT_HEAD":spec["approvalHead"],
+                 "B00106_GENERATION3_CONSENT_DEADLINE":s["deadline"],
+                 "B00106_GENERATION3_REPAIR_REVIEW_PR":"572"})
+    socket=Path("/run/cst-b00106-recovery/read.sock")
+    for parent in socket.parents:
+        st=parent.lstat()
+        require(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode&0o022,"G3_RENEWAL_SOCKET_ANCESTOR")
+    st=socket.lstat()
+    require(stat.S_ISSOCK(st.st_mode) and st.st_uid==0 and not st.st_mode&0o002,"G3_RENEWAL_SOCKET_CUSTODY")
+    js="""import {readFileSync} from 'node:fs';
+      import {readGeneration3ContinuationReview} from './artifacts/api-server/src/lib/b00106-generation3-continuation-review.mjs';
+      import {readIndependentDevHoldReview} from './artifacts/api-server/src/lib/b00106-recovery-github-review.mjs';
+      import {inspectGeneration3OperationalCheckpoint} from './artifacts/api-server/src/lib/b00106-generation3-operational-checkpoint.mjs';
+      import {continuationRenewalBinding} from './artifacts/api-server/src/lib/b00106-generation3-continuation-admission.mjs';
+      import {canonicalJson,evidenceHash} from './artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+      import {execFileSync} from 'node:child_process';
+      const {spec,renewal}=JSON.parse(readFileSync(0,'utf8')),s=spec.statement;
+      const review=await readGeneration3ContinuationReview(),binding=continuationRenewalBinding(review,Date.now());
+      if(!binding||canonicalJson(review.renewal.statement)!==canonicalJson(renewal.statement)||
+         review.renewal.prNumber!==renewal.consentPrNumber||review.renewal.approvalHead!==renewal.approvalHead)throw Error('G3_RENEWAL_REVIEW');
+      const historical=await readIndependentDevHoldReview({prNumber:569,candidateSha:s.candidateSha,expectedMergeSha:s.mergeSha});
+      if(historical.reviewer?.toLowerCase()!=='bizportal'||evidenceHash(historical)!==s.reviewEvidenceSha256)throw Error('G3_RENEWAL_HISTORICAL_REVIEW');
+      const settings={review:{candidateSha:s.candidateSha,expectedMergeSha:s.mergeSha},consent:{prNumber:spec.consentPrNumber,
+       approvalHead:spec.approvalHead,deadline:s.deadline,consentBaseSha:s.consentBaseSha,deployedSha:s.deployedSha},continuationReview:review};
+      const raw=execFileSync('curl',['-fsS','--max-time','25','--unix-socket','/run/cst-b00106-recovery/read.sock','http://localhost/v1/generation3-operational-checkpoint'],{timeout:30000,maxBuffer:16384,stdio:['ignore','pipe','ignore']});
+      const p=inspectGeneration3OperationalCheckpoint(JSON.parse(raw.toString('utf8')),settings,evidenceHash(historical));
+      if(p.reservation.payload.authorizationManifestSha256!==s.manifestSha256)throw Error('G3_RENEWAL_MANIFEST');"""
+    try:
+        parents=output("git","show","-s","--format=%P",release["mergeSha"]).decode().split()
+        require(parents==[G3_CONTINUATION_PRIOR["mergeSha"],release["candidateSha"]],"G3_RENEWAL_FORWARD_PARENT")
+        clean={k:v for k,v in os.environ.items() if not k.startswith("B00106_GITHUB_APP_") and not k.startswith(G3_RENEWAL_PREFIX)
+               and k not in ("CREDENTIALS_DIRECTORY","NODE_TEST_CONTEXT")}
+        clean.update(AUTH_ENV,APP_ENV="development",NODE_ENV="development",CREDENTIALS_DIRECTORY=AUTH_ROOT_DIR)
+        clean.update(pins)
+        subprocess.run(("node","--input-type=module","-e",js),
+            input=json.dumps({"spec":spec,"renewal":r}).encode(),
+            env=clean,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=60,check=True)
+        after=socket.lstat()
+        require((st.st_dev,st.st_ino,st.st_uid,st.st_mode)==(after.st_dev,after.st_ino,after.st_uid,after.st_mode),"G3_RENEWAL_SOCKET_CHANGED")
+    except (OSError,subprocess.SubprocessError,ValueError):
+        raise Hold("G3_RENEWAL_REVIEW_OR_CHECKPOINT_UNAVAILABLE") from None
+
 def verify_g3_runtime_review(release):
+    if G3_RENEWAL_FIELD in release:
+        return verify_g3_renewal_review(release)
     spec = validate_g3_runtime_manifest(release["b00106Generation3Runtime"], release)
     js = """import {readFileSync} from 'node:fs';
       import {readGeneration3PlannerConsent} from './artifacts/api-server/src/lib/b00106-generation3-click-review.mjs';
@@ -696,21 +813,31 @@ if(p.reservation.receiptId!==G3_REPAIR.receiptId||p.reservation.reservationSha25
     require(stamp==protected(journal),"G3_REPAIR_JOURNAL_CHANGED")
 
 def g3_runtime_env(settings, spec, release, *, retiring_predecessor=False):
+    renewal=release is not None and G3_RENEWAL_FIELD in release
+    if not renewal:
+        require(not any(k.startswith(G3_RENEWAL_PREFIX) or k in G3_CONTINUATION_PINS for k in settings),
+                "G3_RENEWAL_MANIFEST_REQUIRED")
+    else:
+        pins=g3_renewal_env_pins(release)
+        require(spec is not None and all(settings.get(k)==v for k,v in pins.items())
+                and {k for k in settings if k.startswith(G3_RENEWAL_PREFIX)}==G3_RENEWAL_PINS,
+                "G3_RENEWAL_ENV_BINDING")
     if spec is None:
         require(all(settings.get(k) in (None,"false") for k in G3_RUNTIME_ON)
                 and all(k not in settings for k in G3_RUNTIME_PINS | G3_REPAIR_PINS), "G3_RUNTIME_UNAPPROVED_ENV")
         return
     validate_g3_runtime_manifest(spec, release)
     st,c=spec["statement"],spec["config"]
-    repair="b00106Generation3ConsumedRepair" in release
+    repair="b00106Generation3ConsumedRepair" in release or renewal
+    reviewed_repair=G3_REVIEWED_REPAIR if renewal else release
     prior=G3_REPAIR_PRIOR if repair else release
-    require((all(settings.get(k)==v for k,v in zip(("B00106_GENERATION3_REPAIR_REVIEW_PR","B00106_GENERATION3_REPAIR_REVIEW_HEAD","B00106_GENERATION3_REPAIR_REVIEW_MERGE"),(str(release["prNumber"]),release["candidateSha"],release["mergeSha"]))) if repair else all(k not in settings for k in G3_REPAIR_PINS)), "G3_REPAIR_ENV_BINDING")
+    require((all(settings.get(k)==v for k,v in zip(("B00106_GENERATION3_REPAIR_REVIEW_PR","B00106_GENERATION3_REPAIR_REVIEW_HEAD","B00106_GENERATION3_REPAIR_REVIEW_MERGE"),(str(reviewed_repair["prNumber"]),reviewed_repair["candidateSha"],reviewed_repair["mergeSha"]))) if repair else all(k not in settings for k in G3_REPAIR_PINS)), "G3_REPAIR_ENV_BINDING")
     suffix={"RUNTIME_REVIEW_PR":str(prior["prNumber"]), "RUNTIME_REVIEW_HEAD":st["candidateSha"],
             "RUNTIME_REVIEW_MERGE":st["mergeSha"], "CONSENT_PR":str(spec["consentPrNumber"]),
             "CONSENT_HEAD":spec["approvalHead"],"CONSENT_BASE_SHA":st["consentBaseSha"],
             "CONSENT_DEPLOYED_SHA":st["deployedSha"],"CONSENT_DEADLINE":st["deadline"],
             "RELEASE_ID":c["releaseId"],"OPENAI_MODEL":c["model"],"NODE_BIN":c["node"]}
-    require(all(settings.get(k) == "true" for k in G3_RUNTIME_ON)
+    require(all(settings.get(k) == ("false" if renewal and k==G3_RESERVE_FLAG else "true") for k in G3_RUNTIME_ON)
             and all(settings.get("B00106_GENERATION3_"+k) == v for k,v in suffix.items())
             and settings.get(G3_OBSERVER_FLAG) == "false"
             # A new/current G3 lane must satisfy the runtime's exact-false contract.
@@ -734,6 +861,19 @@ def g3_lane_transition(before, after, old_obs, new_obs, old_runtime, new_runtime
     # No direct observer/runtime switch and no runtime replacement. A forward
     # HOLD release must retire a lane before an independent new activation.
     require(old_obs is None and new_obs is None, "G3_RUNTIME_OBSERVER_TRANSITION")
+    renewal=release is not None and G3_RENEWAL_FIELD in release
+    old_renewal=old_release is not None and G3_RENEWAL_FIELD in old_release
+    if old_renewal and not renewal:
+        require(old_runtime is not None and new_runtime is None and running!=expected
+                and old_release.get("mergeSha")==running,"G3_RENEWAL_RETIRE_ONLY")
+        return G3_RENEWAL_KEYS
+    if renewal:
+        validate_g3_renewal_release(release)
+        require(new_runtime is not None and ((running==expected and old_release==release and old_runtime==new_runtime)
+                or (running==G3_CONTINUATION_PRIOR["mergeSha"] and expected==release["mergeSha"]
+                    and old_release is not None and old_release.get("mergeSha")==running and old_runtime is None)),
+                "G3_RENEWAL_TRANSITION")
+        return G3_RENEWAL_KEYS
     repair=release is not None and "b00106Generation3ConsumedRepair" in release
     if repair:
         validate_g3_repair_release(release)
@@ -759,7 +899,10 @@ def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=froze
         allowed_on.add(G3_OBSERVER_FLAG)
     if set(g3_delta) & G3_RUNTIME_ON and after.get("B00106_GENERATION3_RUNTIME_ENABLED") == "true":
         require(not allowed_on and not job08_delta and not b00106_delta - {B00106_SOURCE_MERGE} and not disable_only, "G3_RUNTIME_EXCLUSIVE")
-        allowed_on.update(G3_RUNTIME_ON)
+        renewal=bool(set(g3_delta)&G3_RENEWAL_PINS)
+        allowed_on.update(G3_RUNTIME_ON - ({G3_RESERVE_FLAG} if renewal else set()))
+        if renewal:
+            require(after.get(G3_RESERVE_FLAG)=="false","G3_RENEWAL_RESERVATION_OFF")
     require(after.get(B00106_CLICK_FLAG) in (None, "false") or
             (B00106_CLICK_FLAG in allowed_on and after.get(B00106_CLICK_FLAG) == "true"),
             "HOLD_CLICK_FLAG")
@@ -904,7 +1047,8 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
                       keys | {"b00106DisableOnly"},
                       keys | {"b00106DisableOnly", "reviewedMergeSha"},
                       keys | {"b00106Generation3Observe"}, keys | {"b00106Generation3Runtime"},
-                      keys | {"b00106Generation3Runtime", "b00106Generation3ConsumedRepair"})
+                      keys | {"b00106Generation3Runtime", "b00106Generation3ConsumedRepair"},
+                      keys | {"b00106Generation3Runtime", G3_RENEWAL_FIELD})
     require(isinstance(data, dict) and set(data) in allowed_shapes
             and data["kind"] == "CST_DEV_INDEPENDENT_HOLD_RELEASE"
             and data["version"] == 1 and data["environment"] == "CST-DEV"

@@ -1,7 +1,7 @@
 import {inspectGeneration3ReservationCheckpoint} from './b00106-generation3-reservation-checkpoint.mjs';
 import {inspectGeneration3ReceiverCheckpoint,assertGeneration3ReceiverBindsCurrentState} from './b00106-generation3-receiver-checkpoint.mjs';
 import {generation3ContinuationReviewSettings,readGeneration3ContinuationReview} from './b00106-generation3-continuation-review.mjs';
-import {inspectGeneration3ContinuationAdmission} from './b00106-generation3-continuation-admission.mjs';
+import {inspectGeneration3ContinuationAdmission,continuationRenewalBinding} from './b00106-generation3-continuation-admission.mjs';
 import {inspectGeneration3OperationalCheckpoint} from './b00106-generation3-operational-checkpoint.mjs';
 import {isGeneration3RuntimeEnabled,generation3RuntimeSettings,generation3NativeConfig} from './b00106-generation3-runtime-gate.mjs';
 import {inspectGeneration3ObserverCheckpoint} from './b00106-generation3-observer-checkpoint.mjs';
@@ -446,6 +446,12 @@ export function requireB00106Generation3OperationalCheckpoint(p){
  if(selected===false||Boolean(selected)!==Boolean(continuationReview)||continuationReview&&(selected.candidateSha!==continuationReview.candidateSha||selected.expectedMergeSha!==continuationReview.mergeSha))deny('GENERATION3_CONTINUATION_CONFIG_CHANGED');
  inspectGeneration3OperationalCheckpoint(p,{...generation3RuntimeSettings(),...(continuationReview?{continuationReview}:{})},p.reviewEvidenceSha256);
  return p;
+}
+
+// Return only the proof bound to the independently admitted checkpoint.
+export function readAdmittedGeneration3Renewal(p,now=Date.now()){
+ requireB00106Generation3OperationalCheckpoint(p);
+ return continuationRenewalBinding(g3OperationalAdmitted.get(p),now);
 }
 
 const g3ReceiverAdmitted=new WeakMap();

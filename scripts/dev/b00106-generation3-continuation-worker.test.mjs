@@ -13,14 +13,14 @@ import {CONFIG,fixtureTask,initialFixture,fixtureNative} from './b00106-evidence
 import {prepareGeneration3ContinuationInstruction,captureGeneration3ContinuationFixture,continuationNativeIntent,G3_OLD_NATIVE_RUN,G3_OLD_NATIVE_SESSION,generation3ContinuationWorkerConfigured,runGeneration3ContinuationWorker} from './b00106-generation3-continuation-worker.mjs';
 import {inspectSuccessorNativePhase,readSuccessorDellPhase} from './b00106-successor-native-readback.mjs';
 const enc=v=>Buffer.from(canonicalJson(v)+'\n');
-function fixture(){
- const i=generation3Identity(),scope=scopeFor(i.bridgeJobId),config={...CONFIG,sourceCommit:G3_REPAIR.priorHead},task=fixtureTask(scope),now=Date.now();
+function fixture(now=Date.now(),includeInitial=true){
+ const i=generation3Identity(),scope=scopeFor(i.bridgeJobId),config={...CONFIG,sourceCommit:G3_REPAIR.priorHead},task={...fixtureTask(scope),lease_until:new Date(now+600000).toISOString()};
  const reservation={parentBridgeId:i.parentBridgeId,successorId:i.bridgeJobId,reservationSha256:G3_REPAIR.reservationSha256};
  const manifest={kind:'B00106_SOURCE_MANIFEST',sourceCommit:p.historicalHead,files:Object.entries(p.reservedHashes).map(([path,sha256])=>({path,sha256}))};
  const base=workerInstruction({config,manifest,scope,phase:'initial',task,successorReservation:reservation,now});
  const context={reservationSha256:G3_REPAIR.reservationSha256,receiptId:G3_REPAIR.receiptId,oldClaimReceiptId:randomUUID(),newClaimReceiptId:randomUUID(),oldLeaseFenceHash:'a'.repeat(64),newLeaseFenceHash:evidenceHash(task.lease_token),noEffectReceiptSha256:'b'.repeat(64)};
  const instruction=prepareGeneration3ContinuationInstruction(base,context,now);
- const initial=initialFixture({scope,config,task,issuedAt:base.release.issuedAt});
+ const initial=includeInitial?initialFixture({scope,config,task,issuedAt:base.release.issuedAt}):undefined;
  return {scope,config,task,reservation,base,context,instruction,initial,now};
 }
 test('continuation wrapper retains historical QA command, binds new fence and denies old session',()=>{
@@ -106,4 +106,38 @@ test('live DELL wrapper defaults OFF and denies wrong platform, review and expir
  assert.equal(generation3ContinuationWorkerConfigured(e,'win32',at+1000),false);
  for(const k of Object.keys(e))assert.notEqual(generation3ContinuationWorkerConfigured({...e,[k]:undefined},'win32',at),true,k);
  await assert.rejects(runGeneration3ContinuationWorker(),/LIVE_DEFAULT_OFF/);
+});
+
+test('renewed DELL handoff requires an administrator-pinned digest and exact independent review and lease',async()=>{
+ const {buildGeneration3RenewalHandoff,inspectGeneration3RenewalHandoff}=await import('./b00106-generation3-continuation-worker.mjs');
+ const {generation3ContinuationRenewalStatement,generation3ContinuationRenewalSettings}=await import('../../artifacts/api-server/src/lib/b00106-generation3-continuation-review.mjs');
+ const at=Date.parse('2026-12-23T15:00:00.000Z'),iso=x=>new Date(x).toISOString(),v=fixture(at,false);
+ const release={prNumber:575,candidateSha:'c'.repeat(40),mergeSha:'d'.repeat(40),baseSha:'9816e9d72b9813dc452719fbd2d628a772f7415e'};
+ const statement=generation3ContinuationRenewalStatement({release,deadline:iso(at+3600000)});
+ const core={kind:'B00106_G3_CONTINUATION_RENEWAL_REVIEW_BINDING_ONLY',statement,prNumber:576,approvalHead:'e'.repeat(40),reviewId:'5',reviewedAt:iso(at-1000),artifactSha256:evidenceHash(canonicalJson(statement)+'\n')};
+ const ng={grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false};
+ const review={kind:'B00106_G3_CONTINUATION_REVIEW_BINDING_ONLY',candidateSha:'9d2e56791cd4286fe483b491f9ebae2f3ad3e084',mergeSha:release.baseSha,deadline:G3_REPAIR.deadline,githubReadAuthenticated:true,...ng,
+ renewal:{...core,proofSha256:evidenceHash(core),githubReadAuthenticated:true,...ng}};
+ const handoff=buildGeneration3RenewalHandoff(v.instruction,review,at),pin=evidenceHash(canonicalJson(handoff)+'\n');
+ const e={NODE_ENV:'development',AI_TASK_DEV_B00106_WORKER_EXECUTE:'true',B00106_GENERATION3_CONTINUATION_WORKER_ENABLED:'true',
+ B00106_GENERATION3_RUNTIME_REVIEW_HEAD:G3_REPAIR.priorHead,B00106_GENERATION3_CONSENT_HEAD:G3_REPAIR.consentHead,
+ B00106_GENERATION3_REPAIR_REVIEW_PR:String(G3_REPAIR.repairPr),
+ B00106_GENERATION3_CONSENT_DEADLINE:G3_REPAIR.deadline,B00106_GENERATION3_CONTINUATION_REVIEW_PR:'574',
+ B00106_GENERATION3_CONTINUATION_REVIEW_HEAD:review.candidateSha,B00106_GENERATION3_CONTINUATION_REVIEW_MERGE:review.mergeSha,
+ B00106_GENERATION3_CONTINUATION_RENEWAL_RELEASE_PR:'575',B00106_GENERATION3_CONTINUATION_RENEWAL_RELEASE_HEAD:release.candidateSha,
+ B00106_GENERATION3_CONTINUATION_RENEWAL_RELEASE_MERGE:release.mergeSha,B00106_GENERATION3_CONTINUATION_RENEWAL_CONSENT_PR:'576',
+ B00106_GENERATION3_CONTINUATION_RENEWAL_CONSENT_HEAD:core.approvalHead,B00106_GENERATION3_CONTINUATION_RENEWAL_DEADLINE:statement.deadline,
+ B00106_GENERATION3_CONTINUATION_RENEWAL_HANDOFF_SHA256:pin};
+ const settings=generation3ContinuationRenewalSettings(e),input={handoff,instruction:v.instruction,settings,expectedSha256:pin,now:at};
+ assert.equal(generation3ContinuationWorkerConfigured(e,'win32',at),true);
+ assert.equal(inspectGeneration3RenewalHandoff(input).grantsExecution,false);
+ assert.equal(generation3ContinuationWorkerConfigured({...e,B00106_GENERATION3_CONTINUATION_RENEWAL_HANDOFF_SHA256:undefined},'win32',at),false);
+ assert.equal(generation3ContinuationWorkerConfigured(e,'linux',at),false);
+ assert.equal(generation3ContinuationWorkerConfigured(e,'win32',at+3600000),false);
+ for(const change of [{expectedSha256:'0'.repeat(64)},{handoff:{...handoff,grantsExecution:true}},
+ {instruction:{...v.instruction,continuation:{...v.context,newClaimReceiptId:randomUUID()}}},{now:at+3600000},
+ {settings:{...settings,approvalHead:'f'.repeat(40)}}])
+  assert.throws(()=>inspectGeneration3RenewalHandoff({...input,...change}));
+ const forged={...handoff,grantsExecution:true};
+ assert.throws(()=>inspectGeneration3RenewalHandoff({...input,handoff:forged,expectedSha256:evidenceHash(canonicalJson(forged)+'\n')}));
 });

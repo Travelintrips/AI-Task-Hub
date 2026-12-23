@@ -35,7 +35,16 @@ export function generation3ContinuationReviewSettings(e){
  e.B00106_GENERATION3_CONSENT_DEADLINE!==G3_REPAIR.deadline||e.B00106_GENERATION3_REPAIR_REVIEW_PR!==String(G3_REPAIR.repairPr))return false;
  return Object.freeze({prNumber:G3_CONTINUATION_PR,candidateSha,expectedMergeSha});
 }
-export function inspectGeneration3ContinuationReview({settings,pr,files,ownerReview,review,correctedReview,now=Date.now()}={}){
+// Public structural entrypoint always enforces original consent expiry.
+// Only authenticated renewal can select the historical review after expiry.
+export function inspectGeneration3ContinuationReview(input){
+ return inspectContinuationReview(input,null);
+}
+function inspectContinuationReview({settings,pr,files,ownerReview,review,correctedReview,now=Date.now()}={},renewal){
+ const renewed=renewal!==null&&authenticatedRenewalReviews.has(renewal)&&
+ settings?.candidateSha==='9d2e56791cd4286fe483b491f9ebae2f3ad3e084'&&settings.expectedMergeSha===renewalBase&&
+ Number.isFinite(now)&&now>=Date.parse(G3_REPAIR.deadline)&&now<Date.parse(renewal.statement.deadline);
+ if(renewal!==null&&!renewed)deny('RENEWAL_AUTHENTICATED_REQUIRED');
  if(settings?.prNumber!==G3_CONTINUATION_PR||!sha(settings.candidateSha)||!sha(settings.expectedMergeSha)||
  settings.candidateSha===settings.expectedMergeSha||pr?.number!==G3_CONTINUATION_PR||pr.draft!==false||pr.merged!==true||
  pr.head?.sha!==settings.candidateSha||pr.merge_commit_sha!==settings.expectedMergeSha||pr.base?.ref!=='develop'||pr.base.sha!==forward.merge||
@@ -45,7 +54,7 @@ export function inspectGeneration3ContinuationReview({settings,pr,files,ownerRev
  correctedReview.reviewer?.toLowerCase()!=='bizportal'||ownerReview?.user?.id!==343134351||ownerReview.user.login?.toLowerCase()!=='bizportal'||
  ownerReview.user.type!=='User'||String(ownerReview.id)!==review.reviewId||ownerReview.state!=='APPROVED'||ownerReview.commit_id!==settings.candidateSha||
  !['OWNER','MEMBER','COLLABORATOR'].includes(ownerReview.author_association)||
- !Number.isFinite(now)||now>=Date.parse(G3_REPAIR.deadline)||!Number.isFinite(Date.parse(ownerReview.submitted_at))||
+ !Number.isFinite(now)||(!renewed&&now>=Date.parse(G3_REPAIR.deadline))||!Number.isFinite(Date.parse(ownerReview.submitted_at))||
  Date.parse(ownerReview.submitted_at)>now||new Date(ownerReview.submitted_at).toISOString()!==review.reviewedAt)deny('EXACT_REVIEW');
  if(!Array.isArray(files)||files.length!==pr.changed_files||files.length>100)deny('COMPLETE_FILES');
  const matches=files.filter(f=>f.filename===G3_CONTINUATION_SCOPE_FILE),f=matches[0];
@@ -54,7 +63,7 @@ export function inspectGeneration3ContinuationReview({settings,pr,files,ownerRev
  (f.patch!==patch&&f.patch!==patch+'\n'))deny('EXACT_SCOPE_FILE');
  return Object.freeze({kind:'B00106_G3_CONTINUATION_REVIEW_BINDING_ONLY',scopeSha256:evidenceHash(continuationScopeBytes()),
  candidateSha:settings.candidateSha,mergeSha:settings.expectedMergeSha,reviewId:review.reviewId,deadline:G3_REPAIR.deadline,
- reviewEvidenceSha256:evidenceHash(review),githubReadAuthenticated:false,...grants});
+ reviewEvidenceSha256:evidenceHash(review),githubReadAuthenticated:false,...(renewed?{renewal}:{}),...grants});
 }
 async function read(path,token){
  const r=await fetch(root+path,{method:'GET',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000),
@@ -67,12 +76,116 @@ async function read(path,token){
 export async function readGeneration3ContinuationReview(){
  if(arguments.length!==0||process.env.APP_ENV!=='development'||process.env.NODE_ENV!=='development'||process.env.NODE_TEST_CONTEXT!==undefined)deny('DEFAULT_OFF');
  const settings=generation3ContinuationReviewSettings(process.env);if(!settings)deny('DEFAULT_OFF');
+ const renewalSettings=generation3ContinuationRenewalSettings(process.env);
+ if(renewalSettings===false)deny('RENEWAL_CONFIG');
+ const renewal=renewalSettings?await readGeneration3ContinuationRenewalReview():null;
  const token=await readB00106GithubAppReviewToken();if(!token)deny('AUTHENTICATED_READ_REQUIRED');
  const [review,correctedReview]=await Promise.all([readIndependentDevHoldReview(settings),readIndependentDevHoldReview({prNumber:forward.pr,candidateSha:forward.head,expectedMergeSha:forward.merge})]);
  const [pr,files,ownerReview]=await Promise.all([read('/pulls/'+G3_CONTINUATION_PR,token),read('/pulls/'+G3_CONTINUATION_PR+'/files?per_page=100',token),read('/pulls/'+G3_CONTINUATION_PR+'/reviews/'+review.reviewId,token)]);
- const p=inspectGeneration3ContinuationReview({settings,pr,files,ownerReview,review,correctedReview});
+ const p=inspectContinuationReview({settings,pr,files,ownerReview,review,correctedReview},renewal);
  // Recheck exact merged review after fetching scope and owner identity.
  const latest=await readIndependentDevHoldReview(settings);
- if(evidenceHash(latest)!==p.reviewEvidenceSha256)deny('REVIEW_CHANGED');
+ if(evidenceHash(latest)!==p.reviewEvidenceSha256||renewal&&(Date.now()>=Date.parse(renewal.statement.deadline)||evidenceHash(renewalSettings)!==evidenceHash(generation3ContinuationRenewalSettings(process.env))))deny('REVIEW_CHANGED');
  return Object.freeze({...p,githubReadAuthenticated:true});
+}
+
+// Separate renewal of the single reviewed continuation, NEVER of the historical
+// reservation consent. Structural only until the authenticated reader and all
+// admission/lease consumers are wired together in the reviewed release.
+export const G3_CONTINUATION_RENEWAL_FILE='docs/ops/b00106-generation3-continuation-renewal.json';
+export const G3_CONTINUATION_RENEWAL_TITLE='CONSENT ONLY: CST-DEV B001-06 G3 existing-reservation continuation';
+export const G3_CONTINUATION_RENEWAL_BODY='Approve one no-effect continuation of the existing reservation only. Do not merge. No new reservation, global workers or production authority.';
+const renewalBase='9816e9d72b9813dc452719fbd2d628a772f7415e';
+const renewalHours=4*60*60*1000;
+const authenticatedRenewalReviews=new WeakSet();
+const exactTime=x=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString()===x;
+export function generation3ContinuationRenewalStatement({release,deadline}={}){
+ if(!Number.isSafeInteger(release?.prNumber)||release.prNumber<=G3_CONTINUATION_PR||
+ !sha(release.candidateSha)||!sha(release.mergeSha)||release.candidateSha===release.mergeSha||
+ release.baseSha!==renewalBase||[renewalBase,G3_REPAIR.priorHead,G3_REPAIR.priorMerge].some(x=>x===release.candidateSha||x===release.mergeSha)||
+ !exactTime(deadline)||Date.parse(deadline)<=Date.parse(G3_REPAIR.deadline))deny('RENEWAL_STATEMENT');
+ return Object.freeze({kind:'CST_DEV_B00106_G3_CONTINUATION_RENEWAL_V1',environment:'CST-DEV',
+ successorId:G3_REPAIR.successorId,reservationReceiptId:G3_REPAIR.receiptId,reservationSha256:G3_REPAIR.reservationSha256,
+ originalConsentPr:G3_REPAIR.consentPr,originalConsentHead:G3_REPAIR.consentHead,originalDeadline:G3_REPAIR.deadline,
+ originalContinuationPr:G3_CONTINUATION_PR,originalContinuationMerge:renewalBase,
+ originalContinuationScopeSha256:evidenceHash(continuationScopeBytes()),
+ reviewedReleasePr:release.prNumber,reviewedReleaseHead:release.candidateSha,reviewedReleaseMerge:release.mergeSha,
+ deadline,maxAdditionalReservations:0,maxNoEffectContinuations:1,globalWorkers:false,productionChanges:false});
+}
+export function inspectGeneration3ContinuationRenewal({release,deadline,prNumber,approvalHead,pr,files,reviews,now=Date.now()}={}){
+ const statement=generation3ContinuationRenewalStatement({release,deadline}),until=Date.parse(deadline);
+ if(!Number.isFinite(now)||now<Date.parse(G3_REPAIR.deadline)||until<=now||until>now+renewalHours||
+ !Number.isSafeInteger(prNumber)||prNumber<=release.prNumber||!sha(approvalHead)||
+ [release.candidateSha,release.mergeSha,renewalBase,G3_REPAIR.consentHead].includes(approvalHead)||
+ pr?.number!==prNumber||pr.state!=='open'||pr.draft!==false||pr.merged!==false||
+ pr.title!==G3_CONTINUATION_RENEWAL_TITLE||pr.body!==G3_CONTINUATION_RENEWAL_BODY||pr.changed_files!==1||
+ pr.base?.ref!=='develop'||pr.base.sha!==release.mergeSha||pr.base.repo?.full_name!=='Travelintrips/AI-Task-Hub'||
+ pr.head?.sha!==approvalHead||pr.head.repo?.full_name!=='Travelintrips/AI-Task-Hub'||
+ !Number.isSafeInteger(pr.user?.id)||pr.user.id<=0||pr.user.id===343134351||typeof pr.user.login!=='string'||pr.user.login.toLowerCase()==='bizportal')deny('RENEWAL_PR');
+ const bytes=canonicalJson(statement)+'\n',body=Buffer.from(bytes),blobSha=createHash('sha1').update('blob '+body.length+'\0').update(body).digest('hex');
+ const patch='@@ -0,0 +1 @@\n+'+bytes.slice(0,-1),f=files?.[0];
+ if(!Array.isArray(files)||files.length!==1||f?.filename!==G3_CONTINUATION_RENEWAL_FILE||
+ f.status!=='added'||f.sha!==blobSha||f.previous_filename!==undefined||f.additions!==1||f.deletions!==0||f.changes!==1||
+ (f.patch!==patch&&f.patch!==patch+'\n'))deny('RENEWAL_ARTIFACT');
+ if(!Array.isArray(reviews)||reviews.length===0||reviews.length>100)deny('RENEWAL_REVIEWS');
+ const latest=new Map();
+ for(const r of reviews){
+  if(!Number.isSafeInteger(r?.id)||r.id<=0||!Number.isSafeInteger(r.user?.id)||r.user.id<=0||
+   !['APPROVED','CHANGES_REQUESTED','DISMISSED','COMMENTED','PENDING'].includes(r.state))deny('RENEWAL_REVIEWS');
+  if(['COMMENTED','PENDING'].includes(r.state))continue;
+  const at=Date.parse(r.submitted_at),prev=latest.get(r.user.id);
+  if(!Number.isFinite(at)||at>now)deny('RENEWAL_REVIEW_TIME');
+  if(!prev||at>prev.at||at===prev.at&&r.id>prev.r.id)latest.set(r.user.id,{r,at});
+ }
+ const owner=latest.get(343134351);
+ if([...latest.values()].some(({r})=>r.state==='CHANGES_REQUESTED')||
+ !owner||owner.r.state!=='APPROVED'||owner.r.user.login?.toLowerCase()!=='bizportal'||owner.r.user.type!=='User'||
+ owner.r.commit_id!==approvalHead||!['OWNER','MEMBER','COLLABORATOR'].includes(owner.r.author_association)||
+ owner.at<Date.parse(G3_REPAIR.deadline)||owner.at>=until||now-owner.at>renewalHours||until>owner.at+renewalHours)deny('RENEWAL_OWNER_APPROVAL');
+ const proof={kind:'B00106_G3_CONTINUATION_RENEWAL_REVIEW_BINDING_ONLY',statement,prNumber,approvalHead,
+ reviewId:String(owner.r.id),reviewedAt:new Date(owner.at).toISOString(),artifactSha256:evidenceHash(bytes)};
+ return Object.freeze({...proof,proofSha256:evidenceHash(proof),githubReadAuthenticated:false,...grants});
+}
+
+// No caller-selected proof, PR or token. Configuration is inert unless all
+// exact fields are present; even an authenticated proof grants no execution.
+const renewalKeys=['B00106_GENERATION3_CONTINUATION_RENEWAL_RELEASE_PR','B00106_GENERATION3_CONTINUATION_RENEWAL_RELEASE_HEAD',
+ 'B00106_GENERATION3_CONTINUATION_RENEWAL_RELEASE_MERGE','B00106_GENERATION3_CONTINUATION_RENEWAL_CONSENT_PR',
+ 'B00106_GENERATION3_CONTINUATION_RENEWAL_CONSENT_HEAD','B00106_GENERATION3_CONTINUATION_RENEWAL_DEADLINE'];
+const prId=x=>typeof x==='string'&&/^[1-9][0-9]{0,8}$/.test(x);
+export function generation3ContinuationRenewalSettings(e){
+ if(renewalKeys.every(k=>e?.[k]===undefined))return null;
+ const [releasePr,candidateSha,mergeSha,consentPr,approvalHead,deadline]=renewalKeys.map(k=>e?.[k]);
+ if(!prId(releasePr)||!prId(consentPr)||Number(consentPr)<=Number(releasePr)||!sha(approvalHead)||
+ [candidateSha,mergeSha,renewalBase,G3_REPAIR.consentHead].includes(approvalHead)||
+ generation3ContinuationReviewSettings(e)?.prNumber!==G3_CONTINUATION_PR||
+ e.B00106_GENERATION3_CONTINUATION_REVIEW_HEAD!=='9d2e56791cd4286fe483b491f9ebae2f3ad3e084'||e.B00106_GENERATION3_CONTINUATION_REVIEW_MERGE!==renewalBase)return false;
+ const release={prNumber:Number(releasePr),candidateSha,mergeSha,baseSha:renewalBase};
+ try{generation3ContinuationRenewalStatement({release,deadline});}catch{return false;}
+ return Object.freeze({release:Object.freeze(release),prNumber:Number(consentPr),approvalHead,deadline});
+}
+export async function readGeneration3ContinuationRenewalReview(){
+ if(arguments.length!==0||process.env.APP_ENV!=='development'||process.env.NODE_ENV!=='development'||process.env.NODE_TEST_CONTEXT!==undefined)deny('RENEWAL_DEFAULT_OFF');
+ const settings=generation3ContinuationRenewalSettings(process.env);
+ if(!settings)deny('RENEWAL_DEFAULT_OFF');
+ const {release,prNumber,approvalHead,deadline}=settings;
+ const token=await readB00106GithubAppReviewToken();
+ if(!token)deny('RENEWAL_AUTHENTICATED_READ_REQUIRED');
+ const reviewed=await readIndependentDevHoldReview({prNumber:release.prNumber,candidateSha:release.candidateSha,expectedMergeSha:release.mergeSha});
+ if(reviewed.reviewer?.toLowerCase()!=='bizportal')deny('RENEWAL_RELEASE_REVIEW');
+ const [source,branch,pr,files,reviews]=await Promise.all([
+  read('/pulls/'+release.prNumber,token),read('/branches/develop',token),read('/pulls/'+prNumber,token),
+  read('/pulls/'+prNumber+'/files?per_page=100',token),read('/pulls/'+prNumber+'/reviews?per_page=100',token)]);
+ if(source.number!==release.prNumber||source.merged!==true||source.draft!==false||source.merge_commit_sha!==release.mergeSha||
+ source.head?.sha!==release.candidateSha||source.head.repo?.full_name!=='Travelintrips/AI-Task-Hub'||source.base?.sha!==renewalBase||
+ source.base.ref!=='develop'||source.base.repo?.full_name!=='Travelintrips/AI-Task-Hub'||branch.commit?.sha!==release.mergeSha)deny('RENEWAL_RELEASE_BINDING');
+ const proof=inspectGeneration3ContinuationRenewal({release,deadline,prNumber,approvalHead,pr,files,reviews});
+ const [freshReview,freshBranch,freshPr,freshReviews]=await Promise.all([
+  readIndependentDevHoldReview({prNumber:release.prNumber,candidateSha:release.candidateSha,expectedMergeSha:release.mergeSha}),
+  read('/branches/develop',token),read('/pulls/'+prNumber,token),read('/pulls/'+prNumber+'/reviews?per_page=100',token)]);
+ const fresh=inspectGeneration3ContinuationRenewal({release,deadline,prNumber,approvalHead,pr:freshPr,files,reviews:freshReviews});
+ if(evidenceHash(reviewed)!==evidenceHash(freshReview)||freshBranch.commit?.sha!==release.mergeSha||
+ proof.proofSha256!==fresh.proofSha256||evidenceHash(settings)!==evidenceHash(generation3ContinuationRenewalSettings(process.env)))deny('RENEWAL_CHANGED');
+ const authenticated=Object.freeze({...fresh,githubReadAuthenticated:true});
+ authenticatedRenewalReviews.add(authenticated);return authenticated;
 }

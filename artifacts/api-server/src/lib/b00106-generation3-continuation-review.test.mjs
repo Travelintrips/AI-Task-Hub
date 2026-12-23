@@ -36,3 +36,58 @@ test('review reader default-off refuses injected inputs',async()=>{
  await assert.rejects(readGeneration3ContinuationReview(),/DEFAULT_OFF/);
  await assert.rejects(readGeneration3ContinuationReview({settings:fixture().settings}),/DEFAULT_OFF/);
 });
+
+// Synthetic structure only: this cannot create a live renewal or alter the
+// original consent. The release settings must later be authenticated independently.
+test('expired G3 historical consent remains immutable in separate continuation renewal contract',async()=>{
+ const {generation3ContinuationRenewalStatement,inspectGeneration3ContinuationRenewal,G3_CONTINUATION_RENEWAL_FILE,
+ G3_CONTINUATION_RENEWAL_TITLE,G3_CONTINUATION_RENEWAL_BODY}=await import('./b00106-generation3-continuation-review.mjs');
+ const {canonicalJson}=await import('./b00106-openai-solution.mjs');
+ const clock=Date.parse('2026-12-23T15:00:00.000Z'),deadline=new Date(clock+3600000).toISOString();
+ const release={prNumber:575,candidateSha:'a'.repeat(40),mergeSha:'b'.repeat(40),baseSha:'9816e9d72b9813dc452719fbd2d628a772f7415e'};
+ const approvalHead='c'.repeat(40),prNumber=576;
+ const statement=generation3ContinuationRenewalStatement({release,deadline});
+ const bytes=canonicalJson(statement)+'\n',raw=Buffer.from(bytes),digest=createHash('sha1').update('blob '+raw.length+'\0').update(raw).digest('hex');
+ const pr={number:prNumber,state:'open',draft:false,merged:false,title:G3_CONTINUATION_RENEWAL_TITLE,body:G3_CONTINUATION_RENEWAL_BODY,
+ changed_files:1,user:{id:2,login:'candidate-author'},head:{sha:approvalHead,repo},base:{ref:'develop',sha:release.mergeSha,repo}};
+ const file={filename:G3_CONTINUATION_RENEWAL_FILE,status:'added',sha:digest,additions:1,deletions:0,changes:1,patch:'@@ -0,0 +1 @@\n+'+bytes.slice(0,-1)};
+ const owner={id:9,user:{id:343134351,login:'bizportal',type:'User'},state:'APPROVED',commit_id:approvalHead,submitted_at:new Date(clock-1000).toISOString(),author_association:'OWNER'};
+ const input={release,deadline,prNumber,approvalHead,pr,files:[file],reviews:[owner],now:clock};
+ const result=inspectGeneration3ContinuationRenewal(input);
+ assert.equal(result.statement.originalDeadline,G3_REPAIR.deadline);
+ assert.equal(result.statement.originalConsentHead,G3_REPAIR.consentHead);
+ assert.equal(result.statement.reservationSha256,G3_REPAIR.reservationSha256);
+ assert.equal(result.statement.maxAdditionalReservations,0);assert.equal(result.statement.maxNoEffectContinuations,1);
+ assert.equal(result.githubReadAuthenticated,false);
+ for(const name of ['grantsReservation','grantsClaim','grantsExecution','grantsResult','grantsAck'])assert.equal(result[name],false);
+ for(const change of [
+  {now:Date.parse(deadline)},{now:Date.parse(G3_REPAIR.deadline)-1},
+  {deadline:new Date(clock+5*3600000).toISOString()},
+  {release:{...release,baseSha:'d'.repeat(40)}},
+  {pr:{...pr,merged:true}},{pr:{...pr,user:owner.user}},{pr:{...pr,base:{...pr.base,sha:release.candidateSha}}},
+  {files:[{...file,sha:'d'.repeat(40)}]},{files:[file,file]},
+  {reviews:[{...owner,commit_id:release.candidateSha}]},{reviews:[{...owner,user:{...owner.user,id:3}}]},
+  {reviews:[owner,{...owner,id:10,state:'DISMISSED',submitted_at:new Date(clock).toISOString()}]},
+  {reviews:[owner,{...owner,id:11,user:{id:4},state:'CHANGES_REQUESTED',submitted_at:new Date(clock).toISOString()}]}
+ ])assert.throws(()=>inspectGeneration3ContinuationRenewal({...input,...change}),/B00106_G3_CONTINUATION_REVIEW_RENEWAL_/);
+});
+
+test('separate renewal settings and reader default off; no partial flags or injected authority',async()=>{
+ const {generation3ContinuationRenewalSettings,readGeneration3ContinuationRenewalReview}=await import('./b00106-generation3-continuation-review.mjs');
+ const cfg={...env,B00106_GENERATION3_CONTINUATION_REVIEW_HEAD:'9d2e56791cd4286fe483b491f9ebae2f3ad3e084',
+ B00106_GENERATION3_CONTINUATION_REVIEW_MERGE:'9816e9d72b9813dc452719fbd2d628a772f7415e',B00106_GENERATION3_CONTINUATION_RENEWAL_RELEASE_PR:'575',
+ B00106_GENERATION3_CONTINUATION_RENEWAL_RELEASE_HEAD:'a'.repeat(40),
+ B00106_GENERATION3_CONTINUATION_RENEWAL_RELEASE_MERGE:'b'.repeat(40),
+ B00106_GENERATION3_CONTINUATION_RENEWAL_CONSENT_PR:'576',
+ B00106_GENERATION3_CONTINUATION_RENEWAL_CONSENT_HEAD:'c'.repeat(40),
+ B00106_GENERATION3_CONTINUATION_RENEWAL_DEADLINE:'2026-12-23T16:00:00.000Z'};
+ assert.equal(generation3ContinuationRenewalSettings(env),null);
+ assert.equal(generation3ContinuationRenewalSettings({...env,B00106_GENERATION3_CONTINUATION_RENEWAL_RELEASE_PR:'575'}),false);
+ assert.equal(generation3ContinuationRenewalSettings({...cfg,B00106_GENERATION3_CONTINUATION_RENEWAL_CONSENT_PR:'575'}),false);
+ assert.equal(generation3ContinuationRenewalSettings({...cfg,B00106_GENERATION3_CONSENT_DEADLINE:cfg.B00106_GENERATION3_CONTINUATION_RENEWAL_DEADLINE}),false);
+ assert.equal(generation3ContinuationRenewalSettings(cfg).release.baseSha,'9816e9d72b9813dc452719fbd2d628a772f7415e');
+ assert.equal(generation3ContinuationRenewalSettings({...cfg,B00106_GENERATION3_CONTINUATION_REVIEW_HEAD:head}),false);
+ assert.throws(()=>inspectGeneration3ContinuationReview({...fixture(),now:Date.parse(G3_REPAIR.deadline),renewal:{githubReadAuthenticated:true}}),/EXACT_REVIEW/);
+ await assert.rejects(readGeneration3ContinuationRenewalReview(),/RENEWAL_DEFAULT_OFF/);
+ await assert.rejects(readGeneration3ContinuationRenewalReview(cfg),/RENEWAL_DEFAULT_OFF/);
+});

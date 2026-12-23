@@ -2,11 +2,11 @@
 // mounted separately in job-bridge.ts; no legacy or generic fallback.
 import {reserveGeneration3Once} from './b00106-generation3-reservation-writer.mjs';
 import {generation3RepairSettings,readGeneration3RepairReview,requireGeneration3RepairReservation} from './b00106-generation3-repair.mjs';
-import {generation3ContinuationReviewSettings} from './b00106-generation3-continuation-review.mjs';
+import {generation3ContinuationReviewSettings,generation3ContinuationRenewalSettings,readGeneration3ContinuationReview} from './b00106-generation3-continuation-review.mjs';
 import {isGeneration3RuntimeEnabled} from './b00106-generation3-runtime-gate.mjs';
 import {connectGeneration3RuntimeWriter} from './b00106-generation3-runtime-db.mjs';
 import {createGeneration3LifecycleRuntime} from './b00106-successor-lifecycle.mjs';
-import {readB00106Generation3OperationalCheckpoint,readB00106Generation3ReceiverProof,readB00106Generation3ContinuationAdmission} from './b00106-successor-checkpoint-client.mjs';
+import {readB00106Generation3OperationalCheckpoint,readAdmittedGeneration3Renewal,readB00106Generation3ReceiverProof,readB00106Generation3ContinuationAdmission} from './b00106-successor-checkpoint-client.mjs';
 import {validateSuccessorRuntimeInput} from './b00106-successor-runtime.mjs';
 const data=Object.freeze({failure:'recordFailure',plan:'recordSolution',result:'recordResult'});
 const empty=Object.freeze({preflight:'preflight','claim-initial':'claimInitial','claim-remedial':'claimRemedial'});
@@ -17,7 +17,19 @@ const supported=x=>x===continuation||x===continuationReadback||x==='reserve'||x=
 export function validateGeneration3RuntimeInput(action,input){
  return validateSuccessorRuntimeInput([continuation,continuationReadback].includes(action)?'claim-initial':action,input);
 }
+// Explicit renewed path only. Generic reserve and original initial claim are
+// never eligible; every renewed request reauthenticates the exact scope.
+export function generation3RenewalActionAllowed(action){
+ return ['preflight','continue-native-noeffect','continuation-readback','failure','plan','claim-remedial','result','complete','final-readback'].includes(action);
+}
 async function execute(action,input){
+ const renewal=generation3ContinuationRenewalSettings(process.env);
+ if(renewal===false)deny('RENEWAL_DEFAULT_OFF');
+ if(renewal){
+  if(!generation3RenewalActionAllowed(action))deny('RENEWAL_ACTION_DENIED');
+  const proof=await readGeneration3ContinuationReview();
+  if(proof.githubReadAuthenticated!==true||proof.renewal?.githubReadAuthenticated!==true)deny('RENEWAL_AUTHENTICATED_REQUIRED');
+ }
  const repair=generation3RepairSettings(process.env);if(repair){await readGeneration3RepairReview();if(action==='reserve')deny('REPAIR_RESERVE_DENIED')}
  if([continuation,continuationReadback].includes(action)&&(!repair||!generation3ContinuationReviewSettings(process.env)))deny('CONTINUATION_DEFAULT_OFF');
  if(action==='reserve')return reserveGeneration3Once();
@@ -25,9 +37,12 @@ async function execute(action,input){
  if(action===continuationReadback){
   const a=await readB00106Generation3OperationalCheckpoint();requireGeneration3RepairReservation(a.reservation);
   const s=a.state,physical=s.physicalEventCount??s.eventCount;
+  const binding=readAdmittedGeneration3Renewal(a);
+  if(Boolean(binding)!==Boolean(renewal))deny('RENEWAL_READBACK_CHANGED');
   if(s.status!=='RUNNING'||s.eventCount!==2||![2,4].includes(physical))deny('CONTINUATION_PHASE');
   return {fixtureOnly:false,independentDbAuthenticated:s.independentDbAuthenticated,rootCustodyVerified:a.custody.rootCustodyVerified,
    status:s.status,physicalEventCount:physical,reservationSha256:s.reservationSha256,receiptId:s.receiptId,
+   ...(binding?{renewalBinding:binding}:{}),
    ...(physical===4?{continuationContext:s.continuationContext,continuationBindingSha256:s.continuationBindingSha256,leaseExpiresAt:s.continuationLeaseExpiresAt}:{}),
    grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false};
  }

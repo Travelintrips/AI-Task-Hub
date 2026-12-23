@@ -14,8 +14,10 @@ import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-gen
 import {inspectGeneration3ReceiverCheckpoint} from '../../artifacts/api-server/src/lib/b00106-generation3-receiver-checkpoint.mjs';
 import {readIndependentDevHoldReview} from '../../artifacts/api-server/src/lib/b00106-recovery-github-review.mjs';
 import {canonicalJson,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
-import {generation3ContinuationReviewSettings,readGeneration3ContinuationReview} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-review.mjs';
+import {generation3ContinuationReviewSettings,generation3ContinuationRenewalSettings,readGeneration3ContinuationReview} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-review.mjs';
 import {readGeneration3ForwardSourceGit,readGeneration3ForwardCheckout} from './b00106-generation3-forward-source-readonly.mjs';
+import {continuationRenewalBinding} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-admission.mjs';
+import {buildGeneration3RenewalHandoff} from './b00106-generation3-continuation-worker.mjs';
 import {createSuccessorCoordinator,successorTransport} from './b00106-successor-coordinator.mjs';
 const root=SUCCESSOR_ACTIVATION_ROOT,i=generation3Identity(),deny=x=>{throw Error('B00106_G3_COORDINATOR_'+x)};
 const exact=(x,k)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).sort().join('|')===k.slice().sort().join('|');
@@ -35,6 +37,10 @@ export function inspectGeneration3CoordinatorPlan(plan,settings,config){
  plan.consentPr!==settings.consent.prNumber||plan.consentHead!==settings.consent.approvalHead||plan.deadline!==settings.consent.deadline||
  !hex(plan.manifestSha256)||!hex(plan.reviewEvidenceSha256)||!hex(plan.exclusionSha256)||plan.configSha256!==evidenceHash(config))deny('EXACT_PLAN');
  return Object.freeze({...plan});
+}
+export function inspectGeneration3CoordinatorRenewalReadback(result,renewal){
+ if(!result||!same(result.renewalBinding??null,renewal??null))deny('RENEWAL_READBACK_CHANGED');
+ return result;
 }
 async function preserve(store,name,value){
  const prior=await store.readEntry(name);
@@ -80,14 +86,29 @@ export async function runGeneration3Coordinator(args){
  const selected=generation3ContinuationReviewSettings(e);
  if(selected===false||selected&&!repair||stage==='continue-native-noeffect'&&!selected)deny('CONTINUATION_DEFAULT_OFF');
  if(selected&&['initial','retry-initial','reconcile-initial','reconcile-native-noeffect'].includes(stage))deny('CONTINUATION_LEGACY_STAGE_DENIED');
+ const renewalSettings=generation3ContinuationRenewalSettings(e);
+ if(renewalSettings===false)deny('RENEWAL_CONFIG');
  const continuationReview=selected?await readGeneration3ContinuationReview():null;
+ const renewal=continuationRenewalBinding(continuationReview,Date.now());
+ if(Boolean(renewalSettings)!==Boolean(renewal)||renewal&&(
+ renewal.renewalDeadline!==renewalSettings.deadline||renewal.renewalApprovalHead!==renewalSettings.approvalHead||
+ continuationReview.renewal.statement.reviewedReleaseHead!==renewalSettings.release.candidateSha||
+ continuationReview.renewal.statement.reviewedReleaseMerge!==renewalSettings.release.mergeSha))deny('RENEWAL_REVIEW_CHANGED');
  if(continuationReview)settings.continuationReview=continuationReview;
  const manifest=continuationReview?(await readGeneration3ForwardCheckout(continuationReview)).manifest:
   await assertSuccessorCheckout(plan,{repairCandidateSha:repair?.candidateSha??null});
  const path='scripts/dev/b00106-generation3-coordinator-cli.mjs';
- if(!(await readFile(join(checkout,path))).equals(execFileSync('git',['show',(continuationReview?.candidateSha??repair?.candidateSha??plan.candidateSha)+':'+path],{cwd:checkout,timeout:10000,stdio:['ignore','pipe','ignore']})))deny('SOURCE_BYTES_CHANGED');
+ if(!(await readFile(join(checkout,path))).equals(execFileSync('git',['show',(renewalSettings?.release.candidateSha??continuationReview?.candidateSha??repair?.candidateSha??plan.candidateSha)+':'+path],{cwd:checkout,timeout:10000,stdio:['ignore','pipe','ignore']})))deny('SOURCE_BYTES_CHANGED');
  const receiver=['complete','final-readback'].includes(stage);
- const request=stage==='inspect'?()=>deny('INSPECT_READ_ONLY'):successorTransport({token:receiver?tokens.receiver:tokens.producer,kind:receiver?'receiver':'producer',enabled:true,generation:3});
+ // The producer readback independently verifies the same authenticated renewal.
+ // A mismatch cannot advance the existing transport journal.
+ const transport=stage==='inspect'?()=>deny('INSPECT_READ_ONLY'):successorTransport({token:receiver?tokens.receiver:tokens.producer,kind:receiver?'receiver':'producer',enabled:true,generation:3});
+ const request=async(action,body)=>{
+  if(renewal&&['reserve','claim-initial'].includes(action))deny('RENEWAL_LEGACY_STAGE_DENIED');
+  const result=await transport(action,body);
+  if(action==='continuation-readback')inspectGeneration3CoordinatorRenewalReadback(result,renewal);
+  return result;
+ };
  if(receiver){
   if(terminal)return finalProof(await request('final-readback'),plan,settings,config);
   return completeGeneration3Once({store:await openPrivateStore(join(root,'receiver-journal',i.bridgeJobId)),request,plan,settings,config});
@@ -96,7 +117,18 @@ export async function runGeneration3Coordinator(args){
  const coordinator=createSuccessorCoordinator({config,manifest,successorId:i.bridgeJobId,store,request,expectedManifestSha256:plan.manifestSha256,repair:repair?G3_REPAIR:null,continuationTransport:!!continuationReview,
   readBundle:phase=>canonicalRead(join(dir,phase+'.json'),4194304),
   readForwardSource:()=>readGeneration3ForwardSourceGit(manifest),
-  writeHandoff:async(phase,ins)=>{await preserve(store,'handoff-'+phase+'.json',ins);return {instructionSha256:evidenceHash(canonicalJson(ins)+'\n')}},
+  writeHandoff:async(phase,ins)=>{
+   if(renewal&&phase==='initial-continuation'){
+    const fresh=await readGeneration3ContinuationReview();
+    if(!same(continuationRenewalBinding(fresh,Date.now()),renewal))deny('RENEWAL_HANDOFF_CHANGED');
+    const observed=await request('continuation-readback');
+    if(observed.physicalEventCount!==4||!same(observed.continuationContext,ins.continuation)||
+       observed.leaseExpiresAt!==ins.release.leaseExpiresAt)deny('RENEWAL_HANDOFF_READBACK');
+    await preserve(store,'initial-continuation-renewal-handoff.json',buildGeneration3RenewalHandoff(ins,fresh));
+   }
+   await preserve(store,'handoff-'+phase+'.json',ins);
+   return {instructionSha256:evidenceHash(canonicalJson(ins)+'\n')};
+  },
   stageSolution:async value=>{
    await preserve(store,'solution-handoff.json',value);
    const r=await canonicalRead(join(dir,'solution-readback.json'),32768),bytes=await readSuccessorRootProtectedFile(join(dir,'solution.json'),32768);

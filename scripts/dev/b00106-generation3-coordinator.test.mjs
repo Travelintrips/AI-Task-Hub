@@ -130,3 +130,13 @@ test('G3 no-effect transport is producer-only and rejects caller evidence before
  await make('producer',3)('continuation-readback');
  assert.equal(calls.length,2);assert.equal(calls[1].method,'GET');assert.equal(calls[1].body,undefined);assert.ok(calls[1].url.endsWith('/generation3/continuation-readback'));
 });
+
+test('coordinator rejects missing, substituted or unexpected renewal readback',async()=>{
+ const {inspectGeneration3CoordinatorRenewalReadback}=await import('./b00106-generation3-coordinator-cli.mjs');
+ const renewal={renewalProofSha256:'a'.repeat(64),renewalDeadline:'2026-12-23T16:00:00.000Z',renewalApprovalHead:'b'.repeat(40)};
+ assert.deepEqual(inspectGeneration3CoordinatorRenewalReadback({renewalBinding:renewal},renewal),{renewalBinding:renewal});
+ assert.deepEqual(inspectGeneration3CoordinatorRenewalReadback({},null),{});
+ for(const result of [{},{renewalBinding:{...renewal,renewalApprovalHead:'c'.repeat(40)}},{renewalBinding:{...renewal,renewalDeadline:'2026-12-24T16:00:00.000Z'}}])
+  assert.throws(()=>inspectGeneration3CoordinatorRenewalReadback(result,renewal),/RENEWAL_READBACK_CHANGED/);
+ assert.throws(()=>inspectGeneration3CoordinatorRenewalReadback({renewalBinding:renewal},null),/RENEWAL_READBACK_CHANGED/);
+});
