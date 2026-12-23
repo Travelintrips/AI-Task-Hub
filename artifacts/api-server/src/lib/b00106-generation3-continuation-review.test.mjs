@@ -91,3 +91,18 @@ test('separate renewal settings and reader default off; no partial flags or inje
  await assert.rejects(readGeneration3ContinuationRenewalReview(),/RENEWAL_DEFAULT_OFF/);
  await assert.rejects(readGeneration3ContinuationRenewalReview(cfg),/RENEWAL_DEFAULT_OFF/);
 });
+
+test('recovery requires a separately approved release scope; structural lookalike cannot authenticate',async()=>{
+ const {generation3ContinuationRenewalStatement,G3_TRANSPORT_RECOVERY_BASE,G3_TRANSPORT_RECOVERY_SCOPE,
+  requireAuthenticatedGeneration3TransportRecovery}=await import('./b00106-generation3-continuation-review.mjs');
+ const release={prNumber:577,candidateSha:'a'.repeat(40),mergeSha:'b'.repeat(40),baseSha:G3_TRANSPORT_RECOVERY_BASE},
+  deadline='2026-12-23T22:00:00.000Z';
+ const statement=generation3ContinuationRenewalStatement({release,deadline});
+ assert.deepEqual(statement.transportRecovery,G3_TRANSPORT_RECOVERY_SCOPE);
+ assert.equal(statement.maxAdditionalReservations,0);assert.equal(statement.maxNoEffectContinuations,1);
+ assert.throws(()=>generation3ContinuationRenewalStatement({release:{...release,prNumber:575},deadline}),/RENEWAL_STATEMENT/);
+ assert.throws(()=>generation3ContinuationRenewalStatement({release:{...release,baseSha:'9816e9d72b9813dc452719fbd2d628a772f7415e'},deadline}),/RENEWAL_STATEMENT/);
+ assert.throws(()=>requireAuthenticatedGeneration3TransportRecovery({githubReadAuthenticated:true,renewal:{statement,githubReadAuthenticated:true}},Date.parse('2026-12-23T21:00:00Z')),/TRANSPORT_RECOVERY_AUTHENTICATED_REQUIRED/);
+ const {reconcileGeneration3TransportLocked}=await import('../../../../scripts/dev/b00106-generation3-continuation-coordinator.mjs');
+ await assert.rejects(reconcileGeneration3TransportLocked({review:{githubReadAuthenticated:true,renewal:{statement}}}),/TRANSPORT_RECOVERY_AUTHENTICATED_REQUIRED/);
+});

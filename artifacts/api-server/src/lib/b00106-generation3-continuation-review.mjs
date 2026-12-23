@@ -96,13 +96,27 @@ export const G3_CONTINUATION_RENEWAL_FILE='docs/ops/b00106-generation3-continuat
 export const G3_CONTINUATION_RENEWAL_TITLE='CONSENT ONLY: CST-DEV B001-06 G3 existing-reservation continuation';
 export const G3_CONTINUATION_RENEWAL_BODY='Approve one no-effect continuation of the existing reservation only. Do not merge. No new reservation, global workers or production authority.';
 const renewalBase='9816e9d72b9813dc452719fbd2d628a772f7415e';
+// Exact incident lineage after the original renewal. The existing consent
+// cannot authorize a new source revision or an additional transport attempt.
+export const G3_TRANSPORT_RECOVERY_BASE='42016902a78890542b6cbac279989a5fc04acc22';
+export const G3_TRANSPORT_RECOVERY_SCOPE=Object.freeze({
+ kind:'CST_DEV_B00106_G3_TRANSPORT_RECOVERY_V1',priorReleasePr:575,priorConsentPr:576,
+ priorReleaseMerge:G3_TRANSPORT_RECOVERY_BASE,
+ originalCoordinatorJournalFileSha256:'f8a1f0605e191b83a9776dfeb5f9201583d920c9352d92722c078280b429d836',
+ originalTransportIntentFileSha256:'7fbcb5b6cc6411a5649bde95e2f57021e9a60965f44936ad500ff26260512b17',
+ maxRecoveryTransportAttempts:1,requiresIndependentUncommittedReadback:true,
+ preserveOriginalJournal:true,grantsExecution:false
+});
+
 const renewalHours=4*60*60*1000;
 const authenticatedRenewalReviews=new WeakSet();
 const exactTime=x=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString()===x;
 export function generation3ContinuationRenewalStatement({release,deadline}={}){
+ const recovery=release?.baseSha===G3_TRANSPORT_RECOVERY_BASE;
  if(!Number.isSafeInteger(release?.prNumber)||release.prNumber<=G3_CONTINUATION_PR||
+ (recovery?release.prNumber<=576:release.prNumber!==575)||
  !sha(release.candidateSha)||!sha(release.mergeSha)||release.candidateSha===release.mergeSha||
- release.baseSha!==renewalBase||[renewalBase,G3_REPAIR.priorHead,G3_REPAIR.priorMerge].some(x=>x===release.candidateSha||x===release.mergeSha)||
+ ![renewalBase,G3_TRANSPORT_RECOVERY_BASE].includes(release.baseSha)||[renewalBase,G3_TRANSPORT_RECOVERY_BASE,G3_REPAIR.priorHead,G3_REPAIR.priorMerge].some(x=>x===release.candidateSha||x===release.mergeSha)||
  !exactTime(deadline)||Date.parse(deadline)<=Date.parse(G3_REPAIR.deadline))deny('RENEWAL_STATEMENT');
  return Object.freeze({kind:'CST_DEV_B00106_G3_CONTINUATION_RENEWAL_V1',environment:'CST-DEV',
  successorId:G3_REPAIR.successorId,reservationReceiptId:G3_REPAIR.receiptId,reservationSha256:G3_REPAIR.reservationSha256,
@@ -110,7 +124,8 @@ export function generation3ContinuationRenewalStatement({release,deadline}={}){
  originalContinuationPr:G3_CONTINUATION_PR,originalContinuationMerge:renewalBase,
  originalContinuationScopeSha256:evidenceHash(continuationScopeBytes()),
  reviewedReleasePr:release.prNumber,reviewedReleaseHead:release.candidateSha,reviewedReleaseMerge:release.mergeSha,
- deadline,maxAdditionalReservations:0,maxNoEffectContinuations:1,globalWorkers:false,productionChanges:false});
+ deadline,maxAdditionalReservations:0,maxNoEffectContinuations:1,globalWorkers:false,productionChanges:false,
+ ...(recovery?{transportRecovery:G3_TRANSPORT_RECOVERY_SCOPE}:{})});
 }
 export function inspectGeneration3ContinuationRenewal({release,deadline,prNumber,approvalHead,pr,files,reviews,now=Date.now()}={}){
  const statement=generation3ContinuationRenewalStatement({release,deadline}),until=Date.parse(deadline);
@@ -160,7 +175,7 @@ export function generation3ContinuationRenewalSettings(e){
  [candidateSha,mergeSha,renewalBase,G3_REPAIR.consentHead].includes(approvalHead)||
  generation3ContinuationReviewSettings(e)?.prNumber!==G3_CONTINUATION_PR||
  e.B00106_GENERATION3_CONTINUATION_REVIEW_HEAD!=='9d2e56791cd4286fe483b491f9ebae2f3ad3e084'||e.B00106_GENERATION3_CONTINUATION_REVIEW_MERGE!==renewalBase)return false;
- const release={prNumber:Number(releasePr),candidateSha,mergeSha,baseSha:renewalBase};
+ const release={prNumber:Number(releasePr),candidateSha,mergeSha,baseSha:Number(releasePr)>576?G3_TRANSPORT_RECOVERY_BASE:renewalBase};
  try{generation3ContinuationRenewalStatement({release,deadline});}catch{return false;}
  return Object.freeze({release:Object.freeze(release),prNumber:Number(consentPr),approvalHead,deadline});
 }
@@ -177,7 +192,7 @@ export async function readGeneration3ContinuationRenewalReview(){
   read('/pulls/'+release.prNumber,token),read('/branches/develop',token),read('/pulls/'+prNumber,token),
   read('/pulls/'+prNumber+'/files?per_page=100',token),read('/pulls/'+prNumber+'/reviews?per_page=100',token)]);
  if(source.number!==release.prNumber||source.merged!==true||source.draft!==false||source.merge_commit_sha!==release.mergeSha||
- source.head?.sha!==release.candidateSha||source.head.repo?.full_name!=='Travelintrips/AI-Task-Hub'||source.base?.sha!==renewalBase||
+ source.head?.sha!==release.candidateSha||source.head.repo?.full_name!=='Travelintrips/AI-Task-Hub'||source.base?.sha!==release.baseSha||
  source.base.ref!=='develop'||source.base.repo?.full_name!=='Travelintrips/AI-Task-Hub'||branch.commit?.sha!==release.mergeSha)deny('RENEWAL_RELEASE_BINDING');
  const proof=inspectGeneration3ContinuationRenewal({release,deadline,prNumber,approvalHead,pr,files,reviews});
  const [freshReview,freshBranch,freshPr,freshReviews]=await Promise.all([
@@ -188,4 +203,14 @@ export async function readGeneration3ContinuationRenewalReview(){
  proof.proofSha256!==fresh.proofSha256||evidenceHash(settings)!==evidenceHash(generation3ContinuationRenewalSettings(process.env)))deny('RENEWAL_CHANGED');
  const authenticated=Object.freeze({...fresh,githubReadAuthenticated:true});
  authenticatedRenewalReviews.add(authenticated);return authenticated;
+}
+
+// Identity check: only the authenticated GitHub reader can register renewal
+// evidence. Structural inputs, even with matching fields, cannot enable recovery.
+export function requireAuthenticatedGeneration3TransportRecovery(review,now=Date.now()){
+ const r=review?.renewal;
+ if(!r||!authenticatedRenewalReviews.has(r)||review.githubReadAuthenticated!==true||
+ !r.statement?.transportRecovery||canonicalJson(r.statement.transportRecovery)!==canonicalJson(G3_TRANSPORT_RECOVERY_SCOPE)||
+ !Number.isFinite(now)||now<Date.parse(r.reviewedAt)||now>=Date.parse(r.statement.deadline))deny('TRANSPORT_RECOVERY_AUTHENTICATED_REQUIRED');
+ return r;
 }

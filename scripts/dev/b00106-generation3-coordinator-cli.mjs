@@ -102,7 +102,8 @@ export async function runGeneration3Coordinator(args){
  const receiver=['complete','final-readback'].includes(stage);
  // The producer readback independently verifies the same authenticated renewal.
  // A mismatch cannot advance the existing transport journal.
- const transport=stage==='inspect'?()=>deny('INSPECT_READ_ONLY'):successorTransport({token:receiver?tokens.receiver:tokens.producer,kind:receiver?'receiver':'producer',enabled:true,generation:3});
+ const transport=stage==='inspect'?()=>deny('INSPECT_READ_ONLY'):successorTransport({token:receiver?tokens.receiver:tokens.producer,kind:receiver?'receiver':'producer',enabled:true,generation:3,
+  recoveryReview:!receiver&&continuationReview?.renewal?.statement?.transportRecovery?continuationReview:null});
  const request=async(action,body)=>{
   if(renewal&&['reserve','claim-initial'].includes(action))deny('RENEWAL_LEGACY_STAGE_DENIED');
   const result=await transport(action,body);
@@ -115,6 +116,7 @@ export async function runGeneration3Coordinator(args){
  }
  const store=await openPrivateStore(join(root,'coordinator',i.bridgeJobId)),dir=join(root,'receiver',i.bridgeJobId);
  const coordinator=createSuccessorCoordinator({config,manifest,successorId:i.bridgeJobId,store,request,expectedManifestSha256:plan.manifestSha256,repair:repair?G3_REPAIR:null,continuationTransport:!!continuationReview,
+  continuationRecoveryReview:continuationReview?.renewal?.statement?.transportRecovery?continuationReview:null,
   readBundle:phase=>canonicalRead(join(dir,phase+'.json'),4194304),
   readForwardSource:()=>readGeneration3ForwardSourceGit(manifest),
   writeHandoff:async(phase,ins)=>{

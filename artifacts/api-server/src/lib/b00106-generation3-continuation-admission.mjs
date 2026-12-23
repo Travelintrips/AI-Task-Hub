@@ -25,7 +25,7 @@ export function continuationRenewalBinding(review,now=undefined){
  !hex(r.proofSha256)||!hex(r.artifactSha256)||!Number.isSafeInteger(r.prNumber)||r.prNumber<=s?.reviewedReleasePr||
  !/^[a-f0-9]{40}$/.test(r.approvalHead??'')||!/^[1-9][0-9]*$/.test(r.reviewId??''))deny('RENEWAL_PROOF');
  const statement=generation3ContinuationRenewalStatement({release:{prNumber:s.reviewedReleasePr,
- candidateSha:s.reviewedReleaseHead,mergeSha:s.reviewedReleaseMerge,baseSha:s.originalContinuationMerge},deadline:s.deadline});
+ candidateSha:s.reviewedReleaseHead,mergeSha:s.reviewedReleaseMerge,baseSha:s.transportRecovery?.priorReleaseMerge??s.originalContinuationMerge},deadline:s.deadline});
  const core={kind:r.kind,statement,prNumber:r.prNumber,approvalHead:r.approvalHead,reviewId:r.reviewId,reviewedAt:r.reviewedAt,artifactSha256:r.artifactSha256};
  const reviewed=stamp(r.reviewedAt),until=stamp(s.deadline);
  if(!same(s,statement)||r.artifactSha256!==evidenceHash(canonicalJson(statement)+'\n')||r.proofSha256!==evidenceHash(core)||

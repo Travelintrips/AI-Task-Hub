@@ -140,3 +140,10 @@ test('coordinator rejects missing, substituted or unexpected renewal readback',a
   assert.throws(()=>inspectGeneration3CoordinatorRenewalReadback(result,renewal),/RENEWAL_READBACK_CHANGED/);
  assert.throws(()=>inspectGeneration3CoordinatorRenewalReadback({renewalBinding:renewal},null),/RENEWAL_READBACK_CHANGED/);
 });
+
+test('transport recovery timeout cannot be selected via caller-forged review',()=>{
+ const review={githubReadAuthenticated:true,renewal:{githubReadAuthenticated:true,statement:{transportRecovery:{}}}};
+ for(const kind of ['producer','receiver']){
+  assert.throws(()=>successorTransport({token:'t'.repeat(40),kind,enabled:true,generation:3,recoveryReview:review}),/RECOVERY_/);
+ }
+});
