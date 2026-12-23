@@ -44,6 +44,8 @@ export const REPLACEMENT_OBSERVER_POLICY_SHA='50799eca5c94d6e666ba2f66182da393cf
 // Immutable fingerprint produced by the reviewed PostgreSQL 17 apply fixture.
 // This is a catalog pin, not authority, host authentication or a role renewal.
 export const REPLACEMENT_ACK_OBSERVER_POLICY_SHA='0874385cf0310e74ebad7e17b2fa196a9a6f64d02fef0d0792a4eeef25abdf46';
+// Draft G3 fixture catalog fingerprint, not a live role grant.
+export const GENERATION3_OBSERVER_POLICY_SHA='0c9cc5bc63ab55cff01435c11c91b491a31c93c093ff9ebb46611671deea71cc';
 export async function readSuccessorObserverPolicyFingerprint(client){
  const q=await client.query(SUCCESSOR_OBSERVER_POLICY_SQL,[TABLES,ROLE]);
  if(q.rowCount!==1||q.rows?.length!==1)deny('POLICY_READBACK_REQUIRED');
@@ -61,6 +63,10 @@ export async function requireReplacementObserverScope(client){
 // connector and inside its read-only snapshot. No caller-selected pin.
 export async function requireReplacementAckObserverScope(client){
  return requireExactObserverScope(client,REPLACEMENT_ACK_OBSERVER_POLICY_SHA);
+}
+// New G3 pin is separate. Old R11 readers continue to require the old fingerprint.
+export async function requireGeneration3ObserverScope(client){
+ return requireExactObserverScope(client,GENERATION3_OBSERVER_POLICY_SHA);
 }
 // Separate disposable-only scope: #468 covers reservation collision readback,
 // not every subsequent replacement event. No live fingerprint is enrolled.

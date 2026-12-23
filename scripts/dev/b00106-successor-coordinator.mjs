@@ -5,6 +5,7 @@
 import {B006_BATCH,B006_JOB,B006_WORKER,B006_RETIRED_OPERATION,scopeFor,canonicalJson,evidenceHash,findProof,artifactPath}
  from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {REPLACEMENT_ID,replacementIdentity} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
+import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {successorIdentity} from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
 import {sourcePlan,workerInstruction,assertBudget} from './b00106-openai-solution-orchestration.mjs';
 import {inspectSuccessorNativePhase} from './b00106-successor-native-readback.mjs';
@@ -52,15 +53,15 @@ async function conflictSuffix(r){
  }catch{/* A malformed or interrupted reply remains a generic conflict. */}
  return '';
 }
-export function successorTransport({token,kind,enabled,fetchImpl=fetch}={}){
- if(enabled!==true||!['producer','receiver'].includes(kind)||typeof token!=='string'||token.length<32||token.length>4096)
+export function successorTransport({token,kind,enabled,generation=1,fetchImpl=fetch}={}){
+ if(![1,3].includes(generation)||enabled!==true||!['producer','receiver'].includes(kind)||typeof token!=='string'||token.length<32||token.length>4096)
   deny('TRANSPORT_DISABLED');
  return async(action,body)=>{
   const get=kind==='producer'&&action==='preflight'||kind==='receiver'&&action==='final-readback';
   if(!get&&!(kind==='producer'?producerActions:receiverActions).includes(action))deny('PRINCIPAL_PATH_DENIED');
   if(get&&body!==undefined)deny('READ_ONLY_BODY_DENIED');
   let r;
-  try{r=await fetchImpl(SUCCESSOR_INTERNAL_BASE+prefix+'/'+action,{method:get?'GET':'POST',
+  try{r=await fetchImpl(SUCCESSOR_INTERNAL_BASE+prefix+(generation===3?'/generation3':'')+'/'+action,{method:get?'GET':'POST',
    redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+token,Accept:'application/json',
    ...(!get?{'Content-Type':'application/json'}:{})},...(!get?{body:JSON.stringify(body??{})}:{}),
    signal:AbortSignal.timeout(45000)});}
@@ -70,9 +71,11 @@ export function successorTransport({token,kind,enabled,fetchImpl=fetch}={}){
   try{return JSON.parse(raw)}catch{deny('RESPONSE_UNCERTAIN_RECONCILE')}
  };
 }
-export function createSuccessorCoordinator({config,manifest,successorId,store,request,readBundle,writeHandoff,stageSolution,now=Date.now}={}){
- const identity=(successorId===REPLACEMENT_ID?replacementIdentity():successorIdentity(successorId)),scope=scopeFor(successorId);
- const plan=sourcePlan(config,manifest),planHash=evidenceHash({config,plan,identity});
+export function createSuccessorCoordinator({config,manifest,successorId,store,request,readBundle,writeHandoff,stageSolution,expectedManifestSha256,now=Date.now}={}){
+ const g3=successorId===generation3Identity().bridgeJobId;
+ const identity=g3?generation3Identity():(successorId===REPLACEMENT_ID?replacementIdentity():successorIdentity(successorId)),scope=scopeFor(successorId);
+ if(g3&&!hex(expectedManifestSha256))deny("G3_MANIFEST_REQUIRED");
+ const plan=sourcePlan(config,manifest),planHash=evidenceHash({config,plan,identity,...(g3?{expectedManifestSha256}:{})});
  if(!store?.readEntry||!store?.writeState||!store?.withLock||typeof request!=='function'||typeof now!=='function')
   deny('DURABLE_STORE_REQUIRED');
  const required=(s,k)=>{const v=s.steps[k]?.result;if(!v)deny('REQUIRED_'+k.toUpperCase().replaceAll('-','_'));return v};
@@ -173,7 +176,7 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
   inspect:()=>locked(async s=>({successorId,planHash,steps:Object.fromEntries(Object.entries(s.steps).map(([k,v])=>[k,{intent:true,completed:!!v.result,error:v.error??null}]))})),
   initial:()=>locked(async(s,save)=>{
    await once(s,save,'reserve',{successorId,candidateSha:config.sourceCommit},async()=>{
-    const r=await request('reserve',{});if(r?.successorId!==successorId||!hex(r.reservationSha256)||!uuid(r.receiptId)||r.grantsClaim!==false||r.grantsExecution!==false||r.grantsAck!==false)deny('RESERVATION_READBACK_REQUIRED');return r;
+    const r=await request('reserve',{});if(r?.successorId!==successorId||!hex(r.reservationSha256)||!uuid(r.receiptId)||(g3&&(r.independentReservationVerified!==true||r.authorizationManifestSha256!==expectedManifestSha256))||r.grantsClaim!==false||r.grantsExecution!==false||r.grantsAck!==false)deny('RESERVATION_READBACK_REQUIRED');return r;
    });
    // Do not consume the one-shot claim intent on a known insufficient window.
    // An existing (possibly uncertain) intent is never retried or discarded.
