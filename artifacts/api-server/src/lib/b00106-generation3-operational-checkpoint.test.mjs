@@ -32,7 +32,7 @@ test('exact root operational checkpoint binds consumed plan custody review and a
 test('checkpoint refuses stale and forged scope, unapproved review/custody, phase replay, and terminal claims',()=>{
  for(const change of [
   o=>o.grantsClaim=true,o=>o.environment='PROD',o=>o.reviewEvidenceSha256='b'.repeat(64),
-  o=>o.state.observedAt=iso(now-5001),o=>o.state.eventCount=3,o=>o.state.ledgerRlsVerified=false,
+  o=>o.state.observedAt=iso(now-15001),o=>o.state.observedAt=iso(now+1),o=>o.state.eventCount=3,o=>o.state.ledgerRlsVerified=false,
   o=>o.state.independentDbAuthenticated=false,o=>o.state.nextStatus='PASS',o=>o.state.approvalPr=549,
   o=>o.state.status='COMPLETED',o=>o.state.receiptId=id,o=>o.state.leaseToken='should-not-exist',
   o=>o.custody.rootCustodyVerified=false,o=>o.custody.exclusionSha256='b'.repeat(64),o=>o.custody.expiresAt=iso(now),
@@ -49,4 +49,12 @@ test('structural proof cannot become API root admission; default-OFF and endpoin
  await assert.rejects(readB00106Generation3OperationalCheckpoint({}),/RUNTIME_DEFAULT_OFF/);
  assert.equal(checkpointBodyLimit('/v1/generation3-operational-checkpoint'),16384);
  assert.equal(checkpointBodyLimit('/v1/generation3-disposition'),8192);
+});
+
+test('G3 timing budget admits measured nonterminal latency but strictly expires at 15s',()=>{
+ const o=specimen();o.state.observedAt=iso(now-3998);o.custody.observedAt=iso(now-10000);o.custody.expiresAt=iso(now-10000+900000);
+ for(const offset of [1795,11002])assert.equal(inspectGeneration3OperationalCheckpoint(o,settings,h,now+offset).grantsClaim,false);
+ assert.throws(()=>inspectGeneration3OperationalCheckpoint(o,settings,h,now+11003),/OPERATIONAL_CHECKPOINT_BINDING/);
+ o.custody.observedAt=iso(now-900000);o.custody.expiresAt=iso(now);
+ assert.throws(()=>inspectGeneration3OperationalCheckpoint(o,settings,h,now),/OPERATIONAL_CHECKPOINT_BINDING/);
 });

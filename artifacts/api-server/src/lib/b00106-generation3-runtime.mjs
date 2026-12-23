@@ -1,6 +1,7 @@
 // Fixed G3 lifecycle HTTP handlers. Producer and ACK authentication are
 // mounted separately in job-bridge.ts; no legacy or generic fallback.
 import {reserveGeneration3Once} from './b00106-generation3-reservation-writer.mjs';
+import {generation3RepairSettings,readGeneration3RepairReview,requireGeneration3RepairReservation} from './b00106-generation3-repair.mjs';
 import {isGeneration3RuntimeEnabled} from './b00106-generation3-runtime-gate.mjs';
 import {connectGeneration3RuntimeWriter} from './b00106-generation3-runtime-db.mjs';
 import {createGeneration3LifecycleRuntime} from './b00106-successor-lifecycle.mjs';
@@ -11,13 +12,14 @@ const empty=Object.freeze({preflight:'preflight','claim-initial':'claimInitial',
 const deny=x=>{throw Error('B00106_G3_RUNTIME_'+x)};
 const supported=x=>x==='reserve'||x==='complete'||x==='final-readback'||Object.hasOwn(data,x)||Object.hasOwn(empty,x);
 async function execute(action,input){
+ const repair=generation3RepairSettings(process.env);if(repair){await readGeneration3RepairReview();if(action==='reserve')deny('REPAIR_RESERVE_DENIED')}
  if(action==='reserve')return reserveGeneration3Once();
  if(action==='final-readback')return readB00106Generation3ReceiverProof(true);
  let writer;
  try{
   writer=await connectGeneration3RuntimeWriter();
   const receipt=action==='complete'?await readB00106Generation3ReceiverProof():null;
-  const a=await readB00106Generation3OperationalCheckpoint();
+  const a=await readB00106Generation3OperationalCheckpoint();requireGeneration3RepairReservation(a.reservation);
   const runtime=createGeneration3LifecycleRuntime({client:writer,authority:a});
   if(action==='complete')return await runtime.complete(receipt);
   if(Object.hasOwn(data,action))return await runtime[data[action]](input);

@@ -9,6 +9,7 @@ import {openPrivateStore,readProtectedFile} from './b00105-initial-cli.mjs';
 import {assertSuccessorCheckout,parseSuccessorCliStage,selectExistingSuccessorTokens} from './b00106-successor-cli.mjs';
 import {SUCCESSOR_ACTIVATION_ROOT,readSuccessorRootProtectedFile} from './b00106-successor-host-checkpoint.mjs';
 import {generation3RuntimeConfigured,generation3NativeConfig} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
+import {G3_REPAIR,generation3RepairSettings,readGeneration3RepairReview} from '../../artifacts/api-server/src/lib/b00106-generation3-repair.mjs';
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {inspectGeneration3ReceiverCheckpoint} from '../../artifacts/api-server/src/lib/b00106-generation3-receiver-checkpoint.mjs';
 import {readIndependentDevHoldReview} from '../../artifacts/api-server/src/lib/b00106-recovery-github-review.mjs';
@@ -60,7 +61,7 @@ export async function completeGeneration3Once({store,request,plan,settings,confi
  });
 }
 export async function runGeneration3Coordinator(args){
- const stage=parseSuccessorCliStage(args),terminal=stage==='final-readback';
+ const stage=Array.isArray(args)&&args.length===1&&['reconcile-initial','retry-initial'].includes(args[0])?args[0]:parseSuccessorCliStage(args),terminal=stage==='final-readback';
  if(process.platform!=='linux'||process.geteuid?.()!==0||process.env.B00106_GENERATION3_COORDINATOR_ENABLED!=='true'||
  process.env.B00106_GENERATION3_RUNTIME_ENABLED!=='true'||process.env.NODE_ENV!=='development'||process.env.APP_ENV!=='development')deny('ROOT_DEFAULT_OFF');
  const tokens=selectExistingSuccessorTokens(await readProtectedFile('/etc/ai-task/development.env'));
@@ -71,9 +72,12 @@ export async function runGeneration3Coordinator(args){
  const plan=inspectGeneration3CoordinatorPlan(await canonicalRead(join(root,'generation3-activation','coordinator-plan.json'),32768),settings,config);
  const review=await readIndependentDevHoldReview(settings.review);
  if(review.reviewer?.toLowerCase()!=='bizportal'||evidenceHash(review)!==plan.reviewEvidenceSha256)deny('REVIEW_CHANGED');
- const manifest=await assertSuccessorCheckout(plan);
+ const repair=generation3RepairSettings(e);
+ if(repair){await readGeneration3RepairReview(e);if(plan.manifestSha256!==G3_REPAIR.manifestSha256||plan.successorId!==G3_REPAIR.successorId)deny('REPAIR_PLAN')}
+ if(stage==='retry-initial'&&!repair)deny('REPAIR_DEFAULT_OFF');
+ const manifest=await assertSuccessorCheckout(plan,{repairCandidateSha:repair?.candidateSha??null});
  const path='scripts/dev/b00106-generation3-coordinator-cli.mjs';
- if(!(await readFile(join(checkout,path))).equals(execFileSync('git',['show',plan.candidateSha+':'+path],{cwd:checkout,timeout:10000,stdio:['ignore','pipe','ignore']})))deny('SOURCE_BYTES_CHANGED');
+ if(!(await readFile(join(checkout,path))).equals(execFileSync('git',['show',(repair?.candidateSha??plan.candidateSha)+':'+path],{cwd:checkout,timeout:10000,stdio:['ignore','pipe','ignore']})))deny('SOURCE_BYTES_CHANGED');
  const receiver=['complete','final-readback'].includes(stage);
  const request=stage==='inspect'?()=>deny('INSPECT_READ_ONLY'):successorTransport({token:receiver?tokens.receiver:tokens.producer,kind:receiver?'receiver':'producer',enabled:true,generation:3});
  if(receiver){
@@ -81,7 +85,7 @@ export async function runGeneration3Coordinator(args){
   return completeGeneration3Once({store:await openPrivateStore(join(root,'receiver-journal',i.bridgeJobId)),request,plan,settings,config});
  }
  const store=await openPrivateStore(join(root,'coordinator',i.bridgeJobId)),dir=join(root,'receiver',i.bridgeJobId);
- const coordinator=createSuccessorCoordinator({config,manifest,successorId:i.bridgeJobId,store,request,expectedManifestSha256:plan.manifestSha256,
+ const coordinator=createSuccessorCoordinator({config,manifest,successorId:i.bridgeJobId,store,request,expectedManifestSha256:plan.manifestSha256,repair:repair?G3_REPAIR:null,
   readBundle:phase=>canonicalRead(join(dir,phase+'.json'),4194304),
   writeHandoff:async(phase,ins)=>{await preserve(store,'handoff-'+phase+'.json',ins);return {instructionSha256:evidenceHash(canonicalJson(ins)+'\n')}},
   stageSolution:async value=>{
@@ -95,7 +99,7 @@ export async function runGeneration3Coordinator(args){
  const r=await coordinator[stage]();
  return {stage,successorId:i.bridgeJobId,...(r.pending?{pending:true,phase:r.phase,instructionSha256:r.instructionSha256}:{}),
   ...(r.waiting?{waiting:true,leaseExpiresAt:r.leaseExpiresAt,reason:r.reason}:{}),...(r.proof?{recorded:true,status:r.status,proofHash:r.proof.proofHash}:{}),
-  ...(r.receiptId?{receiptId:r.receiptId}:{}),...(r.steps?{steps:r.steps}:{})};
+  ...(r.receiptId?{receiptId:r.receiptId}:{}),...(r.steps?{steps:r.steps}:{}),...(r.reconciliation?{reconciliation:r.reconciliation}:{})};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{console.log(JSON.stringify(await runGeneration3Coordinator(process.argv.slice(2))))}

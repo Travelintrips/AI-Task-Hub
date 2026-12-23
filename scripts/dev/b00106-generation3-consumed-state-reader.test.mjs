@@ -27,7 +27,7 @@ test('G3 consumed observer checks all exact phase/count states without any grant
  assert.match(G3_STATE_SQL,/transaction_timestamp/);assert.doesNotMatch(G3_STATE_SQL,/j\.lease_token\s+AS/i);
 });
 test('G3 consumed observer denies phase, identity, ledger, next intent and stale or expired mutation observation',()=>{
- for(const patch of [{eventCount:2},{sessionCount:1},{identityCount:2},{nextStatus:'PASS'},{parentStatus:'RUNNING'},{hasCallback:true},{observedAt:new Date(now-5001).toISOString()}])
+ for(const patch of [{eventCount:2},{sessionCount:1},{identityCount:2},{nextStatus:'PASS'},{parentStatus:'RUNNING'},{hasCallback:true},{observedAt:new Date(now-15001).toISOString()},{observedAt:new Date(now+1).toISOString()}])
   assert.throws(()=>inspectGeneration3ConsumedState({...blocked,...patch},l,plan,o,false,now));
  assert.throws(()=>inspectGeneration3ConsumedState(row('COMPLETED',8),l,plan,o,false,now));
  assert.throws(()=>inspectGeneration3ConsumedState(blocked,{...l,approvalPr:549},plan,o,false,now));
@@ -38,4 +38,11 @@ test('G3 consumed observer denies phase, identity, ledger, next intent and stale
 test('G3 root consumed reader unavailable in test or injected input context',async()=>{
  await assert.rejects(readAuthenticatedGeneration3ConsumedStateAndLedger(),/ROOT_DEFAULT_OFF/);
  await assert.rejects(readAuthenticatedGeneration3ConsumedStateAndLedger({client:{}}),/ROOT_DEFAULT_OFF/);
+});
+
+test('G3 nonterminal reader admits measured latency while terminal retains 5s',()=>{
+ const observedAt=new Date(now-5793).toISOString();
+ assert.equal(inspectGeneration3ConsumedState({...blocked,observedAt},l,plan,o,false,now).grantsClaim,false);
+ assert.throws(()=>inspectGeneration3ConsumedState({...row('COMPLETED',8),observedAt},l,plan,o,true,now),/EXACT_BINDING/);
+ assert.throws(()=>inspectGeneration3ConsumedState({...blocked,observedAt:new Date(now-15001).toISOString()},l,plan,o,false,now),/EXACT_BINDING/);
 });

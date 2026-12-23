@@ -1,3 +1,5 @@
+import {G3_REPAIR} from './b00106-generation3-repair.mjs';
+import {readIndependentDevHoldReview} from './b00106-recovery-github-review.mjs';
 // Draft G3 consent reader: separate domain and WeakSet, no route or live authority.
 import {createHash} from 'node:crypto';
 import {Buffer} from 'node:buffer';
@@ -112,25 +114,33 @@ export async function readClickConsent({expected,prNumber,approvalHead}={}){
 
 // Pre-deployment planner can inspect the same authenticated review without
 // admitting it to the runtime WeakSet or requiring the not-yet-built image.
-export async function readGeneration3PlannerConsent({expected,prNumber,approvalHead}={}){
+export async function readGeneration3PlannerConsent({expected,prNumber,approvalHead,consumedRepair=null}={}){
  need(process.platform==='linux'&&process.geteuid?.()===0&&process.env.NODE_ENV==='development'&&process.env.APP_ENV==='development'&&process.env.B00106_GITHUB_APP_REVIEW_AUTH_ENABLED==='true'&&!process.env.NODE_TEST_CONTEXT,'PLANNER_ROOT_REQUIRED');
  clickConsentStatement(expected);
- const proof=await fetchCurrentClickProof({expected,prNumber,approvalHead});
+ let currentBase=expected.consentBaseSha;
+ if(consumedRepair!==null){
+  need(consumedRepair.prNumber===G3_REPAIR.repairPr&&prNumber===G3_REPAIR.consentPr&&approvalHead===G3_REPAIR.consentHead&&expected.candidateSha===G3_REPAIR.priorHead&&expected.mergeSha===G3_REPAIR.priorMerge&&expected.consentBaseSha===G3_REPAIR.priorMerge&&expected.deployedSha===G3_REPAIR.priorDeployed&&expected.manifestSha256===G3_REPAIR.manifestSha256&&expected.deadline===G3_REPAIR.deadline,'REPAIR_SCOPE');
+  const review=await readIndependentDevHoldReview(consumedRepair);need(review.reviewer?.toLowerCase()==='bizportal','REPAIR_REVIEW');
+  currentBase=consumedRepair.expectedMergeSha;
+ }
+ const proof=await fetchCurrentClickProof({expected,prNumber,approvalHead,currentBase});
  return Object.freeze({...proof,githubReadAuthenticated:true,plannerReadOnly:true});
 }
-async function fetchCurrentClickProof({expected,prNumber,approvalHead}){
+async function fetchCurrentClickProof({expected,prNumber,approvalHead,currentBase=expected.consentBaseSha}){
  const {readB00106GithubAppReviewToken}=await import('./b00106-github-app-review-auth.mjs');
  const token=await readB00106GithubAppReviewToken();need(typeof token==='string'&&token.length>=20,'AUTHENTICATED_READ_REQUIRED');
  const pr=await get('/pulls/'+prNumber,token);
- need(pr.head?.sha===approvalHead&&pr.base?.sha===expected.consentBaseSha&&pr.state==='open','PR_CHANGED');
+ need(pr.head?.sha===approvalHead&&pr.base?.sha===currentBase&&pr.state==='open','PR_CHANGED');
  const [reviews,ancestry,files]=await Promise.all([
   get('/pulls/'+prNumber+'/reviews?per_page=100',token),
   get('/compare/'+expected.deployedSha+'...'+expected.consentBaseSha,token),
   get('/pulls/'+prNumber+'/files?per_page=100',token)]);
- const proof=inspectClickConsent({expected,prNumber,approvalHead,pr,reviews,ancestry,files});
+ // The consumed repair has already authenticated the exact forward merge.
+ // Validate the immutable historical consent against its original base only.
+ const proof=inspectClickConsent({expected,prNumber,approvalHead,pr:{...pr,base:{...pr.base,sha:expected.consentBaseSha}},reviews,ancestry,files});
  // Recheck PR after parallel reads to reject any observed head/base/status race.
  const current=await get('/pulls/'+prNumber,token);
- need(current.head?.sha===approvalHead&&current.base?.sha===expected.consentBaseSha&&current.state==='open'&&
+ need(current.head?.sha===approvalHead&&current.base?.sha===currentBase&&current.state==='open'&&
   current.merged===false&&current.draft===false&&current.title===CLICK_TITLE&&current.body===CLICK_BODY&&current.changed_files===1,'PR_CHANGED');
  return proof;
 }

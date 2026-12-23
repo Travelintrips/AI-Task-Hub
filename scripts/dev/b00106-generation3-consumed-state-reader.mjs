@@ -1,6 +1,7 @@
 // Independent fixed G3 consumed-state observer. This does not authenticate
 // native/DELL custody or confer mutation permission. Never exposes lease token,
 // raw native events, writer credentials or caller-selected identity.
+import {readGeneration3RepairReview,requireGeneration3RepairReservation} from '../../artifacts/api-server/src/lib/b00106-generation3-repair.mjs';
 import {generation3RootObserverConfigured} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {G3_CONSUMED_LEDGER_SQL,readGeneration3ConsumptionInTransaction} from '../../artifacts/api-server/src/lib/b00106-generation3-consumed-ledger.mjs';
@@ -11,7 +12,7 @@ import {readIndependentDevHoldReview} from '../../artifacts/api-server/src/lib/b
 import {evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {connectAuthenticatedB00106ObserverClient} from './b00106-postnative-direct-reader.mjs';
 import {readGeneration3RecoveryCustody} from './b00106-generation3-recovery-custody.mjs';
-import {inspectGeneration3OperationalCheckpoint} from '../../artifacts/api-server/src/lib/b00106-generation3-operational-checkpoint.mjs';
+import {inspectGeneration3OperationalCheckpoint,G3_OPERATIONAL_MAX_AGE_MS} from '../../artifacts/api-server/src/lib/b00106-generation3-operational-checkpoint.mjs';
 const i=generation3Identity(),deny=x=>{throw Error('B00106_GENERATION3_CONSUMED_STATE_'+x)};
 const noGrants={grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false};
 const one=q=>{if(q.rowCount!==1||q.rows?.length!==1)deny('EXACT_ROW');return q.rows[0]};
@@ -39,7 +40,7 @@ export function inspectGeneration3ConsumedState(row,ledger,plan,options,terminal
  p.priorR11LedgerSha256!=='87abbbbcd7aeb6abe6444e990f8379c2078adc36e49cdd72572f468c45b3eebe'||
  p.priorReservationReceiptId!=='7699bebd-b27e-4a11-96bd-37bc9094021f'||
  p.priorRefreshProofSha256!=='19b84ed8b4fd6c743e6afeb8260ac0c73aa87f1df03224e1142786864ad2570a'||
- !Number.isFinite(at(row.observedAt))||at(row.observedAt)>now||now-at(row.observedAt)>5000||
+ !Number.isFinite(at(row.observedAt))||at(row.observedAt)>now||now-at(row.observedAt)>(terminal?5000:G3_OPERATIONAL_MAX_AGE_MS)||
  (!terminal&&at(ledger.deadline)<=now))deny('EXACT_BINDING');
  const phase={BLOCKED:[1],RUNNING:[2,4,5],FAILED:[3],WAITING_FOR_ACK:[6],COMPLETED:[8]};
  if(!phase[row.status]?.includes(row.eventCount)||row.batchStatus!==(row.status==='COMPLETED'?'PASS':'PENDING')||
@@ -69,15 +70,15 @@ export async function readAuthenticatedGeneration3ConsumedStateAndLedger(termina
  process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED!=='true')deny('ROOT_DEFAULT_OFF');
  const e=process.env,opts={prNumber:Number(e.B00106_GENERATION3_RUNTIME_REVIEW_PR),candidateSha:e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD,
  expectedMergeSha:e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE};
- const review=await readIndependentDevHoldReview(opts);
+ await readGeneration3RepairReview();const review=await readIndependentDevHoldReview(opts);
  if(review.reviewer?.toLowerCase()!=='bizportal')deny('OWNER_REVIEW');
  const options={candidateSha:opts.candidateSha,mergeSha:opts.expectedMergeSha,consentPr:Number(e.B00106_GENERATION3_CONSENT_PR),consentHead:e.B00106_GENERATION3_CONSENT_HEAD,deadline:e.B00106_GENERATION3_CONSENT_DEADLINE};
  const c=await connectAuthenticatedB00106ObserverClient();let begun=false;
  try{
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;await c.query("SET LOCAL TIME ZONE 'UTC'");
-  const {state:p,reservation}=await readGeneration3ConsumedStateInTransaction(c,options,terminal);
+  const {state:p,reservation}=await readGeneration3ConsumedStateInTransaction(c,options,terminal);requireGeneration3RepairReservation(reservation);
   await c.query('ROLLBACK');begun=false;
-  if(!generation3RootObserverConfigured(process.env,Date.now(),terminal)||Date.now()-Date.parse(p.observedAt)>5000)deny('STALE');
+  if(!generation3RootObserverConfigured(process.env,Date.now(),terminal)||Date.now()-Date.parse(p.observedAt)>(terminal?5000:G3_OPERATIONAL_MAX_AGE_MS))deny('STALE');
   if(reservation.payload.reviewEvidenceSha256!==evidenceHash(review))deny('REVIEW_BINDING');
   return Object.freeze({...p,reservation,independentDbAuthenticated:true,reviewEvidenceSha256:evidenceHash(review),candidateSha:options.candidateSha,mergeSha:options.mergeSha});
  }finally{if(begun)await c.query('ROLLBACK').catch(()=>{});await c.end()}
@@ -93,14 +94,14 @@ export async function readAuthenticatedGeneration3OperationalCheckpoint(){
  const e=process.env,settings={review:{prNumber:Number(e.B00106_GENERATION3_RUNTIME_REVIEW_PR),candidateSha:e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD,
  expectedMergeSha:e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE},consent:{prNumber:Number(e.B00106_GENERATION3_CONSENT_PR),
  approvalHead:e.B00106_GENERATION3_CONSENT_HEAD,consentBaseSha:e.B00106_GENERATION3_CONSENT_BASE_SHA,deployedSha:e.B00106_GENERATION3_CONSENT_DEPLOYED_SHA,deadline:e.B00106_GENERATION3_CONSENT_DEADLINE}};
- const review=await readIndependentDevHoldReview(settings.review);
+ await readGeneration3RepairReview();const review=await readIndependentDevHoldReview(settings.review);
  if(review.reviewer?.toLowerCase()!=='bizportal')deny('OWNER_REVIEW');
  const custody=await readGeneration3RecoveryCustody();
  const options={candidateSha:settings.review.candidateSha,mergeSha:settings.review.expectedMergeSha,consentPr:settings.consent.prNumber,consentHead:settings.consent.approvalHead,deadline:settings.consent.deadline};
  const c=await connectAuthenticatedB00106ObserverClient();let begun=false;
  try{
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;await c.query("SET LOCAL TIME ZONE 'UTC'");
-  const {state,reservation}=await readGeneration3ConsumedStateInTransaction(c,options);
+  const {state,reservation}=await readGeneration3ConsumedStateInTransaction(c,options);requireGeneration3RepairReservation(reservation);
   await c.query('ROLLBACK');begun=false;
   if(!generation3RootObserverConfigured(process.env))deny('ROOT_DEFAULT_OFF');
   const proof={kind:'B00106_GENERATION3_OPERATIONAL_CHECKPOINT_V1',environment:'CST-DEV',generation:3,

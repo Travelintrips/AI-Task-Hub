@@ -1,6 +1,9 @@
 // Pure validation of the exact root projection. No standalone authority:
 // the API client must also authenticate the root socket and current review.
 import {inspectGeneration3LifecyclePlan} from './b00106-generation3-lifecycle-binding.mjs';
+// Nonterminal G3 only: account for authenticated observer and writer round trips.
+// Keep the observation timestamp, exact authority, and terminal checks unchanged.
+export const G3_OPERATIONAL_MAX_AGE_MS=15_000;
 const deny=()=>{throw Error('B00106_GENERATION3_OPERATIONAL_CHECKPOINT_BINDING')};
 const grants=['grantsReservation','grantsClaim','grantsExecution','grantsResult','grantsAck'];
 const noGrants=o=>grants.every(k=>o?.[k]===false);
@@ -31,7 +34,7 @@ export function inspectGeneration3OperationalCheckpoint(o,settings,reviewDigest,
  s.approvalPr!==a.prNumber||s.approvalHead!==a.approvalHead||s.deadline!==a.deadline||
  !Object.hasOwn(phase,s.status)||!phase[s.status].includes(s.eventCount)||s.batchStatus!=='PENDING'||s.nextStatus!=='PENDING'||
  s.scopePolicyVerified!==true||s.ledgerRlsVerified!==true||s.independentDbAuthenticated!==true||s.rootCustodyVerified!==false||!noGrants(s)||
- !Number.isFinite(stamp(s.observedAt))||stamp(s.observedAt)>now||now-stamp(s.observedAt)>5000)deny();
+ !Number.isFinite(stamp(s.observedAt))||stamp(s.observedAt)>now||now-stamp(s.observedAt)>G3_OPERATIONAL_MAX_AGE_MS)deny();
  if(!exact(c,['kind','exclusionSha256','currentObservationSha256','observedAt','expiresAt','rootCustodyVerified','structuralOnly',...grants])||
  c.kind!=='B00106_G3_RECOVERY_CUSTODY_READBACK_V1'||c.rootCustodyVerified!==true||c.structuralOnly!==false||!noGrants(c)||
  c.exclusionSha256!==p.exclusionSha256||!hex(c.currentObservationSha256)||!Number.isFinite(stamp(c.observedAt))||
