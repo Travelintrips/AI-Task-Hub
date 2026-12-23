@@ -61,7 +61,7 @@ export async function completeGeneration3Once({store,request,plan,settings,confi
  });
 }
 export async function runGeneration3Coordinator(args){
- const stage=Array.isArray(args)&&args.length===1&&['reconcile-initial','retry-initial'].includes(args[0])?args[0]:parseSuccessorCliStage(args),terminal=stage==='final-readback';
+ const stage=Array.isArray(args)&&args.length===1&&['reconcile-initial','retry-initial','reconcile-native-noeffect'].includes(args[0])?args[0]:parseSuccessorCliStage(args),terminal=stage==='final-readback';
  if(process.platform!=='linux'||process.geteuid?.()!==0||process.env.B00106_GENERATION3_COORDINATOR_ENABLED!=='true'||
  process.env.B00106_GENERATION3_RUNTIME_ENABLED!=='true'||process.env.NODE_ENV!=='development'||process.env.APP_ENV!=='development')deny('ROOT_DEFAULT_OFF');
  const tokens=selectExistingSuccessorTokens(await readProtectedFile('/etc/ai-task/development.env'));
@@ -74,7 +74,7 @@ export async function runGeneration3Coordinator(args){
  if(review.reviewer?.toLowerCase()!=='bizportal'||evidenceHash(review)!==plan.reviewEvidenceSha256)deny('REVIEW_CHANGED');
  const repair=generation3RepairSettings(e);
  if(repair){await readGeneration3RepairReview(e);if(plan.manifestSha256!==G3_REPAIR.manifestSha256||plan.successorId!==G3_REPAIR.successorId)deny('REPAIR_PLAN')}
- if(stage==='retry-initial'&&!repair)deny('REPAIR_DEFAULT_OFF');
+ if(['retry-initial','reconcile-native-noeffect'].includes(stage)&&!repair)deny('REPAIR_DEFAULT_OFF');
  const manifest=await assertSuccessorCheckout(plan,{repairCandidateSha:repair?.candidateSha??null});
  const path='scripts/dev/b00106-generation3-coordinator-cli.mjs';
  if(!(await readFile(join(checkout,path))).equals(execFileSync('git',['show',(repair?.candidateSha??plan.candidateSha)+':'+path],{cwd:checkout,timeout:10000,stdio:['ignore','pipe','ignore']})))deny('SOURCE_BYTES_CHANGED');

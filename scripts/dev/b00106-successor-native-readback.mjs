@@ -10,6 +10,8 @@ import {B006_EVIDENCE,B006_WORKER,B006_INPUT,B006_JSON,canonicalJson,evidenceHas
 import {REPLACEMENT_ID,replacementIdentity} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
 import {successorIdentity} from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
 import {sourcePlan} from './b00106-openai-solution-orchestration.mjs';
+import {NOEFFECT_NAMES} from './b00106-generation3-noeffect.mjs';
+import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {pinnedWorkerSessionKey} from './b00106-openai-solution-worker.mjs';
 const deny=x=>{throw Error('B00106_SUCCESSOR_NATIVE_READBACK_'+x)};
 const exact=(o,ks)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join('|')===ks.slice().sort().join('|');
@@ -120,11 +122,25 @@ export async function readSuccessorDellPhase({phase,successorId,root=B006_EVIDEN
  return bundle;
 }
 
+// No-command directory collection is read-only and cannot create or replace a
+// native receipt. Existing exact directory and double byte read are required.
+export async function readGeneration3NoEffectDell({successorId,root=B006_EVIDENCE}={}){
+ if(process.platform!=='win32'||root!==B006_EVIDENCE||successorId!==generation3Identity().bridgeJobId)deny('G3_NOEFFECT_SCOPE');
+ const dir=resolve(root,successorId),st=await lstat(dir);
+ if(!st.isDirectory()||st.isSymbolicLink()||await realpath(dir)!==dir)deny('UNSAFE_DIRECTORY');
+ const check=async()=>{const entries=(await readdir(dir)).sort();if(!same(entries,[...NOEFFECT_NAMES].sort()))deny('G3_NOEFFECT_EXACT_DIRECTORY');return entries};
+ const directoryEntries=await check(),files={};
+ for(const n of NOEFFECT_NAMES)files[n]=(await bounded(join(dir,n))).toString('base64');
+ for(const n of NOEFFECT_NAMES)if((await bounded(join(dir,n))).toString('base64')!==files[n])deny('FILE_CHANGED');
+ await check();
+ return {kind:'B00106_G3_NATIVE_NOEFFECT_BYTES_V1',directoryEntries,files};
+}
+
 // Explicit independent DELL collector. No OpenClaw invocation and no writes.
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
   if(process.platform!=='win32'||process.env.B00106_SUCCESSOR_DELL_READBACK_ENABLED!=='true'||process.argv.length!==4)deny('DELL_READBACK_DEFAULT_OFF');
-  const bundle=await readSuccessorDellPhase({phase:process.argv[2],successorId:process.argv[3]});
+  const bundle=process.argv[2]==='native-noeffect'?await readGeneration3NoEffectDell({successorId:process.argv[3]}):await readSuccessorDellPhase({phase:process.argv[2],successorId:process.argv[3]});
   process.stdout.write(canonicalJson(bundle)+'\n');
  }catch(e){console.error(JSON.stringify({error:/^B00106_[A-Z0-9_]+$/.test(e?.message??'')?e.message:'B00106_SUCCESSOR_READBACK_UNCERTAIN'}));process.exitCode=2}
 }

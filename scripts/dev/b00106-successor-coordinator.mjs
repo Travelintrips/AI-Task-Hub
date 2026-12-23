@@ -9,6 +9,7 @@ import {G3_REPAIR} from '../../artifacts/api-server/src/lib/b00106-generation3-r
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {successorIdentity} from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
 import {sourcePlan,workerInstruction,assertBudget} from './b00106-openai-solution-orchestration.mjs';
+import {inspectExactG3NativeNoEffect} from './b00106-generation3-noeffect.mjs';
 import {inspectSuccessorNativePhase} from './b00106-successor-native-readback.mjs';
 const prefix='/api/bridge/dev/batches/'+B006_BATCH+'/jobs/'+B006_JOB+'/successor';
 export const SUCCESSOR_INTERNAL_BASE='http://127.0.0.1:18181';
@@ -244,6 +245,22 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
    }
    // Retain the original requestedAt/inputHash/error; append the one result.
    old.result=result;await save();return handoff(s,save,'initial',result.task);
+  }),
+  // A consumed claim with no QA command is not a failed QA attempt.
+  // No POST, fresh reservation, journal mutation, or same-intent replay.
+  'reconcile-native-noeffect':()=>locked(async s=>{
+   if(!repair||typeof readBundle!=='function')deny('NATIVE_NOEFFECT_REVIEW_REQUIRED');
+   const r=required(s,'reserve'),c=required(s,'claim-initial'),h=required(s,'handoff-initial');
+   if(r.receiptId!==repair.receiptId||r.reservationSha256!==repair.reservationSha256||
+      Object.keys(s.steps).some(k=>!['reserve','claim-initial','handoff-initial'].includes(k)))deny('NATIVE_NOEFFECT_JOURNAL');
+   const retry=await store.readEntry('initial-retry.json');
+   if(!retry.found||retry.value?.intent!==true||!same(retry.value.result,c))deny('NATIVE_NOEFFECT_RETRY_JOURNAL');
+   const instruction=s.steps['handoff-initial'].instruction;
+   if(h.instructionSha256!==evidenceHash(canonicalJson(instruction)+'\n'))deny('NATIVE_NOEFFECT_HANDOFF');
+   const p=checkedPreflight(await request('preflight'),s);
+   const proof=inspectExactG3NativeNoEffect({bundle:await readBundle('native-noeffect'),config,reservation:reservation(s),
+    instruction,claimTask:c.task,preflight:p,now:now()});
+   return {waiting:true,reason:'B00106_G3_NATIVE_NOEFFECT_TRANSITION_REVIEW_REQUIRED',reconciliation:{...proof,receiptId:r.receiptId}};
   }),
   'record-initial':()=>locked((s,save)=>record(s,save,'initial','failure','failure',required(s,'claim-initial').task)),
   solve:()=>locked(async(s,save)=>{
