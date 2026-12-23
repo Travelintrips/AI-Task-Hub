@@ -54,3 +54,22 @@ test('G3 coordinator protected plan and one-shot ACK journal reject changed scop
  await assert.rejects(completeGeneration3Once({store,request,plan,settings,config}),/READBACK_NOT_READY/);
  assert.equal(post,1);assert.equal(read,1);
 });
+
+test('G3 no-effect reconciliation reads exact existing reservation and preserves failed intent without replay',async()=>{
+ const manifest=sourceManifest(config.sourceCommit,Object.fromEntries(B006_SOURCE_FILES.map(p=>[p,'fixture '+p])));
+ let state,mode='exact';const calls=[];const receiptId=randomUUID();
+ const store={async readEntry(){return state?{found:true,value:structuredClone(state)}:{found:false}},async writeState(s){state=structuredClone(s)},async withLock(fn){return fn()}};
+ const c=createSuccessorCoordinator({config,manifest,successorId:i.bridgeJobId,store,expectedManifestSha256:h,now:()=>now,
+  async request(action){calls.push(action);if(action==='reserve')return {successorId:i.bridgeJobId,reservationSha256:h,receiptId,authorizationManifestSha256:h,independentReservationVerified:true,grantsClaim:false,grantsExecution:false,grantsAck:false};
+   if(action==='claim-initial')throw Error('B00106_SUCCESSOR_COORDINATOR_HTTP_409');
+   if(action==='preflight')return {successorId:i.bridgeJobId,parentBridgeId:i.parentBridgeId,reservationSha256:mode==='wrong-reservation'?'b'.repeat(64):h,config,bridgeStatus:mode==='claimed'?'RUNNING':'BLOCKED',eventCount:mode==='claimed'?2:1,leaseExpiresAt:mode==='claimed'?new Date(now+600000).toISOString():null,initialObserverWindowReady:true,fixtureOnly:mode==='fixture'};
+   throw Error('unexpected');}});
+ await assert.rejects(c.initial(),/HTTP_409/);const snapshot=structuredClone(state);
+ const r=await c['reconcile-initial']();assert.equal(r.reconciliation.receiptId,receiptId);assert.equal(r.reconciliation.grantsClaim,false);assert.equal(r.waiting,true);assert.deepEqual(state,snapshot);
+ for(const m of ['claimed','wrong-reservation','fixture']){mode=m;await assert.rejects(c['reconcile-initial'](),/B00106_/);assert.deepEqual(state,snapshot)}
+ await assert.rejects(c.initial(),/UNRESOLVED_CLAIM_INITIAL/);assert.equal(calls.filter(a=>a==='reserve').length,1);assert.equal(calls.filter(a=>a==='claim-initial').length,1);
+});
+test('G3 conflict labels preserve only known public codes',async()=>{
+ for(const [error,label] of [['B00106_GENERATION3_OPERATIONAL_CHECKPOINT_BINDING','G3_CHECKPOINT_BINDING'],['B00106_G3_LIFECYCLE_CLAIM_BINDING','G3_CLAIM_BINDING'],['B00106_G3_LIFECYCLE_CONSENT_WINDOW','G3_CONSENT_WINDOW']]){
+ const raw=JSON.stringify({error});const request=successorTransport({kind:'producer',token:'p'.repeat(40),enabled:true,generation:3,fetchImpl:async()=>new Response(raw,{status:409,headers:{'content-length':String(Buffer.byteLength(raw))}})});await assert.rejects(request('claim-initial',{}),{message:'B00106_SUCCESSOR_COORDINATOR_HTTP_409_'+label});}
+});

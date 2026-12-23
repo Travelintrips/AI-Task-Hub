@@ -31,7 +31,12 @@ const conflicts=new Map([
  ['B00106_SUCCESSOR_LIFECYCLE_PHASE_ORDER_OR_REPLAY','PHASE'],
  ['B00106_SUCCESSOR_LIFECYCLE_LIVE_HOST_RESERVATION_CHANGED','RESERVATION'],
  ['B00106_SUCCESSOR_RUNTIME_NATIVE_EVIDENCE_REQUIRED','EVIDENCE'],
- ['B00106_SUCCESSOR_RUNTIME_CONFIGURATION_CHANGED','CONFIGURATION']
+ ['B00106_SUCCESSOR_RUNTIME_CONFIGURATION_CHANGED','CONFIGURATION'],
+ ['B00106_GENERATION3_OPERATIONAL_CHECKPOINT_BINDING','G3_CHECKPOINT_BINDING'],
+ ['B00106_G3_LIFECYCLE_CLAIM_BINDING','G3_CLAIM_BINDING'],
+ ['B00106_G3_LIFECYCLE_CONSENT_WINDOW','G3_CONSENT_WINDOW'],
+ ['B00106_SUCCESSOR_LIFECYCLE_GENERATION3_LOCKED_CHECKPOINT_CHANGED','G3_LOCKED_CHECKPOINT_CHANGED'],
+ ['B00106_SUCCESSOR_LIFECYCLE_GENERATION3_LOCKED_LEDGER_CHANGED','G3_LOCKED_LEDGER_CHANGED']
 ]);
 async function conflictSuffix(r){
  try{
@@ -187,6 +192,21 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
    }
    const r=await once(s,save,'claim-initial',reservation(s),async()=>claim(await request('claim-initial',{}),s,'initial'));
    return handoff(s,save,'initial',r.task);
+  }),
+  'reconcile-initial':()=>locked(async s=>{
+   if(!g3)deny('G3_RECONCILIATION_ONLY');
+   const r=required(s,'reserve'),old=s.steps['claim-initial'];
+   if(!old?.intent||old.result||old.inputHash!==evidenceHash(reservation(s))||
+    !/^B00106_SUCCESSOR_COORDINATOR_HTTP_409(?:_[A-Z0-9_]+)?$/.test(old.error??''))deny('INITIAL_RECONCILIATION_REQUIRED');
+   const p=checkedPreflight(await request('preflight'),s);
+   // The live preflight authenticates the root DB state and validates the locked
+   // reservation. A single event, BLOCKED, and a null lease mean no claim effect.
+   // Do not infer that from HTTP status or permit a fixture to authorize replay.
+   if(p.fixtureOnly!==false||p.eventCount!==1||p.bridgeStatus!=='BLOCKED'||p.leaseExpiresAt!==null)deny('INITIAL_RECONCILIATION_STATE_CHANGED');
+   return {waiting:true,reason:'B00106_G3_NO_EFFECT_REVIEW_REQUIRED',reconciliation:{kind:'B00106_G3_INITIAL_NO_EFFECT_READBACK_V1',
+    successorId,reservationSha256:r.reservationSha256,receiptId:r.receiptId,claimIntentSha256:evidenceHash(old),
+    observedAt:new Date(now()).toISOString(),eventCount:1,bridgeStatus:'BLOCKED',initialObserverWindowReady:p.initialObserverWindowReady===true,
+    grantsClaim:false,grantsExecution:false,grantsAck:false}};
   }),
   'record-initial':()=>locked((s,save)=>record(s,save,'initial','failure','failure',required(s,'claim-initial').task)),
   solve:()=>locked(async(s,save)=>{

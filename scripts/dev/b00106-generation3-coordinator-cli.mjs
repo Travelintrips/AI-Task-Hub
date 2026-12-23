@@ -60,7 +60,7 @@ export async function completeGeneration3Once({store,request,plan,settings,confi
  });
 }
 export async function runGeneration3Coordinator(args){
- const stage=parseSuccessorCliStage(args),terminal=stage==='final-readback';
+ const stage=Array.isArray(args)&&args.length===1&&args[0]==='reconcile-initial'?'reconcile-initial':parseSuccessorCliStage(args),terminal=stage==='final-readback';
  if(process.platform!=='linux'||process.geteuid?.()!==0||process.env.B00106_GENERATION3_COORDINATOR_ENABLED!=='true'||
  process.env.B00106_GENERATION3_RUNTIME_ENABLED!=='true'||process.env.NODE_ENV!=='development'||process.env.APP_ENV!=='development')deny('ROOT_DEFAULT_OFF');
  const tokens=selectExistingSuccessorTokens(await readProtectedFile('/etc/ai-task/development.env'));
@@ -95,7 +95,7 @@ export async function runGeneration3Coordinator(args){
  const r=await coordinator[stage]();
  return {stage,successorId:i.bridgeJobId,...(r.pending?{pending:true,phase:r.phase,instructionSha256:r.instructionSha256}:{}),
   ...(r.waiting?{waiting:true,leaseExpiresAt:r.leaseExpiresAt,reason:r.reason}:{}),...(r.proof?{recorded:true,status:r.status,proofHash:r.proof.proofHash}:{}),
-  ...(r.receiptId?{receiptId:r.receiptId}:{}),...(r.steps?{steps:r.steps}:{})};
+  ...(r.receiptId?{receiptId:r.receiptId}:{}),...(r.steps?{steps:r.steps}:{}),...(r.reconciliation?{reconciliation:r.reconciliation}:{})};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{console.log(JSON.stringify(await runGeneration3Coordinator(process.argv.slice(2))))}

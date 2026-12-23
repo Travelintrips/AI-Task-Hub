@@ -11,7 +11,7 @@ import {readIndependentDevHoldReview} from '../../artifacts/api-server/src/lib/b
 import {evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {connectAuthenticatedB00106ObserverClient} from './b00106-postnative-direct-reader.mjs';
 import {readGeneration3RecoveryCustody} from './b00106-generation3-recovery-custody.mjs';
-import {inspectGeneration3OperationalCheckpoint} from '../../artifacts/api-server/src/lib/b00106-generation3-operational-checkpoint.mjs';
+import {inspectGeneration3OperationalCheckpoint,G3_OPERATIONAL_MAX_AGE_MS} from '../../artifacts/api-server/src/lib/b00106-generation3-operational-checkpoint.mjs';
 const i=generation3Identity(),deny=x=>{throw Error('B00106_GENERATION3_CONSUMED_STATE_'+x)};
 const noGrants={grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false};
 const one=q=>{if(q.rowCount!==1||q.rows?.length!==1)deny('EXACT_ROW');return q.rows[0]};
@@ -39,7 +39,7 @@ export function inspectGeneration3ConsumedState(row,ledger,plan,options,terminal
  p.priorR11LedgerSha256!=='87abbbbcd7aeb6abe6444e990f8379c2078adc36e49cdd72572f468c45b3eebe'||
  p.priorReservationReceiptId!=='7699bebd-b27e-4a11-96bd-37bc9094021f'||
  p.priorRefreshProofSha256!=='19b84ed8b4fd6c743e6afeb8260ac0c73aa87f1df03224e1142786864ad2570a'||
- !Number.isFinite(at(row.observedAt))||at(row.observedAt)>now||now-at(row.observedAt)>5000||
+ !Number.isFinite(at(row.observedAt))||at(row.observedAt)>now||now-at(row.observedAt)>(terminal?5000:G3_OPERATIONAL_MAX_AGE_MS)||
  (!terminal&&at(ledger.deadline)<=now))deny('EXACT_BINDING');
  const phase={BLOCKED:[1],RUNNING:[2,4,5],FAILED:[3],WAITING_FOR_ACK:[6],COMPLETED:[8]};
  if(!phase[row.status]?.includes(row.eventCount)||row.batchStatus!==(row.status==='COMPLETED'?'PASS':'PENDING')||
@@ -77,7 +77,7 @@ export async function readAuthenticatedGeneration3ConsumedStateAndLedger(termina
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;await c.query("SET LOCAL TIME ZONE 'UTC'");
   const {state:p,reservation}=await readGeneration3ConsumedStateInTransaction(c,options,terminal);
   await c.query('ROLLBACK');begun=false;
-  if(!generation3RootObserverConfigured(process.env,Date.now(),terminal)||Date.now()-Date.parse(p.observedAt)>5000)deny('STALE');
+  if(!generation3RootObserverConfigured(process.env,Date.now(),terminal)||Date.now()-Date.parse(p.observedAt)>(terminal?5000:G3_OPERATIONAL_MAX_AGE_MS))deny('STALE');
   if(reservation.payload.reviewEvidenceSha256!==evidenceHash(review))deny('REVIEW_BINDING');
   return Object.freeze({...p,reservation,independentDbAuthenticated:true,reviewEvidenceSha256:evidenceHash(review),candidateSha:options.candidateSha,mergeSha:options.mergeSha});
  }finally{if(begun)await c.query('ROLLBACK').catch(()=>{});await c.end()}
