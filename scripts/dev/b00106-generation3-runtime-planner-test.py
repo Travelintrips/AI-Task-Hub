@@ -23,7 +23,7 @@ BASE={**dict.fromkeys(m.HOLD_OFF|m.JOB08_OFF,"false"),m.HOLD_MARKER:"true",m.B00
 PARAMS={"RUNTIME_REVIEW_PR":"560","RUNTIME_REVIEW_HEAD":HEAD,"RUNTIME_REVIEW_MERGE":MERGE,"CONSENT_PR":"562",
         "CONSENT_HEAD":CONSENT,"CONSENT_BASE_SHA":MERGE,"CONSENT_DEPLOYED_SHA":PRIOR,"CONSENT_DEADLINE":ST["deadline"],
         "RELEASE_ID":CONFIG["releaseId"],"OPENAI_MODEL":CONFIG["model"],"NODE_BIN":CONFIG["node"]}
-TARGET={**BASE,**dict.fromkeys(m.G3_RUNTIME_ON,"true"),m.G3_OBSERVER_FLAG:"false",
+TARGET={**BASE,**dict.fromkeys(m.G3_OBSERVER_OFF-m.G3_RUNTIME_ON,"false"),**dict.fromkeys(m.G3_RUNTIME_ON,"true"),m.G3_OBSERVER_FLAG:"false",
         **{"B00106_GENERATION3_"+k:v for k,v in PARAMS.items()}}
 class RuntimePlanner(unittest.TestCase):
     def test_new_lane_forward_current_and_disable(self):
@@ -47,6 +47,27 @@ class RuntimePlanner(unittest.TestCase):
                 m.g3_runtime_env({**TARGET,key:"true"},ACTIVE,RELEASE)
         with self.assertRaises(m.Hold):m.validate_hold_env(BASE,TARGET)
         with self.assertRaises(m.Hold):m.validate_hold_env(BASE,TARGET,job08_delta={"JOB08_DEV_ENABLED"},g3_delta=m.G3_RUNTIME_KEYS)
+    def test_r11_off_flags_required_and_legacy_retirement_only(self):
+        flags=m.G3_OBSERVER_OFF-m.G3_RUNTIME_ON
+        self.assertEqual(flags,{"B00106_R11_ADMIN_ENABLED","B00106_R11_ADMIN_APPLY_ENABLED"})
+        for key in flags:
+            missing={k:v for k,v in TARGET.items() if k!=key}
+            with self.subTest(key=key,case="missing"),self.assertRaises(m.Hold):
+                m.g3_runtime_env(missing,ACTIVE,RELEASE)
+            with self.subTest(key=key,case="forward"),self.assertRaises(m.Hold):
+                m.g3_lane_transition(BASE,missing,None,None,None,ACTIVE,RELEASE,RELEASE,PRIOR,MERGE)
+            with self.subTest(key=key,case="current"),self.assertRaises(m.Hold):
+                m.g3_lane_transition(missing,missing,None,None,ACTIVE,ACTIVE,RELEASE,RELEASE,MERGE,MERGE)
+            for value in ("","true","False"):
+                with self.subTest(key=key,value=value),self.assertRaises(m.Hold):
+                    m.g3_runtime_env({**TARGET,key:value},ACTIVE,RELEASE)
+            with self.subTest(key=key,case="active-retirement"),self.assertRaises(m.Hold):
+                m.g3_lane_transition({**TARGET,key:"true"},BASE,None,None,ACTIVE,None,RELEASE,RELEASE,MERGE,PRIOR)
+        legacy={k:v for k,v in TARGET.items() if k not in flags}
+        self.assertEqual(m.g3_lane_transition(legacy,BASE,None,None,ACTIVE,None,RELEASE,RELEASE,MERGE,PRIOR),m.G3_RUNTIME_KEYS)
+        m.validate_hold_env(legacy,BASE,g3_delta=m.G3_RUNTIME_KEYS)
+        with self.assertRaises(m.Hold):
+            m.g3_lane_transition(legacy,BASE,None,None,ACTIVE,None,RELEASE,RELEASE,MERGE,MERGE)
     def test_manifest_binding_rejects_mutated_scope(self):
         for k,v in (("replacementJobId","other"),("globalWorkers",True),("priorDispositionSha256","f"*64),("consentBaseSha",PRIOR),("manifestSha256","f"*64)):
             with self.subTest(key=k),self.assertRaises(m.Hold):
