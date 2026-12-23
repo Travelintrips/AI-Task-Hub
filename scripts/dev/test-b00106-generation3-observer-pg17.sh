@@ -4,7 +4,20 @@ cd "$(dirname "$0")/../.."
 c="b00106-g3-observer-qa-$$-$RANDOM"
 trap 'docker rm -f "$c" >/dev/null 2>&1 || true' EXIT
 docker run --detach --name "$c" --network none --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=256m -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=b00106_successor_registry_qa postgres:17-alpine >/dev/null
-for i in $(seq 1 40); do if docker exec "$c" pg_isready -U postgres -d b00106_successor_registry_qa >/dev/null 2>&1; then break; fi; sleep 1; done
+# Wait for the final TCP listener, not the initdb temporary Unix socket.
+ready=false
+for i in $(seq 1 60); do
+ if docker exec "$c" pg_isready -h 127.0.0.1 -p 5432 -U postgres -d b00106_successor_registry_qa >/dev/null 2>&1; then
+  ready=true
+  break
+ fi
+ sleep 1
+done
+if [[ "$ready" != true ]]; then
+ echo 'Disposable PostgreSQL 17 observer did not become ready on its final listener.' >&2
+ docker logs --tail 30 "$c" >&2 || true
+ exit 1
+fi
 {
  echo 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN;'
  cat supabase/migrations/20261013154257_ai_task_unified_job_registry.sql
