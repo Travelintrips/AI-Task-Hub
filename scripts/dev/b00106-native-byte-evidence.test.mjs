@@ -18,8 +18,8 @@ async function fixture(t,phase='initial'){
   const manifest=sourceManifest(sourceCommit,files),manifestBytes=Buffer.from(canonicalJson(manifest)+'\n');
   const manifestPath=join(root,'source-manifest.json');await writeFile(manifestPath,manifestBytes);
   const solutionBytes='{"rationale":"é"}\n';
-  return {phase,operationId:'11111111-1111-4111-8111-111111111111',sourceCommit,
-    release:{releaseHash:'a'.repeat(64)},sourcePlan:{sourceRoot:root,manifestPath,manifest,manifestSha256:evidenceHash(manifestBytes)},
+  return {phase,operationId:'11111111-1111-4111-8111-111111111111',config:{sourceCommit},
+    release:{sourceCommit,releaseHash:'a'.repeat(64)},sourcePlan:{sourceRoot:root,manifestPath,manifest,manifestSha256:evidenceHash(manifestBytes)},
     solutionProof:{solutionBytes,solutionHash:evidenceHash(solutionBytes)},files};
 }
 test('actual raw byte evidence preserves BOM, UTF8, CRLF, binds scope, and does not execute QA',async t=>{
@@ -28,7 +28,8 @@ test('actual raw byte evidence preserves BOM, UTF8, CRLF, binds scope, and does 
   assert.equal(v.releaseHash,i.release.releaseHash);
   assert.equal(v.operationId,i.operationId);
   assert.equal(v.phase,'initial');
-  assert.equal(v.sourceCommit,i.sourceCommit);
+  assert.equal(Object.hasOwn(i,'sourceCommit'),false);
+  assert.equal(v.sourceCommit,i.config.sourceCommit);
   assert.equal(v.manifestSha256,i.sourcePlan.manifestSha256);
   assert.deepEqual(v.files,i.sourcePlan.manifest.files);
   assert.equal(v.solution,null);
