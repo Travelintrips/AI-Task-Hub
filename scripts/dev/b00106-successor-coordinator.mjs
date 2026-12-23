@@ -5,6 +5,7 @@
 import {B006_BATCH,B006_JOB,B006_WORKER,B006_RETIRED_OPERATION,scopeFor,canonicalJson,evidenceHash,findProof,artifactPath}
  from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {REPLACEMENT_ID,replacementIdentity} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
+import {G3_REPAIR} from '../../artifacts/api-server/src/lib/b00106-generation3-repair.mjs';
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {successorIdentity} from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
 import {sourcePlan,workerInstruction,assertBudget} from './b00106-openai-solution-orchestration.mjs';
@@ -76,10 +77,11 @@ export function successorTransport({token,kind,enabled,generation=1,fetchImpl=fe
   try{return JSON.parse(raw)}catch{deny('RESPONSE_UNCERTAIN_RECONCILE')}
  };
 }
-export function createSuccessorCoordinator({config,manifest,successorId,store,request,readBundle,writeHandoff,stageSolution,expectedManifestSha256,now=Date.now}={}){
+export function createSuccessorCoordinator({config,manifest,successorId,store,request,readBundle,writeHandoff,stageSolution,expectedManifestSha256,repair=null,now=Date.now}={}){
  const g3=successorId===generation3Identity().bridgeJobId;
  const identity=g3?generation3Identity():(successorId===REPLACEMENT_ID?replacementIdentity():successorIdentity(successorId)),scope=scopeFor(successorId);
  if(g3&&!hex(expectedManifestSha256))deny("G3_MANIFEST_REQUIRED");
+ if(repair!==null&&(!g3||repair!==G3_REPAIR||expectedManifestSha256!==repair.manifestSha256||config.sourceCommit!==repair.priorHead||typeof store?.write!=='function'))deny('REPAIR_SCOPE');
  const plan=sourcePlan(config,manifest),planHash=evidenceHash({config,plan,identity,...(g3?{expectedManifestSha256}:{})});
  if(!store?.readEntry||!store?.writeState||!store?.withLock||typeof request!=='function'||typeof now!=='function')
   deny('DURABLE_STORE_REQUIRED');
@@ -180,6 +182,7 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
  return Object.freeze({
   inspect:()=>locked(async s=>({successorId,planHash,steps:Object.fromEntries(Object.entries(s.steps).map(([k,v])=>[k,{intent:true,completed:!!v.result,error:v.error??null}]))})),
   initial:()=>locked(async(s,save)=>{
+   if(repair&&!s.steps.reserve?.result)deny('REPAIR_RESERVE_DENIED');
    await once(s,save,'reserve',{successorId,candidateSha:config.sourceCommit},async()=>{
     const r=await request('reserve',{});if(r?.successorId!==successorId||!hex(r.reservationSha256)||!uuid(r.receiptId)||(g3&&(r.independentReservationVerified!==true||r.authorizationManifestSha256!==expectedManifestSha256))||r.grantsClaim!==false||r.grantsExecution!==false||r.grantsAck!==false)deny('RESERVATION_READBACK_REQUIRED');return r;
    });
@@ -207,6 +210,40 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
     successorId,reservationSha256:r.reservationSha256,receiptId:r.receiptId,claimIntentSha256:evidenceHash(old),
     observedAt:new Date(now()).toISOString(),eventCount:1,bridgeStatus:'BLOCKED',initialObserverWindowReady:p.initialObserverWindowReady===true,
     grantsClaim:false,grantsExecution:false,grantsAck:false}};
+  }),
+  // Explicit single retry of the confirmed-no-effect incident, only from the
+  // separately reviewed repair CLI. Preserve the original request/error and
+  // archive the retry intent before the POST. No retry after uncertain outcome.
+  'retry-initial':()=>locked(async(s,save)=>{
+   if(!repair)deny('REPAIR_DEFAULT_OFF');
+   const r=required(s,'reserve'),old=s.steps['claim-initial'];
+   if(r.receiptId!==repair.receiptId||r.reservationSha256!==repair.reservationSha256||!old?.intent||old.error!=='B00106_SUCCESSOR_COORDINATOR_HTTP_409'||old.inputHash!==evidenceHash(reservation(s)))deny('REPAIR_INTENT');
+   const original={...old};delete original.result;
+   if(evidenceHash(original)!==repair.claimIntentSha256)deny('REPAIR_INTENT');
+   const prior=await store.readEntry('initial-retry.json');
+   let result;
+   if(prior.found){
+    const j=prior.value;
+    if(j?.kind!=='B00106_G3_INITIAL_RETRY_V1'||j.intent!==true||j.originalIntentSha256!==repair.claimIntentSha256||j.reservationSha256!==repair.reservationSha256||j.originalJournalSha256!==repair.journalSha256||!j.result)deny('REPAIR_RETRY_UNRESOLVED');
+    if(j.result.fixtureOnly!==false)deny('REPAIR_LIVE_RESULT_REQUIRED');
+    result=claim(j.result,s,'initial');
+    if(old.result){if(!same(old.result,result))deny('REPAIR_RESULT_CHANGED');return handoff(s,save,'initial',result.task)}
+    const p=checkedPreflight(await request('preflight'),s);
+    if(p.fixtureOnly!==false||p.eventCount!==2||p.bridgeStatus!=='RUNNING'||p.leaseExpiresAt!==result.task.lease_until)deny('REPAIR_RESULT_READBACK');
+   }else{
+    if(old.result||evidenceHash(canonicalJson(s)+'\n')!==repair.journalSha256)deny('REPAIR_JOURNAL_CHANGED');
+    const p=checkedPreflight(await request('preflight'),s);
+    if(p.fixtureOnly!==false||p.eventCount!==1||p.bridgeStatus!=='BLOCKED'||p.leaseExpiresAt!==null)deny('REPAIR_NO_EFFECT_REQUIRED');
+    if(p.initialObserverWindowReady!==true)return {waiting:true,reason:'B00106_WAIT_FOR_OBSERVER_WINDOW'};
+    const intent={kind:'B00106_G3_INITIAL_RETRY_V1',intent:true,originalIntentSha256:repair.claimIntentSha256,reservationSha256:repair.reservationSha256,originalJournalSha256:repair.journalSha256,requestedAt:new Date(now()).toISOString()};
+    await store.write('initial-retry.json',intent);
+    const saved=await store.readEntry('initial-retry.json');if(!saved.found||!same(saved.value,intent))deny('REPAIR_RETRY_JOURNAL');
+    const response=await request('claim-initial',{});if(response?.fixtureOnly!==false)deny('REPAIR_LIVE_RESULT_REQUIRED');
+    result=claim(response,s,'initial');
+    await store.write('initial-retry.json',{...intent,result});
+   }
+   // Retain the original requestedAt/inputHash/error; append the one result.
+   old.result=result;await save();return handoff(s,save,'initial',result.task);
   }),
   'record-initial':()=>locked((s,save)=>record(s,save,'initial','failure','failure',required(s,'claim-initial').task)),
   solve:()=>locked(async(s,save)=>{

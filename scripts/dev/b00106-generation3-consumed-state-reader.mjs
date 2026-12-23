@@ -1,6 +1,7 @@
 // Independent fixed G3 consumed-state observer. This does not authenticate
 // native/DELL custody or confer mutation permission. Never exposes lease token,
 // raw native events, writer credentials or caller-selected identity.
+import {readGeneration3RepairReview,requireGeneration3RepairReservation} from '../../artifacts/api-server/src/lib/b00106-generation3-repair.mjs';
 import {generation3RootObserverConfigured} from '../../artifacts/api-server/src/lib/b00106-generation3-runtime-gate.mjs';
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {G3_CONSUMED_LEDGER_SQL,readGeneration3ConsumptionInTransaction} from '../../artifacts/api-server/src/lib/b00106-generation3-consumed-ledger.mjs';
@@ -69,13 +70,13 @@ export async function readAuthenticatedGeneration3ConsumedStateAndLedger(termina
  process.env.B00106_LINUX_FIXED_DB_ADAPTER_ENABLED!=='true')deny('ROOT_DEFAULT_OFF');
  const e=process.env,opts={prNumber:Number(e.B00106_GENERATION3_RUNTIME_REVIEW_PR),candidateSha:e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD,
  expectedMergeSha:e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE};
- const review=await readIndependentDevHoldReview(opts);
+ await readGeneration3RepairReview();const review=await readIndependentDevHoldReview(opts);
  if(review.reviewer?.toLowerCase()!=='bizportal')deny('OWNER_REVIEW');
  const options={candidateSha:opts.candidateSha,mergeSha:opts.expectedMergeSha,consentPr:Number(e.B00106_GENERATION3_CONSENT_PR),consentHead:e.B00106_GENERATION3_CONSENT_HEAD,deadline:e.B00106_GENERATION3_CONSENT_DEADLINE};
  const c=await connectAuthenticatedB00106ObserverClient();let begun=false;
  try{
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;await c.query("SET LOCAL TIME ZONE 'UTC'");
-  const {state:p,reservation}=await readGeneration3ConsumedStateInTransaction(c,options,terminal);
+  const {state:p,reservation}=await readGeneration3ConsumedStateInTransaction(c,options,terminal);requireGeneration3RepairReservation(reservation);
   await c.query('ROLLBACK');begun=false;
   if(!generation3RootObserverConfigured(process.env,Date.now(),terminal)||Date.now()-Date.parse(p.observedAt)>(terminal?5000:G3_OPERATIONAL_MAX_AGE_MS))deny('STALE');
   if(reservation.payload.reviewEvidenceSha256!==evidenceHash(review))deny('REVIEW_BINDING');
@@ -93,14 +94,14 @@ export async function readAuthenticatedGeneration3OperationalCheckpoint(){
  const e=process.env,settings={review:{prNumber:Number(e.B00106_GENERATION3_RUNTIME_REVIEW_PR),candidateSha:e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD,
  expectedMergeSha:e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE},consent:{prNumber:Number(e.B00106_GENERATION3_CONSENT_PR),
  approvalHead:e.B00106_GENERATION3_CONSENT_HEAD,consentBaseSha:e.B00106_GENERATION3_CONSENT_BASE_SHA,deployedSha:e.B00106_GENERATION3_CONSENT_DEPLOYED_SHA,deadline:e.B00106_GENERATION3_CONSENT_DEADLINE}};
- const review=await readIndependentDevHoldReview(settings.review);
+ await readGeneration3RepairReview();const review=await readIndependentDevHoldReview(settings.review);
  if(review.reviewer?.toLowerCase()!=='bizportal')deny('OWNER_REVIEW');
  const custody=await readGeneration3RecoveryCustody();
  const options={candidateSha:settings.review.candidateSha,mergeSha:settings.review.expectedMergeSha,consentPr:settings.consent.prNumber,consentHead:settings.consent.approvalHead,deadline:settings.consent.deadline};
  const c=await connectAuthenticatedB00106ObserverClient();let begun=false;
  try{
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');begun=true;await c.query("SET LOCAL TIME ZONE 'UTC'");
-  const {state,reservation}=await readGeneration3ConsumedStateInTransaction(c,options);
+  const {state,reservation}=await readGeneration3ConsumedStateInTransaction(c,options);requireGeneration3RepairReservation(reservation);
   await c.query('ROLLBACK');begun=false;
   if(!generation3RootObserverConfigured(process.env))deny('ROOT_DEFAULT_OFF');
   const proof={kind:'B00106_GENERATION3_OPERATIONAL_CHECKPOINT_V1',environment:'CST-DEV',generation:3,

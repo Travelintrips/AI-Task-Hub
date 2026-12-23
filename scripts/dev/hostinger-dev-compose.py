@@ -63,7 +63,8 @@ G3_OBSERVER_KEYS = G3_OBSERVER_OFF | G3_OBSERVER_PINS | {G3_OBSERVER_FLAG}
 G3_RUNTIME_ON = frozenset(("B00106_GENERATION3_RUNTIME_ENABLED", "B00106_GENERATION3_RESERVATION_ENABLED",
                           "B00106_GENERATION3_EXECUTION_ENABLED", "B00106_GENERATION3_RECEIVER_ENABLED"))
 G3_RUNTIME_PINS = frozenset("B00106_GENERATION3_RUNTIME_REVIEW_PR B00106_GENERATION3_RUNTIME_REVIEW_HEAD B00106_GENERATION3_RUNTIME_REVIEW_MERGE B00106_GENERATION3_CONSENT_PR B00106_GENERATION3_CONSENT_HEAD B00106_GENERATION3_CONSENT_BASE_SHA B00106_GENERATION3_CONSENT_DEPLOYED_SHA B00106_GENERATION3_CONSENT_DEADLINE B00106_GENERATION3_RELEASE_ID B00106_GENERATION3_OPENAI_MODEL B00106_GENERATION3_NODE_BIN".split())
-G3_RUNTIME_KEYS = G3_RUNTIME_ON | G3_RUNTIME_PINS | G3_OBSERVER_KEYS
+G3_REPAIR_PINS = frozenset("B00106_GENERATION3_REPAIR_REVIEW_PR B00106_GENERATION3_REPAIR_REVIEW_HEAD B00106_GENERATION3_REPAIR_REVIEW_MERGE".split())
+G3_RUNTIME_KEYS = G3_RUNTIME_ON | G3_RUNTIME_PINS | G3_REPAIR_PINS | G3_OBSERVER_KEYS
 
 
 # Exact singleton activation is separate from B001-06 authority. No other env
@@ -379,7 +380,7 @@ def verify_b00106_refresh_review(data, expected):
               './artifacts/api-server/src/lib/b00106-refresh-review-dispatch.mjs';
             const x=JSON.parse(readFileSync(0,'utf8'));
             await readRuntimeRefreshReview({expected:x.statement,
-              prNumber:x.consentPrNumber,approvalHead:x.approvalHead});"""
+              prNumber:x.consentPrNumber,approvalHead:x.approvalHead,consumedRepair:repair});"""
     try:
         clean = {k:v for k,v in os.environ.items() if not k.startswith("B00106_GITHUB_APP_")
                  and k != "CREDENTIALS_DIRECTORY"}
@@ -579,7 +580,30 @@ def canonical_digest(value):
     return digest(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode())
 
 
+# Incident-specific continuation of the consumed G3 reservation; not a new activation.
+G3_REPAIR_PRIOR = {"prNumber":569,"candidateSha":"3610241a2bda67b0e6972fd37c9af3f4bb4cb8f9",
+                   "mergeSha":"55edf3e78b1e16ebef8ad191c00c4f0b50e3f84b","priorMergeSha":"c7f6fff0a65c01babd26cf52704c0ae12d4c142a"}
+G3_REPAIR = {"kind":"CST_DEV_B00106_G3_CONSUMED_REPAIR_V1","reservationReceiptId":"1b0c7f86-eb73-483d-8542-992b9f0f8ea8",
+             "reservationSha256":"83354752d0afc769201d1b2427fba738cdd01cbe3474312bef2b1692f2870879",
+             "journalSha256":"8d09f8293e1db4947bf1f03fa75b2e38c3c1f1839182e1ce50b2f89055beecc7"}
+
+def validate_g3_repair_release(release):
+    require(release.get("b00106Generation3ConsumedRepair") == G3_REPAIR and release.get("prNumber") == 571
+            and release.get("priorMergeSha") == G3_REPAIR_PRIOR["mergeSha"]
+            and SHA.fullmatch(release["candidateSha"]) and SHA.fullmatch(release["mergeSha"])
+            and len({release["candidateSha"],release["mergeSha"],G3_REPAIR_PRIOR["candidateSha"],G3_REPAIR_PRIOR["mergeSha"]}) == 4,
+            "G3_REPAIR_EXACT_RELEASE")
+    spec = validate_g3_runtime_manifest(release["b00106Generation3Runtime"], G3_REPAIR_PRIOR)
+    st = spec["statement"]
+    require(spec["consentPrNumber"] == 570 and spec["approvalHead"] == "12a1e2a2d831e912271347c1e8f37ae162505338"
+            and st["manifestSha256"] == "2c56134b4cccce5110716e80a8222bc0b285bc154d0dfe7540c9ce9ed3bd352e"
+            and st["deadline"] == "2026-12-23T12:59:24.771Z", "G3_REPAIR_ORIGINAL_CONSENT")
+    return spec
+
 def validate_g3_runtime_manifest(spec, release):
+    if "b00106Generation3ConsumedRepair" in release:
+        require(spec == release.get("b00106Generation3Runtime"),"G3_REPAIR_SPEC_CHANGED")
+        return validate_g3_repair_release(release)
     require(isinstance(spec, dict) and set(spec) == {"kind", "consentPrNumber", "approvalHead", "statement", "manifest", "config"}
             and spec["kind"] == "CST_DEV_B00106_GENERATION3_RUNTIME_V1"
             and type(spec["consentPrNumber"]) is int and spec["consentPrNumber"] > 555
@@ -613,30 +637,64 @@ def verify_g3_runtime_review(release):
       import {readGeneration3PlannerConsent} from './artifacts/api-server/src/lib/b00106-generation3-click-review.mjs';
       import {buildGeneration3ConsentArtifact} from './artifacts/api-server/src/lib/b00106-generation3-reservation-manifest.mjs';
       import {canonicalJson,evidenceHash} from './artifacts/api-server/src/lib/b00106-openai-solution.mjs';
-      const x=JSON.parse(readFileSync(0,'utf8')),m=x.manifest,s=x.statement;
+      const {spec:x,repair}=JSON.parse(readFileSync(0,'utf8')),m=x.manifest,s=x.statement;
       const no={grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false};
       const settings={review:{candidateSha:s.candidateSha,expectedMergeSha:s.mergeSha},consent:{deployedSha:s.deployedSha,consentBaseSha:s.consentBaseSha,deadline:s.deadline}};
       const built=buildGeneration3ConsentArtifact({proposal:{manifest:m,manifestSha256:evidenceHash(m),structuralOnly:true,authorityAuthenticated:false,...no},settings});
       if(canonicalJson(built)!==canonicalJson(s))throw Error('G3_MANIFEST_MISMATCH');
-      const p=await readGeneration3PlannerConsent({expected:built,prNumber:x.consentPrNumber,approvalHead:x.approvalHead});
+      const p=await readGeneration3PlannerConsent({expected:built,prNumber:x.consentPrNumber,approvalHead:x.approvalHead,consumedRepair:repair});
       if(p.plannerReadOnly!==true||p.githubReadAuthenticated!==true||p.grantsReservation!==false)throw Error('G3_REVIEW_INVALID');"""
     try:
         clean = {k:v for k,v in os.environ.items() if not k.startswith("B00106_GITHUB_APP_") and k not in ("CREDENTIALS_DIRECTORY","NODE_TEST_CONTEXT")}
         clean.update(AUTH_ENV, APP_ENV="development", NODE_ENV="development", CREDENTIALS_DIRECTORY=AUTH_ROOT_DIR)
-        subprocess.run(("node","--input-type=module","-e",js), input=json.dumps(spec).encode(),
+        subprocess.run(("node","--input-type=module","-e",js), input=json.dumps({"spec":spec,"repair":({"prNumber":release["prNumber"],"candidateSha":release["candidateSha"],"expectedMergeSha":release["mergeSha"]} if "b00106Generation3ConsumedRepair" in release else None)}).encode(),
                        env=clean, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45, check=True)
     except (OSError, subprocess.SubprocessError):
         raise Hold("G3_RUNTIME_CONSENT_UNAVAILABLE_OR_INVALID") from None
 
 
+def verify_g3_consumed_repair(release):
+    if "b00106Generation3ConsumedRepair" not in release:
+        return
+    spec = validate_g3_repair_release(release)
+    try:
+        require(output("git","rev-parse",release["mergeSha"]+"^1").decode().strip()==G3_REPAIR_PRIOR["mergeSha"],"G3_REPAIR_FORWARD_PARENT")
+    except (OSError,subprocess.SubprocessError):
+        raise Hold("G3_REPAIR_FORWARD_PARENT") from None
+    journal = ROOT / "coordinator" / "dd5bcc43-1613-4a6d-96af-26b0cd7c6f92" / "state.json"
+    stamp = protected(journal)
+    require(digest(journal.read_bytes()) == G3_REPAIR["journalSha256"], "G3_REPAIR_JOURNAL_CHANGED")
+    socket = Path("/run/cst-b00106-recovery/read.sock")
+    for parent in socket.parents:
+        st=parent.lstat()
+        require(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode & 0o022,"G3_REPAIR_SOCKET_ANCESTOR")
+    st=socket.lstat()
+    require(stat.S_ISSOCK(st.st_mode) and st.st_uid==0 and not st.st_mode & 0o002,"G3_REPAIR_SOCKET_CUSTODY")
+    js="""import {readFileSync} from 'node:fs';
+import {inspectGeneration3OperationalCheckpoint} from './artifacts/api-server/src/lib/b00106-generation3-operational-checkpoint.mjs';
+import {G3_REPAIR} from './artifacts/api-server/src/lib/b00106-generation3-repair.mjs';
+const {spec,proof}=JSON.parse(readFileSync(0,'utf8')),s=spec.statement;
+const p=inspectGeneration3OperationalCheckpoint(proof,{review:{candidateSha:s.candidateSha,expectedMergeSha:s.mergeSha},consent:{prNumber:spec.consentPrNumber,approvalHead:spec.approvalHead,deadline:s.deadline,consentBaseSha:s.consentBaseSha,deployedSha:s.deployedSha}},s.reviewEvidenceSha256);
+if(p.reservation.receiptId!==G3_REPAIR.receiptId||p.reservation.reservationSha256!==G3_REPAIR.reservationSha256||p.reservation.payload.authorizationManifestSha256!==G3_REPAIR.manifestSha256||p.state.status!=='BLOCKED'||p.state.eventCount!==1||p.state.independentDbAuthenticated!==true||p.custody.rootCustodyVerified!==true)throw Error('G3_REPAIR_NO_EFFECT_REQUIRED');"""
+    try:
+        raw=output("curl","-fsS","--max-time","25","--unix-socket",str(socket),"http://localhost/v1/generation3-operational-checkpoint")
+        require(len(raw)<=16384,"G3_REPAIR_CHECKPOINT_BOUND")
+        subprocess.run(("node","--input-type=module","-e",js),input=json.dumps({"spec":spec,"proof":json.loads(raw)}).encode(),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,check=True)
+    except (OSError,subprocess.SubprocessError,ValueError):
+        raise Hold("G3_REPAIR_CHECKPOINT_UNAVAILABLE") from None
+    require(stamp==protected(journal),"G3_REPAIR_JOURNAL_CHANGED")
+
 def g3_runtime_env(settings, spec, release, *, retiring_predecessor=False):
     if spec is None:
         require(all(settings.get(k) in (None,"false") for k in G3_RUNTIME_ON)
-                and all(k not in settings for k in G3_RUNTIME_PINS), "G3_RUNTIME_UNAPPROVED_ENV")
+                and all(k not in settings for k in G3_RUNTIME_PINS | G3_REPAIR_PINS), "G3_RUNTIME_UNAPPROVED_ENV")
         return
     validate_g3_runtime_manifest(spec, release)
     st,c=spec["statement"],spec["config"]
-    suffix={"RUNTIME_REVIEW_PR":str(release["prNumber"]), "RUNTIME_REVIEW_HEAD":st["candidateSha"],
+    repair="b00106Generation3ConsumedRepair" in release
+    prior=G3_REPAIR_PRIOR if repair else release
+    require((all(settings.get(k)==v for k,v in zip(("B00106_GENERATION3_REPAIR_REVIEW_PR","B00106_GENERATION3_REPAIR_REVIEW_HEAD","B00106_GENERATION3_REPAIR_REVIEW_MERGE"),(str(release["prNumber"]),release["candidateSha"],release["mergeSha"]))) if repair else all(k not in settings for k in G3_REPAIR_PINS)), "G3_REPAIR_ENV_BINDING")
+    suffix={"RUNTIME_REVIEW_PR":str(prior["prNumber"]), "RUNTIME_REVIEW_HEAD":st["candidateSha"],
             "RUNTIME_REVIEW_MERGE":st["mergeSha"], "CONSENT_PR":str(spec["consentPrNumber"]),
             "CONSENT_HEAD":spec["approvalHead"],"CONSENT_BASE_SHA":st["consentBaseSha"],
             "CONSENT_DEPLOYED_SHA":st["deployedSha"],"CONSENT_DEADLINE":st["deadline"],
@@ -665,7 +723,14 @@ def g3_lane_transition(before, after, old_obs, new_obs, old_runtime, new_runtime
     # No direct observer/runtime switch and no runtime replacement. A forward
     # HOLD release must retire a lane before an independent new activation.
     require(old_obs is None and new_obs is None, "G3_RUNTIME_OBSERVER_TRANSITION")
-    require(old_runtime is None or new_runtime is None or (running==expected and old_runtime==new_runtime), "G3_RUNTIME_NO_REACTIVATION")
+    repair=release is not None and "b00106Generation3ConsumedRepair" in release
+    if repair:
+        validate_g3_repair_release(release)
+        require(old_runtime is not None and old_runtime==new_runtime and
+                ((running==G3_REPAIR_PRIOR["mergeSha"] and old_release.get("mergeSha")==running and "b00106Generation3ConsumedRepair" not in old_release)
+                 or (running==expected and old_release==release))
+                and all(before.get(k)==after.get(k) for k in G3_RUNTIME_ON | G3_RUNTIME_PINS), "G3_REPAIR_TRANSITION")
+    require(old_runtime is None or new_runtime is None or (running==expected and old_runtime==new_runtime) or repair, "G3_RUNTIME_NO_REACTIVATION")
     require(new_runtime is None or old_runtime is not None or running != expected, "G3_RUNTIME_FORWARD_ONLY")
     return G3_RUNTIME_KEYS
 
@@ -827,7 +892,8 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
                       keys | {"b00106RefreshActivation", "b00106ConsumedContinuation"},
                       keys | {"b00106DisableOnly"},
                       keys | {"b00106DisableOnly", "reviewedMergeSha"},
-                      keys | {"b00106Generation3Observe"}, keys | {"b00106Generation3Runtime"})
+                      keys | {"b00106Generation3Observe"}, keys | {"b00106Generation3Runtime"},
+                      keys | {"b00106Generation3Runtime", "b00106Generation3ConsumedRepair"})
     require(isinstance(data, dict) and set(data) in allowed_shapes
             and data["kind"] == "CST_DEV_INDEPENDENT_HOLD_RELEASE"
             and data["version"] == 1 and data["environment"] == "CST-DEV"
@@ -1051,6 +1117,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
             verify_hold_review(manifest, expected)
             if new_g3_runtime is not None:
                 verify_g3_runtime_review(manifest)
+                verify_g3_consumed_repair(manifest)
             if new_b00106 is not None and continuation is None:
                 verify_b00106_refresh_review(manifest, expected)
             require(keys == auth_custody() and authority == hold_authority(before)
@@ -1102,6 +1169,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     verify_hold_review(manifest, expected)
     if new_g3_runtime is not None:
         verify_g3_runtime_review(manifest)
+        verify_g3_consumed_repair(manifest)
     if continuation is not None:
         verify_r11_consumed_checkpoint(manifest, old_manifest)
     elif new_b00106 is not None:

@@ -38,10 +38,10 @@ export function selectExistingSuccessorTokens(text){
  if(!keys.every(k=>typeof result[k]==='string')||result[keys[0]]===result[keys[1]])deny('DISTINCT_EXISTING_PRINCIPALS_REQUIRED');
  return Object.freeze({producer:result[keys[0]],receiver:result[keys[1]]});
 }
-export async function assertSuccessorCheckout(plan){
+export async function assertSuccessorCheckout(plan,{repairCandidateSha=null}={}){
  const options={cwd:checkout,timeout:10000,stdio:['ignore','pipe','ignore']};
  const git=(args)=>execFileSync('git',args,options);
- if(git(['rev-parse','HEAD']).toString().trim()!==plan.candidateSha||
+ if(git(['rev-parse','HEAD']).toString().trim()!==(repairCandidateSha??plan.candidateSha)||
   git(['status','--porcelain=v1','--untracked-files=no']).toString().trim())deny('EXACT_CLEAN_REVIEWED_SOURCE_REQUIRED');
  const owned=[...B006_SOURCE_FILES,'scripts/dev/b00106-successor-coordinator.mjs',
   'scripts/dev/b00106-successor-cli.mjs','scripts/dev/b00106-successor-native-readback.mjs',
@@ -51,9 +51,13 @@ export async function assertSuccessorCheckout(plan){
   'artifacts/api-server/src/lib/b00106-successor-reservation.mjs'];
  const files={};
  for(const path of owned){
-  const expected=git(['show',plan.candidateSha+':'+path]),actual=await readFile(join(checkout,path));
+  const expected=git(['show',(repairCandidateSha??plan.candidateSha)+':'+path]),actual=await readFile(join(checkout,path));
   if(!expected.equals(actual))deny('SOURCE_BYTES_CHANGED');
-  if(B006_SOURCE_FILES.includes(path))files[path]=actual;
+  if(B006_SOURCE_FILES.includes(path)){
+   // Repair code may change, but the reserved native source is immutable.
+   if(repairCandidateSha&&!git(['show',plan.candidateSha+':'+path]).equals(actual))deny('REPAIR_NATIVE_SOURCE_CHANGED');
+   files[path]=actual;
+  }
  }
  return sourceManifest(plan.candidateSha,files);
 }

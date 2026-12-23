@@ -3,6 +3,7 @@
 // the reviewed root/custody checkpoint and authenticated consent ledger.
 import {lstatSync,readFileSync} from 'node:fs';
 import {G3_OBSERVER_REQUIRED_OFF} from './b00106-successor-runtime-gate.mjs';
+import {generation3RepairSettings} from './b00106-generation3-repair.mjs';
 const BUILD='/app/artifacts/api-server/dist/build-sha';
 const sha=x=>typeof x==='string'&&/^[a-f0-9]{40}$/.test(x);
 const pr=x=>typeof x==='string'&&/^[1-9][0-9]{0,8}$/.test(x);
@@ -33,7 +34,7 @@ function generation3ScopeConfigured(e,now,terminal){
  !sha(e.B00106_GENERATION3_CONSENT_HEAD)||!sha(e.B00106_GENERATION3_CONSENT_BASE_SHA)||!sha(e.B00106_GENERATION3_CONSENT_DEPLOYED_SHA)||
  e.B00106_GENERATION3_CONSENT_DEPLOYED_SHA===e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD||
  [e.B00106_GENERATION3_RUNTIME_REVIEW_HEAD,e.B00106_GENERATION3_RUNTIME_REVIEW_MERGE,e.B00106_GENERATION3_CONSENT_BASE_SHA].includes(e.B00106_GENERATION3_CONSENT_HEAD)||
- !iso(e.B00106_GENERATION3_CONSENT_DEADLINE)||!Number.isFinite(now))return false;
+ !iso(e.B00106_GENERATION3_CONSENT_DEADLINE)||!Number.isFinite(now)||generation3RepairSettings(e)===false)return false;
  const deadline=Date.parse(e.B00106_GENERATION3_CONSENT_DEADLINE);
  return deadline<=now+14400000&&(terminal===true||deadline>now);
 }
@@ -51,7 +52,7 @@ function exactBuild(merge){
  try{const s=lstatSync(BUILD);return s.isFile()&&!s.isSymbolicLink()&&s.uid===0&&(s.mode&0o222)===0&&s.size===41&&readFileSync(BUILD,'utf8')===merge+'\n'}catch{return false}
 }
 export function isGeneration3RuntimeEnabled(terminal=false){
- return generation3RuntimeConfigured(process.env,Date.now(),terminal)&&exactBuild(process.env.B00106_GENERATION3_RUNTIME_REVIEW_MERGE);
+ return generation3RuntimeConfigured(process.env,Date.now(),terminal)&&exactBuild(generation3RepairSettings(process.env)?.expectedMergeSha??process.env.B00106_GENERATION3_RUNTIME_REVIEW_MERGE);
 }
 export function generation3RuntimeSettings(terminal=false){
  if(!isGeneration3RuntimeEnabled(terminal))throw Error('B00106_GENERATION3_RUNTIME_DEFAULT_OFF');

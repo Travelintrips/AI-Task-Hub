@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 spec = importlib.util.spec_from_file_location("planner",Path(__file__).with_name("hostinger-dev-compose.py"))
 m=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
@@ -74,4 +75,18 @@ class RuntimePlanner(unittest.TestCase):
                 m.validate_g3_runtime_manifest({**ACTIVE,"statement":{**ST,k:v}},RELEASE)
         with self.assertRaises(m.Hold):
             m.validate_g3_runtime_manifest({**ACTIVE,"config":{**CONFIG,"model":"other"}},RELEASE)
+    def test_consumed_repair_is_exact_forward_only_and_never_new_activation(self):
+        repair={**RELEASE,"prNumber":571,"candidateSha":"e"*40,"mergeSha":"f"*40,
+                "priorMergeSha":m.G3_REPAIR_PRIOR["mergeSha"],"b00106Generation3ConsumedRepair":m.G3_REPAIR,
+                "b00106Generation3Runtime":ACTIVE}
+        for changed in ({**repair,"prNumber":572},{**repair,"priorMergeSha":PRIOR},
+                        {**repair,"b00106Generation3ConsumedRepair":{**m.G3_REPAIR,"reservationSha256":"0"*64}}):
+            with self.assertRaises(m.Hold):m.validate_g3_repair_release(changed)
+        # Isolate the transition check from the already-tested exact manifest
+        # validator. Synthetic spec is not an authenticated recovery receipt.
+        with patch.object(m,"g3_runtime_env"),patch.object(m,"validate_g3_repair_release",return_value=ACTIVE):
+            prior=m.G3_REPAIR_PRIOR["mergeSha"]
+            self.assertEqual(m.g3_lane_transition(TARGET,TARGET,None,None,ACTIVE,ACTIVE,m.G3_REPAIR_PRIOR,repair,prior,repair["mergeSha"]),m.G3_RUNTIME_KEYS)
+            for before,old,running in ((TARGET,None,prior),(TARGET,ACTIVE,PRIOR),({**TARGET,"B00106_GENERATION3_RUNTIME_ENABLED":"false"},ACTIVE,prior)):
+                with self.assertRaises(m.Hold):m.g3_lane_transition(before,TARGET,None,None,old,ACTIVE,m.G3_REPAIR_PRIOR,repair,running,repair["mergeSha"])
 if __name__=="__main__":unittest.main(verbosity=2)
