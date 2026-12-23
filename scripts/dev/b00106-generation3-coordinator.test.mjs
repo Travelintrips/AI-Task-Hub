@@ -111,3 +111,22 @@ test('repair configuration remains default off and rejects incorrect original or
  assert.equal(f({}),null);assert.equal(f(e).prNumber,R.repairPr);
  for(const key of Object.keys(e)){const altered={...e,[key]:'wrong'};assert.equal(f(altered),false);}
 });
+
+test('G3 no-effect transport is producer-only and rejects caller evidence before fetch',async()=>{
+ const calls=[],fetchImpl=async(url,opts)=>{calls.push({url,method:opts.method,body:opts.body});return Response.json({ok:true})};
+ const make=(kind,generation)=>successorTransport({token:'t'.repeat(40),kind,enabled:true,generation,fetchImpl});
+ await assert.rejects(make('receiver',3)('continue-native-noeffect',{}),/PRINCIPAL_PATH_DENIED/);
+ await assert.rejects(make('producer',1)('continue-native-noeffect',{}),/PRINCIPAL_PATH_DENIED/);
+ await assert.rejects(make('producer',3)('continue-native-noeffect',{receipt:{}}),/CALLER_AUTHORITY_FORBIDDEN/);
+ assert.equal(calls.length,0);
+ await make('producer',3)('continue-native-noeffect',{});
+ assert.equal(calls.length,1);
+ assert.ok(calls[0].url.startsWith('http://127.0.0.1:18181/api/bridge/dev/batches/'));
+ assert.ok(calls[0].url.endsWith('/successor/generation3/continue-native-noeffect'));
+ assert.equal(calls[0].method,'POST');assert.equal(calls[0].body,'{}');
+ await assert.rejects(make('receiver',3)('continuation-readback'),/PRINCIPAL_PATH_DENIED/);
+ await assert.rejects(make('producer',1)('continuation-readback'),/PRINCIPAL_PATH_DENIED/);
+ await assert.rejects(make('producer',3)('continuation-readback',{}),/READ_ONLY_BODY_DENIED/);
+ await make('producer',3)('continuation-readback');
+ assert.equal(calls.length,2);assert.equal(calls[1].method,'GET');assert.equal(calls[1].body,undefined);assert.ok(calls[1].url.endsWith('/generation3/continuation-readback'));
+});

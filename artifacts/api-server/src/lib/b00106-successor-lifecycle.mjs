@@ -405,11 +405,13 @@ export function assertReplacementLockedRefresh({before,after,lockedStatus,locked
 }
 // Structural compare under writer row lock. Authentication is performed
 // by the caller using the fixed-root checkpoint WeakSet, not this helper.
-export function assertGeneration3LockedCheckpoint({before,after,lockedStatus,lockedEventCount,lockedReceiptId,lockedReservationHash,lockedPhysicalEventCount}={}){
+export function assertGeneration3LockedCheckpoint({before,after,lockedStatus,lockedEventCount,lockedReceiptId,lockedReservationHash,lockedPhysicalEventCount,lockedLeaseExpiresAt}={}){
  if(!before||!after||!same(before.reservation,after.reservation)||
  before.state.status!==after.state.status||before.state.eventCount!==after.state.eventCount||
  before.state.physicalEventCount!==after.state.physicalEventCount||
  before.state.continuationBindingSha256!==after.state.continuationBindingSha256||
+ before.state.continuationLeaseExpiresAt!==after.state.continuationLeaseExpiresAt||
+ (after.state.physicalEventCount===4&&(typeof after.state.continuationLeaseExpiresAt!=='string'||after.state.continuationLeaseExpiresAt!==new Date(lockedLeaseExpiresAt).toISOString()))||
  !same(before.state.continuationContext??null,after.state.continuationContext??null)||
  after.state.status!==lockedStatus||after.state.eventCount!==lockedEventCount||
  (after.state.physicalEventCount!==undefined&&after.state.physicalEventCount!==lockedPhysicalEventCount)||
@@ -444,7 +446,7 @@ function createLifecycle({client,config,consentReadback,refreshConsentReadback,a
    // A checkpoint fetched before the lock can expire or refer to another phase.
    const a=requireB00106Generation3OperationalCheckpoint(await readB00106Generation3OperationalCheckpoint());
    authority=assertGeneration3LockedCheckpoint({before:authority,after:a,lockedStatus:s.j.status,
-    lockedEventCount:s.events.length,lockedPhysicalEventCount:s.continued?s.rawEvents.length:undefined,lockedReceiptId:s.events[0].id,lockedReservationHash:s.plan.reservationSha256});
+    lockedEventCount:s.events.length,lockedPhysicalEventCount:s.continued?s.rawEvents.length:undefined,lockedLeaseExpiresAt:s.j.lease_until,lockedReceiptId:s.events[0].id,lockedReservationHash:s.plan.reservationSha256});
    const l=await readGeneration3LockedLedger(c,s.plan);
    if(l.approvalPr!==a.state.approvalPr||l.approvalHead!==a.state.approvalHead||l.deadline!==a.state.deadline||
     l.priorDispositionEventId!==a.state.priorDispositionEventId||l.priorDispositionSha256!==a.state.priorDispositionSha256)DENY('GENERATION3_LOCKED_LEDGER_CHANGED');

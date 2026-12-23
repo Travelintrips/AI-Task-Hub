@@ -8,7 +8,7 @@ const deny=x=>{throw Error('B00106_G3_NATIVE_NOEFFECT_'+x)};
 const same=(a,b)=>canonicalJson(a)===canonicalJson(b);
 const exact=(o,ks)=>o&&typeof o==='object'&&!Array.isArray(o)&&same(Object.keys(o).sort(),[...ks].sort());
 export const NOEFFECT_NAMES=Object.freeze(['initial-instruction.json','initial-native-intent.json','initial-native.capture.json','initial-native.stdout.json']);
-const incident=Object.freeze({
+export const G3_NATIVE_NOEFFECT_FILE_HASHES=Object.freeze({
  'initial-instruction.json':'dbe7c08b7f918e46707666a4729f46b26582da23a1a48a9e0304828225193afa',
  'initial-native-intent.json':'f9c878081bd4e52a6b60ef6a8510e280954bfd2ca196e20e157d16bfd9e29b53',
  'initial-native.capture.json':'ef18fe66d3638e7d6dbab4e54e60c2d4fe91bf9baa34208b06dfc4f8bf5d7397',
@@ -84,6 +84,6 @@ export function inspectExactG3NativeNoEffectFromPriorClaim(input){
 }
 function exactIncident(out,config){
  if(config.sourceCommit!==G3_REPAIR.priorHead||out.reservationSha256!==G3_REPAIR.reservationSha256||
-  !same(out.filesSha256,incident)||out.runId!=='915d4d1b-6276-4bab-9030-cfee6807056c'||out.sessionId!=='055280f2-c92a-4dee-9693-493ad01486ca')deny('INCIDENT_CHANGED');
+  !same(out.filesSha256,G3_NATIVE_NOEFFECT_FILE_HASHES)||out.runId!=='915d4d1b-6276-4bab-9030-cfee6807056c'||out.sessionId!=='055280f2-c92a-4dee-9693-493ad01486ca')deny('INCIDENT_CHANGED');
  return out;
 }

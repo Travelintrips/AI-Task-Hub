@@ -8,7 +8,7 @@ import {G3_CONSUMED_LEDGER_SQL,readGeneration3ConsumptionInTransaction} from '..
 import {G3_PRIOR_CLAIM_FENCE_SQL,inspectExactGeneration3PriorClaim} from '../../artifacts/api-server/src/lib/b00106-generation3-prior-claim.mjs';
 import {inspectPersistedGeneration3ContinuationReceipt} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-admission.mjs';
 import {generation3ContinuationReviewSettings,readGeneration3ContinuationReview} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-review.mjs';
-import {inspectGeneration3ContinuationHistory} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-history.mjs';
+import {inspectGeneration3ContinuationHistory,inspectGeneration3ContinuationLease} from '../../artifacts/api-server/src/lib/b00106-generation3-continuation-history.mjs';
 import {inspectGeneration3LifecyclePlan} from '../../artifacts/api-server/src/lib/b00106-generation3-lifecycle-binding.mjs';
 import {requireGeneration3ObserverScope} from '../../artifacts/api-server/src/lib/b00106-successor-observer-scope.mjs';
 import {requireParentDatabaseFence} from '../../artifacts/api-server/src/lib/b00106-parent-database-fence.mjs';
@@ -65,7 +65,7 @@ export function inspectGeneration3ConsumedState(row,ledger,plan,options,terminal
  reservationSha256:plan.reservationSha256,receiptId:plan.receiptId,priorDispositionEventId:p.priorDispositionEventId,
  priorDispositionSha256:p.priorDispositionSha256,priorR11LedgerSha256:p.priorR11LedgerSha256,approvalPr:ledger.approvalPr,
  approvalHead:ledger.approvalHead,deadline:ledger.deadline,eventCount:row.eventCount,status:row.status,batchStatus:row.batchStatus,
- ...(continuationHistory?{physicalEventCount:continuationHistory.physicalEventCount,continuationContext:continuationHistory.continuationContext,continuationBindingSha256:continuationHistory.continuationBindingSha256,...(continuationHistory.continuationReceipt?{continuationReceipt:continuationHistory.continuationReceipt}:{})}:{}),
+ ...(continuationHistory?{physicalEventCount:continuationHistory.physicalEventCount,continuationContext:continuationHistory.continuationContext,continuationBindingSha256:continuationHistory.continuationBindingSha256,...(continuationHistory.continuationReceipt?{continuationReceipt:continuationHistory.continuationReceipt}:{}),...(continuationHistory.continuationLeaseExpiresAt?{continuationLeaseExpiresAt:continuationHistory.continuationLeaseExpiresAt}:{})}:{}),
  nextStatus:row.nextStatus,observedAt:new Date(row.observedAt).toISOString(),scopePolicyVerified:true,ledgerRlsVerified:true,
  independentDbAuthenticated:false,rootCustodyVerified:false,...noGrants});
 }
@@ -92,6 +92,10 @@ export async function readGeneration3ConsumedStateInTransaction(client,options,t
    if(options.continuationExpected&&expected.noEffectReceiptSha256!==options.continuationExpected.noEffectReceiptSha256)deny('CONTINUATION_RECEIPT');
    options={...options,continuationExpected:expected};
    continuationHistory=inspectGeneration3ContinuationHistory({plan,events,row:state,noEffectReceiptSha256:expected.noEffectReceiptSha256});
+   if(state.eventCount===4){
+    const fence=one(await client.query(G3_PRIOR_CLAIM_FENCE_SQL,[i.bridgeJobId]));
+    continuationHistory={...continuationHistory,continuationLeaseExpiresAt:inspectGeneration3ContinuationLease({history:continuationHistory,row:state,claim:events[3],leaseFenceHash:fence.leaseFenceHash,deadline:plan.payload.refreshDeadline})};
+   }
    if(options.continuationReview)continuationHistory={...continuationHistory,continuationReceipt:receipt};
   }
  }

@@ -36,3 +36,18 @@ test('continuation namespace is deterministic, distinct from original native att
  for(const patch of [{newClaimReceiptId:v.oldClaimReceiptId},{newLeaseFenceHash:v.oldLeaseFenceHash},{noEffectReceiptSha256:'unknown'},{receiptId:randomUUID()}])
   assert.throws(()=>generation3ContinuationNamespace({...v,...patch}),/EXACT_CONTINUATION_IDENTITY/);
 });
+
+import {inspectGeneration3ForwardCheckoutBinding} from './b00106-generation3-forward-source-readonly.mjs';
+
+test('reviewed corrected checkout is separate from the immutable historical native manifest',()=>{
+ const f=source(),forwardBinding=inspectGeneration3ForwardSource(f),files=f.correctedFiles;
+ const review={kind:'B00106_G3_CONTINUATION_REVIEW_BINDING_ONLY',githubReadAuthenticated:true,
+ candidateSha:'a'.repeat(40),mergeSha:'b'.repeat(40),grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsAck:false};
+ const v={review,head:review.candidateSha,clean:true,currentFiles:files,candidateFiles:files,mergedFiles:files,forwardBinding};
+ const b=inspectGeneration3ForwardCheckoutBinding(v);
+ assert.equal(b.sourceCommit,p.historicalHead);assert.equal(b.historicalManifestSha256,f.manifestSha256);assert.equal(b.grantsExecution,false);
+ for(const change of [{clean:false},{head:p.head},{review:{...review,githubReadAuthenticated:false}},
+ {currentFiles:f.originalFiles},{candidateFiles:{...files,[worker]:'f'.repeat(64)}},{mergedFiles:{...files,[worker]:'f'.repeat(64)}},
+ {forwardBinding:{...forwardBinding,sourcePairSha256:'f'.repeat(64)}}])
+  assert.throws(()=>inspectGeneration3ForwardCheckoutBinding({...v,...change}),/FORWARD_CHECKOUT_BINDING/);
+});

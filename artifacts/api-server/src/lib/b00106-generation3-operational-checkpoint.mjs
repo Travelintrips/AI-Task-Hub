@@ -25,6 +25,7 @@ export function inspectGeneration3OperationalCheckpoint(o,settings,reviewDigest,
  if(continued){
   const selected=settings.continuationReview?inspectPersistedGeneration3ContinuationReceipt(s.continuationReceipt,settings.continuationReview,p.exclusionSha256):settings.continuationExpected;
   inspectContinuationCheckpointBinding(s,selected);
+  if(s.physicalEventCount===4&&stamp(s.continuationLeaseExpiresAt)>stamp(a.deadline))deny();
  }
 
  if(!exact(plan,['identity','payload','reservationSha256','receiptId'])||!uuid(plan.receiptId)||
@@ -35,7 +36,7 @@ export function inspectGeneration3OperationalCheckpoint(o,settings,reviewDigest,
  !Number.isFinite(stamp(p.refreshReviewedAt))||!Number.isFinite(stamp(a.deadline))||
  stamp(p.refreshReviewedAt)>now||stamp(a.deadline)<=now||stamp(a.deadline)-stamp(p.refreshReviewedAt)>14400000)deny();
  if(!exact(s,['kind','environment','generation','successorId','reservationSha256','receiptId','priorDispositionEventId','priorDispositionSha256','priorR11LedgerSha256',
- 'approvalPr','approvalHead','deadline','eventCount','status','batchStatus','nextStatus','observedAt','scopePolicyVerified','ledgerRlsVerified','independentDbAuthenticated','rootCustodyVerified',...(continued?['physicalEventCount','continuationContext','continuationBindingSha256',...(settings.continuationReview?['continuationReceipt']:[])]:[]),...grants])||
+ 'approvalPr','approvalHead','deadline','eventCount','status','batchStatus','nextStatus','observedAt','scopePolicyVerified','ledgerRlsVerified','independentDbAuthenticated','rootCustodyVerified',...(continued?['physicalEventCount','continuationContext','continuationBindingSha256',...(settings.continuationReview?['continuationReceipt']:[]),...(s.physicalEventCount===4?['continuationLeaseExpiresAt']:[])]:[]),...grants])||
  s.kind!=='B00106_GENERATION3_CONSUMED_STATE_V1'||s.environment!=='CST-DEV'||s.generation!==3||s.successorId!==plan.identity.bridgeJobId||
  s.reservationSha256!==plan.reservationSha256||s.receiptId!==plan.receiptId||s.priorDispositionEventId!==p.priorDispositionEventId||
  s.priorDispositionSha256!==p.priorDispositionSha256||s.priorR11LedgerSha256!==p.priorR11LedgerSha256||

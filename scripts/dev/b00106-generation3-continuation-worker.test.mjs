@@ -10,7 +10,7 @@ import {G3_REVIEWED_FORWARD_SOURCE as p} from '../../artifacts/api-server/src/li
 import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {workerInstruction} from './b00106-openai-solution-orchestration.mjs';
 import {CONFIG,fixtureTask,initialFixture,fixtureNative} from './b00106-evidence-fixture.mjs';
-import {prepareGeneration3ContinuationInstruction,captureGeneration3ContinuationFixture,continuationNativeIntent,G3_OLD_NATIVE_RUN,G3_OLD_NATIVE_SESSION} from './b00106-generation3-continuation-worker.mjs';
+import {prepareGeneration3ContinuationInstruction,captureGeneration3ContinuationFixture,continuationNativeIntent,G3_OLD_NATIVE_RUN,G3_OLD_NATIVE_SESSION,generation3ContinuationWorkerConfigured,runGeneration3ContinuationWorker} from './b00106-generation3-continuation-worker.mjs';
 import {inspectSuccessorNativePhase,readSuccessorDellPhase} from './b00106-successor-native-readback.mjs';
 const enc=v=>Buffer.from(canonicalJson(v)+'\n');
 function fixture(){
@@ -94,4 +94,16 @@ test('DELL collector selects only continuation native filenames and never falls 
  await rm(join(dir,'initial-continuation-native.stdout.json'));
  await assert.rejects(readSuccessorDellPhase(opts));
  assert.equal(await readFile(join(dir,'initial-native.stdout.json'),'utf8'),'historical-native.stdout.json');
+});
+
+test('live DELL wrapper defaults OFF and denies wrong platform, review and expired original consent',async()=>{
+ const e={NODE_ENV:'development',AI_TASK_DEV_B00106_WORKER_EXECUTE:'true',B00106_GENERATION3_CONTINUATION_WORKER_ENABLED:'true',
+ B00106_GENERATION3_CONTINUATION_REVIEW_PR:'574',B00106_GENERATION3_CONTINUATION_REVIEW_HEAD:'a'.repeat(40),
+ B00106_GENERATION3_CONTINUATION_REVIEW_MERGE:'b'.repeat(40),B00106_GENERATION3_CONSENT_DEADLINE:G3_REPAIR.deadline};
+ const at=Date.parse(G3_REPAIR.deadline)-1000;
+ assert.equal(generation3ContinuationWorkerConfigured(e,'win32',at),true);
+ assert.equal(generation3ContinuationWorkerConfigured(e,'linux',at),false);
+ assert.equal(generation3ContinuationWorkerConfigured(e,'win32',at+1000),false);
+ for(const k of Object.keys(e))assert.notEqual(generation3ContinuationWorkerConfigured({...e,[k]:undefined},'win32',at),true,k);
+ await assert.rejects(runGeneration3ContinuationWorker(),/LIVE_DEFAULT_OFF/);
 });

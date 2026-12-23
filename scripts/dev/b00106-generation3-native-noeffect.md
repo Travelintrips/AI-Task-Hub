@@ -110,3 +110,38 @@ falling back to old native files. Its context is structural evidence from
 the instruction; the root receiver must independently bind it to the
 persisted reviewed context. No live native wrapper or coordinator mutation
 is enabled by this collector.
+
+## Integrated source candidate (supersedes earlier unmounted status above)
+
+The explicit G3-only producer POST and independently authenticated readback
+are mounted in source. The latter returns no raw lease token. A separate
+protected continuation journal is fsynced before the only POST and binds the
+old journal, reservation, new claim, independent readback, lease expiry and
+handoff. An uncertain response permits readback only, including when no
+recoverable lease token exists. The original three journal steps and native
+files are preserved; the coordinator records failure against the new claim
+and uses the distinct initial-continuation archive. Solve, execution and
+receiver/Final ACK retain independent proof validation and atomic acceptance.
+
+The root CLI selects the exact authenticated PR #574 review and clean
+candidate/merge byte comparison, distinct from the historical reservation's
+source manifest. DELL has a separate explicit continuation wrapper, disabled
+by default, which requires a clean Git checkout at the reviewed candidate
+source directory (including the reviewed merge object), fixed original source
+bytes, unchanged original native evidence, the dedicated existing G3 profile,
+corrected deterministic byte readback, and a distinct once-only native
+intent/session. No worker invocation or deployment is part of local QA.
+The ordinary corrected wrapper remains the source reference for later phases.
+The protected coordinator handoff must be transferred by the authorized DELL
+administrator through the existing evidence channel; no automatic transport,
+worker activation or credential provisioning is introduced.
+
+Local QA includes impacted Node regressions, synthetic coordinator-to-native-
+capture-to-receiver recording, independent readback, and both isolated PG17
+lifecycle scenarios through atomic synthetic ACK. This is not actual execution
+or consent. The original consent deadline remains unchanged and has expired;
+runtime remains fail-closed. Source review of this candidate does not restore
+that consent, and any formal renewal/custody transition must be separately
+approved before merge/deployment/actual continuation. No additional
+reservation, actual database mutation, worker activation, B001-07 to B001-12
+transition or PROD change is authorized.

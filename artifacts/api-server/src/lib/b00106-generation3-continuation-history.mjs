@@ -65,6 +65,16 @@ function inspectHistory({plan,events,row,noEffectReceiptSha256}={},fixture){
   continuationBindingSha256:n.bindingSha256,physicalEventCount:events.length,eventCount,status:row.status,
   structuralOnly:true,independentDbAuthenticated:false,rootCustodyVerified:false,...noGrants});
 }
+// The independent observer must bind the live row fence and lease expiry to
+// the fourth physical event before a continuation handoff can be prepared.
+export function inspectGeneration3ContinuationLease({history,row,claim,leaseFenceHash,deadline}={}){
+ const lease=stamp(row?.leaseUntil),claimed=stamp(claim?.received_at),end=stamp(deadline);
+ if(history?.physicalEventCount!==4||history.status!=='RUNNING'||row?.eventCount!==4||row.status!=='RUNNING'||row.hasLease!==true||
+ claim?.id!==history.continuationContext?.newClaimReceiptId||!hex(leaseFenceHash)||leaseFenceHash!==history.continuationContext.newLeaseFenceHash||
+ claim.payload?.leaseFenceHash!==leaseFenceHash||lease<=claimed||lease>claimed+600000||lease>end)deny('CONTINUATION_LEASE_BINDING');
+ return new Date(lease).toISOString();
+}
+
 // Compare two independently acquired state projections under the existing
 // parent/child row lock. A changed disposition, fence or count is a denial.
 export function assertContinuationLockedState(before,after,locked){
@@ -85,7 +95,8 @@ export function inspectContinuationCheckpointBinding(state,expected,{terminal=fa
  state.physicalEventCount!==state.eventCount+2||!Object.hasOwn(status,state.physicalEventCount)||
  status[state.physicalEventCount]!==state.status||terminal!==(state.status==='COMPLETED'))deny('CHECKPOINT_BINDING');
  const namespace=generation3ContinuationNamespace(state.continuationContext);
- if(state.continuationBindingSha256!==namespace.bindingSha256)deny('CHECKPOINT_BINDING');
+ if(state.continuationBindingSha256!==namespace.bindingSha256||state.physicalEventCount===4&&
+  (typeof state.continuationLeaseExpiresAt!=='string'||!Number.isFinite(Date.parse(state.continuationLeaseExpiresAt))||new Date(state.continuationLeaseExpiresAt).toISOString()!==state.continuationLeaseExpiresAt))deny('CHECKPOINT_BINDING');
  return Object.freeze({continuationContext:Object.freeze({...state.continuationContext}),continuationBindingSha256:namespace.bindingSha256,
   physicalEventCount:state.physicalEventCount});
 }
