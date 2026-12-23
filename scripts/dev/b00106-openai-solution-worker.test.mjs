@@ -8,7 +8,7 @@ import {join} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {
   workerEnvironment,matchesExistingOpenAIModel,validateWorkerInstruction,pinnedWorkerSessionKey,captureNativeOnce,nativeRunner,
-  windowsCommandLength,assertNativeArgumentBudget,runB006Worker,
+  windowsCommandLength,assertNativeArgumentBudget,runB006Worker,nativeLaunchArgs,nativeLaunchEnvironment,G3_NATIVE_PROFILE,verifyG3GatewayConfig,
 } from './b00106-openai-solution-worker.mjs';
 import {
   B006_SOURCE_FILES,B006_MINIMUM_SECONDS,sourceManifest,workerInstruction,
@@ -20,6 +20,7 @@ import {
   CONFIG,fixtureNative,initialFixture,fixtureFailureProof,solverFixture,fixtureSolutionProof,
 } from './b00106-evidence-fixture.mjs';
 import {POSTNATIVE_SOURCE,POSTNATIVE_RUN} from '../../artifacts/api-server/src/lib/b00106-postnative-recovery.mjs';
+import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-generation3-identity.mjs';
 import {B006_RECLAIM_BRIDGE} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
 import {makeSyntheticB00106AckFixture} from '../../artifacts/api-server/src/lib/b00106-postnative-independent-receiver-fixture.mjs';
 
@@ -99,6 +100,42 @@ test('child environment preserves only provider keys and standard Windows enviro
   assert.deepEqual(output,permitted);
   assert.deepEqual(input,before,'filter must not mutate the parent environment');
   for(const key of Object.keys(denied))assert.equal(Object.hasOwn(output,key),false,key);
+});
+
+test('G3 only pins the isolated profile for list and gateway native execution without inherited provider keys',async()=>{
+  const id=generation3Identity().operationId,legacy=randomUUID(),home=String.raw`C:\Users\user`;
+  const env={USERPROFILE:home,PATH:'C:\\unit',OPENAI_API_KEY:'synthetic-main',OPENAI_ORG_ID:'synthetic-org',OPENCLAW_STATE_DIR:'wrong',OPENCLAW_CONFIG_PATH:'wrong',OPENCLAW_PROFILE:'wrong',OPENCLAW_GATEWAY_URL:'wrong',AI_TASK_BRIDGE_TOKEN:'wrong'};
+  const list=['agents','list','--json'];
+  const agent=['agent','--agent',B006_WORKER,'--session-key','synthetic-g3','--message','{"fixture":true}','--timeout','300','--json'];
+  assert.deepEqual(nativeLaunchArgs(CLI,list,id),[CLI,'--profile',G3_NATIVE_PROFILE,...list]);
+  assert.deepEqual(nativeLaunchArgs(CLI,agent,id),[CLI,'--profile',G3_NATIVE_PROFILE,...agent]);
+  assert.deepEqual(nativeLaunchArgs(CLI,list,id.toUpperCase()),[CLI,'--profile',G3_NATIVE_PROFILE,...list]);
+  assert.deepEqual(nativeLaunchArgs(CLI,agent,legacy),[CLI,...agent]);
+  assert.deepEqual(nativeLaunchEnvironment(env,id),{USERPROFILE:home,PATH:'C:\\unit'});
+  assert.equal(nativeLaunchEnvironment(env,legacy).OPENAI_API_KEY,'synthetic-main');
+  assert.throws(()=>nativeLaunchEnvironment({...env,USERPROFILE:'C:\\Users\\other'},id),code('B00106_G3_NATIVE_HOME_REQUIRED'));
+  for(const args of [['agent','--agent','other'],['agents','list','--json','--profile','wrong'],[...agent,'--deliver']]){
+    assert.throws(()=>nativeLaunchArgs(CLI,args,id),code('B00106_G3_NATIVE_SCOPE_REQUIRED'));
+  }
+  const child=new FakeChild(),calls=[];
+  const run=nativeRunner({node:NODE,cli:CLI,env,operationId:id,spawnImpl:(executable,args,options)=>{
+    calls.push({executable,args,options});queueMicrotask(()=>{child.stdout.write(rawUtf8);child.emit('close',0)});return child;
+  }});
+  const result=await run(agent);
+  assert.equal(result.exitCode,0);assert.deepEqual(calls[0].args,nativeLaunchArgs(CLI,agent,id));
+  assert.deepEqual(calls[0].options.env,nativeLaunchEnvironment(env,id));
+  assert.throws(()=>assertNativeArgumentBudget(NODE,nativeLaunchArgs(CLI,[...agent.slice(0,6),'x'.repeat(30000),...agent.slice(7)],id)),code('B00106_NATIVE_ARGUMENT_LIMIT_RECONCILE'));
+});
+
+test('G3 isolated gateway config fails closed outside the confirmed local scope',()=>{
+  const valid={gateway:{mode:'local',bind:'loopback',port:19331,auth:{mode:'token'},tailscale:{mode:'off'}},cron:{enabled:false}};
+  verifyG3GatewayConfig(valid);
+  for(const patch of [{port:18789},{bind:'lan'},{mode:'remote'},{auth:{mode:'none'}},{tailscale:{mode:'serve'}},{remote:{url:'ws://example.invalid'}}]){
+    assert.throws(()=>verifyG3GatewayConfig({...valid,gateway:{...valid.gateway,...patch}}),code('B00106_G3_NATIVE_GATEWAY_SCOPE_REQUIRED'));
+  }
+  for(const patch of [{channels:{}},{cron:{enabled:true}},{cron:undefined}]){
+    assert.throws(()=>verifyG3GatewayConfig({...valid,...patch}),code('B00106_G3_NATIVE_GATEWAY_SCOPE_REQUIRED'));
+  }
 });
 
 test('existing OpenAI agent configuration accepts only the exact model and a bounded OpenAI profile qualifier',()=>{

@@ -2,7 +2,7 @@
 // DELL-only source candidate. Native calls are disabled unless explicitly enabled at launch.
 // This process never loads producer, receiver, database, or Owner authority.
 import {spawn} from 'node:child_process';
-import {mkdir,lstat,open,readFile} from 'node:fs/promises';
+import {mkdir,lstat,open,readFile,realpath} from 'node:fs/promises';
 import {join,win32} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {B006_WORKER,B006_SOURCE,B006_EVIDENCE,scopeFor,validateRelease,evidenceHash,canonicalJson,projectB006Native,b006Command,findProof,requireB006ExecutableOperation,B006_RETIRED_OPERATION} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
@@ -116,11 +116,63 @@ export async function captureNativeOnce({intentPath,rawPath,capturePath,intent,i
   if(capture.exitCode!==0||capture.uncertain)fail('B00106_NATIVE_DELIVERY_UNCERTAIN_RECONCILE');
   return {...capture,cached:false};
 }
-export function nativeRunner({node,cli,env=process.env,spawnImpl=spawn}) {
+// Fixed, separately provisioned OpenClaw profile for ONLY the reviewed G3 operation.
+export const G3_NATIVE_PROFILE='cst-b00106-g3';
+const G3_HOME=String.raw`C:\Users\user`;
+const G3_PROFILE_ROOT=win32.join(G3_HOME,'.openclaw-'+G3_NATIVE_PROFILE);
+// Keep the exact G3 identity in this source-manifest-pinned worker; the regression compares it to the canonical G3 identity.
+const G3_OPERATION='dd5bcc43-1613-4a6d-96af-26b0cd7c6f92';
+const g3Native=operationId=>typeof operationId==='string'&&operationId.toLowerCase()===G3_OPERATION;
+export function nativeLaunchArgs(cli,args,operationId) {
+  if(!g3Native(operationId))return [cli,...args];
+  if(!Array.isArray(args)||
+   !(canonicalJson(args)===canonicalJson(['agents','list','--json'])||
+    (args.length===10&&args[0]==='agent'&&args[1]==='--agent'&&args[2]===B006_WORKER&&
+     args[3]==='--session-key'&&typeof args[4]==='string'&&args[5]==='--message'&&typeof args[6]==='string'&&
+     args[7]==='--timeout'&&['240','300'].includes(args[8])&&args[9]==='--json')))fail('B00106_G3_NATIVE_SCOPE_REQUIRED');
+  return [cli,'--profile',G3_NATIVE_PROFILE,...args];
+}
+export function nativeLaunchEnvironment(env,operationId) {
+  const e=workerEnvironment(env);
+  if(!g3Native(operationId))return e;
+  if(Object.keys(e).filter(k=>k.toUpperCase()==='USERPROFILE').length!==1||
+     Object.entries(e).find(([k])=>k.toUpperCase()==='USERPROFILE')?.[1]?.toLowerCase()!==G3_HOME.toLowerCase())
+    fail('B00106_G3_NATIVE_HOME_REQUIRED');
+  // Do not inherit provider credentials from the shared operational profile.
+  // The dedicated profile has its own authenticated OpenAI provider.
+  return Object.fromEntries(Object.entries(e).filter(([k])=>!k.startsWith('OPENAI_')));
+}
+// Fail closed before any G3 native intent if the named profile would target an
+// unintended network listener or allow its own scheduled/background dispatch.
+export function verifyG3GatewayConfig(config) {
+  if(config?.gateway?.mode!=='local'||config.gateway.bind!=='loopback'||
+     config.gateway.port!==19331||config.gateway.auth?.mode!=='token'||
+     config.gateway.tailscale?.mode!=='off'||config.cron?.enabled!==false||
+     config.channels!==undefined||config.gateway.remote!==undefined)
+    fail('B00106_G3_NATIVE_GATEWAY_SCOPE_REQUIRED');
+}
+async function verifyG3ProfileRoot(operationId) {
+  if(!g3Native(operationId))return;
+  const config=win32.join(G3_PROFILE_ROOT,'openclaw.json');
+  try{
+    for(const [path,dir] of [[G3_PROFILE_ROOT,true],[config,false]]){
+      const st=await lstat(path);
+      if(st.isSymbolicLink()||(dir?!st.isDirectory():!st.isFile())||
+       (await realpath(path)).toLowerCase()!==path.toLowerCase())fail('B00106_G3_NATIVE_PROFILE_REQUIRED');
+    }
+  }catch{fail('B00106_G3_NATIVE_PROFILE_REQUIRED');}
+  let parsed;
+  try{parsed=JSON.parse(await readBounded(config,32768));}
+  catch{fail('B00106_G3_NATIVE_PROFILE_REQUIRED');}
+  // Never log the profile document or any auth material.
+  verifyG3GatewayConfig(parsed);
+}
+export function nativeRunner({node,cli,env=process.env,spawnImpl=spawn,operationId}) {
   if(!/^[a-z]:\\[^\r\n"'<>|]*\\node\.exe$/i.test(node??'')||!win32.isAbsolute(cli??'')||!/[\\/]openclaw[\\/]|[\\/]openclaw\.mjs$/i.test(cli)||!/[.]m?js$/i.test(cli))fail('B00106_EXISTING_OPENCLAW_RUNTIME_REQUIRED');
   return args=>new Promise((resolve,reject)=>{
-    assertNativeArgumentBudget(node,[cli,...args]);
-    const child=spawnImpl(node,[cli,...args],{env:workerEnvironment(env),shell:false,windowsHide:true,stdio:['ignore','pipe','pipe']});
+    const launch=nativeLaunchArgs(cli,args,operationId);
+    assertNativeArgumentBudget(node,launch);
+    const child=spawnImpl(node,launch,{env:nativeLaunchEnvironment(env,operationId),shell:false,windowsHide:true,stdio:['ignore','pipe','pipe']});
     const chunks=[];let byteCount=0,settled=false;
     const finish=(value)=>{if(settled)return;settled=true;clearTimeout(timer);resolve({...value,stdout:Buffer.concat(chunks,byteCount)});};
     const seconds=args[0]==='agent'?Number(args[args.indexOf('--timeout')+1])+20:30;
@@ -184,7 +236,8 @@ export async function runB006Worker({phase,operationId,sourceCommit,env=process.
   const intentPath=join(directory,phase+'-native-intent.json'),rawPath=join(directory,phase+'-native.stdout.json'),capturePath=join(directory,phase+'-native.capture.json'),receiptPath=join(directory,phase+'-native.receipt.json');
   const intent={kind:'B00106_NATIVE_ONCE_INTENT',phase,operationId,sourceCommit,instructionHash:evidenceHash(bytes),releaseHash:instruction.release.releaseHash};
   const prior=await readBounded(intentPath,32768,true);
-  const runner=runNative??nativeRunner({node:instruction.config.node,cli:env.OPENCLAW_CLI_PATH,env});
+  if(!runNative)await verifyG3ProfileRoot(operationId);
+  const runner=runNative??nativeRunner({node:instruction.config.node,cli:env.OPENCLAW_CLI_PATH,env,operationId});
   if(!prior){
     const agents=await runner(['agents','list','--json']);
     let listed;try{listed=nativeJson(agents.stdout);}catch{fail('B00106_AGENT_PREFLIGHT_UNAVAILABLE');}
@@ -192,7 +245,7 @@ export async function runB006Worker({phase,operationId,sourceCommit,env=process.
     validateWorkerInstruction(instruction,{phase,operationId,sourceCommit,now:now()});
   }
   const nativeArgs=['agent','--agent',B006_WORKER,'--session-key',instruction.openClaw.sessionKey,'--message',JSON.stringify({...instruction,byteEvidence}),'--timeout',String(TIMEOUT[phase]),'--json'];
-  assertNativeArgumentBudget(instruction.config.node,[env.OPENCLAW_CLI_PATH,...nativeArgs]);
+  assertNativeArgumentBudget(instruction.config.node,nativeLaunchArgs(env.OPENCLAW_CLI_PATH,nativeArgs,operationId));
   const capture=await captureNativeOnce({intentPath,rawPath,capturePath,intent,invoke:()=>runner(nativeArgs)});
   const raw=nativeJson(capture.stdout);
   const native=projectB006Native(raw,phase,instruction.config);let report;try{report=JSON.parse(native.result.payloads[0].text);}catch{fail('B00106_NATIVE_REPORT_NOT_JSON');}
