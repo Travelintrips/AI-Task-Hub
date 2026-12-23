@@ -76,10 +76,10 @@ class RuntimePlanner(unittest.TestCase):
         with self.assertRaises(m.Hold):
             m.validate_g3_runtime_manifest({**ACTIVE,"config":{**CONFIG,"model":"other"}},RELEASE)
     def test_consumed_repair_is_exact_forward_only_and_never_new_activation(self):
-        repair={**RELEASE,"prNumber":571,"candidateSha":"e"*40,"mergeSha":"f"*40,
+        repair={**RELEASE,"prNumber":m.G3_REPAIR_PR,"candidateSha":"e"*40,"mergeSha":"f"*40,
                 "priorMergeSha":m.G3_REPAIR_PRIOR["mergeSha"],"b00106Generation3ConsumedRepair":m.G3_REPAIR,
                 "b00106Generation3Runtime":ACTIVE}
-        for changed in ({**repair,"prNumber":572},{**repair,"priorMergeSha":PRIOR},
+        for changed in ({**repair,"prNumber":571},{**repair,"priorMergeSha":PRIOR},
                         {**repair,"b00106Generation3ConsumedRepair":{**m.G3_REPAIR,"reservationSha256":"0"*64}}):
             with self.assertRaises(m.Hold):m.validate_g3_repair_release(changed)
         # Isolate the transition check from the already-tested exact manifest
@@ -89,4 +89,14 @@ class RuntimePlanner(unittest.TestCase):
             self.assertEqual(m.g3_lane_transition(TARGET,TARGET,None,None,ACTIVE,ACTIVE,m.G3_REPAIR_PRIOR,repair,prior,repair["mergeSha"]),m.G3_RUNTIME_KEYS)
             for before,old,running in ((TARGET,None,prior),(TARGET,ACTIVE,PRIOR),({**TARGET,"B00106_GENERATION3_RUNTIME_ENABLED":"false"},ACTIVE,prior)):
                 with self.assertRaises(m.Hold):m.g3_lane_transition(before,TARGET,None,None,old,ACTIVE,m.G3_REPAIR_PRIOR,repair,running,repair["mergeSha"])
+    def test_followup_exact_two_reviewed_merge_parents(self):
+        release={"mergeSha":"f"*40,"candidateSha":"e"*40}
+        first=[m.G3_REPAIR_PRIOR["mergeSha"],m.G3_INITIAL_REPAIR["candidateSha"]]
+        second=[m.G3_INITIAL_REPAIR["mergeSha"],release["candidateSha"]]
+        for left,right,ok in ((first,second,True),(first,[m.G3_REPAIR_PRIOR["mergeSha"],release["candidateSha"]],False),
+                              (first,second+["a"*40],False),([first[0],"a"*40],second,False)):
+            with patch.object(m,"output",side_effect=[(" ".join(left)+"\n").encode(),(" ".join(right)+"\n").encode()]):
+                if ok:m.verify_g3_repair_git_chain(release)
+                else:
+                    with self.assertRaises(m.Hold):m.verify_g3_repair_git_chain(release)
 if __name__=="__main__":unittest.main(verbosity=2)

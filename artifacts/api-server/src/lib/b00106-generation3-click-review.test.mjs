@@ -37,9 +37,11 @@ test('G3 authenticated reader default off; forged structural review never admitt
 });
 
 test('G3 consumed repair distinguishes historical PR snapshot from independently authenticated develop tip',()=>{
- const historical='1'.repeat(40),forward='2'.repeat(40),other='3'.repeat(40);
+ const historical='1'.repeat(40),forward='2'.repeat(40),other='3'.repeat(40),middle='4'.repeat(40);
  assert.equal(inspectConsentBaseSnapshot(historical,forward,forward,historical),historical);
  assert.equal(inspectConsentBaseSnapshot(historical,forward,forward,forward),forward);
+ assert.equal(inspectConsentBaseSnapshot(historical,forward,forward,middle,middle,middle),middle);
+ assert.throws(()=>inspectConsentBaseSnapshot(historical,forward,forward,other,other,middle),/PR_CHANGED/);
  assert.throws(()=>inspectConsentBaseSnapshot(historical,forward,other,historical),/REPAIR_BRANCH_CHANGED/);
  assert.throws(()=>inspectConsentBaseSnapshot(historical,forward,forward,other),/PR_CHANGED/);
  assert.throws(()=>inspectConsentBaseSnapshot(historical,forward,forward,historical,forward),/PR_CHANGED/);

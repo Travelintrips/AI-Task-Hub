@@ -120,6 +120,7 @@ export async function readGeneration3PlannerConsent({expected,prNumber,approvalH
  let forwardMerge=null;
  if(consumedRepair!==null){
   need(consumedRepair.prNumber===G3_REPAIR.repairPr&&prNumber===G3_REPAIR.consentPr&&approvalHead===G3_REPAIR.consentHead&&expected.candidateSha===G3_REPAIR.priorHead&&expected.mergeSha===G3_REPAIR.priorMerge&&expected.consentBaseSha===G3_REPAIR.priorMerge&&expected.deployedSha===G3_REPAIR.priorDeployed&&expected.manifestSha256===G3_REPAIR.manifestSha256&&expected.deadline===G3_REPAIR.deadline,'REPAIR_SCOPE');
+  const prior=await readIndependentDevHoldReview({prNumber:G3_REPAIR.initialRepairPr,candidateSha:G3_REPAIR.initialRepairHead,expectedMergeSha:G3_REPAIR.initialRepairMerge});need(prior.reviewer?.toLowerCase()==='bizportal','REPAIR_REVIEW');
   const review=await readIndependentDevHoldReview(consumedRepair);need(review.reviewer?.toLowerCase()==='bizportal','REPAIR_REVIEW');
   forwardMerge=consumedRepair.expectedMergeSha;
  }
@@ -128,11 +129,12 @@ export async function readGeneration3PlannerConsent({expected,prNumber,approvalH
 }
 // Pure binding check only; the caller must independently authenticate the reviewed
 // repair and current branch. GitHub's open PR base is a snapshot, not the branch tip.
-export function inspectConsentBaseSnapshot(historical,forwardMerge,branchTip,observedBase,recheckedBase=observedBase){
+export function inspectConsentBaseSnapshot(historical,forwardMerge,branchTip,observedBase,recheckedBase=observedBase,intermediate=null){
  need(sha(historical)&&sha(observedBase)&&observedBase===recheckedBase,'PR_CHANGED');
  if(forwardMerge===null){need(observedBase===historical,'PR_CHANGED');return observedBase}
  need(sha(forwardMerge)&&forwardMerge!==historical&&branchTip===forwardMerge,'REPAIR_BRANCH_CHANGED');
- need(observedBase===historical||observedBase===forwardMerge,'PR_CHANGED');
+ need(intermediate===null||(sha(intermediate)&&intermediate!==historical&&intermediate!==forwardMerge),'REPAIR_BRANCH_CHANGED');
+ need(observedBase===historical||observedBase===forwardMerge||observedBase===intermediate,'PR_CHANGED');
  return observedBase;
 }
 async function fetchCurrentClickProof({expected,prNumber,approvalHead,forwardMerge=null}){
@@ -140,7 +142,8 @@ async function fetchCurrentClickProof({expected,prNumber,approvalHead,forwardMer
  const token=await readB00106GithubAppReviewToken();need(typeof token==='string'&&token.length>=20,'AUTHENTICATED_READ_REQUIRED');
  const pr=await get('/pulls/'+prNumber,token);
  const branchTip=forwardMerge===null?null:(await get('/branches/develop',token))?.commit?.sha;
- const snapshot=inspectConsentBaseSnapshot(expected.consentBaseSha,forwardMerge,branchTip,pr.base?.sha);
+ const intermediate=forwardMerge===null?null:G3_REPAIR.initialRepairMerge;
+ const snapshot=inspectConsentBaseSnapshot(expected.consentBaseSha,forwardMerge,branchTip,pr.base?.sha,pr.base?.sha,intermediate);
  need(pr.head?.sha===approvalHead&&pr.state==='open','PR_CHANGED');
  const [reviews,ancestry,files]=await Promise.all([
   get('/pulls/'+prNumber+'/reviews?per_page=100',token),
@@ -152,9 +155,9 @@ async function fetchCurrentClickProof({expected,prNumber,approvalHead,forwardMer
  // Recheck PR after parallel reads to reject any observed head/base/status race.
  const current=await get('/pulls/'+prNumber,token);
  const recheckedTip=forwardMerge===null?null:(await get('/branches/develop',token))?.commit?.sha;
- inspectConsentBaseSnapshot(expected.consentBaseSha,forwardMerge,recheckedTip,snapshot,current.base?.sha);
+ inspectConsentBaseSnapshot(expected.consentBaseSha,forwardMerge,recheckedTip,snapshot,current.base?.sha,intermediate);
  need(current.head?.sha===approvalHead&&current.state==='open'&&
-  current.merged===false&&current.draft===false&&current.title===CLICK_TITLE&&current.body===CLICK_BODY&&current.changed_files===1,'PR_CHANGED');
+  current.number===prNumber&&current.base?.repo?.full_name===REPO&&current.base.ref==='develop'&&current.head?.repo?.full_name===REPO&&current.user?.id===pr.user?.id&&current.merged===false&&current.draft===false&&current.title===CLICK_TITLE&&current.body===CLICK_BODY&&current.changed_files===1,'PR_CHANGED');
  return proof;
 }
 

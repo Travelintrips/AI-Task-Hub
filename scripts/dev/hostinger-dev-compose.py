@@ -583,15 +583,17 @@ def canonical_digest(value):
 # Incident-specific continuation of the consumed G3 reservation; not a new activation.
 G3_REPAIR_PRIOR = {"prNumber":569,"candidateSha":"3610241a2bda67b0e6972fd37c9af3f4bb4cb8f9",
                    "mergeSha":"55edf3e78b1e16ebef8ad191c00c4f0b50e3f84b","priorMergeSha":"c7f6fff0a65c01babd26cf52704c0ae12d4c142a"}
+G3_INITIAL_REPAIR = {"prNumber":571,"candidateSha":"10eb0b2169d7ce48216c9d73e0caed136ca2c8c5","mergeSha":"210e4ff355ec29b8d22e15202b2d629db6549001"}
+G3_REPAIR_PR = 572
 G3_REPAIR = {"kind":"CST_DEV_B00106_G3_CONSUMED_REPAIR_V1","reservationReceiptId":"1b0c7f86-eb73-483d-8542-992b9f0f8ea8",
              "reservationSha256":"83354752d0afc769201d1b2427fba738cdd01cbe3474312bef2b1692f2870879",
              "journalSha256":"8d09f8293e1db4947bf1f03fa75b2e38c3c1f1839182e1ce50b2f89055beecc7"}
 
 def validate_g3_repair_release(release):
-    require(release.get("b00106Generation3ConsumedRepair") == G3_REPAIR and release.get("prNumber") == 571
+    require(release.get("b00106Generation3ConsumedRepair") == G3_REPAIR and release.get("prNumber") == G3_REPAIR_PR
             and release.get("priorMergeSha") == G3_REPAIR_PRIOR["mergeSha"]
             and SHA.fullmatch(release["candidateSha"]) and SHA.fullmatch(release["mergeSha"])
-            and len({release["candidateSha"],release["mergeSha"],G3_REPAIR_PRIOR["candidateSha"],G3_REPAIR_PRIOR["mergeSha"]}) == 4,
+            and len({release["candidateSha"],release["mergeSha"],G3_REPAIR_PRIOR["candidateSha"],G3_REPAIR_PRIOR["mergeSha"],G3_INITIAL_REPAIR["candidateSha"],G3_INITIAL_REPAIR["mergeSha"]}) == 6,
             "G3_REPAIR_EXACT_RELEASE")
     spec = validate_g3_runtime_manifest(release["b00106Generation3Runtime"], G3_REPAIR_PRIOR)
     st = spec["statement"]
@@ -653,14 +655,23 @@ def verify_g3_runtime_review(release):
         raise Hold("G3_RUNTIME_CONSENT_UNAVAILABLE_OR_INVALID") from None
 
 
+def verify_g3_repair_git_chain(release):
+    # Live predecessor is still the original #569 runtime. Both reviewed
+    # repair commits must form the exact consecutive merge chain; no intervening
+    # release, arbitrary descendant, or reuse of the first repair is admitted.
+    try:
+        initial=output("git","show","-s","--format=%P",G3_INITIAL_REPAIR["mergeSha"]).decode().split()
+        followup=output("git","show","-s","--format=%P",release["mergeSha"]).decode().split()
+        require(initial==[G3_REPAIR_PRIOR["mergeSha"],G3_INITIAL_REPAIR["candidateSha"]]
+                and followup==[G3_INITIAL_REPAIR["mergeSha"],release["candidateSha"]],"G3_REPAIR_FORWARD_PARENT")
+    except (OSError,subprocess.SubprocessError):
+        raise Hold("G3_REPAIR_FORWARD_PARENT") from None
+
 def verify_g3_consumed_repair(release):
     if "b00106Generation3ConsumedRepair" not in release:
         return
     spec = validate_g3_repair_release(release)
-    try:
-        require(output("git","rev-parse",release["mergeSha"]+"^1").decode().strip()==G3_REPAIR_PRIOR["mergeSha"],"G3_REPAIR_FORWARD_PARENT")
-    except (OSError,subprocess.SubprocessError):
-        raise Hold("G3_REPAIR_FORWARD_PARENT") from None
+    verify_g3_repair_git_chain(release)
     journal = ROOT / "coordinator" / "dd5bcc43-1613-4a6d-96af-26b0cd7c6f92" / "state.json"
     stamp = protected(journal)
     require(digest(journal.read_bytes()) == G3_REPAIR["journalSha256"], "G3_REPAIR_JOURNAL_CHANGED")
