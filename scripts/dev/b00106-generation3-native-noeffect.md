@@ -65,6 +65,10 @@ Remaining implementation in this same draft before requesting review:
   fixed Git source pair, and independent prior claim fingerprint without
   exposing the lease token. It verifies protected bytes, not Windows ACL or
   independent producer provenance; no live admission or disposition yet.
+- Scope of the only permitted no-effect continuation is now in the same #574
+  source review file; exact current Owner review, candidate and merge CI,
+  #573 base, immutable scope and original deadline are required by the new
+  reader. Source approval does not independently grant execution.
 - Finish reviewed live scope admission, root custody selection, coordinator
   live writer/receiver integration together. The fixture coordinator now journals
   the original state/receipt digest before one POST, independently checks the

@@ -703,7 +703,7 @@ jobs:
           python3 -I -B scripts/dev/b00106-generation3-observer-planner-test.py
           python3 -I -B scripts/dev/b00106-generation3-runtime-planner-test.py
           node --test scripts/dev/b00106-generation3-coordinator.test.mjs scripts/dev/b00106-generation3-preconsent-reader.test.mjs scripts/dev/b00106-generation3-noeffect.test.mjs scripts/dev/b00106-generation3-forward-source.test.mjs scripts/dev/b00106-generation3-continuation-receiver.test.mjs
-          NODE_ENV=test node --test artifacts/api-server/src/lib/b00106-generation3-continuation-history.test.mjs
+          NODE_ENV=test node --test artifacts/api-server/src/lib/b00106-generation3-continuation-history.test.mjs artifacts/api-server/src/lib/b00106-generation3-continuation-review.test.mjs
           NODE_ENV=test node --test scripts/dev/b00106-generation3-continuation-worker.test.mjs scripts/dev/b00106-generation3-continuation-coordinator.test.mjs scripts/dev/b00106-generation3-prior-claim.test.mjs
           node --test artifacts/api-server/src/lib/b00106-generation3-runtime-gate.test.mjs artifacts/api-server/src/lib/b00106-generation3-runtime-db.test.mjs scripts/dev/b00106-generation3-consumed-state-reader.test.mjs scripts/dev/b00106-generation3-recovery-custody.test.mjs artifacts/api-server/src/lib/b00106-generation3-operational-checkpoint.test.mjs artifacts/api-server/src/lib/b00106-generation3-continuation-checkpoint.test.mjs artifacts/api-server/src/lib/b00106-generation3-runtime-boundaries.test.mjs artifacts/api-server/src/lib/b00106-generation3-runtime.test.mjs artifacts/api-server/src/lib/b00106-generation3-reservation-manifest.test.mjs
       - name: Verify expired B001-06 initial reconciliation candidate on disposable PG17
