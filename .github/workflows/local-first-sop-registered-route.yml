@@ -1,0 +1,31 @@
+name: CST-DEV registered SOP_READ route QA
+on:
+  pull_request:
+    paths:
+      - 'artifacts/api-server/src/routes/sop-read-qa.ts'
+      - 'artifacts/api-server/src/routes/index.ts'
+      - 'artifacts/api-server/tests/sop-read-qa-route.test.mjs'
+      - '.github/workflows/local-first-sop-registered-route.yml'
+permissions:
+  contents: read
+jobs:
+  new-route-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check only new router and registration
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fx 'import sopReadQaRouter from "./sop-read-qa";' artifacts/api-server/src/routes/index.ts
+          grep -Fx 'router.use(sopReadQaRouter);' artifacts/api-server/src/routes/index.ts
+          node --test artifacts/api-server/tests/sop-read-qa-route.test.mjs
