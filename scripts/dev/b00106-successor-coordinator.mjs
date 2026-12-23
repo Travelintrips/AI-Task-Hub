@@ -78,7 +78,7 @@ export function successorTransport({token,kind,enabled,generation=1,fetchImpl=fe
   try{return JSON.parse(raw)}catch{deny('RESPONSE_UNCERTAIN_RECONCILE')}
  };
 }
-export function createSuccessorCoordinator({config,manifest,successorId,store,request,readBundle,writeHandoff,stageSolution,expectedManifestSha256,repair=null,now=Date.now}={}){
+export function createSuccessorCoordinator({config,manifest,successorId,store,request,readBundle,readForwardSource,writeHandoff,stageSolution,expectedManifestSha256,repair=null,now=Date.now}={}){
  const g3=successorId===generation3Identity().bridgeJobId;
  const identity=g3?generation3Identity():(successorId===REPLACEMENT_ID?replacementIdentity():successorIdentity(successorId)),scope=scopeFor(successorId);
  if(g3&&!hex(expectedManifestSha256))deny("G3_MANIFEST_REQUIRED");
@@ -249,7 +249,7 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
   // A consumed claim with no QA command is not a failed QA attempt.
   // No POST, fresh reservation, journal mutation, or same-intent replay.
   'reconcile-native-noeffect':()=>locked(async s=>{
-   if(!repair||typeof readBundle!=='function')deny('NATIVE_NOEFFECT_REVIEW_REQUIRED');
+   if(!repair||typeof readBundle!=='function'||typeof readForwardSource!=='function')deny('NATIVE_NOEFFECT_REVIEW_REQUIRED');
    const r=required(s,'reserve'),c=required(s,'claim-initial'),h=required(s,'handoff-initial');
    if(r.receiptId!==repair.receiptId||r.reservationSha256!==repair.reservationSha256||
       Object.keys(s.steps).some(k=>!['reserve','claim-initial','handoff-initial'].includes(k)))deny('NATIVE_NOEFFECT_JOURNAL');
@@ -260,7 +260,9 @@ export function createSuccessorCoordinator({config,manifest,successorId,store,re
    const p=checkedPreflight(await request('preflight'),s);
    const proof=inspectExactG3NativeNoEffect({bundle:await readBundle('native-noeffect'),config,reservation:reservation(s),
     instruction,claimTask:c.task,preflight:p,now:now()});
-   return {waiting:true,reason:'B00106_G3_NATIVE_NOEFFECT_TRANSITION_REVIEW_REQUIRED',reconciliation:{...proof,receiptId:r.receiptId}};
+   const forwardSource=await readForwardSource();
+   if(forwardSource?.kind!=='B00106_G3_FORWARD_SOURCE_BINDING_ONLY'||forwardSource.reservationSha256!==r.reservationSha256||forwardSource.receiptId!==r.receiptId||forwardSource.sourceCommit!==config.sourceCommit||forwardSource.grantsClaim!==false||forwardSource.grantsExecution!==false)deny('NATIVE_NOEFFECT_FORWARD_SOURCE');
+   return {waiting:true,reason:'B00106_G3_NATIVE_NOEFFECT_TRANSITION_REVIEW_REQUIRED',reconciliation:{...proof,receiptId:r.receiptId,forwardSource}};
   }),
   'record-initial':()=>locked((s,save)=>record(s,save,'initial','failure','failure',required(s,'claim-initial').task)),
   solve:()=>locked(async(s,save)=>{

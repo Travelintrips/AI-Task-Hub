@@ -26,9 +26,12 @@ Remaining implementation in this same draft before requesting review:
 - Bind the fixture transition to admitted live no-effect custody, exact existing
   claim and separately reviewed continuation scope; do not reinterpret the
   historical maxInitialClaims=1 grant. Unknown outcomes must use readback only.
-- Review forward binding for corrected source (#573) without rewriting historical
-  manifest or instruction. Use separate new invocation intent and phase namespace;
-  existing artifacts and original attempt must remain immutable.
+- Source separation now structurally verified against actual Git objects for
+  historical source, #573 candidate and #573 merge. Preserves manifest
+  `7af229d6…`; exact QA and validator bytes unchanged. New namespace helper
+  derives a distinct session and five continuation-native paths, but no
+  invocation or write path is mounted. The continuation-aware wrapper still
+  requires source review and exact runtime admission.
 - Extend live checkpoint/observer/receiver history validation together; physical
   count must not be misrepresented as the historical 8-event receipt. Validate
   continuation-specific ambiguity, consent and source gates before activation.

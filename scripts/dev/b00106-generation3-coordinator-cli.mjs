@@ -14,6 +14,7 @@ import {generation3Identity} from '../../artifacts/api-server/src/lib/b00106-gen
 import {inspectGeneration3ReceiverCheckpoint} from '../../artifacts/api-server/src/lib/b00106-generation3-receiver-checkpoint.mjs';
 import {readIndependentDevHoldReview} from '../../artifacts/api-server/src/lib/b00106-recovery-github-review.mjs';
 import {canonicalJson,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {readGeneration3ForwardSourceGit} from './b00106-generation3-forward-source-readonly.mjs';
 import {createSuccessorCoordinator,successorTransport} from './b00106-successor-coordinator.mjs';
 const root=SUCCESSOR_ACTIVATION_ROOT,i=generation3Identity(),deny=x=>{throw Error('B00106_G3_COORDINATOR_'+x)};
 const exact=(x,k)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).sort().join('|')===k.slice().sort().join('|');
@@ -87,6 +88,7 @@ export async function runGeneration3Coordinator(args){
  const store=await openPrivateStore(join(root,'coordinator',i.bridgeJobId)),dir=join(root,'receiver',i.bridgeJobId);
  const coordinator=createSuccessorCoordinator({config,manifest,successorId:i.bridgeJobId,store,request,expectedManifestSha256:plan.manifestSha256,repair:repair?G3_REPAIR:null,
   readBundle:phase=>canonicalRead(join(dir,phase+'.json'),4194304),
+  readForwardSource:()=>readGeneration3ForwardSourceGit(manifest),
   writeHandoff:async(phase,ins)=>{await preserve(store,'handoff-'+phase+'.json',ins);return {instructionSha256:evidenceHash(canonicalJson(ins)+'\n')}},
   stageSolution:async value=>{
    await preserve(store,'solution-handoff.json',value);
