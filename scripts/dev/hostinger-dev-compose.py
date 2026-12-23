@@ -629,7 +629,7 @@ def verify_g3_runtime_review(release):
         raise Hold("G3_RUNTIME_CONSENT_UNAVAILABLE_OR_INVALID") from None
 
 
-def g3_runtime_env(settings, spec, release):
+def g3_runtime_env(settings, spec, release, *, retiring_predecessor=False):
     if spec is None:
         require(all(settings.get(k) in (None,"false") for k in G3_RUNTIME_ON)
                 and all(k not in settings for k in G3_RUNTIME_PINS), "G3_RUNTIME_UNAPPROVED_ENV")
@@ -644,7 +644,12 @@ def g3_runtime_env(settings, spec, release):
     require(all(settings.get(k) == "true" for k in G3_RUNTIME_ON)
             and all(settings.get("B00106_GENERATION3_"+k) == v for k,v in suffix.items())
             and settings.get(G3_OBSERVER_FLAG) == "false"
-            and all(settings.get(k) in (None,"false") for k in G3_OBSERVER_OFF-G3_RUNTIME_ON)
+            # A new/current G3 lane must satisfy the runtime's exact-false contract.
+            # Only the readback of a retiring predecessor may lack these keys:
+            # older planners admitted that omission, but never an active value.
+            and all(settings.get(k) == "false" or
+                    (retiring_predecessor and k not in settings)
+                    for k in G3_OBSERVER_OFF-G3_RUNTIME_ON)
             and all(k not in settings for k in G3_OBSERVER_PINS)
             and all(settings.get(k) == "false" for k in HOLD_OFF | JOB08_OFF)
             and settings.get(B00106_CLICK_FLAG) == "false", "G3_RUNTIME_ENV_BINDING")
@@ -652,7 +657,8 @@ def g3_runtime_env(settings, spec, release):
 
 def g3_lane_transition(before, after, old_obs, new_obs, old_runtime, new_runtime, old_release, release, running, expected):
     require(not (old_obs and old_runtime) and not (new_obs and new_runtime), "G3_LANE_EXCLUSIVE")
-    g3_runtime_env(before, old_runtime, old_release)
+    g3_runtime_env(before, old_runtime, old_release,
+                   retiring_predecessor=old_runtime is not None and new_runtime is None and running != expected)
     g3_runtime_env(after, new_runtime, release)
     if old_runtime is None and new_runtime is None:
         return g3_observer_transition(before, after, old_obs,new_obs,running,expected)
