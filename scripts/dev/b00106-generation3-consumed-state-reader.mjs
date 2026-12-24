@@ -122,6 +122,13 @@ export async function readAuthenticatedGeneration3PriorClaim(){
  if(!result.priorClaim)deny('PRIOR_CLAIM_REQUIRED');
  return result.priorClaim;
 }
+// Both projections come from one scoped REPEATABLE READ transaction.
+export async function readAuthenticatedGeneration3ContinuationState(){
+ if(arguments.length!==0||!generation3ContinuationReviewSettings(process.env))deny('ROOT_DEFAULT_OFF');
+ const result=await readAuthenticatedConsumed(false,true);
+ if(!result.priorClaim)deny('PRIOR_CLAIM_REQUIRED');
+ return result;
+}
 async function readAuthenticatedConsumed(terminal,priorClaimReadback){
  if(process.platform!=='linux'||process.geteuid?.()!==0||
  !generation3RootObserverConfigured(process.env,Date.now(),terminal)||process.env.B00106_RECOVERY_CHECKPOINT_SERVICE_ENABLED!=='true'||
