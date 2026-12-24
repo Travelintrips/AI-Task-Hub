@@ -626,16 +626,26 @@ G3_TRANSPORT_RECOVERY_SCOPE = {
     "maxRecoveryTransportAttempts":1,"requiresIndependentUncommittedReadback":True,
     "preserveOriginalJournal":True,"grantsExecution":False}
 
+# Git parent #580 differs from the deployed predecessor #577.
+G3_FORWARD_BASE="f52de22839e7a400b0083b05486c42f342602746"
+G3_RUNNING_MERGE="885bc464e850de11280624c7b61c61d205c0b1fb"
+G3_RUNNING_HEAD="48dd6cda66bf7ec93abf1fe5a256eddd3d11647f"
+G3_RUNNING_APPROVAL="c0832ebe828ff3f6e574a74db25f2e28376613de"
+
 def validate_g3_renewal_release(release):
     r = release.get(G3_RENEWAL_FIELD)
-    recovery = release.get("priorMergeSha")==G3_TRANSPORT_RECOVERY_BASE
+    forward = release.get("prNumber")==582
+    recovery = forward or release.get("priorMergeSha")==G3_TRANSPORT_RECOVERY_BASE
     require(isinstance(r,dict) and set(r)=={"kind","consentPrNumber","approvalHead","statement"}
             and r["kind"]=="CST_DEV_B00106_G3_CONTINUATION_RENEWAL_MANIFEST_V1"
             and type(release.get("prNumber")) is int and (release["prNumber"]>576 if recovery else release["prNumber"]==575)
             and type(r["consentPrNumber"]) is int and r["consentPrNumber"]>release["prNumber"]
             and all(isinstance(x,str) and SHA.fullmatch(x) for x in
                 (r["approvalHead"],release.get("candidateSha"),release.get("mergeSha")))
-            and release.get("priorMergeSha") in (G3_CONTINUATION_PRIOR["mergeSha"],G3_TRANSPORT_RECOVERY_BASE)
+            and (release.get("priorMergeSha")==G3_RUNNING_MERGE and
+                 {r["approvalHead"],release["candidateSha"],release["mergeSha"]}.isdisjoint(
+                     {G3_FORWARD_BASE,G3_RUNNING_HEAD,G3_RUNNING_APPROVAL,G3_TRANSPORT_RECOVERY_BASE})
+                 if forward else release.get("priorMergeSha") in (G3_CONTINUATION_PRIOR["mergeSha"],G3_TRANSPORT_RECOVERY_BASE))
             and len({r["approvalHead"],release["candidateSha"],release["mergeSha"],release["priorMergeSha"],
                      G3_REPAIR_PRIOR["candidateSha"],G3_REPAIR_PRIOR["mergeSha"],
                      G3_CONTINUATION_PRIOR["candidateSha"],"12a1e2a2d831e912271347c1e8f37ae162505338"})==8,
@@ -748,7 +758,8 @@ def verify_g3_renewal_review(release):
       if(p.reservation.payload.authorizationManifestSha256!==s.manifestSha256)throw Error('G3_RENEWAL_MANIFEST');"""
     try:
         parents=output("git","show","-s","--format=%P",release["mergeSha"]).decode().split()
-        require(parents==[release["priorMergeSha"],release["candidateSha"]],"G3_RENEWAL_FORWARD_PARENT")
+        base=G3_FORWARD_BASE if release["prNumber"]==582 else release["priorMergeSha"]
+        require(parents==[base,release["candidateSha"]],"G3_RENEWAL_FORWARD_PARENT")
         clean={k:v for k,v in os.environ.items() if not k.startswith("B00106_GITHUB_APP_") and not k.startswith(G3_RENEWAL_PREFIX)
                and k not in ("CREDENTIALS_DIRECTORY","NODE_TEST_CONTEXT")}
         clean.update(AUTH_ENV,APP_ENV="development",NODE_ENV="development",CREDENTIALS_DIRECTORY=AUTH_ROOT_DIR)
@@ -883,7 +894,15 @@ def g3_lane_transition(before, after, old_obs, new_obs, old_runtime, new_runtime
     if renewal:
         validate_g3_renewal_release(release)
         require(new_runtime is not None and ((running==expected and old_release==release and old_runtime==new_runtime)
-                or (running==G3_CONTINUATION_PRIOR["mergeSha"] and expected==release["mergeSha"]
+                or (release["prNumber"]==582 and running==G3_RUNNING_MERGE and expected==release["mergeSha"]
+                    and old_renewal and old_runtime==new_runtime and old_release.get("prNumber")==577
+                    and old_release.get("candidateSha")==G3_RUNNING_HEAD and old_release.get("mergeSha")==running
+                    and old_release.get("priorMergeSha")==G3_TRANSPORT_RECOVERY_BASE
+                    and old_release[G3_RENEWAL_FIELD].get("consentPrNumber")==579
+                    and old_release[G3_RENEWAL_FIELD].get("approvalHead")==G3_RUNNING_APPROVAL
+                    and old_release[G3_RENEWAL_FIELD]["statement"]["deadline"]=="2026-12-24T09:26:00.000Z"
+                    and canonical_digest(old_runtime)==canonical_digest(release.get("b00106Generation3Runtime")))
+                or (release["prNumber"]!=582 and running==G3_CONTINUATION_PRIOR["mergeSha"] and expected==release["mergeSha"]
                     and old_release is not None and old_release.get("mergeSha")==running and old_runtime is None)
                 or (running==G3_TRANSPORT_RECOVERY_BASE and expected==release["mergeSha"]
                     and release.get("priorMergeSha")==running and old_renewal and old_runtime==new_runtime

@@ -86,6 +86,20 @@ class RuntimePlanner(unittest.TestCase):
                 "reviewedReleaseHead":recovery["candidateSha"],"reviewedReleaseMerge":recovery["mergeSha"],
                 "transportRecovery":m.G3_TRANSPORT_RECOVERY_SCOPE}}
             self.assertEqual(m.validate_g3_renewal_release(recovery),historical)
+            def bound(number,head,merge,prior,consent,approval):
+                return {**recovery,"prNumber":number,"candidateSha":head,"mergeSha":merge,"priorMergeSha":prior,
+                    m.G3_RENEWAL_FIELD:{**renewal,"consentPrNumber":consent,"approvalHead":approval,
+                    "statement":{**recovery[m.G3_RENEWAL_FIELD]["statement"],"reviewedReleasePr":number,
+                    "reviewedReleaseHead":head,"reviewedReleaseMerge":merge,"deadline":"2026-12-24T09:26:00.000Z"}}}
+            live=bound(577,m.G3_RUNNING_HEAD,m.G3_RUNNING_MERGE,m.G3_TRANSPORT_RECOVERY_BASE,579,m.G3_RUNNING_APPROVAL)
+            nxt=bound(582,"d"*40,"e"*40,m.G3_RUNNING_MERGE,583,"c"*40)
+            def transition(old,new):
+                return m.g3_lane_transition({**target,**m.g3_renewal_env_pins(old)},{**target,**m.g3_renewal_env_pins(new)},
+                    None,None,historical,historical,old,new,old["mergeSha"],new["mergeSha"])
+            self.assertEqual(transition(live,nxt),m.G3_RENEWAL_KEYS)
+            with self.assertRaises(m.Hold):transition(recovery,nxt)
+            with self.assertRaises(m.Hold):transition(live,{**nxt,"priorMergeSha":m.G3_FORWARD_BASE})
+            with self.assertRaises(m.Hold):transition(live,bound(582,"d"*40,"e"*40,m.G3_RUNNING_MERGE,583,m.G3_RUNNING_APPROVAL))
             recovery_target={**target,**m.g3_renewal_env_pins(recovery)}
             m.g3_runtime_env(recovery_target,historical,recovery)
             self.assertEqual(m.g3_lane_transition(previous_target,recovery_target,None,None,historical,historical,previous,recovery,
