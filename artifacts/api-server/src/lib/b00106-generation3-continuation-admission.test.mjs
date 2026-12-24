@@ -170,3 +170,32 @@ test('fresh separate renewal binds immutable old receipt and rejects expiry, sub
  assert.throws(()=>buildGeneration3ContinuationAdmission({...v,review:old}),/REVIEW/);
  assert.throws(()=>inspectPersistedGeneration3ContinuationReceipt(p.receipt,old,v.custody.exclusionSha256),/PERSISTED_RECEIPT_CHANGED/);
 });
+
+import {assertGeneration3PairBinding,readB00106Generation3ContinuationPair} from './b00106-successor-checkpoint-client.mjs';
+import {readAuthenticatedGeneration3ContinuationPair} from '../../../../scripts/dev/b00106-generation3-continuation-admission-root.mjs';
+test('paired IPC is fixed, bounded, default off and refuses injected snapshots',async()=>{
+ assert.equal(checkpointBodyLimit('/v1/generation3-continuation-pair'),32768);
+ assert.equal(checkpointBodyLimit('/v1/generation3-continuation-pair?x'),8192);
+ for(const read of [readAuthenticatedGeneration3ContinuationPair,readB00106Generation3ContinuationPair]){
+  await assert.rejects(read(),/DEFAULT_OFF/);
+  await assert.rejects(read(fixture()),/DEFAULT_OFF/);
+ }
+});
+test('26.123s refresh keeps only immutable receipt, fresh pair rejects mixed state and custody',()=>{
+ const input=fixture(),before=buildGeneration3ContinuationAdmission(input);
+ const later=now+26123;
+ assert.throws(()=>inspectGeneration3ContinuationAdmission(before,input.review,later),/NATIVE_PRIOR_CLAIM/);
+ input.native.priorClaim.observedAt=stamp(26023);
+ const after=buildGeneration3ContinuationAdmission({...input,now:later});
+ assert.equal(before.receiptSha256,after.receiptSha256);
+ const checkpoint={state:{status:'RUNNING',eventCount:2,observedAt:after.observedAt,successorId:s.successorId,
+  reservationSha256:s.reservationSha256,receiptId:s.reservationReceiptId},custody:after.custody};
+ assertGeneration3PairBinding(checkpoint,inspectGeneration3ContinuationAdmission(after,input.review,later));
+ assert.throws(()=>assertGeneration3PairBinding(checkpoint,before),/PAIR_CHANGED/);
+ for(const delta of [{eventCount:4},{physicalEventCount:4},{status:'FAILED'},{receiptId:randomUUID()},
+  {successorId:randomUUID()},{reservationSha256:h},{observedAt:stamp(26022)}]){
+  assert.throws(()=>assertGeneration3PairBinding({...checkpoint,state:{...checkpoint.state,...delta}},after),/PAIR_CHANGED/);
+ }
+ assert.throws(()=>assertGeneration3PairBinding({...checkpoint,custody:{...after.custody,currentObservationSha256:'b'.repeat(64)}},after),/PAIR_CHANGED/);
+ assert.throws(()=>inspectGeneration3ContinuationAdmission(after,input.review,later+15001),/NATIVE_PRIOR_CLAIM/);
+});

@@ -6,7 +6,7 @@ import {generation3ContinuationReviewSettings,generation3ContinuationRenewalSett
 import {isGeneration3RuntimeEnabled} from './b00106-generation3-runtime-gate.mjs';
 import {connectGeneration3RuntimeWriter} from './b00106-generation3-runtime-db.mjs';
 import {createGeneration3LifecycleRuntime} from './b00106-successor-lifecycle.mjs';
-import {readB00106Generation3OperationalCheckpoint,readAdmittedGeneration3Renewal,readB00106Generation3ReceiverProof,readB00106Generation3ContinuationAdmission} from './b00106-successor-checkpoint-client.mjs';
+import {readB00106Generation3OperationalCheckpoint,readAdmittedGeneration3Renewal,readB00106Generation3ReceiverProof,readB00106Generation3ContinuationPair} from './b00106-successor-checkpoint-client.mjs';
 import {validateSuccessorRuntimeInput} from './b00106-successor-runtime.mjs';
 const data=Object.freeze({failure:'recordFailure',plan:'recordSolution',result:'recordResult'});
 const empty=Object.freeze({preflight:'preflight','claim-initial':'claimInitial','claim-remedial':'claimRemedial'});
@@ -50,12 +50,13 @@ async function execute(action,input){
  try{
   writer=await connectGeneration3RuntimeWriter();
   const receipt=action==='complete'?await readB00106Generation3ReceiverProof():null;
-  const a=await readB00106Generation3OperationalCheckpoint();requireGeneration3RepairReservation(a.reservation);
+  const pair=action===continuation?await readB00106Generation3ContinuationPair():null;
+  const a=pair?pair.checkpoint:await readB00106Generation3OperationalCheckpoint();
+  requireGeneration3RepairReservation(a.reservation);
   const runtime=createGeneration3LifecycleRuntime({client:writer,authority:a});
   if(action===continuation){
    if(a.state.status!=='RUNNING'||a.state.eventCount!==2||a.state.physicalEventCount!==undefined)deny('CONTINUATION_PHASE');
-   const admission=await readB00106Generation3ContinuationAdmission();
-   return await runtime.continueInitialNoEffectLive(admission);
+   return await runtime.continueInitialNoEffectLive(pair.admission);
   }
   if(action==='complete')return await runtime.complete(receipt);
   if(Object.hasOwn(data,action))return await runtime[data[action]](input);
