@@ -215,11 +215,13 @@ test('spent #587 stays HOLD across missing journals, concurrent calls and change
  let effects=0;
  const unexpected=()=>{effects++;throw Error('unexpected write or delivery')};
  for(const found of [true,false]){
-  const store={readEntry:async()=>({found,value:{version:1}}),write:unexpected,writeState:unexpected};
-  const calls=Array.from({length:6},()=>reconcileGeneration3TransportLocked({
+  const store={readEntry:unexpected,write:unexpected,writeState:unexpected};
+  const calls=Array.from({length:6},()=>assert.rejects(reconcileGeneration3TransportLocked({
    store,originalJournal:{steps:{}},request:unexpected,writeHandoff:unexpected,buildBase:unexpected,
-   review:{approvalHead:randomUUID()},requestId:randomUUID()}));
-  for(const result of await Promise.all(calls)){
+   review:{approvalHead:randomUUID()},requestId:randomUUID()}),/TRANSPORT_RECOVERY_AUTHENTICATED_REQUIRED/));
+  await Promise.all(calls);
+  {
+   const result=classifySpentRecovery(found?{stateHash:'changed',intentHash:'changed',recoveryHash:'changed'}:{});
    assert.equal(result.reason,'RECOVERY_EVIDENCE_MISSING_OR_CHANGED');
    assert.equal(result.remainingAttempts,0);
    assert.equal(result.decision,'HOLD');

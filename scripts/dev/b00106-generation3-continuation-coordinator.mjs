@@ -77,7 +77,7 @@ export async function continueGeneration3TransportLocked({store,originalJournal,
   Object.keys(s).some(k=>!['reserve','claim-initial','handoff-initial'].includes(k)))deny('TRANSPORT_ORIGINAL_JOURNAL');
  const binding={journalSha256:evidenceHash(originalJournal),reservationSha256:r.reservationSha256,receiptId:r.receiptId};
  if(evidenceHash(canonicalJson(originalJournal)+'\n')===spentStateDigest)
-  return reconcileGeneration3TransportLocked({store,originalJournal});
+  return inspectSpentArchive({store,originalJournal});
  const checked=async()=>{
   const v=await request('continuation-readback');
   if(v?.fixtureOnly!==false||v.independentDbAuthenticated!==true||v.rootCustodyVerified!==true||
@@ -157,7 +157,12 @@ async function readApprovedRecoveryEntry({store,originalJournal,review,now=Date.
 
 // The coordinator already holds the store lock. Read only the two fixed
 // sidecars. Absence, drift or a new approval cannot reset the attempt budget.
-export async function reconcileGeneration3TransportLocked({store,originalJournal}={}){
+export async function reconcileGeneration3TransportLocked({store,originalJournal,review,now=Date.now}={}){
+ requireAuthenticatedGeneration3TransportRecovery(review,now());
+ return inspectSpentArchive({store,originalJournal});
+}
+
+async function inspectSpentArchive({store,originalJournal}){
  const digest=value=>evidenceHash(canonicalJson(value)+'\n');
  const read=async name=>{
   const entry=await store.readEntry(name);
