@@ -559,7 +559,7 @@ jobs:
           bash -n scripts/dev/test-gpt02-preparer-guarded-migration-isolated.sh
           bash scripts/dev/test-gpt02-preparer-guarded-migration-isolated.sh
           node --test scripts/dev/gpt02-preparer-dedicated-login-readonly.test.mjs
-          node --test scripts/dev/gpt02-reusable-preparer/contract.test.mjs
+          node --test scripts/dev/gpt02-reusable-preparer/contract.test.mjs scripts/dev/gpt02-reusable-preparer/supervisor-render.test.mjs
           docker image inspect postgres:17-alpine >/dev/null 2>&1 || docker pull postgres:17-alpine
           python3 scripts/dev/gpt02-reusable-preparer/test_ledger_isolated.py
       - name: Reject mismatched future Core preparation and signed Hub/Core proof
