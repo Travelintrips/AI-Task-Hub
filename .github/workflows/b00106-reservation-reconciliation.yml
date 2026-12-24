@@ -1,0 +1,35 @@
+name: B00106 isolated reservation reconciliation
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'docs/ops/b00106-589-reconciliation.json'
+      - 'scripts/dev/b00106-generation3-reservation-reconciliation*'
+      - '.github/workflows/b00106-reservation-reconciliation.yml'
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify observer projections and existing safeguards
+        env:
+          NODE_ENV: test
+          APP_ENV: development
+        run: |
+          node --experimental-vm-modules scripts/dev/b00106-generation3-reservation-reconciliation-reader.smoke.mjs
+          node --test scripts/dev/b00106-generation3-reservation-reconciliation-reader.test.mjs scripts/dev/b00106-generation3-reservation-reconciliation.test.mjs \
+            scripts/dev/b00106-generation3-continuation-coordinator.test.mjs \
+            artifacts/api-server/src/lib/b00106-generation3-continuation-history.test.mjs \
+            artifacts/api-server/src/lib/b00106-generation3-continuation-admission.test.mjs
+      - name: Exercise concurrent and delayed requests in a disposable PostgreSQL model
+        run: |
+          docker pull postgres:17-alpine
+          sh scripts/dev/b00106-generation3-reservation-reconciliation-pg17.sh
