@@ -109,14 +109,19 @@ export const G3_TRANSPORT_RECOVERY_SCOPE=Object.freeze({
 });
 
 const renewalHours=4*60*60*1000;
+const forwardBase='f52de22839e7a400b0083b05486c42f342602746';
+const forwardExcluded=[forwardBase,'885bc464e850de11280624c7b61c61d205c0b1fb','48dd6cda66bf7ec93abf1fe5a256eddd3d11647f','c0832ebe828ff3f6e574a74db25f2e28376613de'];
 const authenticatedRenewalReviews=new WeakSet();
 const exactTime=x=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString()===x;
 export function generation3ContinuationRenewalStatement({release,deadline}={}){
- const recovery=release?.baseSha===G3_TRANSPORT_RECOVERY_BASE;
+ const forward=release?.prNumber===582;
+ const recovery=forward||release?.baseSha===G3_TRANSPORT_RECOVERY_BASE;
  if(!Number.isSafeInteger(release?.prNumber)||release.prNumber<=G3_CONTINUATION_PR||
  (recovery?release.prNumber<=576:release.prNumber!==575)||
  !sha(release.candidateSha)||!sha(release.mergeSha)||release.candidateSha===release.mergeSha||
- ![renewalBase,G3_TRANSPORT_RECOVERY_BASE].includes(release.baseSha)||[renewalBase,G3_TRANSPORT_RECOVERY_BASE,G3_REPAIR.priorHead,G3_REPAIR.priorMerge].some(x=>x===release.candidateSha||x===release.mergeSha)||
+ (forward?release.baseSha!==forwardBase||forwardExcluded.some(x=>x===release.candidateSha||x===release.mergeSha):
+ ![renewalBase,G3_TRANSPORT_RECOVERY_BASE].includes(release.baseSha))||
+ [renewalBase,G3_TRANSPORT_RECOVERY_BASE,G3_REPAIR.priorHead,G3_REPAIR.priorMerge].some(x=>x===release.candidateSha||x===release.mergeSha)||
  !exactTime(deadline)||Date.parse(deadline)<=Date.parse(G3_REPAIR.deadline))deny('RENEWAL_STATEMENT');
  return Object.freeze({kind:'CST_DEV_B00106_G3_CONTINUATION_RENEWAL_V1',environment:'CST-DEV',
  successorId:G3_REPAIR.successorId,reservationReceiptId:G3_REPAIR.receiptId,reservationSha256:G3_REPAIR.reservationSha256,
@@ -131,6 +136,7 @@ export function inspectGeneration3ContinuationRenewal({release,deadline,prNumber
  const statement=generation3ContinuationRenewalStatement({release,deadline}),until=Date.parse(deadline);
  if(!Number.isFinite(now)||now<Date.parse(G3_REPAIR.deadline)||until<=now||until>now+renewalHours||
  !Number.isSafeInteger(prNumber)||prNumber<=release.prNumber||!sha(approvalHead)||
+ (release.prNumber===582&&forwardExcluded.includes(approvalHead))||
  [release.candidateSha,release.mergeSha,renewalBase,G3_REPAIR.consentHead].includes(approvalHead)||
  pr?.number!==prNumber||pr.state!=='open'||pr.draft!==false||pr.merged!==false||
  pr.title!==G3_CONTINUATION_RENEWAL_TITLE||pr.body!==G3_CONTINUATION_RENEWAL_BODY||pr.changed_files!==1||
@@ -175,7 +181,7 @@ export function generation3ContinuationRenewalSettings(e){
  [candidateSha,mergeSha,renewalBase,G3_REPAIR.consentHead].includes(approvalHead)||
  generation3ContinuationReviewSettings(e)?.prNumber!==G3_CONTINUATION_PR||
  e.B00106_GENERATION3_CONTINUATION_REVIEW_HEAD!=='9d2e56791cd4286fe483b491f9ebae2f3ad3e084'||e.B00106_GENERATION3_CONTINUATION_REVIEW_MERGE!==renewalBase)return false;
- const release={prNumber:Number(releasePr),candidateSha,mergeSha,baseSha:Number(releasePr)>576?G3_TRANSPORT_RECOVERY_BASE:renewalBase};
+ const release={prNumber:Number(releasePr),candidateSha,mergeSha,baseSha:Number(releasePr)===582?forwardBase:Number(releasePr)>576?G3_TRANSPORT_RECOVERY_BASE:renewalBase};
  try{generation3ContinuationRenewalStatement({release,deadline});}catch{return false;}
  return Object.freeze({release:Object.freeze(release),prNumber:Number(consentPr),approvalHead,deadline});
 }

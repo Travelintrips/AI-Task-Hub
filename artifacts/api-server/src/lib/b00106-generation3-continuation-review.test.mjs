@@ -99,6 +99,10 @@ test('recovery requires a separately approved release scope; structural lookalik
   deadline='2026-12-23T22:00:00.000Z';
  const statement=generation3ContinuationRenewalStatement({release,deadline});
  assert.deepEqual(statement.transportRecovery,G3_TRANSPORT_RECOVERY_SCOPE);
+ const forward={...release,prNumber:582,baseSha:'f52de22839e7a400b0083b05486c42f342602746'};
+ assert.deepEqual(generation3ContinuationRenewalStatement({release:forward,deadline}),{...statement,reviewedReleasePr:582});
+ for(const baseSha of [G3_TRANSPORT_RECOVERY_BASE,'885bc464e850de11280624c7b61c61d205c0b1fb'])
+  assert.throws(()=>generation3ContinuationRenewalStatement({release:{...forward,baseSha},deadline}),/RENEWAL_STATEMENT/);
  assert.equal(statement.maxAdditionalReservations,0);assert.equal(statement.maxNoEffectContinuations,1);
  assert.throws(()=>generation3ContinuationRenewalStatement({release:{...release,prNumber:575},deadline}),/RENEWAL_STATEMENT/);
  assert.throws(()=>generation3ContinuationRenewalStatement({release:{...release,baseSha:'9816e9d72b9813dc452719fbd2d628a772f7415e'},deadline}),/RENEWAL_STATEMENT/);
