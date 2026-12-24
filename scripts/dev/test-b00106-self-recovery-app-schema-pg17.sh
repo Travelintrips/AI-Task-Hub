@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Disposable PostgreSQL only, never a supplied DSN, container or DEV host.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+c="b00106-app-schema-qa-$$-$RANDOM"
+trap 'docker rm -f "$c" >/dev/null 2>&1 || true' EXIT
+docker run --pull never --detach --name "$c" --network none \
+  --memory 512m --cpus 1 --pids-limit 128 \
+  --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=256m \
+  -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=b00106_refresh_qa \
+  postgres:17-alpine >/dev/null
+ready=false
+for i in $(seq 1 40); do
+  if docker exec "$c" pg_isready -U postgres -d b00106_refresh_qa >/dev/null 2>&1; then ready=true; break; fi
+  sleep 1
+done
+test "$ready" = true
+test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$c")" = none
+# Reuse only schema and seed statements from the existing fixture. Do not
+# execute its prior test cases, atomic reservation writer, or any DEV route.
+{
+  sed -n '/^CREATE ROLE /p' scripts/tests/b00106-refresh-consumption-setup.sql
+  cat supabase/migrations/20261013154257_ai_task_unified_job_registry.sql
+  sed -n '/^GRANT USAGE /p; /^CREATE TABLE ai_task_bridge.b00106_recovery_otp_/p; /^INSERT INTO ai_task_bridge.b00106_recovery_otp_/p; /^SET cst\./p' scripts/tests/b00106-refresh-consumption-setup.sql
+  echo "INSERT INTO ai_task_bridge.jobs(id,status,source,external_id,idempotency_key,title) VALUES ('978fd789-c82f-487a-8a6c-ba5039f0bf5c','BLOCKED','OPENCLAW','qa-parent','qa-parent','synthetic'),('279452c5-0ba9-4ddc-8666-b4bd6aa58819','FAILED','OPENCLAW','qa-archive','qa-archive','synthetic');"
+  echo "INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender) SELECT '978fd789-c82f-487a-8a6c-ba5039f0bf5c','parent-'||n,'QA','fixture' FROM generate_series(1,13)n; INSERT INTO ai_task_bridge.job_events(job_id,event_id,kind,sender) SELECT '279452c5-0ba9-4ddc-8666-b4bd6aa58819','archive-'||n,'QA','fixture' FROM generate_series(1,3)n;"
+  cat scripts/dev/b00106-refresh-consumption-cstdev-review-apply.sql scripts/dev/b00106-refresh-consumption-v2-cstdev-review-apply.sql
+  sed '/^DO \$cases\$/,$d' scripts/tests/b00106-refresh-consumption-v2-assert.sql | sed 's/999/549/g' | sed "s/jobs(id,status) VALUES('6e65c1b6-1881-4d1d-9804-ad9a188bfe0a','BLOCKED')/jobs(id,status,source,external_id,idempotency_key,title) VALUES('6e65c1b6-1881-4d1d-9804-ad9a188bfe0a','BLOCKED','OPENCLAW','b00106-successor-replacement-v1:279452c5-0ba9-4ddc-8666-b4bd6aa58819:6e65c1b6-1881-4d1d-9804-ad9a188bfe0a','b00106-successor-replacement-v1:279452c5-0ba9-4ddc-8666-b4bd6aa58819','synthetic R11')/"
+  echo "SELECT pg_temp.v2_pair('CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V2','CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V2',clock_timestamp()-interval '3 hours',clock_timestamp()+interval '30 minutes');"
+  cat scripts/dev/b00106-generation3-ledger-schema.fixture.sql
+  cat scripts/tests/b00106-self-recovery-app-schema-qa.sql
+} | docker exec -i "$c" psql -X -v ON_ERROR_STOP=1 -U postgres -d b00106_refresh_qa
