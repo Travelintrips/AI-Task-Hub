@@ -628,7 +628,7 @@ G3_TRANSPORT_RECOVERY_SCOPE = {
 
 # Git parent #580 differs from the deployed predecessor #577.
 G3_FORWARD_BASE="f52de22839e7a400b0083b05486c42f342602746"
-G3_FORWARD_BASES={582:G3_FORWARD_BASE,584:"a4f69db528305b4c148f9e6c184a1195c7db4d2b"}
+G3_FORWARD_BASES={582:G3_FORWARD_BASE,584:"a4f69db528305b4c148f9e6c184a1195c7db4d2b",586:"cb64cb053b516cc3a4b0065386e264f07401a77b"}
 G3_RUNNING_MERGE="885bc464e850de11280624c7b61c61d205c0b1fb"
 G3_RUNNING_HEAD="48dd6cda66bf7ec93abf1fe5a256eddd3d11647f"
 G3_RUNNING_APPROVAL="c0832ebe828ff3f6e574a74db25f2e28376613de"
@@ -643,7 +643,7 @@ def validate_g3_renewal_release(release):
             and type(r["consentPrNumber"]) is int and r["consentPrNumber"]>release["prNumber"]
             and all(isinstance(x,str) and SHA.fullmatch(x) for x in
                 (r["approvalHead"],release.get("candidateSha"),release.get("mergeSha")))
-            and (release.get("priorMergeSha")==G3_RUNNING_MERGE and
+            and (release.get("priorMergeSha")== (G3_TRANSPORT_RECOVERY_BASE if release["prNumber"]==586 else G3_RUNNING_MERGE) and
                  {r["approvalHead"],release["candidateSha"],release["mergeSha"]}.isdisjoint(
                      {*G3_FORWARD_BASES.values(),"ceb20a109cc97f9ab5f9ea391e536e584f6363a3","10c667ccfb52746e11258b7de6f9bc5bd71f1f1e",G3_RUNNING_HEAD,G3_RUNNING_APPROVAL,G3_TRANSPORT_RECOVERY_BASE})
                  if forward else release.get("priorMergeSha") in (G3_CONTINUATION_PRIOR["mergeSha"],G3_TRANSPORT_RECOVERY_BASE))
@@ -895,7 +895,7 @@ def g3_lane_transition(before, after, old_obs, new_obs, old_runtime, new_runtime
     if renewal:
         validate_g3_renewal_release(release)
         require(new_runtime is not None and ((running==expected and old_release==release and old_runtime==new_runtime)
-                or (release["prNumber"] in G3_FORWARD_BASES and running==G3_RUNNING_MERGE and expected==release["mergeSha"]
+                or (release["prNumber"] in G3_FORWARD_BASES and release["prNumber"]!=586 and running==G3_RUNNING_MERGE and expected==release["mergeSha"]
                     and old_renewal and old_runtime==new_runtime and old_release.get("prNumber")==577
                     and old_release.get("candidateSha")==G3_RUNNING_HEAD and old_release.get("mergeSha")==running
                     and old_release.get("priorMergeSha")==G3_TRANSPORT_RECOVERY_BASE

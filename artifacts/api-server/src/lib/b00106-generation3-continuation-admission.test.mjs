@@ -119,7 +119,7 @@ test('fresh separate renewal binds immutable old receipt and rejects expiry, sub
  const renewal={...core,proofSha256:evidenceHash(core),githubReadAuthenticated:true,...grants};
  v.review={...v.review,candidateSha:'9d2e56791cd4286fe483b491f9ebae2f3ad3e084',mergeSha:release.baseSha,renewal};
  const {continuationRenewalBinding}=await import('./b00106-generation3-continuation-admission.mjs');
- for(const [prNumber,baseSha] of [[582,'f52de22839e7a400b0083b05486c42f342602746'],[584,'a4f69db528305b4c148f9e6c184a1195c7db4d2b']]){
+ for(const [prNumber,baseSha] of [[582,'f52de22839e7a400b0083b05486c42f342602746'],[584,'a4f69db528305b4c148f9e6c184a1195c7db4d2b'],[586,'cb64cb053b516cc3a4b0065386e264f07401a77b']]){
   const src={...release,prNumber,baseSha};
   const st=generation3ContinuationRenewalStatement({release:src,deadline:statement.deadline});
   const data={...core,prNumber:prNumber+1,statement:st,artifactSha256:evidenceHash(canonicalJson(st)+'\n')};
