@@ -4,11 +4,24 @@ cd "$(dirname "$0")/../.."
 c="b00106-refresh-v2-qa-$$-$RANDOM"
 trap 'docker rm -f "$c" >/dev/null 2>&1 || true' EXIT
 docker run --detach --name "$c" --network none --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=256m -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=b00106_refresh_qa postgres:17-alpine >/dev/null
+# The image runs a temporary socket server during init. Wait for the
+# final postgres process as PID 1 and a working connection to our database.
+ready=false
 for i in $(seq 1 40); do
- if docker exec "$c" pg_isready -U postgres -d b00106_refresh_qa >/dev/null 2>&1; then break; fi
+ if docker exec "$c" sh -ec '
+  test "$(cat /proc/1/comm)" = postgres
+  exec psql -X -w -U postgres -d b00106_refresh_qa -v ON_ERROR_STOP=1 -Atqc "SELECT 1"
+ ' >/dev/null 2>&1; then
+  ready=true
+  break
+ fi
  sleep 1
 done
-docker exec "$c" pg_isready -U postgres -d b00106_refresh_qa
+if [[ "$ready" != true ]]; then
+ echo "PG17 QA final server unavailable after 40 checks" >&2
+ docker logs --tail 25 "$c" >&2 || true
+ exit 2
+fi
 if [[ "${1:-}" == "--legacy-trigger" ]]; then
  {
   cat scripts/tests/b00106-refresh-consumption-setup.sql
