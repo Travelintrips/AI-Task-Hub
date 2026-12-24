@@ -5,8 +5,8 @@ HERE=pathlib.Path(__file__).resolve().parent
 import render
 NAME='task200-relock-fixture-'+uuid.uuid4().hex[:12]
 def run(args,**kw): return subprocess.run(args,text=True,capture_output=True,**kw)
-def sql(s,fail=None):
-    p=run(['docker','exec','-i',NAME,'psql','-X','-Atq','-v','ON_ERROR_STOP=1','-U','postgres'],input=s)
+def sql(s,fail=None,user='postgres'):
+    p=run(['docker','exec','-i',NAME,'psql','-X','-Atq','-v','ON_ERROR_STOP=1','-U',user,'-d','postgres'],input=s)
     if fail: assert p.returncode!=0 and fail in p.stderr,(p.stdout,p.stderr)
     else: assert p.returncode==0,(p.stdout,p.stderr)
     return p.stdout.strip()
@@ -68,8 +68,24 @@ RESET ROLE;
 """+oldguard+""";
 REVOKE ALL ON FUNCTION gpt02_guard.relock_task183_preparer() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION gpt02_guard.relock_task183_preparer() TO dev_gpt02_relock_catalog_auditor;""")
+    # Mirror hosted non-superuser migration authority: inherited existing owner
+    # privileges, no SET ROLE, and existing relock/catalog/table permissions.
+    sql("""CREATE ROLE cst_migrator LOGIN NOSUPERUSER CREATEROLE BYPASSRLS NOINHERIT;
+GRANT gpt02_core_prep_owner TO cst_migrator WITH ADMIN FALSE, SET FALSE, INHERIT TRUE;
+GRANT gpt02_core_prep_login TO cst_migrator WITH ADMIN TRUE, SET FALSE, INHERIT FALSE;
+GRANT USAGE,CREATE ON SCHEMA gpt02_guard TO cst_migrator;
+GRANT SELECT ON pg_catalog.pg_authid TO cst_migrator;
+GRANT SELECT ON public.ai_tasks,public.audit_logs,public.ai_execution_jobs,gpt02_stage.core_preparations TO cst_migrator;
+ALTER FUNCTION gpt02_guard.relock_task183_preparer() OWNER TO cst_migrator;""")
+    assert sql("SELECT pg_has_role(current_user,'gpt02_core_prep_owner','USAGE'),pg_has_role(current_user,'gpt02_core_prep_owner','SET'),rolsuper FROM pg_roles WHERE rolname=current_user;",user='cst_migrator')=='t|f|f'
+    # Substitute only the fixture admin identity and expected ACL grantor.
+    def for_fixture(s):
+        return s.replace("current_user <> 'postgres' OR session_user <> 'postgres'","current_user <> 'cst_migrator' OR session_user <> 'cst_migrator'").replace("pg_get_userbyid(p.proowner)<>'postgres'","pg_get_userbyid(p.proowner)<>'cst_migrator'").replace("{postgres=X/postgres,dev_gpt02_relock_catalog_auditor=X/postgres}","{cst_migrator=X/cst_migrator,dev_gpt02_relock_catalog_auditor=X/cst_migrator}")
+    apply,reverse=for_fixture(apply),for_fixture(reverse)
+    def migrate(s,fail=None): return sql(s,fail,user='cst_migrator')
+    assert 'SET LOCAL ROLE' not in apply and 'SET LOCAL ROLE' not in reverse
     # Actual source pair must deny missing audit before touching either definition.
-    sql(apply,'TASK200_PAIR_AUDIT_OR_TASK_DRIFT')
+    migrate(apply,'TASK200_PAIR_AUDIT_OR_TASK_DRIFT')
     assert sql("SELECT encode(sha256(convert_to(pg_get_functiondef('gpt02_guard.relock_task183_preparer()'::regprocedure),'UTF8')),'hex');")==render.OLD_GUARD
     # One fixture-only substitution: synthetic audit text hash. Wrapper itself
     # stays exact because no preparation RPC is invoked in this test.
@@ -77,14 +93,14 @@ GRANT EXECUTE ON FUNCTION gpt02_guard.relock_task183_preparer() TO dev_gpt02_rel
     sql("""INSERT INTO public.ai_tasks VALUES(200,'default','manual','new_inquiry',5,'fixture instruction');
 INSERT INTO public.audit_logs VALUES(2672,'default','200','gpt02_task200_instruction_format_normalized','{"actorIdentity":{"role":"super_admin"},"operatorApprovalGranted":false,"dispatchPermitted":false,"commandDispatched":false,"description":"fixture instruction"}');""")
     # Only change the audit gate, not the wrapper definition or its pins.
-    prefix,rest=apply.split('SET LOCAL ROLE gpt02_core_prep_owner;',1)
-    sql(prefix.replace('e8196024656bac13c4a680bb7bcd5b7804b7398c373f0b9643ea88fe64e97218',synthetic)+'SET LOCAL ROLE gpt02_core_prep_owner;'+rest)
+    prefix,rest=apply.split('$audit_gate$;\n',1)
+    migrate(prefix.replace('e8196024656bac13c4a680bb7bcd5b7804b7398c373f0b9643ea88fe64e97218',synthetic)+'$audit_gate$;\n'+rest)
     assert sql("SELECT encode(sha256(convert_to(pg_get_functiondef('gpt02_guard.relock_task183_preparer()'::regprocedure),'UTF8')),'hex');")==render.NEW_GUARD
-    sql(reverse)
+    migrate(reverse)
     assert sql("SELECT encode(sha256(convert_to(pg_get_functiondef('gpt02_guard.relock_task183_preparer()'::regprocedure),'UTF8')),'hex');")==render.OLD_GUARD
     # Install paired candidate again and test exact relock guard's fail-closed
     # behavior with a mismatched synthetic internal function.
-    sql(prefix.replace('e8196024656bac13c4a680bb7bcd5b7804b7398c373f0b9643ea88fe64e97218',synthetic)+'SET LOCAL ROLE gpt02_core_prep_owner;'+rest)
+    migrate(prefix.replace('e8196024656bac13c4a680bb7bcd5b7804b7398c373f0b9643ea88fe64e97218',synthetic)+'$audit_gate$;\n'+rest)
     def lease():
         sql("DO $$ BEGIN EXECUTE format('ALTER ROLE gpt02_core_prep_login LOGIN PASSWORD %L CONNECTION LIMIT 1 VALID UNTIL %L','fixture-only',clock_timestamp()+interval '120 seconds'); END $$;")
     call="SET SESSION AUTHORIZATION dev_gpt02_relock_catalog_auditor; SELECT role_locked,sessions_remaining,canary_active,operational_active FROM gpt02_guard.relock_task183_preparer();"
@@ -98,6 +114,6 @@ INSERT INTO public.audit_logs VALUES(2672,'default','200','gpt02_task200_instruc
     sql("SET ROLE gpt02_core_prep_owner; COMMENT ON FUNCTION gpt02_stage.prepare_core_task(text,integer,text,text,text,text) IS 'GPT02 DEV prepare-only task 190';")
     assert sql(call)=='t|0|f|f'
     assert sql("SELECT NOT rolcanlogin AND rolconnlimit=0 AND rolpassword IS NULL FROM pg_authid WHERE rolname='gpt02_core_prep_login';")=='t'
-    print('PASS: exact paired forward/rollback, missing audit denial, exact guard rejects mismatched helper; synthetic helper positive Task200 lease, old binding forces relock')
+    print('PASS: non-superuser inherited authority (SET ROLE denied), exact paired forward/rollback, missing audit denial, exact guard rejects mismatched helper; synthetic helper positive Task200 lease, old binding forces relock')
 finally:
     p=run(['docker','rm','-f','-v',NAME]);assert p.returncode==0,p.stderr
