@@ -1,0 +1,32 @@
+name: B001-06 app schema QA (isolated only)
+on:
+  push:
+    branches: [test/b00106-self-recovery-app-schema]
+    paths:
+      - '.github/workflows/b00106-app-schema-qa.yml'
+      - 'scripts/dev/test-b00106-self-recovery-app-schema-pg17.sh'
+      - 'scripts/tests/b00106-self-recovery-app-schema-qa.sql'
+permissions:
+  contents: read
+jobs:
+  app-schema-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify new app-schema QA only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/test/b00106-self-recovery-app-schema
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash -n scripts/dev/test-b00106-self-recovery-app-schema-pg17.sh
+          docker pull postgres:17-alpine
+          docker image inspect --format '{{.Id}} {{join .RepoDigests " "}}' postgres:17-alpine
+          bash scripts/dev/test-b00106-self-recovery-app-schema-pg17.sh 2>&1 | tee "$RUNNER_TEMP/b00106-app-schema.log"
+          for i in 1 2 3 4 5 6; do grep -q "PASS $i " "$RUNNER_TEMP/b00106-app-schema.log"; done
+          grep -q 'B00106_APP_SCHEMA_QA_PASS_HOLD_NO_GRANTS' "$RUNNER_TEMP/b00106-app-schema.log"
+          test -z "$(docker ps -a --filter 'name=b00106-app-schema-qa-' --format '{{.Names}}')"
