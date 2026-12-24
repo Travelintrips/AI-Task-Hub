@@ -895,7 +895,7 @@ def g3_lane_transition(before, after, old_obs, new_obs, old_runtime, new_runtime
     if renewal:
         validate_g3_renewal_release(release)
         require(new_runtime is not None and ((running==expected and old_release==release and old_runtime==new_runtime)
-                or (release["prNumber"] in G3_FORWARD_BASES and running==G3_RUNNING_MERGE and expected==release["mergeSha"]
+                or (release["prNumber"] in G3_FORWARD_BASES and release["prNumber"]!=586 and running==G3_RUNNING_MERGE and expected==release["mergeSha"]
                     and old_renewal and old_runtime==new_runtime and old_release.get("prNumber")==577
                     and old_release.get("candidateSha")==G3_RUNNING_HEAD and old_release.get("mergeSha")==running
                     and old_release.get("priorMergeSha")==G3_TRANSPORT_RECOVERY_BASE
