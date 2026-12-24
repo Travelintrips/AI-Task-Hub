@@ -110,8 +110,8 @@ export const G3_TRANSPORT_RECOVERY_SCOPE=Object.freeze({
 
 const renewalHours=4*60*60*1000;
 const forwardBase='f52de22839e7a400b0083b05486c42f342602746';
-export const renewalForwardBase=pr=>pr===582?forwardBase:pr===584?'a4f69db528305b4c148f9e6c184a1195c7db4d2b':undefined;
-const forwardExcluded=[forwardBase,renewalForwardBase(584),'ceb20a109cc97f9ab5f9ea391e536e584f6363a3','10c667ccfb52746e11258b7de6f9bc5bd71f1f1e','885bc464e850de11280624c7b61c61d205c0b1fb','48dd6cda66bf7ec93abf1fe5a256eddd3d11647f','c0832ebe828ff3f6e574a74db25f2e28376613de'];
+export const renewalForwardBase=pr=>pr===582?forwardBase:pr===584?'a4f69db528305b4c148f9e6c184a1195c7db4d2b':pr===586?'cb64cb053b516cc3a4b0065386e264f07401a77b':undefined;
+const forwardExcluded=[forwardBase,renewalForwardBase(584),renewalForwardBase(586),'c86a0357232b487ed631e83342477529e2918d1a','32afd023535bb71991b5092319d83318f1a2015f','ceb20a109cc97f9ab5f9ea391e536e584f6363a3','10c667ccfb52746e11258b7de6f9bc5bd71f1f1e','885bc464e850de11280624c7b61c61d205c0b1fb','48dd6cda66bf7ec93abf1fe5a256eddd3d11647f','c0832ebe828ff3f6e574a74db25f2e28376613de'];
 const authenticatedRenewalReviews=new WeakSet();
 const exactTime=x=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString()===x;
 export function generation3ContinuationRenewalStatement({release,deadline}={}){
