@@ -7,7 +7,7 @@ import {
 import { getCompanyIdForWrite, requireAuth } from "../middleware/auth";
 import { logger } from "../lib/logger";
 import {
-  assessGpt02PreparationAdmission, assessGpt02HistoricalInstructionRepair,
+  assessGpt02PreparationAdmission, assessGpt02HistoricalInstructionRepair, assessGpt02Task200FormatRepair,
 } from "../lib/gpt02-preparation-admission.mjs";
 import { createCoreTaskPreparer } from "../lib/gpt02-core-task-preparation.mjs";
 import { assessGpt02PreparerCatalog } from "../lib/gpt02-preparer-readiness.mjs";
@@ -78,6 +78,7 @@ async function readPreparationFacts(
   return {
     preparation:assessGpt02PreparationAdmission(facts),
     historicalRepair:assessGpt02HistoricalInstructionRepair(facts),
+    task200FormatRepair:assessGpt02Task200FormatRepair(facts),
   };
 }
 
@@ -136,6 +137,7 @@ router.get("/ai-tasks/:id/gpt02-preparation-readiness", requireAuth,
     res.status(200).json({
       taskId,preparationEligible:facts.preparation.eligible,
       historicalRepairAvailable:facts.historicalRepair.eligible,
+       task200FormatRepairAvailable:facts.task200FormatRepair.eligible && hasRecentVerifiedGpt02DevGoogleOperator(req.user),
       featureEnabled,preparerRoleReady:catalog.catalogReady,
       dedicatedConnectionVerified,canRequestPreparation,
       reason,
@@ -343,6 +345,111 @@ router.post("/ai-tasks/:id/gpt02-replace-historical-reference", requireAuth,
     logger.warn({taskId,code:"GPT02_INSTRUCTION_REPAIR_UNAVAILABLE"},
       "Scoped GPT02 task instruction repair failed closed");
     res.status(503).json({error:"GPT02_INSTRUCTION_REPAIR_UNAVAILABLE",
+      updated:false,dispatchPermitted:false});
+  }
+});
+// Separate DEV-only format edit; no historical placeholder conversion or dispatch.
+router.post("/ai-tasks/:id/gpt02-normalize-task200-format", requireAuth,
+  async (req: Request, res: Response): Promise<void> => {
+  res.setHeader("Cache-Control", "no-store");
+  if (process.env.NODE_ENV!=="development" || process.env.APP_ENV!=="development") {
+    res.sendStatus(404);return;
+  }
+  if (req.user?.role!=="super_admin") {
+    res.status(403).json({error:"SUPER_ADMIN_REQUIRED",dispatchPermitted:false});return;
+  }
+  if (!hasRecentVerifiedGpt02DevGoogleOperator(req.user)) {
+    res.status(403).json({error:"GPT02_FRESH_GOOGLE_OPERATOR_REQUIRED",dispatchPermitted:false});
+    return;
+  }
+  try {
+    const origin=new URL(req.get("origin")??"");
+    if (origin.protocol!=="https:" || !req.get("host") || origin.host!==req.get("host")) {
+      res.status(403).json({error:"SAME_ORIGIN_REQUIRED",dispatchPermitted:false});return;
+    }
+  } catch {
+    res.status(403).json({error:"SAME_ORIGIN_REQUIRED",dispatchPermitted:false});return;
+  }
+  if (req.get("x-gpt02-intent")!=="normalize-task200-format" ||
+      !req.body || typeof req.body!=="object" || Array.isArray(req.body) ||
+      Object.keys(req.body).length!==1 || req.body.normalizeTask200Format!==true) {
+    res.status(400).json({error:"EXPLICIT_TASK200_FORMAT_INTENT_REQUIRED",dispatchPermitted:false});return;
+  }
+  const taskId=Number(req.params.id), companyId=getCompanyIdForWrite(req);
+  if (!Number.isSafeInteger(taskId) || taskId!==200 || companyId!=="default") {
+    res.status(400).json({error:"TASK200_DEV_SCOPE_REQUIRED",dispatchPermitted:false});return;
+  }
+  try {
+    const result=await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${companyId} || ':' || ${taskId}::text, 0))`);
+      const [task]=await tx.select({
+        id:aiTasksTable.id,companyId:aiTasksTable.companyId,status:aiTasksTable.status,
+        source:aiTasksTable.source,title:aiTasksTable.title,description:aiTasksTable.description,
+        assignedToId:aiTasksTable.assignedToId,assignedTo:aiTasksTable.assignedTo,
+      }).from(aiTasksTable)
+        .where(and(eq(aiTasksTable.id,taskId),eq(aiTasksTable.companyId,companyId))).limit(1);
+      const [member]=task?.assignedToId
+        ? await tx.select({id:teamMembersTable.id,name:teamMembersTable.name,isActive:teamMembersTable.isActive})
+          .from(teamMembersTable)
+          .where(and(eq(teamMembersTable.id,task.assignedToId),
+            eq(teamMembersTable.companyId,companyId))).limit(1)
+        : [];
+      const [audit]=await tx.select({
+        id:auditLogsTable.id,after:auditLogsTable.after,userEmail:auditLogsTable.userEmail,
+      }).from(auditLogsTable)
+        .where(and(eq(auditLogsTable.companyId,companyId),eq(auditLogsTable.entityId,taskId),
+          eq(auditLogsTable.action,"gpt02_pic_assigned")))
+        .orderBy(desc(auditLogsTable.createdAt),desc(auditLogsTable.id)).limit(1);
+      const existing=await tx.select({id:aiExecutionJobsTable.id}).from(aiExecutionJobsTable)
+        .where(and(eq(aiExecutionJobsTable.companyId,companyId),eq(aiExecutionJobsTable.taskId,taskId)))
+        .limit(1);
+      const accepted=assessGpt02Task200FormatRepair({
+        task:task??null,member:member??null,audit:audit??null,
+        actor:req.user ? {id:req.user.id,email:req.user.email,role:req.user.role} : null,
+        companyId,existingExecutionCount:existing.length,
+      });
+      if (!accepted.eligible || !accepted.title || !accepted.description || !task)
+        return {updated:false,reason:accepted.reason};
+      const [updated]=await tx.update(aiTasksTable)
+        .set({description:accepted.description})
+        .where(and(eq(aiTasksTable.id,taskId),eq(aiTasksTable.companyId,companyId),
+          eq(aiTasksTable.title,task.title),
+          eq(aiTasksTable.description,task.description ?? ""),
+          eq(aiTasksTable.status,"new_inquiry"),
+           eq(aiTasksTable.source,"manual"),
+          eq(aiTasksTable.assignedToId,task.assignedToId!),
+           eq(aiTasksTable.assignedTo,task.assignedTo!)))
+        .returning({id:aiTasksTable.id});
+      if (!updated)return {updated:false,reason:"TASK_MODIFIED_CONCURRENTLY"};
+      await tx.insert(auditLogsTable).values({
+        action:"gpt02_task200_instruction_format_normalized",module:"ai_tasks",
+        // Legacy audit_logs.user_id is INTEGER while Google Super Admin IDs
+        // are text subjects. Never coerce the subject to a numeric FK.
+        // Preserve the verified acting identity in the immutable audit body.
+        entityType:"ai_task",entityId:taskId,companyId,userId:null,
+        userEmail:req.user!.email,userName:req.user!.name,
+        before:JSON.stringify({title:task.title,description:task.description}),
+        after:JSON.stringify({
+          actorIdentity:{version:1,id:String(req.user!.id),
+            email:req.user!.email.trim().toLowerCase(),role:"super_admin"},
+          title:accepted.title,description:accepted.description,
+          picAssignmentAuditId:accepted.auditId,operatorApprovalGranted:false,
+          dispatchPermitted:false,commandDispatched:false,
+        }),
+      });
+      return {updated:true,reason:"TASK200_FORMAT_NORMALIZED",
+        taskId,title:accepted.title,description:accepted.description,
+        prepared:false,operatorApprovalGranted:false,dispatchPermitted:false,
+        commandDispatched:false};
+    });
+    if (!result.updated) {
+      res.status(409).json({error:result.reason,updated:false,dispatchPermitted:false});return;
+    }
+    res.status(200).json(result);
+  } catch {
+    logger.warn({taskId,code:"GPT02_TASK200_FORMAT_REPAIR_UNAVAILABLE"},
+      "Scoped Task #200 format repair failed closed");
+    res.status(503).json({error:"GPT02_TASK200_FORMAT_REPAIR_UNAVAILABLE",
       updated:false,dispatchPermitted:false});
   }
 });

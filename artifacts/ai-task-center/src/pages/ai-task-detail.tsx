@@ -705,6 +705,7 @@ export default function AiTaskDetail() {
   const { data: gpt02PreparationReadiness, error: gpt02PreparationReadinessError,
     isFetching: gpt02PreparationReadinessFetching } = useQuery<{
       taskId:number;preparationEligible:boolean;historicalRepairAvailable:boolean;
+      task200FormatRepairAvailable?:boolean;
       featureEnabled:boolean;canRequestPreparation:boolean;reason:string;
       preparerRoleReady:boolean;dedicatedConnectionVerified:boolean;
       readOnly:true;commandDispatched:false;operatorApprovalGranted:false;
@@ -938,6 +939,22 @@ export default function AiTaskDetail() {
     onError: (err: Error) => toast({
       title:"Koreksi instruksi GPT02 ditolak",description:err.message,variant:"destructive",
     }),
+  });
+
+  // Format-only correction of the exact, persisted Task #200 instruction.
+  const gpt02Task200FormatRepairMutation = useMutation({
+    mutationFn: () => apiFetch(
+      `/ai-tasks/${id}/gpt02-normalize-task200-format?companyId=${encodeURIComponent(task?.companyId ?? "")}`,
+      { method:"POST",headers:{"X-GPT02-Intent":"normalize-task200-format"},
+        body:JSON.stringify({normalizeTask200Format:true}) }),
+    onSuccess: () => {
+      toast({title:"Format instruksi Task #200 diperbaiki",
+        description:"Hanya baris baru diubah menjadi spasi dan dicatat dengan audit. Tidak ada persetujuan atau dispatch."});
+      void queryClient.invalidateQueries({queryKey:["ai-task",id]});
+      void queryClient.invalidateQueries({queryKey:["gpt02-lineage",id]});
+      void queryClient.invalidateQueries({queryKey:["gpt02-preparation-readiness",id]});
+    },
+    onError:(err:Error)=>toast({title:"Koreksi format ditolak",description:err.message,variant:"destructive"}),
   });
 
   // Existing app session verification is read-only: no OAuth token exchange,
@@ -1669,7 +1686,11 @@ export default function AiTaskDetail() {
                 gpt02PreparationReadiness.reason==="EXISTING_EXECUTION_REQUIRES_INDEPENDENT_REVIEW" ?
                   "Sudah ada reservasi eksekusi untuk Task ini. Persiapan ulang ditahan agar tidak menggandakan command. Perlu review independen terhadap bukti Hub/Core dan masa berlaku sebelum ada tindakan lanjutan; status prepared bukan izin dispatch." :
                 gpt02PreparationReadiness.reason==="FRESH_TASK_INSTRUCTION_REQUIRED" ?
-                  "Instruksi masih berupa referensi lama. Gunakan koreksi ber-audit di atas terlebih dahulu." :
+                  gpt02PreparationReadiness.task200FormatRepairAvailable ?
+                    "Instruksi Task #200 lengkap, tetapi format baris baru tidak diterima. Gunakan koreksi format ber-audit di bawah." :
+                    gpt02PreparationReadiness.historicalRepairAvailable ?
+                      "Instruksi masih berupa referensi lama. Gunakan koreksi ber-audit di atas terlebih dahulu." :
+                      "Instruksi belum memenuhi format atau batasan persiapan. Tidak ada koreksi otomatis yang terverifikasi." :
                 gpt02PreparationReadiness.reason==="GPT02_PREPARER_LOGIN_LOCKED" ?
                   task.id===183 && gpt02PreparationReadiness.preparationEligible && gpt02PreparationReadiness.featureEnabled ?
                     "Siap meminta preparation satu kali. Server akan membuka akses terbatas, memproses permintaan, lalu mengunci kembali tanpa dispatch." :
@@ -1686,6 +1707,17 @@ export default function AiTaskDetail() {
                   "Siap mengajukan persiapan saja; belum memiliki izin menjalankan worker." :
                   `Persiapan belum memenuhi syarat: ${gpt02PreparationReadiness.reason}`}
             </p>
+            {task.id===200 && gpt02PicAudit?.auditMatchesCurrent &&
+              !executionData?.execution && gpt02PreparationReadiness?.task200FormatRepairAvailable===true && (
+              <Button type="button" variant="outline" size="sm"
+                disabled={gpt02Task200FormatRepairMutation.isPending || gpt02PreparationReadinessFetching}
+                onClick={() => {
+                  if (window.confirm("Ganti hanya baris baru pada instruksi Task #200 menjadi spasi? Isi, judul, PIC dan batasan DEV/PCHP tetap sama. Tidak ada dispatch atau persetujuan."))
+                    gpt02Task200FormatRepairMutation.mutate();
+                }}>
+                {gpt02Task200FormatRepairMutation.isPending ? "Mencatat koreksi..." : "Koreksi format instruksi #200 (tanpa dispatch)"}
+              </Button>
+            )}
             {task.id===183 && task183Postprep?.corePreparations===1 && (
               <div data-testid="task183-reservation-release-gate" role="status"
                 className="rounded border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
