@@ -562,6 +562,8 @@ jobs:
           node --test scripts/dev/gpt02-reusable-preparer/contract.test.mjs scripts/dev/gpt02-reusable-preparer/supervisor-render.test.mjs
           docker image inspect postgres:17-alpine >/dev/null 2>&1 || docker pull postgres:17-alpine
           python3 scripts/dev/gpt02-reusable-preparer/test_ledger_isolated.py
+          node --test scripts/dev/gpt02-reusable-preparer/issuer/issuer-transaction.test.mjs
+          python3 scripts/dev/gpt02-reusable-preparer/issuer/test_issuer_isolated.py
       - name: Reject mismatched future Core preparation and signed Hub/Core proof
         run: |
           node --test artifacts/api-server/tests/gpt02-prepared-link.test.mjs artifacts/api-server/tests/gpt02-issuer-lease-evidence.test.mjs artifacts/api-server/tests/gpt02-prepared-nonce-consumer.test.mjs artifacts/api-server/tests/gpt02-dev-trust-store.test.mjs artifacts/api-server/tests/gpt02-dev-trust-manifest.test.mjs
