@@ -30,6 +30,8 @@ jobs:
         with:
           node-version: '24'
           cache: pnpm
+      - name: Verify GPT02 B001-06 pinned boot admission (synthetic only)
+        run: python3 -B scripts/dev/gpt02-b00106-boot-admission/test_candidate.py
       - name: Install
         run: pnpm install --frozen-lockfile
       - name: Verify local Generation 3 diagnostic with synthetic fixtures only
