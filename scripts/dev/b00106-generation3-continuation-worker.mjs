@@ -1,3 +1,4 @@
+import {rejectSpentContinuation} from '../../artifacts/api-server/src/lib/b00106-generation3-spent-recovery.mjs';
 // Continuation-aware capture: importing this module never grants a claim or
 // starts a worker. The explicit live wrapper requires separate DELL approval.
 import {lstat,realpath,readFile,open,readdir} from 'node:fs/promises';
@@ -142,6 +143,7 @@ async function verifyLiveCheckout(env){
  const paths=[...Object.keys(pinned),'scripts/dev/b00106-generation3-continuation-worker.mjs','scripts/dev/b00106-generation3-noeffect.mjs',
  'artifacts/api-server/src/lib/b00106-generation3-forward-source.mjs','artifacts/api-server/src/lib/b00106-generation3-repair.mjs',
  'artifacts/api-server/src/lib/b00106-generation3-identity.mjs',
+ 'artifacts/api-server/src/lib/b00106-generation3-spent-recovery.mjs',
  ...(renewal?['artifacts/api-server/src/lib/b00106-generation3-continuation-review.mjs',
  'artifacts/api-server/src/lib/b00106-generation3-continuation-admission.mjs',
  'artifacts/api-server/src/lib/b00106-recovery-github-review.mjs',
@@ -165,6 +167,9 @@ export async function runGeneration3ContinuationWorker(){
  const bytes=await exactFile(win32.join(dir,'initial-continuation-instruction.json')),instruction=JSON.parse(bytes.toString('utf8'));
  if(bytes.toString('utf8')!==canonicalJson(instruction)+'\n')deny('LIVE_INSTRUCTION');
  const context=instruction.continuation,n=inspectGeneration3ContinuationInstruction(instruction,context);
+ // A previously queued handoff must not start native capture after retirement.
+ rejectSpentContinuation({identity:{bridgeJobId:instruction.operationId},receiptId:context.receiptId,
+  reservationSha256:context.reservationSha256});
  const renewal=generation3ContinuationRenewalSettings(env),pin=env.B00106_GENERATION3_CONTINUATION_RENEWAL_HANDOFF_SHA256;
  const handoffPath=win32.join(dir,'initial-continuation-renewal-handoff.json');
  const checkRenewal=async()=>{

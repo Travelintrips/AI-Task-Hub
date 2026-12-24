@@ -148,6 +148,7 @@ async function readApprovedRecoveryEntry({store,originalJournal,review,now=Date.
   const x=await store.readEntry(G3_TRANSPORT_RECOVERY_JOURNAL);
   await checkOriginal();
   if(!x.found)return x;
+  if(scope.originalCoordinatorJournalFileSha256===spentStateDigest)deny('SPENT_HANDOFF_HOLD');
   if(Object.keys(x.value).sort().join(',')!=='binding,transport'||!same(x.value.binding,binding))deny('RECOVERY_BINDING_CHANGED');
   return {found:true,value:x.value.transport};
  };
@@ -162,8 +163,9 @@ export async function reconcileGeneration3TransportLocked({store,originalJournal
   const entry=await store.readEntry(name);
   return entry?.found===true?digest(entry.value):null;
  };
+ const stateHash=await read('state.json');
  return classifySpentRecovery({
-  stateHash:digest(originalJournal),
+  stateHash:originalJournal&&stateHash===digest(originalJournal)?stateHash:null,
   intentHash:await read(G3_TRANSPORT_JOURNAL),
   recoveryHash:await read(G3_TRANSPORT_RECOVERY_JOURNAL)
  });
