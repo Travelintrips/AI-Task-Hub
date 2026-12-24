@@ -97,6 +97,9 @@ class RuntimePlanner(unittest.TestCase):
                 return m.g3_lane_transition({**target,**m.g3_renewal_env_pins(old)},{**target,**m.g3_renewal_env_pins(new)},
                     None,None,historical,historical,old,new,old["mergeSha"],new["mergeSha"])
             self.assertEqual(transition(live,nxt),m.G3_RENEWAL_KEYS)
+            fixed=bound(584,"d"*40,"e"*40,m.G3_RUNNING_MERGE,585,"c"*40)
+            self.assertEqual(transition(live,fixed),m.G3_RENEWAL_KEYS)
+            with self.assertRaises(m.Hold):transition(live,{**fixed,"priorMergeSha":m.G3_FORWARD_BASES[584]})
             with self.assertRaises(m.Hold):transition(recovery,nxt)
             with self.assertRaises(m.Hold):transition(live,{**nxt,"priorMergeSha":m.G3_FORWARD_BASE})
             with self.assertRaises(m.Hold):transition(live,bound(582,"d"*40,"e"*40,m.G3_RUNNING_MERGE,583,m.G3_RUNNING_APPROVAL))

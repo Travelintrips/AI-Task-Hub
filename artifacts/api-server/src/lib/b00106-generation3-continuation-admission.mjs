@@ -4,7 +4,7 @@
 import {canonicalJson,evidenceHash} from './b00106-openai-solution.mjs';
 import {inspectGeneration3InitialClaim} from './b00106-generation3-lifecycle-binding.mjs';
 import {G3_REPAIR} from './b00106-generation3-repair.mjs';
-import {G3_CONTINUATION_SCOPE as scope,continuationScopeBytes,generation3ContinuationRenewalStatement} from './b00106-generation3-continuation-review.mjs';
+import {G3_CONTINUATION_SCOPE as scope,continuationScopeBytes,generation3ContinuationRenewalStatement,renewalForwardBase} from './b00106-generation3-continuation-review.mjs';
 const deny=x=>{throw Error('B00106_G3_CONTINUATION_ADMISSION_'+x)};
 const same=(a,b)=>canonicalJson(a)===canonicalJson(b);
 const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -25,7 +25,7 @@ export function continuationRenewalBinding(review,now=undefined){
  !hex(r.proofSha256)||!hex(r.artifactSha256)||!Number.isSafeInteger(r.prNumber)||r.prNumber<=s?.reviewedReleasePr||
  !/^[a-f0-9]{40}$/.test(r.approvalHead??'')||!/^[1-9][0-9]*$/.test(r.reviewId??''))deny('RENEWAL_PROOF');
  const statement=generation3ContinuationRenewalStatement({release:{prNumber:s.reviewedReleasePr,
- candidateSha:s.reviewedReleaseHead,mergeSha:s.reviewedReleaseMerge,baseSha:s.transportRecovery?.priorReleaseMerge??s.originalContinuationMerge},deadline:s.deadline});
+ candidateSha:s.reviewedReleaseHead,mergeSha:s.reviewedReleaseMerge,baseSha:renewalForwardBase(s.reviewedReleasePr)??s.transportRecovery?.priorReleaseMerge??s.originalContinuationMerge},deadline:s.deadline});
  const core={kind:r.kind,statement,prNumber:r.prNumber,approvalHead:r.approvalHead,reviewId:r.reviewId,reviewedAt:r.reviewedAt,artifactSha256:r.artifactSha256};
  const reviewed=stamp(r.reviewedAt),until=stamp(s.deadline);
  if(!same(s,statement)||r.artifactSha256!==evidenceHash(canonicalJson(statement)+'\n')||r.proofSha256!==evidenceHash(core)||

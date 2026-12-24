@@ -118,6 +118,16 @@ test('fresh separate renewal binds immutable old receipt and rejects expiry, sub
  reviewId:'5',reviewedAt:new Date(clock-1000).toISOString(),artifactSha256:evidenceHash(canonicalJson(statement)+'\n')};
  const renewal={...core,proofSha256:evidenceHash(core),githubReadAuthenticated:true,...grants};
  v.review={...v.review,candidateSha:'9d2e56791cd4286fe483b491f9ebae2f3ad3e084',mergeSha:release.baseSha,renewal};
+ const {continuationRenewalBinding}=await import('./b00106-generation3-continuation-admission.mjs');
+ for(const [prNumber,baseSha] of [[582,'f52de22839e7a400b0083b05486c42f342602746'],[584,'a4f69db528305b4c148f9e6c184a1195c7db4d2b']]){
+  const src={...release,prNumber,baseSha};
+  const st=generation3ContinuationRenewalStatement({release:src,deadline:statement.deadline});
+  const data={...core,prNumber:prNumber+1,statement:st,artifactSha256:evidenceHash(canonicalJson(st)+'\n')};
+  const proof={...renewal,...data,proofSha256:evidenceHash(data)};
+  assert.equal(continuationRenewalBinding({...v.review,renewal:proof},clock).renewalProofSha256,proof.proofSha256);
+  assert.throws(()=>generation3ContinuationRenewalStatement({release:{...src,baseSha:st.transportRecovery.priorReleaseMerge},deadline:st.deadline}));
+  assert.throws(()=>continuationRenewalBinding({...v.review,renewal:{...proof,artifactSha256:h}},clock));
+ }
  v.now=clock;v.native.priorClaim.observedAt=new Date(clock-100).toISOString();
  v.custody.observedAt=new Date(clock-10000).toISOString();v.custody.expiresAt=new Date(clock+890000).toISOString();
  const p=buildGeneration3ContinuationAdmission(v);
