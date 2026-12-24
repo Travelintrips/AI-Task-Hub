@@ -3,6 +3,7 @@ on:
   pull_request:
     branches: [develop]
     paths:
+      - 'docs/ops/b00106-589-reconciliation.json'
       - 'scripts/dev/b00106-generation3-reservation-reconciliation*'
       - '.github/workflows/b00106-reservation-reconciliation.yml'
 permissions:
@@ -23,7 +24,8 @@ jobs:
           NODE_ENV: test
           APP_ENV: development
         run: |
-          node --test scripts/dev/b00106-generation3-reservation-reconciliation.test.mjs \
+          node --experimental-vm-modules scripts/dev/b00106-generation3-reservation-reconciliation-reader.smoke.mjs
+          node --test scripts/dev/b00106-generation3-reservation-reconciliation-reader.test.mjs scripts/dev/b00106-generation3-reservation-reconciliation.test.mjs \
             scripts/dev/b00106-generation3-continuation-coordinator.test.mjs \
             artifacts/api-server/src/lib/b00106-generation3-continuation-history.test.mjs \
             artifacts/api-server/src/lib/b00106-generation3-continuation-admission.test.mjs
