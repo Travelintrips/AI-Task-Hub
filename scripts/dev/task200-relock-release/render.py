@@ -48,6 +48,14 @@ def pair(up):
     if sha(wrapper)!=expected: raise ValueError('PR605 exact wrapper package required')
     if wrapper.count('BEGIN;')!=1 or not wrapper.endswith('COMMIT;\n'): raise ValueError('unexpected wrapper transaction')
     body=wrapper.split('BEGIN;\n',1)[1].removesuffix('COMMIT;\n')
+    # Hosted postgres already inherits the function owner, but cannot SET ROLE.
+    # Verify exact inherited authority; never grant or impersonate the owner.
+    owner_check="IF current_user <> 'gpt02_core_prep_owner' THEN"
+    if body.count(owner_check)!=2: raise ValueError('unexpected owner guards')
+    body=body.replace(owner_check, """IF current_user <> 'postgres' OR session_user <> 'postgres'
+ OR NOT pg_catalog.pg_has_role(current_user,'gpt02_core_prep_owner','USAGE')
+ OR pg_catalog.pg_has_role(current_user,'gpt02_core_prep_owner','SET')
+ OR EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user AND rolsuper) THEN""")
     preflight="""DO $audit_gate$
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM public.ai_tasks WHERE id=200 AND company_id='default' AND source='manual' AND status='new_inquiry' AND assigned_to_id=5
@@ -64,7 +72,7 @@ BEGIN
 END
 $audit_gate$;
 """ if up else ''
-    return ('-- REVIEW ONLY: NO ROLE ACTIVATION; NOT APPROVED FOR HOSTED SQL.\nBEGIN;\nSET LOCAL search_path TO pg_catalog;\nSET LOCAL lock_timeout TO \'3s\';\nSET LOCAL statement_timeout TO \'15s\';\n'+guard(before)+preflight+'SET LOCAL ROLE gpt02_core_prep_owner;\n'+body+'RESET ROLE;\n'+ddl.rstrip()+';\n'+guard(after)+'COMMIT;\n')
+    return ('-- REVIEW ONLY: NO ROLE ACTIVATION; NOT APPROVED FOR HOSTED SQL.\nBEGIN;\nSET LOCAL search_path TO pg_catalog;\nSET LOCAL lock_timeout TO \'3s\';\nSET LOCAL statement_timeout TO \'15s\';\n'+guard(before)+preflight+body+ddl.rstrip()+';\n'+guard(after)+'COMMIT;\n')
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('mode',choices=['apply','rollback','transition-supervisor','final-supervisor']);p.add_argument('--baseline',type=pathlib.Path);a=p.parse_args()
     if a.mode.endswith('supervisor'):
