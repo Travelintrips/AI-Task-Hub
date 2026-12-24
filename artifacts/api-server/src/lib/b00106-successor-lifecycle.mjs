@@ -1,3 +1,4 @@
+import {rejectSpentContinuation} from './b00106-generation3-spent-recovery.mjs';
 // Dedicated B001-06 successor lifecycle using the existing registry and
 // normal-worker native validators. Historical parent is never a mutable
 // operation. The complete runtime remains behind the reviewed DEV release
@@ -581,6 +582,7 @@ function createLifecycle({client,config,consentReadback,refreshConsentReadback,a
   // the continuation lease under the existing reservation row lock.
   continueInitialNoEffectLive:admission=>write(async(c,s,at,before,after)=>{
    if(!liveGeneration3||!live||allowNoEffectFixture)DENY('G3_NOEFFECT_LIVE_DEFAULT_OFF');
+   rejectSpentContinuation(s.plan);
    phase(s,2);
    requireB00106Generation3ContinuationAdmission(after);
    const current=await clock(c);
