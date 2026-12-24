@@ -1,0 +1,34 @@
+# REVIEW ONLY: not installed by repository or CI. Separate from the existing
+# maintenance timer. Requires reviewed explicit DEV activation and new custody
+# for the existing relock-scoped role. Default flag is deliberately false.
+[Unit]
+Description=GPT02 DEV independent reusable prepare-only relock
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+Environment=NODE_ENV=development
+Environment=APP_ENV=development
+Environment=GPT02_REUSABLE_RELOCK_ENABLED=false
+LoadCredentialEncrypted=reusable-relock-dsn:/etc/credstore.encrypted/gpt02-reusable-preparer-relock-dsn
+LoadCredential=supabase-ca.pem:/etc/gpt02-dev/supabase-root-ca-2021.crt
+ExecStart=/usr/bin/node --jitless /opt/gpt02-reusable-preparer/relock-only.mjs
+TimeoutStartSec=45s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
