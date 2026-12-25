@@ -100,17 +100,19 @@ try:
  assert sql('SELECT count(*) FROM ai_platform.ai_coding_bridge_commands;')=='0'
  # Full isolated Task200 composition: decision -> independent synthetic signatures
  # -> issuer grant -> exact-task preparation -> atomic grant consumption.
- w=mk(203,ttl=90000);record(w)
+ # Use the exact Task200 identity end-to-end; task203 grants must never
+ # satisfy the fixed Task200 preparer.
+ w=mk(200,ttl=90000);record(w)
  assert issue(w,commit=True)==w[0]['grantId']
  sql((HERE/'../operational'/'task200-preparation.sql.in').read_text())
  sql("DO $$ BEGIN EXECUTE format('ALTER ROLE gpt02_core_prep_login LOGIN PASSWORD %L CONNECTION LIMIT 1 VALID UNTIL %L','synthetic-only',clock_timestamp()+interval '60 seconds'); END $$;")
- prepared=sql("SET SESSION AUTHORIZATION gpt02_core_prep_login; BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT created::text||'|'||dispatch_permitted::text FROM gpt02_stage.prepare_core_task200('default','GPT02 DEV coding lifecycle','Travelintrips/Core-AI-Foundation','develop','Synthetic coding instruction for task 203'); COMMIT;")
+ prepared=sql("SET SESSION AUTHORIZATION gpt02_core_prep_login; BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT created::text||'|'||dispatch_permitted::text FROM gpt02_stage.prepare_core_task200('default','GPT02 DEV coding lifecycle','Travelintrips/Core-AI-Foundation','develop','Synthetic coding instruction for task 200'); COMMIT;")
  assert prepared=='t|f',prepared
- assert sql("SELECT state FROM gpt02_stage.preparation_grants WHERE task_id=203;")=='consumed'
- assert sql("SELECT count(*) FROM gpt02_stage.core_preparations WHERE company_id='default' AND hub_task_id=203;")=='1'
- assert sql("SELECT count(*) FROM public.ai_execution_jobs WHERE company_id='default' AND task_id=203 AND status='prepared' AND command_id IS NULL AND NOT final_ack_verified;")=='1'
+ assert sql("SELECT state FROM gpt02_stage.preparation_grants WHERE task_id=200;")=='consumed'
+ assert sql("SELECT count(*) FROM gpt02_stage.core_preparations WHERE company_id='default' AND hub_task_id=200;")=='1'
+ assert sql("SELECT count(*) FROM public.ai_execution_jobs WHERE company_id='default' AND task_id=200 AND status='prepared' AND command_id IS NULL AND NOT final_ack_verified;")=='1'
  assert sql("SELECT count(*) FROM ai_platform.ai_coding_bridge_commands;")=='0'
- assert sql("SELECT count(*) FROM public.ai_execution_jobs WHERE task_id=203 AND (command_id IS NOT NULL OR final_ack_verified);")=='0'
+ assert sql("SELECT count(*) FROM public.ai_execution_jobs WHERE task_id=200 AND (command_id IS NOT NULL OR final_ack_verified);")=='0'
  sql((HERE/'../operational'/'task200-preparation-rollback.sql.in').read_text(),'TASK200_ROLLBACK_REQUIRES_NO_SESSION_OR_EVIDENCE')
  sql(rollback,'PREP_DECISION_ROLLBACK_ACTIVE')
  print('PASS: PG17 Task200 Owner decision, issuer grant, exact-task preparation and atomic consumption; no command, dispatch or ACK; rollback refuses live preparation evidence')
