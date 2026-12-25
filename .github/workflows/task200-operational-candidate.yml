@@ -5,6 +5,10 @@ on:
     paths:
       - 'scripts/dev/gpt02-reusable-preparer/operational/**'
       - 'supabase/migrations/20261225104435_task200_cst_dev_runtime_foundation.sql'
+      - 'supabase/migrations/20261225132118_task200_hosted_cst_dev_runtime.sql'
+      - 'deploy/hostinger/task200-cst-dev-hosted-rollback.sql.candidate'
+      - 'scripts/dev/gpt02-task200-hosted-migration-contract.test.mjs'
+      - 'scripts/dev/gpt02-reusable-preparer/decision/test_hosted_migration_isolated.py'
       - 'deploy/hostinger/task200-cst-dev-rollback.sql.candidate'
       - 'scripts/dev/gpt02-task200-cst-dev-migration-contract.test.mjs'
       - 'scripts/dev/gpt02-task200-cst-dev-runtime-safety.test.mjs'
@@ -50,6 +54,10 @@ jobs:
         run: node --test scripts/dev/gpt02-reusable-preparer/operational/operational-flow.test.mjs
       - name: Verify Task200 strict ESM type declarations
         run: node --test scripts/dev/gpt02-task200-orchestration-types.test.mjs
+      - name: Verify hosted CST-DEV Task200 migration and rollback contract
+        run: node --test scripts/dev/gpt02-task200-hosted-migration-contract.test.mjs
+      - name: Verify hosted migration on disposable PostgreSQL 17
+        run: python3 -B scripts/dev/gpt02-reusable-preparer/decision/test_hosted_migration_isolated.py
       - name: Verify Task200 systemd unit and credential-directory alignment
         run: node --test scripts/dev/gpt02-task200-systemd-unit-alignment.test.mjs
       - name: Verify CST-DEV migration and evidence-preserving rollback
