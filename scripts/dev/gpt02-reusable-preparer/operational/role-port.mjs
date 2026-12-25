@@ -13,7 +13,7 @@ const defs={
  grant:['dev_gpt02_prepare_issuer','task200-gpt02-prepare-grant',['facts','issue']],
 };
 const fn={
- record:['record_prepare_owner_decision(text,text,uuid,bigint,text)','gpt02_decision_function_owner','f876cb14c35d31d1cc57b11f6a0e1b7edad22d893b1f5e8a6c8bea0c29430009','SELECT gpt02_stage.record_prepare_owner_decision($1,$2,$3,$4,$5) AS id'],
+ record:['record_prepare_owner_decision(text,text,uuid,bigint,text)','gpt02_decision_function_owner','d2b15986175955dbff59b24d3fb5decdde009f0862c40b726479305a0c67e37e','SELECT gpt02_stage.record_prepare_owner_decision($1,$2,$3,$4,$5) AS id'],
  read:['read_prepare_owner_decision(integer,text,uuid,uuid,text)','gpt02_decision_function_owner','225d20973965c823457a5d8c569cbd5699c74806549c7ed6dfd169cff366d928','SELECT gpt02_stage.read_prepare_owner_decision($1,$2,$3,$4,$5) AS snapshot'],
  facts:['prepare_issuer_facts(integer,text)','gpt02_prepare_issuer_owner','507d4716c8ab93608ff154aeab69bf08a1491c96e2ac162c6962e6b878cff733','SELECT gpt02_stage.prepare_issuer_facts($1,$2) AS facts'],
  issue:['issue_prepare_evidence(jsonb)','gpt02_prepare_issuer_owner','9d2cdc37a937480fa07af914f2b560fa790d0cae1f69889b829058a8740e9f5e','SELECT gpt02_stage.issue_prepare_evidence($1::jsonb) AS grant_id'],
