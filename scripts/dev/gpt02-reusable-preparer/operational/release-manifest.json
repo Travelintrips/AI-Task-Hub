@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "target": "CST-DEV",
+  "state": "HOLD",
+  "activationAllowed": false,
+  "sourceFiles": [
+    {
+      "path": "ledger.sql.in",
+      "sha256": "4eda7ac096076eeea3251377115eb40549fd84bf6310d5ab5f6493eb050cbb9c"
+    },
+    {
+      "path": "wrapper.sql.in",
+      "sha256": "6a2fbce582f103fb1a98009b4055572e16288b2cf18d09c0dd54e9b1a24d3daa"
+    },
+    {
+      "path": "relock.sql.in",
+      "sha256": "015c3a4b1af6dbb3dbbdcd644ab3fed7827287c0bcc99cd85cfff5324def19b9"
+    },
+    {
+      "path": "issuer/issuer-migration.sql.in",
+      "sha256": "167768644137e552b04729e3f50d49b6a50275e3b2387e176c42720f3e39905a"
+    },
+    {
+      "path": "decision/decision-migration.sql.in",
+      "sha256": "4cbea788346e5e4392f9d5509d8837d090966f5e5066b06c4f46149343635cb4"
+    },
+    {
+      "path": "decision/decision-rollback.sql.in",
+      "sha256": "3f2f2ec860d928af29a95ddd70244b1f7050eb70539fba09b627b0d358063b36"
+    },
+    {
+      "path": "issuer/issuer-rollback.sql.in",
+      "sha256": "6a0a9bfb62d9a74058f854b969d1354aee399aeaa3c8eaffe9a7c9aa42c886dd"
+    }
+  ],
+  "forwardFixtureOrder": [
+    "ledger.sql.in",
+    "wrapper.sql.in",
+    "relock.sql.in",
+    "issuer/issuer-migration.sql.in",
+    "decision/decision-migration.sql.in"
+  ],
+  "rollbackFixtureOrder": [
+    "decision/decision-rollback.sql.in",
+    "issuer/issuer-rollback.sql.in"
+  ],
+  "requiredBeforeHostedMigration": [
+    "official exact-head authorization",
+    "independent verified direct DEV database identity and TLS",
+    "captured exact previous definitions and ACLs with integrity hashes",
+    "compatible existing schema and role ownership including authorized SET ROLE without membership expansion",
+    "no active prepare window, grant, role login, or sessions",
+    "atomic rehearsed forward and rollback on a representative isolated schema",
+    "verified new credentials, scoped role sessions, independent custody pins and zero public access",
+    "independent relock installed and fail-closed before any prepare window",
+    "actual authenticated human decision UI and protected one-shot service handoffs verified"
+  ],
+  "forbidden": [
+    "PROD",
+    "existing signer or timer modification",
+    "existing role membership expansion",
+    "automatic activation",
+    "replay",
+    "deletion of evidence"
+  ]
+}
