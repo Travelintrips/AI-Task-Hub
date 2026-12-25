@@ -103,7 +103,7 @@ try:
  w=mk(203,ttl=90000);record(w)
  assert issue(w,commit=True)==w[0]['grantId']
  sql((HERE/'../operational'/'task200-preparation.sql.in').read_text())
- sql("DO $ BEGIN EXECUTE format('ALTER ROLE gpt02_core_prep_login LOGIN PASSWORD %L CONNECTION LIMIT 1 VALID UNTIL %L','synthetic-only',clock_timestamp()+interval '60 seconds'); END $;")
+ sql("DO $$ BEGIN EXECUTE format('ALTER ROLE gpt02_core_prep_login LOGIN PASSWORD %L CONNECTION LIMIT 1 VALID UNTIL %L','synthetic-only',clock_timestamp()+interval '60 seconds'); END $$;")
  prepared=sql("SET SESSION AUTHORIZATION gpt02_core_prep_login; BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT created::text||'|'||dispatch_permitted::text FROM gpt02_stage.prepare_core_task200('default','GPT02 DEV coding lifecycle','Travelintrips/Core-AI-Foundation','develop','Synthetic coding instruction for task 203'); COMMIT;")
  assert prepared=='t|f',prepared
  assert sql("SELECT state FROM gpt02_stage.preparation_grants WHERE task_id=203;")=='consumed'
