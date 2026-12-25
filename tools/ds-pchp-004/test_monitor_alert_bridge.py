@@ -22,6 +22,16 @@ class TestMonitorAlertBridge(unittest.TestCase):
   r=bridge.evaluate_monitor_snapshot(self.store,{'time':'2026-12-25T16:00:00+07:00','gateway':True,'ollama':True,'deepseek':'LOW_RAM_HOLD'}); self.assertEqual(r.payload['delivery_status'],'PENDING_HUMAN_REVIEW')
  def test_deepseek_probe_error_queues_human(self):
   r=bridge.evaluate_monitor_snapshot(self.store,{'time':'2026-12-25T16:00:00+07:00','gateway':True,'ollama':True,'deepseek':'PROBE_ERROR_HOLD'}); self.assertEqual(r.payload['delivery_status'],'PENDING_HUMAN_REVIEW')
+ def test_browser_session_lost_queues_human(self):
+  r=bridge.evaluate_monitor_snapshot(self.store,{'time':'2026-12-25T16:20:00+07:00','gateway':True,'ollama':True,'deepseek':'AUTHENTICATED','browserSession':'SESSION_LOST'}); self.assertEqual(r.payload['failure_code'],'BROWSER_SESSION_LOST')
+ def test_browser_control_unavailable_queues_human(self):
+  r=bridge.evaluate_monitor_snapshot(self.store,{'time':'2026-12-25T16:20:01+07:00','gateway':True,'ollama':True,'deepseek':'AUTHENTICATED','browserSession':'CONTROL_UNAVAILABLE'}); self.assertEqual(r.payload['failure_code'],'EXECUTOR_UNAVAILABLE')
+ def test_browser_authenticated_no_alert(self):
+  r=bridge.evaluate_monitor_snapshot(self.store,{'time':'2026-12-25T16:20:02+07:00','gateway':True,'ollama':True,'deepseek':'AUTHENTICATED','browserSession':'AUTHENTICATED'}); self.assertIsNone(r)
+ def test_browser_login_lost_status_alerts(self):
+  r=bridge.evaluate_monitor_snapshot(self.store,{'time':'2026-12-25T16:20:10+07:00','gateway':True,'ollama':True,'deepseek':'AUTHENTICATED','browserSession':'SESSION_LOST'}); self.assertEqual(r.payload['failure_code'],'BROWSER_SESSION_LOST')
+ def test_browser_control_unavailable_alerts(self):
+  r=bridge.evaluate_monitor_snapshot(self.store,{'time':'2026-12-25T16:20:11+07:00','gateway':True,'ollama':True,'deepseek':'AUTHENTICATED','browserSession':'CONTROL_UNAVAILABLE'}); self.assertEqual(r.payload['failure_code'],'EXECUTOR_UNAVAILABLE')
  def test_bad_snapshot_rejected(self):
   with self.assertRaises(sm.CheckpointCorrupt): bridge.evaluate_monitor_snapshot(self.store,[])
  def test_no_external_delivery(self):

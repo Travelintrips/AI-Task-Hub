@@ -24,6 +24,11 @@ def evaluate_monitor_snapshot(store: CheckpointStore, snapshot: Dict[str, Any]) 
         observed.append("DeepSeek browser session explicitly unavailable")
     elif isinstance(ds, str) and ds.upper() in {"PROBE_HOLD", "LOW_RAM_HOLD", "PROBE_ERROR_HOLD"}:
         observed.append("DeepSeek local admission probe failed or held")
+    bs = snapshot.get("browserSession")
+    if isinstance(bs, str) and bs.upper() in {"SESSION_LOST", "LOGIN_REQUIRED"}:
+        observed.append("DeepSeek browser login/session explicitly unavailable")
+    elif isinstance(bs, str) and bs.upper() in {"CONTROL_UNAVAILABLE", "PROBE_ERROR_HOLD"}:
+        observed.append("OpenClaw browser control unavailable")
     if not observed:
         return None
     stamp = snapshot.get("time")
@@ -36,7 +41,7 @@ def evaluate_monitor_snapshot(store: CheckpointStore, snapshot: Dict[str, Any]) 
     source_job = "DS-PCHP-004-monitor"
     fingerprint = hashlib.sha256(json.dumps({"time": stamp, "observed": observed}, sort_keys=True).encode()).hexdigest()[:24]
     return queue_human_alert(store, event_id="monitor-" + fingerprint, job_id=source_job,
-        failure_code="BROWSER_SESSION_LOST" if any("DeepSeek browser session" in x for x in observed) else "EXECUTOR_UNAVAILABLE",
+        failure_code="BROWSER_SESSION_LOST" if any("DeepSeek browser" in x for x in observed) else "EXECUTOR_UNAVAILABLE",
         summary="; ".join(observed),
         next_action="Human reviews local diagnostics; resume only after explicit authorization.",
         created_at_ts=created)
