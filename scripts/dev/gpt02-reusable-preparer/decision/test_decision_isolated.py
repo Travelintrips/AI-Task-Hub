@@ -33,7 +33,7 @@ try:
  FROM unnest(ARRAY[200,201,202,203,204]) n;
  INSERT INTO public.audit_logs(id,company_id,entity_id,action,after,user_email)
  SELECT 3000+id,'default',id::text,'gpt02_pic_assigned',jsonb_build_object('taskId',id,'companyId','default','memberId',5,'memberName','Synthetic PIC','actorIdentity',jsonb_build_object('id','google_fixture_super_admin','version',1,'role','super_admin','email','admin@example.invalid'),'operatorApprovalGranted',false,'commandDispatched',false)::text,'admin@example.invalid'
- FROM public.ai_tasks WHERE id BETWEEN 200 AND 203;
+ FROM public.ai_tasks WHERE id BETWEEN 200 AND 204;
  ALTER ROLE gpt02_core_prep_login NOLOGIN CONNECTION LIMIT 0 PASSWORD NULL VALID UNTIL '2000-01-01';""")
  sql((HERE.parent/'ledger.sql.in').read_text())
  sql((HERE.parent/'wrapper.sql.in').read_text())
