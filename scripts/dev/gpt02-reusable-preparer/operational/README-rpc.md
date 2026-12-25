@@ -29,15 +29,15 @@ installation. The policy is public metadata, not a secret. The tmpfiles candidat
 the parent as root:githubrunner mode 0750. No host files have been created.
 
 ## Release blockers
+The source now includes a read-only persisted-facts preview/confirmation UI and a sequential HTTP orchestration path: decision writer -> Owner signer -> Issuer signer -> Grant issuer. Each receipt is checked and all responses remain prepared=false, dispatchPermitted=false and finalAckVerified=false. Synthetic operational-flow tests cover the signed chain and revocation behavior; CI runs those tests.
+
 The current app container has no /run/gpt02-prepare mount; it only has existing
 read-only mounts. The candidate DEV overlay adds a writable mount of that
 socket directory and supplementary GID 1000. This must be tested on an
-isolated container before release. Current HTTP decision route still records
-only through writer RPC; it does not orchestrate Owner signer, issuer signer,
-and grant issuer, and no human-facing persisted-facts preview/confirmation UI
-exists. The four service units and credentials are not installed/provisioned.
-An isolated same-UID host denial and pinned disposable container acceptance
-were demonstrated with a no-effect child on the DEV host; actual application
-container handoff, installed service identity, Owner acceptance and live
-end-to-end grant orchestration remain unverified. No private DSN/key may be mounted into API.
-No migration, deployment, worker or PROD change is authorized by this candidate.
+isolated container before release. The four service units and credentials are
+not installed/provisioned. An isolated same-UID host denial and pinned
+ disposable container acceptance were demonstrated with a no-effect child on
+the DEV host; actual application-container handoff, installed service identity,
+real Owner session, live database ledger and end-to-end grant orchestration
+remain unverified. No private DSN/key may be mounted into API. No migration,
+deployment, worker or PROD change is authorized by this candidate.

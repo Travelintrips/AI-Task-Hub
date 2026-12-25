@@ -23,6 +23,7 @@ test("Task200 socket units remain disabled by default",()=>{
  for(const unit of Object.values(roles)){
   const socket=readFileSync(`deploy/hostinger/${unit}.socket.candidate`,"utf8");
   assert.match(socket,/Intentionally not enabled by default/);
+  assert.match(socket,/DirectoryMode=0750/);
   assert.doesNotMatch(socket,/WantedBy=/);
  }
 });
