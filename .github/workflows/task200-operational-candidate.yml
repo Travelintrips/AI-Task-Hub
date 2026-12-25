@@ -46,6 +46,8 @@ jobs:
         run: node --test scripts/dev/gpt02-task200-owner-preview.test.mjs
       - name: Verify Task200 Owner-to-Grant orchestration contract
         run: node --test scripts/dev/gpt02-task200-owner-grant-orchestration.test.mjs
+      - name: Verify synthetic Owner revocation and exact-claims binding
+        run: node --test scripts/dev/gpt02-reusable-preparer/operational/operational-flow.test.mjs
       - name: Verify Task200 strict ESM type declarations
         run: node --test scripts/dev/gpt02-task200-orchestration-types.test.mjs
       - name: Verify Task200 systemd unit and credential-directory alignment
