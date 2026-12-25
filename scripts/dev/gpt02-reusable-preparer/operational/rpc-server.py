@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Default-off systemd socket-activated Task200 RPC gate."""
-import argparse,json,os,socket,struct,subprocess,sys
+import argparse,json,os,socket,struct,subprocess,sys,time
 ROLES={"writer":("writer.sock",{"record"}),"owner":("owner.sock",{"sign"}),"issuer":("issuer.sock",{"sign"}),"grant":("grant.sock",{"issue"})}
 def deny(code): raise ValueError(code)
 def validate(role,v):
@@ -14,6 +14,19 @@ def validate(role,v):
  else:
   if not isinstance(p,dict) or set(p)!={"envelope"}: deny("ENVELOPE_PAYLOAD")
  return v
+def read_frame(c,timeout=2):
+ deadline=time.monotonic()+timeout
+ raw=b""
+ while b"\n" not in raw:
+  remaining=deadline-time.monotonic()
+  if remaining<=0: deny("FRAME_TIMEOUT")
+  c.settimeout(remaining)
+  z=c.recv(2048)
+  if not z: break
+  raw+=z
+  if len(raw)>8192: deny("SIZE")
+ if not raw.endswith(b"\n") or raw.count(b"\n")!=1: deny("FRAMING")
+ return raw
 def main():
  a=argparse.ArgumentParser();a.add_argument("--role",choices=ROLES,required=True);a.add_argument("--node",required=True);a.add_argument("--entry",required=True);a.add_argument("--peer-policy",required=True);x=a.parse_args()
  if os.environ.get("GPT02_PREPARE_OPERATIONAL_ENABLED")!="true" or os.environ.get("LISTEN_PID")!=str(os.getpid()) or os.environ.get("LISTEN_FDS")!="1": deny("DEFAULT_OFF_OR_SOCKET")
@@ -28,19 +41,16 @@ def main():
   try:
    pid,uid,gid=struct.unpack("3i",c.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
    if pid<=1 or uid not in policy["uids"]: deny("PEER_UID")
-   raw=b""
-   while b"\n" not in raw:
-    z=c.recv(2048)
-    if not z: break
-    raw+=z
-    if len(raw)>8192: deny("SIZE")
-   if not raw.endswith(b"\n") or raw.count(b"\n")!=1: deny("FRAMING")
+   raw=read_frame(c)
    req=validate(x.role,json.loads(raw.decode()))
    child=subprocess.run([x.node,x.entry,x.role],input=(json.dumps(req["payload"],separators=(",",":"))+"\n").encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=8,check=False,env=os.environ.copy())
    if child.returncode or len(child.stdout)>8192 or not child.stdout.endswith(b"\n"): deny("SERVICE")
+   c.settimeout(2)
    c.sendall(child.stdout)
   except Exception:
-   try:c.sendall(b'{"error":"DENIED_OR_UNKNOWN_NO_RETRY"}\n')
+   try:
+    c.settimeout(2)
+    c.sendall(b'{"error":"DENIED_OR_UNKNOWN_NO_RETRY"}\n')
    except OSError:pass
   finally:c.close()
 if __name__=="__main__":
