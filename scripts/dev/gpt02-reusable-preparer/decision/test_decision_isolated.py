@@ -107,7 +107,7 @@ try:
  sql((HERE/'../operational'/'task200-preparation.sql.in').read_text())
  sql("DO $$ BEGIN EXECUTE format('ALTER ROLE gpt02_core_prep_login LOGIN PASSWORD %L CONNECTION LIMIT 1 VALID UNTIL %L','synthetic-only',clock_timestamp()+interval '60 seconds'); END $$;")
  prepared=sql("SET SESSION AUTHORIZATION gpt02_core_prep_login; BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT created::text||'|'||dispatch_permitted::text FROM gpt02_stage.prepare_core_task200('default','GPT02 DEV coding lifecycle','Travelintrips/Core-AI-Foundation','develop','Synthetic coding instruction for task 200'); COMMIT;")
- assert prepared=='t|f',prepared
+ assert prepared=='true|false',prepared
  assert sql("SELECT state FROM gpt02_stage.preparation_grants WHERE task_id=200;")=='consumed'
  assert sql("SELECT count(*) FROM gpt02_stage.core_preparations WHERE company_id='default' AND hub_task_id=200;")=='1'
  assert sql("SELECT count(*) FROM public.ai_execution_jobs WHERE company_id='default' AND task_id=200 AND status='prepared' AND command_id IS NULL AND NOT final_ack_verified;")=='1'
