@@ -420,7 +420,18 @@ REVOKE CREATE ON SCHEMA gpt02_stage FROM gpt02_decision_function_owner;
 SET LOCAL ROLE gpt02_decision_function_owner;
 REVOKE ALL ON FUNCTION gpt02_stage.require_active_prepare_decision() FROM PUBLIC,anon,authenticated,service_role;
 RESET ROLE;
+-- The table owner creates the trigger. The function owner temporarily
+-- grants EXECUTE to that table owner for this DDL statement, then revokes it.
+-- This avoids assuming the hosted migration executor is a PostgreSQL superuser.
+SET LOCAL ROLE gpt02_decision_function_owner;
+GRANT EXECUTE ON FUNCTION gpt02_stage.require_active_prepare_decision() TO gpt02_core_prep_owner;
+RESET ROLE;
+SET LOCAL ROLE gpt02_core_prep_owner;
 CREATE TRIGGER prep_decision_active_gate BEFORE INSERT ON gpt02_stage.preparation_grants FOR EACH ROW EXECUTE FUNCTION gpt02_stage.require_active_prepare_decision();
+RESET ROLE;
+SET LOCAL ROLE gpt02_decision_function_owner;
+REVOKE EXECUTE ON FUNCTION gpt02_stage.require_active_prepare_decision() FROM gpt02_core_prep_owner;
+RESET ROLE;
 -- Hosted Task #200 wrapper; it remains preparation-only and returns dispatch_permitted=false.
 -- Reuses the existing restricted Core preparation transaction; Task #190
 -- wrapper and its catalog lease comment remain unchanged.
