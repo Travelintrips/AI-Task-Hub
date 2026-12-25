@@ -40,7 +40,7 @@ router.post("/ai-tasks/200/gpt02-prepare-owner-decision",requireAuth,
    const claims={v:1,environment:"DEV",project:"xssrfshdrtdfupgqwfdw",purpose:"prepare-only",
     companyId:"default",taskId:200,picId:p.member.id,picAuditId:p.audit.id,instructionSha256,
     ownerSubject:String(req.user!.id),requestId:randomUUID(),grantId:randomUUID(),
-    nonceDigest:hash(randomBytes(32)),issuedAtMs,expiresAtMs};
+    nonceDigest:hash(randomBytes(32)),issuedAtMs,expiresAtMs} as const;
    const canonical=canonicalPrepareOnlyClaims(claims),claimsSha256=hash(canonical);
    const decision=await createRequestDecisionWriter(req,"default")({
     action:"APPROVE_PREPARE_ONLY",claims,confirmedClaimsSha256:claimsSha256,
