@@ -1,0 +1,13 @@
+[Unit]
+Description=Task200 writer RPC socket (CST-DEV, default-off)
+ConditionPathExists=/etc/gpt02-dev/task200-operational-release.approved
+[Socket]
+ListenStream=/run/gpt02-prepare/writer.sock
+SocketUser=root
+SocketGroup=githubrunner
+SocketMode=0660
+DirectoryMode=0750
+RemoveOnStop=yes
+Service=task200-gpt02-prepare-writer.service
+[Install]
+# Intentionally not enabled by default.

@@ -60,6 +60,9 @@ try:
  record(t,fail='duplicate key');read(t,roles[0],fail='permission denied')
  sql('SET SESSION AUTHORIZATION '+roles[2]+'; SELECT * FROM gpt02_stage.prepare_owner_decisions;','permission denied')
  sql('UPDATE gpt02_stage.prepare_owner_decisions SET task_id=201;','PREP_DECISION_APPEND_ONLY');sql('DELETE FROM gpt02_stage.prepare_owner_decisions;','PREP_DECISION_APPEND_ONLY');sql('TRUNCATE gpt02_stage.prepare_owner_decisions;','PREP_DECISION_APPEND_ONLY')
+ # Close the synthetic preparer login first so the rollback test reaches
+ # the active-decision guard instead of stopping at the role-closure guard.
+ sql("ALTER ROLE gpt02_core_prep_login NOLOGIN CONNECTION LIMIT 0 PASSWORD NULL VALID UNTIL '2000-01-01';")
  sql(rollback,'PREP_DECISION_ROLLBACK_ACTIVE');record(t,'REVOKE_PREPARE_ONLY');read(t,fail='PREP_DECISION_NOT_ACTIVE');read(t,roles[2],fail='PREP_DECISION_NOT_ACTIVE')
  assert sql('SELECT count(*) FROM gpt02_stage.prepare_owner_decisions;')=='2'
  # Real ledger issuance gate: synthetic evidence row, not a live signature or grant.
@@ -98,9 +101,26 @@ try:
  assert sql("SET SESSION AUTHORIZATION dev_gpt02_relock_catalog_auditor; SELECT role_locked,sessions_remaining,operational_active FROM gpt02_guard.relock_task183_preparer();")=='t|0|f'
  assert sql("SELECT state FROM gpt02_stage.preparation_grants WHERE task_id=202;")=='revoked'
  assert sql('SELECT count(*) FROM ai_platform.ai_coding_bridge_commands;')=='0'
- assert sql('SELECT count(*) FROM public.ai_execution_jobs WHERE task_id BETWEEN 200 AND 203;')=='0'
- sql(rollback);assert sql('SELECT count(*) FROM gpt02_stage.prepare_owner_decisions;')=='5';assert sql("SELECT count(*) FROM pg_roles WHERE rolname LIKE '%gpt02_decision_%';")=='0'
- sql('DELETE FROM gpt02_stage.prepare_owner_decisions;','PREP_DECISION_APPEND_ONLY')
+ # Full isolated Task200 composition: decision -> independent synthetic signatures
+ # -> issuer grant -> exact-task preparation -> atomic grant consumption.
+ # Use the exact Task200 identity end-to-end; task203 grants must never
+ # satisfy the fixed Task200 preparer.
+ w=mk(200,ttl=90000);record(w)
+ assert issue(w,commit=True)==w[0]['grantId']
+ sql((HERE/'../operational'/'task200-preparation.sql.in').read_text())
+ sql("DO $$ BEGIN EXECUTE format('ALTER ROLE gpt02_core_prep_login LOGIN PASSWORD %L CONNECTION LIMIT 1 VALID UNTIL %L','synthetic-only',clock_timestamp()+interval '60 seconds'); END $$;")
+ prepared=sql("SET SESSION AUTHORIZATION gpt02_core_prep_login; BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT created::text||'|'||dispatch_permitted::text FROM gpt02_stage.prepare_core_task200('default','GPT02 DEV coding lifecycle','Travelintrips/Core-AI-Foundation','develop','Synthetic coding instruction for task 200'); COMMIT;")
+ assert prepared=='true|false',prepared
+ assert sql("SELECT state FROM gpt02_stage.preparation_grants WHERE task_id=200;")=='consumed'
+ assert sql("SELECT count(*) FROM gpt02_stage.core_preparations WHERE company_id='default' AND hub_task_id=200;")=='1'
+ assert sql("SELECT count(*) FROM public.ai_execution_jobs WHERE company_id='default' AND task_id=200 AND status='prepared' AND command_id IS NULL AND NOT final_ack_verified;")=='1'
+ assert sql("SELECT count(*) FROM ai_platform.ai_coding_bridge_commands;")=='0'
+ assert sql("SELECT count(*) FROM public.ai_execution_jobs WHERE task_id=200 AND (command_id IS NOT NULL OR final_ack_verified);")=='0'
+ sql((HERE/'../operational'/'task200-preparation-rollback.sql.in').read_text(),'TASK200_ROLLBACK_REQUIRES_NO_SESSION_OR_EVIDENCE')
+ # Close the synthetic preparer login so rollback reaches the active-decision guard.
+ sql("ALTER ROLE gpt02_core_prep_login NOLOGIN CONNECTION LIMIT 0 PASSWORD NULL VALID UNTIL '2000-01-01';")
+ sql(rollback,'PREP_DECISION_ROLLBACK_ACTIVE')
+ print('PASS: PG17 Task200 Owner decision, issuer grant, exact-task preparation and atomic consumption; no command, dispatch or ACK; rollback refuses live preparation evidence')
  print('PASS: scoped fixture migration, independent read roles, denied stale proof/replay/direct ACL, append-only revoke, atomic issue/revoke race, relock, active rollback refusal, sealed evidence after rollback, zero dispatch/ACK')
 finally:
  p=run(['docker','rm','-f','-v',NAME]);assert p.returncode==0,p.stderr
