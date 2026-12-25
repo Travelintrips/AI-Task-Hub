@@ -1,0 +1,11 @@
+# REVIEW ONLY: do not install or enable until paired exact SQL, service,
+# credential custody, role scope and independent termination proof pass.
+[Unit]
+Description=GPT02 DEV independent reusable preparer relock cadence
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+Unit=gpt02-reusable-preparer-relock.service
+[Install]
+WantedBy=timers.target

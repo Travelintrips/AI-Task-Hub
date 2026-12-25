@@ -1,0 +1,134 @@
+-- Disposable PostgreSQL fixture only. No hosted execution or LOGIN credentials.
+BEGIN;
+DO $$ BEGIN IF current_database()<>'gpt02_core_preparation_isolated' OR current_user<>'postgres' THEN RAISE EXCEPTION 'PREP_DECISION_FIXTURE_ONLY'; END IF; END $$;
+CREATE ROLE dev_gpt02_decision_writer NOLOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 0;
+CREATE ROLE dev_gpt02_decision_owner_reader NOLOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 0;
+CREATE ROLE dev_gpt02_decision_issuer_reader NOLOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 0;
+CREATE ROLE gpt02_decision_function_owner NOLOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 0;
+GRANT USAGE ON SCHEMA gpt02_stage TO dev_gpt02_decision_writer,dev_gpt02_decision_owner_reader,dev_gpt02_decision_issuer_reader,gpt02_decision_function_owner;
+GRANT SELECT (id,company_id,status,source,title,description,assigned_to_id,assigned_to) ON public.ai_tasks TO gpt02_decision_function_owner;
+GRANT SELECT (id,company_id,is_active,name) ON public.team_members TO gpt02_decision_function_owner;
+GRANT SELECT (id,company_id,entity_id,action,after,user_email) ON public.audit_logs TO gpt02_decision_function_owner;
+GRANT SELECT (id,company_id,is_active,role,email) ON public.users TO gpt02_decision_function_owner;
+GRANT SELECT (company_id,task_id) ON public.ai_execution_jobs TO gpt02_decision_function_owner;
+GRANT SELECT (company_id,hub_task_id) ON gpt02_stage.core_preparations TO gpt02_decision_function_owner;
+CREATE POLICY prep_decision_task_read ON public.ai_tasks FOR SELECT TO gpt02_decision_function_owner
+ USING(session_user IN ('dev_gpt02_decision_writer','dev_gpt02_decision_owner_reader','dev_gpt02_decision_issuer_reader') AND company_id='default' AND id>139);
+CREATE POLICY prep_decision_pic_read ON public.team_members FOR SELECT TO gpt02_decision_function_owner
+ USING(session_user IN ('dev_gpt02_decision_writer','dev_gpt02_decision_owner_reader','dev_gpt02_decision_issuer_reader') AND company_id='default');
+CREATE POLICY prep_decision_audit_read ON public.audit_logs FOR SELECT TO gpt02_decision_function_owner
+ USING(session_user IN ('dev_gpt02_decision_writer','dev_gpt02_decision_owner_reader','dev_gpt02_decision_issuer_reader') AND company_id='default' AND action='gpt02_pic_assigned');
+CREATE POLICY prep_decision_user_read ON public.users FOR SELECT TO gpt02_decision_function_owner
+ USING(session_user IN ('dev_gpt02_decision_writer','dev_gpt02_decision_owner_reader','dev_gpt02_decision_issuer_reader') AND company_id IS NULL AND is_active AND role='super_admin');
+CREATE POLICY prep_decision_execution_read ON public.ai_execution_jobs FOR SELECT TO gpt02_decision_function_owner
+ USING(session_user IN ('dev_gpt02_decision_writer','dev_gpt02_decision_owner_reader','dev_gpt02_decision_issuer_reader') AND company_id='default' AND task_id>139);
+CREATE POLICY prep_decision_preparation_read ON gpt02_stage.core_preparations FOR SELECT TO gpt02_decision_function_owner
+ USING(session_user IN ('dev_gpt02_decision_writer','dev_gpt02_decision_owner_reader','dev_gpt02_decision_issuer_reader') AND company_id='default' AND hub_task_id>139);
+CREATE FUNCTION gpt02_stage.prepare_decision_facts(p_task integer,p_subject text) RETURNS jsonb
+ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $facts$
+DECLARE f jsonb;
+BEGIN
+ IF session_user NOT IN ('dev_gpt02_decision_writer','dev_gpt02_decision_owner_reader','dev_gpt02_decision_issuer_reader') OR p_task IS NULL OR p_task<=139
+ OR p_subject IS NULL OR p_subject !~ '^[-A-Za-z0-9_.:@]{1,180}$'
+ OR current_setting('transaction_isolation')<>'serializable'
+ THEN RAISE EXCEPTION 'PREP_DECISION_SCOPE_DENIED' USING ERRCODE='42501'; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('default:'||p_task::text,0));
+ SELECT jsonb_build_object('companyId',t.company_id,'taskId',t.id,'status',t.status,'source',t.source,
+  'title',t.title,'instruction',t.description,'picId',m.id,'picAuditId',a.id,'ownerSubject',u.id,'picActive',m.is_active,
+  'existingExecutionCount',(SELECT count(*) FROM public.ai_execution_jobs e WHERE e.company_id=t.company_id AND e.task_id=t.id),
+  'existingPreparationCount',(SELECT count(*) FROM gpt02_stage.core_preparations e WHERE e.company_id=t.company_id AND e.hub_task_id=t.id))
+ INTO f FROM public.ai_tasks t
+ JOIN public.team_members m ON m.id=t.assigned_to_id AND m.company_id=t.company_id AND m.is_active AND m.name=t.assigned_to
+ JOIN LATERAL (SELECT x.id,x.after,x.user_email FROM public.audit_logs x
+  WHERE x.company_id=t.company_id AND x.entity_id=t.id::text AND x.action='gpt02_pic_assigned'
+  ORDER BY x.id DESC LIMIT 1) a ON true
+ JOIN public.users u ON u.id=p_subject AND u.id=a.after::jsonb->'actorIdentity'->>'id'
+  AND u.company_id IS NULL AND u.is_active AND u.role='super_admin'
+  AND lower(trim(u.email))=lower(trim(a.user_email))
+ WHERE t.id=p_task AND t.company_id='default'
+  AND a.after::jsonb->>'taskId'=t.id::text AND a.after::jsonb->>'companyId'=t.company_id
+  AND a.after::jsonb->>'memberId'=m.id::text AND a.after::jsonb->>'memberName'=m.name
+  AND a.after::jsonb->'actorIdentity'->>'version'='1' AND a.after::jsonb->'actorIdentity'->>'role'='super_admin'
+  AND a.after::jsonb->'actorIdentity'->>'email'=lower(trim(a.user_email))
+  AND a.after::jsonb->'operatorApprovalGranted'='false'::jsonb AND a.after::jsonb->'commandDispatched'='false'::jsonb;
+ IF f IS NULL THEN RAISE EXCEPTION 'PREP_DECISION_FACTS_DENIED' USING ERRCODE='42501'; END IF;
+ RETURN f; -- Fresh Google proof is supplied only by independent verified session, never DB or request.
+END $facts$;
+
+ALTER FUNCTION gpt02_stage.prepare_decision_facts(integer,text) OWNER TO gpt02_decision_function_owner;
+REVOKE ALL ON FUNCTION gpt02_stage.prepare_decision_facts(integer,text) FROM PUBLIC,anon,authenticated,service_role;
+-- Append-only decision evidence: one approval and at most one revocation per
+-- request. Revocation never rewrites or deletes the original decision.
+CREATE TABLE gpt02_stage.prepare_owner_decisions(
+ id uuid PRIMARY KEY, request_id uuid NOT NULL, grant_id uuid NOT NULL,
+ task_id integer NOT NULL CHECK(task_id>139), owner_subject text NOT NULL,
+ claims_sha256 text NOT NULL CHECK(claims_sha256 ~ '^[a-f0-9]{64}$'),
+ action text NOT NULL CHECK(action IN ('APPROVE_PREPARE_ONLY','REVOKE_PREPARE_ONLY')),
+ google_verified_ms bigint NOT NULL, decided_ms bigint NOT NULL, expires_ms bigint NOT NULL,
+ approval_id uuid REFERENCES gpt02_stage.prepare_owner_decisions(id),
+ UNIQUE(request_id,action), UNIQUE(grant_id,action), UNIQUE(claims_sha256,action),
+ CHECK(request_id<>grant_id AND google_verified_ms<=decided_ms AND decided_ms<expires_ms AND decided_ms-google_verified_ms<=600000),
+ CHECK((action='APPROVE_PREPARE_ONLY' AND approval_id IS NULL) OR (action='REVOKE_PREPARE_ONLY' AND approval_id IS NOT NULL)));
+ALTER TABLE gpt02_stage.prepare_owner_decisions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gpt02_stage.prepare_owner_decisions FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON gpt02_stage.prepare_owner_decisions FROM PUBLIC,anon,authenticated,service_role;
+GRANT SELECT,INSERT ON gpt02_stage.prepare_owner_decisions TO gpt02_decision_function_owner;
+CREATE POLICY decision_read ON gpt02_stage.prepare_owner_decisions FOR SELECT TO gpt02_decision_function_owner USING(session_user IN ('dev_gpt02_decision_writer','dev_gpt02_decision_owner_reader','dev_gpt02_decision_issuer_reader','dev_gpt02_prepare_issuer'));
+-- Previous fixture ledger must already exist. New policy is on the new function owner only.
+GRANT SELECT (request_id,grant_id) ON gpt02_stage.preparation_grants TO gpt02_decision_function_owner;
+CREATE POLICY decision_issued_read ON gpt02_stage.preparation_grants FOR SELECT TO gpt02_decision_function_owner USING(session_user='dev_gpt02_decision_writer');
+CREATE POLICY decision_insert ON gpt02_stage.prepare_owner_decisions FOR INSERT TO gpt02_decision_function_owner WITH CHECK(session_user='dev_gpt02_decision_writer');
+CREATE FUNCTION gpt02_stage.prevent_prepare_decision_rewrite() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$ BEGIN RAISE EXCEPTION 'PREP_DECISION_APPEND_ONLY'; END $$;
+REVOKE ALL ON FUNCTION gpt02_stage.prevent_prepare_decision_rewrite() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER decision_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON gpt02_stage.prepare_owner_decisions FOR EACH STATEMENT EXECUTE FUNCTION gpt02_stage.prevent_prepare_decision_rewrite();
+CREATE FUNCTION gpt02_stage.record_prepare_owner_decision(p_claims text,p_action text,p_id uuid,p_google bigint,p_digest text) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE c jsonb; f jsonb; nowms bigint; prev uuid; expiry bigint; task integer; req uuid; gid uuid; actor text;
+BEGIN
+ IF session_user<>'dev_gpt02_decision_writer' OR current_setting('transaction_isolation')<>'serializable' OR p_claims IS NULL OR length(p_claims)>4096 OR p_action IS NULL OR p_action NOT IN ('APPROVE_PREPARE_ONLY','REVOKE_PREPARE_ONLY') OR p_id IS NULL OR p_google IS NULL OR p_digest IS DISTINCT FROM encode(sha256(convert_to(p_claims,'UTF8')),'hex') THEN RAISE EXCEPTION 'PREP_DECISION_WRITE_DENIED'; END IF;
+ c:=p_claims::jsonb; nowms:=floor(extract(epoch FROM clock_timestamp())*1000)::bigint;
+ IF jsonb_typeof(c)<>'object' OR (SELECT count(*) FROM jsonb_object_keys(c))<>15 OR NOT c ?& ARRAY['v','environment','project','purpose','companyId','taskId','picId','picAuditId','instructionSha256','ownerSubject','requestId','grantId','nonceDigest','issuedAtMs','expiresAtMs'] OR c->>'v' IS DISTINCT FROM '1' OR c->>'environment' IS DISTINCT FROM 'DEV' OR c->>'project' IS DISTINCT FROM 'xssrfshdrtdfupgqwfdw' OR c->>'purpose' IS DISTINCT FROM 'prepare-only' OR c->>'companyId' IS DISTINCT FROM 'default' OR c->>'nonceDigest' !~ '^[a-f0-9]{64}$' OR c->>'requestId' !~ '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' OR c->>'grantId' !~ '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' THEN RAISE EXCEPTION 'PREP_DECISION_SCOPE_DENIED'; END IF;
+ task:=(c->>'taskId')::integer; req:=(c->>'requestId')::uuid; gid:=(c->>'grantId')::uuid; actor:=c->>'ownerSubject'; expiry:=(c->>'expiresAtMs')::bigint;
+ IF task IS NULL OR req IS NULL OR gid IS NULL OR req=gid OR actor IS NULL OR expiry IS NULL OR (c->>'issuedAtMs') IS NULL OR (c->>'issuedAtMs')::bigint>nowms OR expiry<=nowms OR expiry-(c->>'issuedAtMs')::bigint>180000 OR p_google>nowms OR nowms-p_google>600000 THEN RAISE EXCEPTION 'PREP_DECISION_WINDOW_DENIED'; END IF;
+ f:=gpt02_stage.prepare_decision_facts(task,actor);
+ IF f->>'picId' IS DISTINCT FROM c->>'picId' OR f->>'picAuditId' IS DISTINCT FROM c->>'picAuditId' OR f->>'status' IS DISTINCT FROM 'new_inquiry' OR f->>'source' IS DISTINCT FROM 'manual' OR f->>'existingExecutionCount' IS DISTINCT FROM '0' OR f->>'existingPreparationCount' IS DISTINCT FROM '0' OR length(btrim(f->>'title'))=0 OR f->>'title' ~* '^\s*AI Core bridge command' OR length(f->>'instruction') NOT BETWEEN 12 AND 2000 OR f->>'instruction' ~ '[[:cntrl:]]' OR f->>'instruction' ~* '^\s*(AI Core bridge command|bridge-command:)' OR f->>'instruction' ~* '\m(057d9f3[cd]|TASK167_LOCALCACHE_FINAL)\M' OR encode(sha256(convert_to(f->>'instruction','UTF8')),'hex') IS DISTINCT FROM c->>'instructionSha256' THEN RAISE EXCEPTION 'PREP_DECISION_FACTS_DENIED'; END IF;
+ IF p_action='REVOKE_PREPARE_ONLY' THEN
+  SELECT id INTO prev FROM gpt02_stage.prepare_owner_decisions WHERE request_id=req AND grant_id=gid AND task_id=task AND owner_subject=actor AND claims_sha256=p_digest AND action='APPROVE_PREPARE_ONLY';
+  IF prev IS NULL THEN RAISE EXCEPTION 'PREP_DECISION_APPROVAL_MISSING'; END IF;
+  -- Once issued, use the reviewed grant relock/revocation lifecycle, not this pre-issuance event.
+  IF EXISTS(SELECT 1 FROM gpt02_stage.preparation_grants WHERE request_id=req OR grant_id=gid) THEN RAISE EXCEPTION 'PREP_DECISION_ALREADY_ISSUED'; END IF;
+ END IF;
+ INSERT INTO gpt02_stage.prepare_owner_decisions VALUES(p_id,req,gid,task,actor,p_digest,p_action,p_google,nowms,expiry,prev);
+ RETURN p_id;
+END $$;
+CREATE FUNCTION gpt02_stage.read_prepare_owner_decision(p_task integer,p_actor text,p_request uuid,p_grant uuid,p_digest text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE d gpt02_stage.prepare_owner_decisions%ROWTYPE; f jsonb; nowms bigint;
+BEGIN
+ IF session_user NOT IN ('dev_gpt02_decision_owner_reader','dev_gpt02_decision_issuer_reader') OR current_setting('transaction_isolation')<>'serializable' THEN RAISE EXCEPTION 'PREP_DECISION_READER_DENIED'; END IF;
+ f:=gpt02_stage.prepare_decision_facts(p_task,p_actor);
+ SELECT * INTO d FROM gpt02_stage.prepare_owner_decisions WHERE task_id=p_task AND owner_subject=p_actor AND request_id=p_request AND grant_id=p_grant AND claims_sha256=p_digest AND action='APPROVE_PREPARE_ONLY';
+ nowms:=floor(extract(epoch FROM clock_timestamp())*1000)::bigint;
+ IF d.id IS NULL OR d.expires_ms<=nowms OR nowms-d.google_verified_ms>600000 OR EXISTS(SELECT 1 FROM gpt02_stage.prepare_owner_decisions WHERE approval_id=d.id) THEN RAISE EXCEPTION 'PREP_DECISION_NOT_ACTIVE'; END IF;
+ RETURN jsonb_build_object('decision',jsonb_build_object('decisionId',d.id,'decision',d.action,'environment','DEV','companyId','default','taskId',d.task_id,'ownerSubject',d.owner_subject,'claimsSha256',d.claims_sha256,'roleAtDecision','super_admin','authMethod','supabase_google_identity','googleVerifiedAtMs',d.google_verified_ms,'decidedAtMs',d.decided_ms,'expiresAtMs',d.expires_ms),'facts',f||jsonb_build_object('freshGoogleSuperAdmin',true));
+END $$;
+ALTER FUNCTION gpt02_stage.record_prepare_owner_decision(text,text,uuid,bigint,text) OWNER TO gpt02_decision_function_owner;
+ALTER FUNCTION gpt02_stage.read_prepare_owner_decision(integer,text,uuid,uuid,text) OWNER TO gpt02_decision_function_owner;
+REVOKE ALL ON FUNCTION gpt02_stage.record_prepare_owner_decision(text,text,uuid,bigint,text),gpt02_stage.read_prepare_owner_decision(integer,text,uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION gpt02_stage.record_prepare_owner_decision(text,text,uuid,bigint,text) TO dev_gpt02_decision_writer;
+GRANT EXECUTE ON FUNCTION gpt02_stage.read_prepare_owner_decision(integer,text,uuid,uuid,text) TO dev_gpt02_decision_owner_reader,dev_gpt02_decision_issuer_reader;
+-- Atomic decision gate on the new (not hosted) reusable grant ledger. The
+-- issuer transaction and decision event writer must both remain SERIALIZABLE.
+-- Revocation reads the grant ledger and issuance reads the revocation predicate;
+-- concurrent conflicting transactions must serialize or abort, never retry blindly.
+CREATE FUNCTION gpt02_stage.require_active_prepare_decision() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE d gpt02_stage.prepare_owner_decisions%ROWTYPE; nowms bigint;
+BEGIN
+ IF session_user<>'dev_gpt02_prepare_issuer' OR current_setting('transaction_isolation')<>'serializable' THEN RAISE EXCEPTION 'PREP_DECISION_ISSUER_SCOPE'; END IF;
+ SELECT * INTO d FROM gpt02_stage.prepare_owner_decisions WHERE request_id=NEW.request_id AND grant_id=NEW.grant_id AND task_id=NEW.task_id AND owner_subject=NEW.owner_subject AND claims_sha256=NEW.claims_sha256 AND action='APPROVE_PREPARE_ONLY';
+ nowms:=floor(extract(epoch FROM clock_timestamp())*1000)::bigint;
+ IF d.id IS NULL OR d.expires_ms<=nowms OR nowms-d.google_verified_ms>600000 OR d.expires_ms<>floor(extract(epoch FROM NEW.expires_at)*1000)::bigint OR EXISTS(SELECT 1 FROM gpt02_stage.prepare_owner_decisions WHERE approval_id=d.id) THEN RAISE EXCEPTION 'PREP_DECISION_ISSUANCE_DENIED'; END IF;
+ RETURN NEW;
+END $$;
+ALTER FUNCTION gpt02_stage.require_active_prepare_decision() OWNER TO gpt02_decision_function_owner;
+REVOKE ALL ON FUNCTION gpt02_stage.require_active_prepare_decision() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER prep_decision_active_gate BEFORE INSERT ON gpt02_stage.preparation_grants FOR EACH ROW EXECUTE FUNCTION gpt02_stage.require_active_prepare_decision();
+COMMIT;
