@@ -276,8 +276,10 @@ END $issue$;
 ALTER FUNCTION gpt02_stage.prepare_issuer_facts(integer,text) OWNER TO gpt02_prepare_issuer_owner;
 ALTER FUNCTION gpt02_stage.issue_prepare_evidence(jsonb) OWNER TO gpt02_prepare_issuer_owner;
 REVOKE CREATE ON SCHEMA gpt02_stage FROM gpt02_prepare_issuer_owner;
+SET LOCAL ROLE gpt02_prepare_issuer_owner;
 REVOKE ALL ON FUNCTION gpt02_stage.prepare_issuer_facts(integer,text),gpt02_stage.issue_prepare_evidence(jsonb) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION gpt02_stage.prepare_issuer_facts(integer,text),gpt02_stage.issue_prepare_evidence(jsonb) TO dev_gpt02_prepare_issuer;
+RESET ROLE;
 -- Hosted function-owner and policy definitions; service LOGIN credentials are provisioned separately.
 GRANT USAGE ON SCHEMA gpt02_stage TO dev_gpt02_decision_writer,dev_gpt02_decision_owner_reader,dev_gpt02_decision_issuer_reader,gpt02_decision_function_owner;
 
@@ -326,7 +328,9 @@ BEGIN
 END $facts$;
 
 ALTER FUNCTION gpt02_stage.prepare_decision_facts(integer,text) OWNER TO gpt02_decision_function_owner;
+SET LOCAL ROLE gpt02_decision_function_owner;
 REVOKE ALL ON FUNCTION gpt02_stage.prepare_decision_facts(integer,text) FROM PUBLIC,anon,authenticated,service_role;
+RESET ROLE;
 -- Append-only decision evidence: one approval and at most one revocation per
 -- request. Revocation never rewrites or deletes the original decision.
 CREATE TABLE gpt02_stage.prepare_owner_decisions(
@@ -393,9 +397,11 @@ BEGIN
 END $$;
 ALTER FUNCTION gpt02_stage.record_prepare_owner_decision(text,text,uuid,bigint,text) OWNER TO gpt02_decision_function_owner;
 ALTER FUNCTION gpt02_stage.read_prepare_owner_decision(integer,text,uuid,uuid,text) OWNER TO gpt02_decision_function_owner;
-REVOKE ALL ON FUNCTION gpt02_stage.record_prepare_owner_decision(text,text,uuid,bigint,text),gpt02_stage.read_prepare_owner_decision(integer,text,uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+SET LOCAL ROLE gpt02_decision_function_owner;
+REVOKE ALL ON FUNCTION gpt02_stage.record_prepare_owner_decision(text,text,uuid,bigint,text),gpt02_stage.read_prepare_owner_decision(integer,text,text,uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION gpt02_stage.record_prepare_owner_decision(text,text,uuid,bigint,text) TO dev_gpt02_decision_writer;
 GRANT EXECUTE ON FUNCTION gpt02_stage.read_prepare_owner_decision(integer,text,uuid,uuid,text) TO dev_gpt02_decision_owner_reader,dev_gpt02_decision_issuer_reader;
+RESET ROLE;
 -- Atomic decision gate on the hosted Task #200 grant ledger. The
 -- issuer transaction and decision event writer must both remain SERIALIZABLE.
 -- Revocation reads the grant ledger and issuance reads the revocation predicate;
@@ -411,7 +417,9 @@ BEGIN
 END $$;
 ALTER FUNCTION gpt02_stage.require_active_prepare_decision() OWNER TO gpt02_decision_function_owner;
 REVOKE CREATE ON SCHEMA gpt02_stage FROM gpt02_decision_function_owner;
+SET LOCAL ROLE gpt02_decision_function_owner;
 REVOKE ALL ON FUNCTION gpt02_stage.require_active_prepare_decision() FROM PUBLIC,anon,authenticated,service_role;
+RESET ROLE;
 CREATE TRIGGER prep_decision_active_gate BEFORE INSERT ON gpt02_stage.preparation_grants FOR EACH ROW EXECUTE FUNCTION gpt02_stage.require_active_prepare_decision();
 -- Hosted Task #200 wrapper; it remains preparation-only and returns dispatch_permitted=false.
 -- Reuses the existing restricted Core preparation transaction; Task #190
