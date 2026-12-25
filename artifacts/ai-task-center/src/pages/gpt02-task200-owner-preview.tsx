@@ -64,7 +64,7 @@ export default function Gpt02Task200OwnerPreviewPage(){
       <span>Saya sudah meninjau fakta Task #200 dan memahami bahwa hash di atas hanya mengikat snapshot ini; perubahan data memerlukan pemeriksaan ulang.</span></label>
      <div className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 space-y-1">
       <p className="flex items-center gap-2 font-semibold"><AlertTriangle className="h-4 w-4"/>Belum dapat menerbitkan persetujuan</p>
-      <p>Konfirmasi di atas hanya status tinjauan lokal browser. Owner Signer, Issuer Signer, Grant Issuer dan pencatatan keputusan bertanda tangan belum terhubung.</p>
+      <p>Konfirmasi di atas hanya status tinjauan lokal browser. Pengiriman persetujuan hanya berjalan jika gerbang feature DEV dan empat layanan RPC terpisah tersedia; jika tidak, sistem menolak tanpa dispatch.</p>
       <p>Dispatch: {String(data.dispatchPermitted)} · Grant: {String(data.grantIssued)} · Final ACK: {String(data.finalAckVerified)}</p>
      </div>
      <div className="space-y-2">

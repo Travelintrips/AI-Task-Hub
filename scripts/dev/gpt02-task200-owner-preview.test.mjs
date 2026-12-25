@@ -16,6 +16,6 @@ test("Task200 Owner UI is separate and cannot sign",()=>{
  assert.match(app,/gpt02-task200-owner-decision/);
  assert.match(ui,/factsSha256/);
  assert.match(ui,/Saya sudah meninjau fakta Task #200/);
- assert.match(ui,/disabled=\{true\}/);
+ assert.match(ui,/disabled=\{!reviewed\|\|!data\.preparationEligible/);
  assert.doesNotMatch(ui,/method:\s*["']POST["']/);
 });
