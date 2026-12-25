@@ -4,7 +4,7 @@ ConditionPathExists=/etc/gpt02-dev/task200-operational-release.approved
 [Socket]
 ListenStream=/run/gpt02-prepare/grant.sock
 SocketUser=root
-SocketGroup=gpt02-task-api
+SocketGroup=githubrunner
 SocketMode=0660
 DirectoryMode=0750
 RemoveOnStop=yes

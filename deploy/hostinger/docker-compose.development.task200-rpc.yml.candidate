@@ -2,7 +2,7 @@
 services:
   app:
     group_add:
-      - "${GPT02_TASK_API_GID:?Set to the independently verified host socket group GID}"
+      - "1000"
     volumes:
       - type: bind
         source: /run/gpt02-prepare
