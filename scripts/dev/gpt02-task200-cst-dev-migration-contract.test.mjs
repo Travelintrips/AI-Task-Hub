@@ -24,6 +24,8 @@ test("runtime activation uses immutable host source and exact pg driver path",()
  assert.match(runbook,/\/opt\/ai-task-hub/);
  assert.match(runbook,/\/opt\/gpt02-reader-runtime\/node_modules\/pg/);
  assert.match(runbook,/merged commit/);
+ assert.match(runbook,/TPM2 credential encryption unsupported/);
+ assert.match(runbook,/NOT sufficient for real signer\/database secrets/);
 });
 test("rollback preserves evidence and refuses if any decision/grant exists",()=>{
  assert.match(rollback,/TASK200_ROLLBACK_EVIDENCE_OR_SESSION_PRESENT/);
