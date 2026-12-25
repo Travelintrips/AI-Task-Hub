@@ -321,6 +321,11 @@ BEGIN
  IF task IS NULL OR req IS NULL OR gid IS NULL OR req=gid OR actor IS NULL OR expiry IS NULL OR (c->>'issuedAtMs') IS NULL OR (c->>'issuedAtMs')::bigint>nowms OR expiry<=nowms OR expiry-(c->>'issuedAtMs')::bigint>180000 OR p_google>nowms OR nowms-p_google>600000 THEN RAISE EXCEPTION 'PREP_DECISION_WINDOW_DENIED'; END IF;
  f:=gpt02_stage.prepare_decision_facts(task,actor);
  IF f->>'picId' IS DISTINCT FROM c->>'picId' OR f->>'picAuditId' IS DISTINCT FROM c->>'picAuditId' OR f->>'status' IS DISTINCT FROM 'new_inquiry' OR f->>'source' IS DISTINCT FROM 'manual' OR f->>'existingExecutionCount' IS DISTINCT FROM '0' OR f->>'existingPreparationCount' IS DISTINCT FROM '0' OR length(btrim(f->>'title'))=0 OR f->>'title' ~* '^\s*AI Core bridge command' OR length(f->>'instruction') NOT BETWEEN 12 AND 2000 OR f->>'instruction' ~ '[[:cntrl:]]' OR f->>'instruction' ~* '^\s*(AI Core bridge command|bridge-command:)' OR f->>'instruction' ~* '\m(057d9f3[cd]|TASK167_LOCALCACHE_FINAL)\M' OR encode(sha256(convert_to(f->>'instruction','UTF8')),'hex') IS DISTINCT FROM c->>'instructionSha256' THEN RAISE EXCEPTION 'PREP_DECISION_FACTS_DENIED'; END IF;
+ -- Revocation intentionally reuses the exact original canonical approval claims
+ -- (same request/grant IDs, nonce and claims digest); only the fresh Google
+ -- verification timestamp and decision event ID are new. This is a short-lived
+ -- pre-issuance revocation window. A newly minted claims envelope cannot revoke
+ -- this approval. Once a grant exists, use the grant lifecycle instead.
  IF p_action='REVOKE_PREPARE_ONLY' THEN
   SELECT id INTO prev FROM gpt02_stage.prepare_owner_decisions WHERE request_id=req AND grant_id=gid AND task_id=task AND owner_subject=actor AND claims_sha256=p_digest AND action='APPROVE_PREPARE_ONLY';
   IF prev IS NULL THEN RAISE EXCEPTION 'PREP_DECISION_APPROVAL_MISSING'; END IF;
