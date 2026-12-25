@@ -48,7 +48,7 @@ async function readDedicatedPreparerCatalog(){
 
 // Shared server-derived readback: the GET readiness and POST admission must
 // assess precisely the same persisted task, PIC and audit facts.
-async function readPreparationFacts(
+export async function readPreparationFacts(
   taskId: number, companyId: string,
   actor: {id: string|number;email: string;role: string}|null,
 ) {

@@ -22,7 +22,7 @@
     },
     {
       "path": "decision/decision-migration.sql.in",
-      "sha256": "4cbea788346e5e4392f9d5509d8837d090966f5e5066b06c4f46149343635cb4"
+      "sha256": "da8ea4bc163d02ed66a36782f970f5a551100188e0e3e02008f24f445bcd21e9"
     },
     {
       "path": "decision/decision-rollback.sql.in",
