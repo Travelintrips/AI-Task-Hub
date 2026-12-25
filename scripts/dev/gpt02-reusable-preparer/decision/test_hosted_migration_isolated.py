@@ -11,7 +11,10 @@ def sql(s,fail=None,db=DB):
  if fail: assert p.returncode!=0 and fail in p.stderr,(fail,p.stdout,p.stderr)
  else: assert p.returncode==0,(p.stdout,p.stderr)
  return p.stdout.strip()
-p=run(['docker','image','inspect','postgres:17-alpine'])\nif p.returncode!=0:\n p=run(['docker','pull','postgres:17-alpine'],timeout=180)\nassert p.returncode==0,'PostgreSQL 17 fixture image must be available or pullable'
+p=run(['docker','image','inspect','postgres:17-alpine'])
+if p.returncode!=0:
+ p=run(['docker','pull','postgres:17-alpine'],timeout=180)
+assert p.returncode==0,'PostgreSQL 17 fixture image must be available or pullable'
 p=run(['docker','run','--pull=never','-d','--name',NAME,'--network','none','--memory','512m','--cpus','1','--pids-limit','100','-e','POSTGRES_PASSWORD=synthetic-only','postgres:17-alpine']);assert p.returncode==0,p.stderr
 try:
  for _ in range(60):
