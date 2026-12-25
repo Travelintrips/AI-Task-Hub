@@ -4,6 +4,9 @@ on:
     branches: [develop]
     paths:
       - 'scripts/dev/gpt02-reusable-preparer/operational/**'
+      - 'scripts/dev/gpt02-task200-systemd-unit-alignment.test.mjs'
+      - 'deploy/hostinger/task200-gpt02-prepare-*.service.candidate'
+      - 'deploy/hostinger/task200-gpt02-prepare-*.socket.candidate'
       - 'scripts/dev/gpt02-reusable-preparer/contract.d.mts'
       - 'scripts/dev/gpt02-task200-orchestration-types.test.mjs'
       - 'artifacts/api-server/src/routes/gpt02-preparation.ts'
@@ -41,3 +44,5 @@ jobs:
         run: node --test scripts/dev/gpt02-task200-owner-grant-orchestration.test.mjs
       - name: Verify Task200 strict ESM type declarations
         run: node --test scripts/dev/gpt02-task200-orchestration-types.test.mjs
+      - name: Verify Task200 systemd unit and credential-directory alignment
+        run: node --test scripts/dev/gpt02-task200-systemd-unit-alignment.test.mjs

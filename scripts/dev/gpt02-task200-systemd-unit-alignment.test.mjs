@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {readFileSync} from "node:fs";
+import {credentialDirectory} from "./gpt02-reusable-preparer/operational/role-port.mjs";
+const roles={
+ writer:"task200-gpt02-prepare-writer",
+ owner:"task200-gpt02-prepare-owner",
+ issuer:"task200-gpt02-prepare-issuer",
+ grant:"task200-gpt02-prepare-grant"
+};
+test("Task200 service unit names match exact systemd credential directories",()=>{
+ for(const [role,unit] of Object.entries(roles)){
+  assert.equal(credentialDirectory(role),`/run/credentials/${unit}.service`);
+  const service=readFileSync(`deploy/hostinger/${unit}.service.candidate`,"utf8");
+  const socket=readFileSync(`deploy/hostinger/${unit}.socket.candidate`,"utf8");
+  assert.match(service,new RegExp(`Description=Task200 ${role} credential-isolated RPC service`));
+  assert.match(socket,new RegExp(`Service=${unit}\\.service`));
+  assert.match(service,/ConditionPathExists=\/etc\/gpt02-dev\/task200-operational-release\.approved/);
+  assert.match(socket,/ConditionPathExists=\/etc\/gpt02-dev\/task200-operational-release\.approved/);
+ }
+});
+test("Task200 socket units remain disabled by default",()=>{
+ for(const unit of Object.values(roles)){
+  const socket=readFileSync(`deploy/hostinger/${unit}.socket.candidate`,"utf8");
+  assert.match(socket,/Intentionally not enabled by default/);
+  assert.doesNotMatch(socket,/WantedBy=/);
+ }
+});
