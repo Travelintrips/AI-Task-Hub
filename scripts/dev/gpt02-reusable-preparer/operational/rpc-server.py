@@ -7,15 +7,19 @@ def validate(role,v):
  if not isinstance(v,dict) or set(v)!={"operation","payload"}: deny("SCHEMA")
  op,p=v["operation"],v["payload"]
  if op not in ROLES[role][1]: deny("OPERATION")
- if role=="writer" and (not isinstance(p,list) or len(p)!=5): deny("WRITER_PAYLOAD")
- if role!="writer" and (not isinstance(p,dict) or set(p)!={"claims"} if role=="owner" else set(p)!={"envelope"}): deny("SIGNER_PAYLOAD")
+ if role=="writer":
+  if not isinstance(p,list) or len(p)!=5: deny("WRITER_PAYLOAD")
+ elif role=="owner":
+  if not isinstance(p,dict) or set(p)!={"claims"}: deny("OWNER_PAYLOAD")
+ else:
+  if not isinstance(p,dict) or set(p)!={"envelope"}: deny("ENVELOPE_PAYLOAD")
  return v
 def main():
  a=argparse.ArgumentParser();a.add_argument("--role",choices=ROLES,required=True);a.add_argument("--node",required=True);a.add_argument("--entry",required=True);a.add_argument("--peer-policy",required=True);x=a.parse_args()
  if os.environ.get("GPT02_PREPARE_OPERATIONAL_ENABLED")!="true" or os.environ.get("LISTEN_PID")!=str(os.getpid()) or os.environ.get("LISTEN_FDS")!="1": deny("DEFAULT_OFF_OR_SOCKET")
  st=os.stat(x.peer_policy,follow_symlinks=False)
- if st.st_uid!=0 or st.st_mode&0o022: deny("PEER_POLICY_FILE")
- policy=json.load(open(x.peer_policy,encoding="utf-8"))
+ if st.st_uid!=0 or not os.path.isfile(x.peer_policy) or st.st_mode&0o022: deny("PEER_POLICY_FILE")
+ with open(x.peer_policy,encoding="utf-8") as f: policy=json.load(f)
  if set(policy)!={"uids"} or not isinstance(policy["uids"],list) or not policy["uids"] or any(type(u)!=int or u<1 for u in policy["uids"]): deny("PEER_POLICY_SCHEMA")
  srv=socket.fromfd(3,socket.AF_UNIX,socket.SOCK_STREAM)
  if srv.getsockname()!="/run/gpt02-prepare/"+ROLES[x.role][0]: deny("SOCKET_PATH")
