@@ -4,6 +4,11 @@ on:
     branches: [develop]
     paths:
       - 'scripts/dev/gpt02-reusable-preparer/operational/**'
+      - 'artifacts/api-server/src/routes/gpt02-preparation.ts'
+      - 'artifacts/ai-task-center/src/pages/gpt02-task200-owner-preview.tsx'
+      - 'artifacts/ai-task-center/src/pages/ai-task-detail.tsx'
+      - 'artifacts/ai-task-center/src/App.tsx'
+      - 'scripts/dev/gpt02-task200-owner-preview.test.mjs'
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,3 +31,5 @@ jobs:
         run: |
           node --test scripts/dev/gpt02-reusable-preparer/operational/rpc-client.test.mjs
           python3 -B scripts/dev/gpt02-reusable-preparer/operational/rpc-server.test.py
+      - name: Verify Task200 Owner preview route and read-only UI contract
+        run: node --test scripts/dev/gpt02-task200-owner-preview.test.mjs
