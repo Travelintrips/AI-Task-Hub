@@ -9,12 +9,11 @@ Environment=NODE_ENV=development
 Environment=APP_ENV=development
 Environment=GPT02_PREPARE_OPERATIONAL_ENABLED=true
 Environment=PATH=/usr/bin:/bin
-LoadCredential=peer-uids.json:/etc/gpt02-dev/task200-peer-uids.json
 LoadCredentialEncrypted=dsn.json:/etc/credstore.encrypted/task200-owner-dsn.json
 LoadCredential=supabase-ca.pem:/etc/gpt02-dev/supabase-root-ca-2021.crt
 LoadCredentialEncrypted=signing-key.pem:/etc/credstore.encrypted/task200-owner-signing-key.pem
 LoadCredential=signer-pins.json:/etc/gpt02-dev/task200-signer-pins.json
-ExecStart=/usr/bin/python3 -I /opt/ai-task-hub/scripts/dev/gpt02-reusable-preparer/operational/rpc-server.py --role owner --node /usr/bin/node --entry /opt/ai-task-hub/scripts/dev/gpt02-reusable-preparer/operational/service-cli.mjs --peer-policy ${CREDENTIALS_DIRECTORY}/peer-uids.json
+ExecStart=/usr/bin/python3 -I /opt/ai-task-hub/scripts/dev/gpt02-reusable-preparer/operational/rpc-server.py --role owner --node /usr/bin/node --entry /opt/ai-task-hub/scripts/dev/gpt02-reusable-preparer/operational/service-cli.mjs --peer-policy /etc/gpt02-dev/task200-peer-uids.json
 Restart=no
 TimeoutStartSec=10s
 TimeoutStopSec=5s
@@ -35,5 +34,6 @@ ProcSubset=pid
 CapabilityBoundingSet=
 AmbientCapabilities=
 MemoryDenyWriteExecute=yes
-RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 SystemCallArchitectures=native
+ReadOnlyPaths=/etc/gpt02-dev/task200-peer-uids.json

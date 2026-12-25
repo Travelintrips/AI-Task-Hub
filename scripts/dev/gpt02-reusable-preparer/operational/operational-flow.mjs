@@ -2,6 +2,7 @@
 import {createHash,createPrivateKey,createPublicKey,randomUUID,sign} from 'node:crypto';
 import {hasRecentVerifiedGpt02DevGoogleOperator as googleGate} from '../../../../artifacts/api-server/src/lib/gpt02-google-auth-gate.mjs';
 import {createOperationalPort,readProtectedCredential} from './role-port.mjs';
+import {createWriterRpcPort} from './rpc-client.mjs';
 import {canonicalPrepareOnlyClaims,createPrepareOnlyEvidenceProjector} from '../contract.mjs';
 import {createPrepareOnlyOwnerSigner,createPrepareOnlyIssuerSigner} from '../release/prepare-signers.mjs';
 const h=x=>createHash('sha256').update(x).digest('hex');
@@ -59,7 +60,7 @@ export function buildCustodySigner({kind,config,port,privateKeyPem,clock=Date.no
 // The only server entry point binds the existing authenticated request context.
 // Claims or HTTP payload cannot supply user, environment, session proof or port.
 export function createRequestDecisionWriter(req,companyId){
- const port=createOperationalPort('writer');
+ const port=createWriterRpcPort();
  return buildDecisionWriter({port,authenticate:async()=>({
   user:req.user,env:process.env,
   sameOrigin:companyId==='default'&&req.get('origin')==='https://dev-ai-task.cstlogistic.co.id'&&req.get('host')==='dev-ai-task.cstlogistic.co.id',

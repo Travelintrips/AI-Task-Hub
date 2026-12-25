@@ -14,7 +14,7 @@ function send(role,operation,payload){
  s.on('error',e=>end(e));
  });
 }
-export const createWriterRpcPort=()=>async call=>async(op,args)=>{if(op!=='record'||!Array.isArray(args)||args.length!==5)deny('WRITER_OP');return send('writer','record',args)};
+export const createWriterRpcPort=()=>async op=>op(async(operation,args)=>{if(operation!=='record'||!Array.isArray(args)||args.length!==5)deny('WRITER_OP');return send('writer','record',args)});
 export const ownerSign=claims=>send('owner','sign',{claims});
 export const issuerSign=envelope=>send('issuer','sign',{envelope});
 export const issueGrant=envelope=>send('grant','issue',{envelope});
