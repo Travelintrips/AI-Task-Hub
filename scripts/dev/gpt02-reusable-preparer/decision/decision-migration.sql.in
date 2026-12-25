@@ -69,6 +69,12 @@ CREATE TABLE gpt02_stage.prepare_owner_decisions(
  UNIQUE(request_id,action), UNIQUE(grant_id,action), UNIQUE(claims_sha256,action),
  CHECK(request_id<>grant_id AND google_verified_ms<=decided_ms AND decided_ms<expires_ms AND decided_ms-google_verified_ms<=600000),
  CHECK((action='APPROVE_PREPARE_ONLY' AND approval_id IS NULL) OR (action='REVOKE_PREPARE_ONLY' AND approval_id IS NOT NULL)));
+-- One approval per task, even after an expired/revoked attempt. This is a
+-- one-shot Task lifecycle: a second request must be independently dispositioned,
+-- not silently mint a new grant after a lost signer response.
+CREATE UNIQUE INDEX gpt02_one_owner_approval_per_task
+ ON gpt02_stage.prepare_owner_decisions(task_id)
+ WHERE action='APPROVE_PREPARE_ONLY';
 ALTER TABLE gpt02_stage.prepare_owner_decisions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE gpt02_stage.prepare_owner_decisions FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON gpt02_stage.prepare_owner_decisions FROM PUBLIC,anon,authenticated,service_role;

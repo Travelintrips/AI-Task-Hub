@@ -32,6 +32,7 @@ router.post("/ai-tasks/200/gpt02-prepare-owner-decision",requireAuth,
    if(!p.member||p.member.isActive!==true||p.task.assignedToId!==p.member.id||
       p.audit?.memberId!==p.member.id||p.audit?.taskId!==200||p.audit?.companyId!=="default"||
       p.audit?.actorIdentity?.id!==String(req.user!.id)||p.audit?.actorIdentity?.role!=="super_admin"||
+      p.audit?.userEmail?.trim().toLowerCase()!==req.user!.email.trim().toLowerCase()||
       p.audit?.operatorApprovalGranted!==false||p.audit?.commandDispatched!==false||p.existingExecutionCount!==0){
     deny(res,409,"TASK200_PIC_AUDIT_OR_EXECUTION_SCOPE_MISMATCH");return;
    }

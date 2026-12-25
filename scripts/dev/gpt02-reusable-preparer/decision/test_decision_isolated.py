@@ -57,7 +57,10 @@ try:
  t=mk(); read(t,fail='PREP_DECISION_NOT_ACTIVE');record(t,role=roles[1],fail='permission denied');record(t,google=1,fail='PREP_DECISION_WINDOW_DENIED')
  record(t,commit=False);assert sql('SELECT count(*) FROM gpt02_stage.prepare_owner_decisions;')=='0'
  approved=record(t);a=read(t);b=read(t,roles[2]);assert a==b and a['decision']['decisionId']==approved and a['facts']['picId']==5 and a['facts']['freshGoogleSuperAdmin'] is True
- record(t,fail='duplicate key');read(t,roles[0],fail='permission denied')
+ record(t,fail='duplicate key');
+ # A different requestId for the same task is still one-shot and cannot mint a second approval.
+ t_again=mk(200);record(t_again,fail='duplicate key');
+ read(t,roles[0],fail='permission denied')
  sql('SET SESSION AUTHORIZATION '+roles[2]+'; SELECT * FROM gpt02_stage.prepare_owner_decisions;','permission denied')
  sql('UPDATE gpt02_stage.prepare_owner_decisions SET task_id=201;','PREP_DECISION_APPEND_ONLY');sql('DELETE FROM gpt02_stage.prepare_owner_decisions;','PREP_DECISION_APPEND_ONLY');sql('TRUNCATE gpt02_stage.prepare_owner_decisions;','PREP_DECISION_APPEND_ONLY')
  # Close the synthetic preparer login first so the rollback test reaches

@@ -82,7 +82,10 @@ export default function Gpt02Task200OwnerPreviewPage(){
           body:JSON.stringify({confirmedFactsSha256:data.factsSha256})
          });
          const body=await response.json().catch(()=>({}));
-         if(!response.ok)throw new Error(typeof body.error==="string"?body.error:`HTTP ${response.status}`);
+         if(!response.ok){
+          if(body.decisionRecorded===true)setReceipt(body);
+          throw new Error(typeof body.error==="string"?body.error:`HTTP ${response.status}`);
+         }
          setReceipt(body);
         }catch(e){setSubmitError(e instanceof Error?e.message:"Persetujuan gagal; periksa status sebelum tindakan lain.");}
         finally{setSubmitting(false);}
