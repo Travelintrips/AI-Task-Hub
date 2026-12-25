@@ -1,4 +1,5 @@
 import { Router, type IRouter, type Request, type Response } from "express";
+import { createHash } from "node:crypto";
 import { Pool } from "pg";
 import { and, desc, eq, sql } from "drizzle-orm";
 import {
@@ -75,12 +76,66 @@ async function readPreparationFacts(
       eq(aiExecutionJobsTable.taskId,taskId))).limit(1);
   const facts={task,member:member??null,audit:audit??null,actor,companyId,
     existingExecutionCount:executions.length};
+  let auditPayload:Record<string,unknown>|null=null;
+  try { auditPayload=audit?.after ? JSON.parse(audit.after) as Record<string,unknown> : null; } catch { auditPayload=null; }
+  const persisted={
+    task:{id:task.id,companyId:task.companyId,status:task.status,source:task.source,
+      title:task.title,description:task.description,assignedToId:task.assignedToId,
+      assignedTo:task.assignedTo},
+    member:member?{id:member.id,name:member.name,isActive:member.isActive}:null,
+    audit:audit?{id:audit.id,userEmail:audit.userEmail,
+      actorIdentity:(auditPayload?.actorIdentity as Record<string,unknown>|undefined)??null,
+      memberId:auditPayload?.memberId??null,memberName:auditPayload?.memberName??null,
+      taskId:auditPayload?.taskId??null,companyId:auditPayload?.companyId??null,
+      operatorApprovalGranted:auditPayload?.operatorApprovalGranted??null,
+      commandDispatched:auditPayload?.commandDispatched??null}:null,
+    existingExecutionCount:executions.length,
+  };
   return {
     preparation:assessGpt02PreparationAdmission(facts),
     historicalRepair:assessGpt02HistoricalInstructionRepair(facts),
     task200FormatRepair:assessGpt02Task200FormatRepair(facts),
+    persisted,
   };
 }
+
+
+/** Task #200 Owner facts preview. GET-only, no decision/signature/grant/dispatch. */
+router.get("/ai-tasks/200/gpt02-prepare-owner-preview",requireAuth,
+ async(req:Request,res:Response):Promise<void>=>{
+  res.setHeader("Cache-Control","no-store");
+  if(process.env.NODE_ENV!=="development"||process.env.APP_ENV!=="development"){
+   res.sendStatus(404);return;
+  }
+  if(!hasRecentVerifiedGpt02DevGoogleOperator(req.user)){
+   res.status(403).json({error:"FRESH_GOOGLE_SUPER_ADMIN_REQUIRED",readOnly:true,dispatchPermitted:false});return;
+  }
+  if(getCompanyIdForWrite(req)!=="default"){
+   res.status(403).json({error:"CST_DEV_COMPANY_SCOPE_REQUIRED",readOnly:true,dispatchPermitted:false});return;
+  }
+  try{
+   const facts=await readPreparationFacts(200,"default",
+    req.user?{id:req.user.id,email:req.user.email,role:req.user.role}:null);
+   if(!facts){res.sendStatus(404);return;}
+   const persisted=facts.persisted;
+   if(!persisted){res.status(503).json({error:"TASK200_PERSISTED_FACTS_UNAVAILABLE",readOnly:true,dispatchPermitted:false});return;}
+   const instruction=persisted.task.description??"";
+   const instructionSha256=createHash("sha256").update(instruction,"utf8").digest("hex");
+   const canonicalFacts={task:persisted.task,member:persisted.member,audit:persisted.audit,
+    existingExecutionCount:persisted.existingExecutionCount,instructionSha256};
+   const factsSha256=createHash("sha256").update(JSON.stringify(canonicalFacts),"utf8").digest("hex");
+   res.status(200).json({taskId:200,companyId:"default",task:persisted.task,
+    member:persisted.member,picAudit:persisted.audit,
+    existingExecutionCount:persisted.existingExecutionCount,instructionSha256,factsSha256,
+    preparationEligible:facts.preparation.eligible,reason:facts.preparation.reason,
+    formatRepairAvailable:facts.task200FormatRepair.eligible,
+    readOnly:true,decisionRecorded:false,ownerSignatureVerified:false,
+    issuerSignatureVerified:false,grantIssued:false,dispatchPermitted:false,
+    commandDispatched:false,finalAckVerified:false});
+  }catch{
+   res.status(503).json({error:"TASK200_OWNER_PREVIEW_UNAVAILABLE",readOnly:true,dispatchPermitted:false});
+  }
+ });
 
 // Readiness is not a cryptographic grant: it returns no secrets or command
 // authority, and cannot start a prepared task or alter any runtime state.
