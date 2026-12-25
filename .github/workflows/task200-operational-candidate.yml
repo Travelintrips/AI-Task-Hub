@@ -18,6 +18,10 @@ jobs:
           node-version: '24'
       - name: Verify exact Task200 prepare-only wrapper and evidence-preserving rollback contract
         run: node --test scripts/dev/gpt02-reusable-preparer/operational/task200-preparation.test.mjs
+      - name: Verify fixed Task200 RPC role boundary and default-off behavior
+        run: |
+          node --test scripts/dev/gpt02-reusable-preparer/operational/rpc-client.test.mjs
+          python3 -B scripts/dev/gpt02-reusable-preparer/operational/rpc-server.test.py
       - name: Verify Task200 RPC default-off and role boundary contracts
         run: |
           node --test scripts/dev/gpt02-reusable-preparer/operational/rpc-client.test.mjs
