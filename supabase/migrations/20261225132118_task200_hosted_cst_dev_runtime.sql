@@ -398,7 +398,7 @@ END $$;
 ALTER FUNCTION gpt02_stage.record_prepare_owner_decision(text,text,uuid,bigint,text) OWNER TO gpt02_decision_function_owner;
 ALTER FUNCTION gpt02_stage.read_prepare_owner_decision(integer,text,uuid,uuid,text) OWNER TO gpt02_decision_function_owner;
 SET LOCAL ROLE gpt02_decision_function_owner;
-REVOKE ALL ON FUNCTION gpt02_stage.record_prepare_owner_decision(text,text,uuid,bigint,text),gpt02_stage.read_prepare_owner_decision(integer,text,text,uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+REVOKE ALL ON FUNCTION gpt02_stage.record_prepare_owner_decision(text,text,uuid,bigint,text),gpt02_stage.read_prepare_owner_decision(integer,text,uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION gpt02_stage.record_prepare_owner_decision(text,text,uuid,bigint,text) TO dev_gpt02_decision_writer;
 GRANT EXECUTE ON FUNCTION gpt02_stage.read_prepare_owner_decision(integer,text,uuid,uuid,text) TO dev_gpt02_decision_owner_reader,dev_gpt02_decision_issuer_reader;
 RESET ROLE;
