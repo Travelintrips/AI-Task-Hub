@@ -12,7 +12,8 @@ test('Task200 candidate is fixture-only and exact-task scoped',()=>{
  assert.match(sql,/hub_task_id=200/);
  assert.match(sql,/e\.task_id=200/);
  assert.match(sql,/pg_advisory_xact_lock\(hashtextextended\('default:200'/);
- assert.match(sql,/prepare_core_task_v1_internal\('default',200/);
+ // SQL formatting deliberately spans the argument list across lines.
+ assert.match(sql,/prepare_core_task_v1_internal\(\s*'default',\s*200/);
  assert.match(sql,/result\.dispatch_permitted IS DISTINCT FROM false/);
  assert.match(sql,/state='consumed'/);
  assert.match(sql,/REVOKE ALL ON FUNCTION gpt02_stage\.prepare_core_task200/);
