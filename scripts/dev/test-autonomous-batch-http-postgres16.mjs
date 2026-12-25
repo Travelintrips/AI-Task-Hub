@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {randomInt} from 'node:crypto';
 import {parseDockerLoopbackPublishedPort} from './postgres-tcp-fixture.mjs';
+import {findFixtureLoopbackPort,isDisposableLoopbackPortCollision} from './disposable-http-loopback.mjs';
 import jwt from '../../artifacts/api-server/node_modules/jsonwebtoken/index.js';
-const docker='docker', name=`batch-http-pg-${process.pid}`, httpPort=randomInt(40001,50000);
+const docker='docker', name=`batch-http-pg-${process.pid}`;
+let httpPort;
 let pgPort;
 const secret='synthetic-batch-http-postgres-only-secret-long-enough';
 let app;
@@ -35,9 +36,32 @@ try {
  run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-f','/tmp/bridge-map.sql');
  run('cp','artifacts/api-server/migrations/20261130_dev_batch_dispatch_outbox.sql',`${name}:/tmp/dispatch-outbox.sql`);
  run('exec',name,'psql','-U','postgres','-v','ON_ERROR_STOP=1','-f','/tmp/dispatch-outbox.sql');
- app=spawn(process.execPath,['artifacts/api-server/dist/index.mjs'],{env:{PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:'test',APP_ENV:'test',SESSION_SECRET:secret,DB_SSL:'false',DISABLE_BACKGROUND_SCHEDULERS:'true',SUPABASE_DATABASE_URL_DEV:`postgres://postgres@127.0.0.1:${pgPort}/postgres`,AI_TASK_BRIDGE_TOKEN:'synthetic-bridge-producer-token-never-real-20261130',AI_TASK_BRIDGE_ACK_TOKEN:'synthetic-bridge-receiver-token-never-real-20261130',AI_TASK_DEV_OPENCLAW_QUEUE_ENABLED:'true',HOST:'127.0.0.1',PORT:String(httpPort)},stdio:'ignore'});
+ const serverEnv={PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:'test',APP_ENV:'test',SESSION_SECRET:secret,DB_SSL:'false',DISABLE_BACKGROUND_SCHEDULERS:'true',RUN_STARTUP_MIGRATIONS:'false',SUPABASE_DATABASE_URL_DEV:`postgres://postgres@127.0.0.1:${pgPort}/postgres`,AI_TASK_BRIDGE_TOKEN:'synthetic-bridge-producer-token-never-real-20261130',AI_TASK_BRIDGE_ACK_TOKEN:'synthetic-bridge-receiver-token-never-real-20261130',AI_TASK_DEV_OPENCLAW_QUEUE_ENABLED:'true',HOST:'127.0.0.1'};
+ let online=false,serverLog='';
+ for(let attempt=0;attempt<5&&!online;attempt++){
+  httpPort=await findFixtureLoopbackPort();
+  serverLog='';
+  app=spawn(process.execPath,['artifacts/api-server/dist/index.mjs'],{env:{...serverEnv,PORT:String(httpPort)},stdio:['ignore','pipe','pipe']});
+  app.stdout.setEncoding('utf8');app.stderr.setEncoding('utf8');
+  app.stdout.on('data',chunk=>{serverLog=(serverLog+chunk).slice(-12000);});
+  app.stderr.on('data',chunk=>{serverLog=(serverLog+chunk).slice(-12000);});
+  const url=`http://127.0.0.1:${httpPort}/api/autonomous-batches`;
+  for(let i=0;i<70;i++){
+   if(app.exitCode!==null)break;
+   try{const response=await fetch(url);if(response.status===401){online=true;break;}}
+   catch{}
+   await sleep(200);
+  }
+  if(online)break;
+  if(app.exitCode!==null&&isDisposableLoopbackPortCollision({exitCode:app.exitCode,log:serverLog})){
+   app=null;continue;
+  }
+  const exit=app.exitCode;
+  if(exit===null){app.kill('SIGTERM');await sleep(100);if(app.exitCode===null)app.kill('SIGKILL');}
+  assert.fail(`HTTP server not ready (exit=${exit}, port=${httpPort}): ${serverLog||'no startup output'}`);
+ }
+ assert.ok(online,'HTTP server not ready after bounded loopback bind retries');
  const url=`http://127.0.0.1:${httpPort}/api/autonomous-batches`;
- let online=false;for(let i=0;i<70;i++){try{const r=await fetch(url);if(r.status===401){online=true;break;}}catch{}await sleep(200);}assert.ok(online,'HTTP server not ready');
  const token=(role,companyId)=>jwt.sign({id:1,email:'test@example.invalid',role,companyId,name:'Test'},secret,{expiresIn:'2m'});
  const call=async(method,path,role,companyId,body)=>{const r=await fetch(url+path,{method,headers:{Authorization:`Bearer ${token(role,companyId)}`,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});const raw=await r.text();let data;try{data=JSON.parse(raw)}catch{throw Error(`NON_JSON_RESPONSE ${method} ${path} HTTP ${r.status} ${raw.slice(0,900)}`)}return {status:r.status,data};};
  const jobs=Array.from({length:12},(_,i)=>({jobKey:`J${String(i+1).padStart(2,'0')}`,title:`Synthetic ${i+1}`}));
