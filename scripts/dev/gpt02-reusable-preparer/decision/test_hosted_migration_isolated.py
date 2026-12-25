@@ -36,7 +36,7 @@ try:
  FROM public.ai_tasks WHERE id BETWEEN 200 AND 204;
  ALTER ROLE gpt02_core_prep_login NOLOGIN CONNECTION LIMIT 0 PASSWORD NULL VALID UNTIL '2000-01-01';""")
  sql((HERE.parent/'relock.sql.in').read_text())
- repo_root=HERE.parents[4]
+ repo_root=HERE.parents[3]
  migration=(repo_root/'supabase'/'migrations'/'20261225132118_task200_hosted_cst_dev_runtime.sql').read_text()
  # The disposable fixture DB name differs from the hosted Supabase database name.
  # Change only the target-name guard in this temporary test string, never in the committed migration.
