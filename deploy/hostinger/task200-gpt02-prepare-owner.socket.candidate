@@ -1,0 +1,13 @@
+[Unit]
+Description=Task200 owner RPC socket (CST-DEV, default-off)
+ConditionPathExists=/etc/gpt02-dev/task200-operational-release.approved
+[Socket]
+ListenStream=/run/gpt02-prepare/owner.sock
+SocketUser=root
+SocketGroup=gpt02-task-api
+SocketMode=0660
+DirectoryMode=0750
+RemoveOnStop=yes
+Service=task200-gpt02-prepare-owner.service
+[Install]
+# Intentionally not enabled by default.
