@@ -60,6 +60,9 @@ try:
  record(t,fail='duplicate key');read(t,roles[0],fail='permission denied')
  sql('SET SESSION AUTHORIZATION '+roles[2]+'; SELECT * FROM gpt02_stage.prepare_owner_decisions;','permission denied')
  sql('UPDATE gpt02_stage.prepare_owner_decisions SET task_id=201;','PREP_DECISION_APPEND_ONLY');sql('DELETE FROM gpt02_stage.prepare_owner_decisions;','PREP_DECISION_APPEND_ONLY');sql('TRUNCATE gpt02_stage.prepare_owner_decisions;','PREP_DECISION_APPEND_ONLY')
+ # Close the synthetic preparer login first so the rollback test reaches
+ # the active-decision guard instead of stopping at the role-closure guard.
+ sql("ALTER ROLE gpt02_core_prep_login NOLOGIN CONNECTION LIMIT 0 PASSWORD NULL VALID UNTIL '2000-01-01';")
  sql(rollback,'PREP_DECISION_ROLLBACK_ACTIVE');record(t,'REVOKE_PREPARE_ONLY');read(t,fail='PREP_DECISION_NOT_ACTIVE');read(t,roles[2],fail='PREP_DECISION_NOT_ACTIVE')
  assert sql('SELECT count(*) FROM gpt02_stage.prepare_owner_decisions;')=='2'
  # Real ledger issuance gate: synthetic evidence row, not a live signature or grant.
