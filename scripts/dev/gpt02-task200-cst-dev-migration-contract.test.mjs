@@ -19,6 +19,12 @@ test("CST-DEV migration is exact-target guarded and preserves existing Core prep
  assert.match(migration,/REVOKE gpt02_decision_function_owner,gpt02_prepare_issuer_owner FROM gpt02_core_prep_owner/);
  assert.match(migration,/gpt02_one_owner_approval_per_task/);
 });
+test("runtime activation uses immutable host source and exact pg driver path",()=>{
+ const runbook=readFileSync("deploy/hostinger/task200-cst-dev-runtime-activation.md","utf8");
+ assert.match(runbook,/\/opt\/ai-task-hub/);
+ assert.match(runbook,/\/opt\/gpt02-reader-runtime\/node_modules\/pg/);
+ assert.match(runbook,/merged commit/);
+});
 test("rollback preserves evidence and refuses if any decision/grant exists",()=>{
  assert.match(rollback,/TASK200_ROLLBACK_EVIDENCE_OR_SESSION_PRESENT/);
  assert.match(rollback,/DROP TABLE gpt02_stage\.prepare_owner_decisions/);
