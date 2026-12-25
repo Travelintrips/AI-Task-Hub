@@ -25,4 +25,6 @@ class TestHumanNotificationOutbox(unittest.TestCase):
   r=self.queue(summary='Executor failed; token=[REDACTED]'); self.assertEqual(set(r.payload),{'event_id','source_job_id','failure_code','summary','next_action','recipient_group','delivery_status','delivery_performed'})
  def test_no_delivery_side_effect(self):
   self.queue(); self.assertFalse(any(k in self.store.inspect_checkpoint('human-alert-evt-001').payload for k in ('sent_at','provider_message_id')))
+ def test_secret_like_content_rejected(self):
+  with self.assertRaises(storemod.CheckpointCorrupt): self.queue(summary='api_key=abcd1234secretvalue')
 if __name__=='__main__': unittest.main()
