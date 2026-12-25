@@ -7,10 +7,10 @@ const HOST='db.xssrfshdrtdfupgqwfdw.supabase.co',PROJECT='xssrfshdrtdfupgqwfdw';
 const CA_PIN='807025ad50d4ed219d2c9c7d299c004f824eb00cf7f65afef607d07b72e6cafa';
 const deny=code=>{throw Error('PREP_OPERATIONAL_'+code)};
 const defs={
- writer:['dev_gpt02_decision_writer','gpt02-prepare-decision-writer',['record']],
- owner:['dev_gpt02_decision_owner_reader','gpt02-prepare-owner-signer',['read']],
- issuer:['dev_gpt02_decision_issuer_reader','gpt02-prepare-issuer-signer',['read']],
- grant:['dev_gpt02_prepare_issuer','gpt02-prepare-grant-issuer',['facts','issue']],
+ writer:['dev_gpt02_decision_writer','task200-gpt02-prepare-writer',['record']],
+ owner:['dev_gpt02_decision_owner_reader','task200-gpt02-prepare-owner',['read']],
+ issuer:['dev_gpt02_decision_issuer_reader','task200-gpt02-prepare-issuer',['read']],
+ grant:['dev_gpt02_prepare_issuer','task200-gpt02-prepare-grant',['facts','issue']],
 };
 const fn={
  record:['record_prepare_owner_decision(text,text,uuid,bigint,text)','gpt02_decision_function_owner','f876cb14c35d31d1cc57b11f6a0e1b7edad22d893b1f5e8a6c8bea0c29430009','SELECT gpt02_stage.record_prepare_owner_decision($1,$2,$3,$4,$5) AS id'],
