@@ -26,8 +26,8 @@ test("runtime activation uses immutable host source and exact pg driver path",()
  assert.match(runbook,/merged commit/);
  assert.match(runbook,/TPM2 credential encryption unsupported/);
  assert.match(runbook,/NOT sufficient for real signer\/database secrets/);
- assert.match(runbook,/9\\. Keep existing/);
- assert.match(runbook,/10\\. Only after that separate preparation authorization/);
+ assert.match(runbook,/9\. Keep existing/);
+ assert.match(runbook,/10\. Only after that separate preparation authorization/);
 });
 test("rollback preserves evidence and refuses if any decision/grant exists",()=>{
  assert.match(rollback,/TASK200_ROLLBACK_EVIDENCE_OR_SESSION_PRESENT/);
