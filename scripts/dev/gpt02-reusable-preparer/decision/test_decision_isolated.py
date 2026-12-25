@@ -117,6 +117,8 @@ try:
  assert sql("SELECT count(*) FROM ai_platform.ai_coding_bridge_commands;")=='0'
  assert sql("SELECT count(*) FROM public.ai_execution_jobs WHERE task_id=200 AND (command_id IS NOT NULL OR final_ack_verified);")=='0'
  sql((HERE/'../operational'/'task200-preparation-rollback.sql.in').read_text(),'TASK200_ROLLBACK_REQUIRES_NO_SESSION_OR_EVIDENCE')
+ # Close the synthetic preparer login so rollback reaches the active-decision guard.
+ sql("ALTER ROLE gpt02_core_prep_login NOLOGIN CONNECTION LIMIT 0 PASSWORD NULL VALID UNTIL '2000-01-01';")
  sql(rollback,'PREP_DECISION_ROLLBACK_ACTIVE')
  print('PASS: PG17 Task200 Owner decision, issuer grant, exact-task preparation and atomic consumption; no command, dispatch or ACK; rollback refuses live preparation evidence')
  print('PASS: scoped fixture migration, independent read roles, denied stale proof/replay/direct ACL, append-only revoke, atomic issue/revoke race, relock, active rollback refusal, sealed evidence after rollback, zero dispatch/ACK')
