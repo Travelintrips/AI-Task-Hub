@@ -6,6 +6,9 @@
 -- CST-DEV only. Existing generic preparer functions and roles are not modified.
 -- Temporary SET memberships are revoked before commit; new service roles remain NOLOGIN.
 BEGIN;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
+SELECT pg_advisory_xact_lock(hashtextextended('CST-DEV:Task200:hosted-runtime:v1', 0));
 DO $p$ BEGIN
  IF current_database()<>'postgres' OR current_user<>'postgres' THEN RAISE EXCEPTION 'TASK200_CST_DEV_TARGET_GUARD'; END IF;
  IF to_regclass('gpt02_stage.core_preparations') IS NULL OR to_regclass('gpt02_stage.preparation_grants') IS NOT NULL OR to_regclass('gpt02_stage.prepare_owner_decisions') IS NOT NULL OR to_regprocedure('gpt02_stage.prepare_core_task200(text,text,text,text,text)') IS NOT NULL THEN RAISE EXCEPTION 'TASK200_OBJECT_STATE_MISMATCH'; END IF;
@@ -347,7 +350,7 @@ ALTER TABLE gpt02_stage.prepare_owner_decisions FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON gpt02_stage.prepare_owner_decisions FROM PUBLIC,anon,authenticated,service_role;
 GRANT SELECT,INSERT ON gpt02_stage.prepare_owner_decisions TO gpt02_decision_function_owner;
 CREATE POLICY decision_read ON gpt02_stage.prepare_owner_decisions FOR SELECT TO gpt02_decision_function_owner USING(session_user IN ('dev_gpt02_decision_writer','dev_gpt02_decision_owner_reader','dev_gpt02_decision_issuer_reader','dev_gpt02_prepare_issuer'));
--- Previous fixture ledger must already exist. New policy is on the new function owner only.
+-- Hosted grant ledger is created earlier in this same transaction; scope this policy to the new function owner only.
 GRANT SELECT (request_id,grant_id) ON gpt02_stage.preparation_grants TO gpt02_decision_function_owner;
 CREATE POLICY decision_issued_read ON gpt02_stage.preparation_grants FOR SELECT TO gpt02_decision_function_owner USING(session_user='dev_gpt02_decision_writer');
 CREATE POLICY decision_insert ON gpt02_stage.prepare_owner_decisions FOR INSERT TO gpt02_decision_function_owner WITH CHECK(session_user='dev_gpt02_decision_writer');
@@ -393,7 +396,7 @@ ALTER FUNCTION gpt02_stage.read_prepare_owner_decision(integer,text,uuid,uuid,te
 REVOKE ALL ON FUNCTION gpt02_stage.record_prepare_owner_decision(text,text,uuid,bigint,text),gpt02_stage.read_prepare_owner_decision(integer,text,uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION gpt02_stage.record_prepare_owner_decision(text,text,uuid,bigint,text) TO dev_gpt02_decision_writer;
 GRANT EXECUTE ON FUNCTION gpt02_stage.read_prepare_owner_decision(integer,text,uuid,uuid,text) TO dev_gpt02_decision_owner_reader,dev_gpt02_decision_issuer_reader;
--- Atomic decision gate on the new (not hosted) reusable grant ledger. The
+-- Atomic decision gate on the hosted Task #200 grant ledger. The
 -- issuer transaction and decision event writer must both remain SERIALIZABLE.
 -- Revocation reads the grant ledger and issuance reads the revocation predicate;
 -- concurrent conflicting transactions must serialize or abort, never retry blindly.
