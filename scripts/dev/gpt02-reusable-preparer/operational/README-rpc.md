@@ -16,3 +16,8 @@ No unit is enabled, no socket is created, no credentials or UIDs are provisioned
 No live SO_PEERCRED cross-container test is claimed. Do not mount private DSNs
 or signing keys into the API container. No migration, deployment, worker or PROD
 change is authorized by this candidate.
+
+A separate DEV compose overlay candidate is supplied. It mounts only the socket
+folder and adds the exact numeric API group supplied by the release operator;
+it never mounts a credential directory. The GID and peer UID are intentionally
+required external inputs and are not guessed or provisioned by CI.

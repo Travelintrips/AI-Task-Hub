@@ -1,0 +1,10 @@
+# Candidate only: include with the existing DEV compose after independent review.
+services:
+  app:
+    group_add:
+      - "${GPT02_TASK_API_GID:?Set to the independently verified host socket group GID}"
+    volumes:
+      - type: bind
+        source: /run/gpt02-prepare
+        target: /run/gpt02-prepare
+        read_only: false
