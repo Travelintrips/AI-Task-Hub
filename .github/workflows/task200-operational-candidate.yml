@@ -4,6 +4,8 @@ on:
     branches: [develop]
     paths:
       - 'scripts/dev/gpt02-reusable-preparer/operational/**'
+      - 'scripts/dev/gpt02-reusable-preparer/contract.d.mts'
+      - 'scripts/dev/gpt02-task200-orchestration-types.test.mjs'
       - 'artifacts/api-server/src/routes/gpt02-preparation.ts'
       - 'artifacts/api-server/src/routes/gpt02-operational-decision.ts'
       - 'scripts/dev/gpt02-task200-owner-grant-orchestration.test.mjs'
@@ -37,3 +39,5 @@ jobs:
         run: node --test scripts/dev/gpt02-task200-owner-preview.test.mjs
       - name: Verify Task200 Owner-to-Grant orchestration contract
         run: node --test scripts/dev/gpt02-task200-owner-grant-orchestration.test.mjs
+      - name: Verify Task200 strict ESM type declarations
+        run: node --test scripts/dev/gpt02-task200-orchestration-types.test.mjs
