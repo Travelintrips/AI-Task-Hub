@@ -1675,6 +1675,13 @@ export default function AiTaskDetail() {
             </Button>
           </div>
         )}
+        {task.id===200 && currentUser?.role==="super_admin" && (
+          <section data-testid="task200-owner-decision-entry" className="mt-3 rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+            <h3 className="text-sm font-semibold">Keputusan Owner Task #200</h3>
+            <p className="text-xs text-slate-600">Buka pratinjau fakta database dan hash snapshot. Ini bukan persetujuan atau izin preparation.</p>
+            <Link href="/gpt02-task200-owner-decision"><Button type="button" variant="outline" size="sm">Tinjau fakta &amp; hash Task #200</Button></Link>
+          </section>
+        )}
         {currentUser?.role === "super_admin" && gpt02PicAudit?.auditPresent && (
           <section data-testid="gpt02-preparation-readiness"
             className="mt-3 rounded-lg border border-slate-200 bg-white p-3 space-y-2">
