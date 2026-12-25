@@ -426,7 +426,6 @@ RESET ROLE;
 GRANT EXECUTE ON FUNCTION gpt02_stage.require_active_prepare_decision() TO postgres;
 CREATE TRIGGER prep_decision_active_gate BEFORE INSERT ON gpt02_stage.preparation_grants FOR EACH ROW EXECUTE FUNCTION gpt02_stage.require_active_prepare_decision();
 REVOKE EXECUTE ON FUNCTION gpt02_stage.require_active_prepare_decision() FROM postgres;
-CREATE TRIGGER prep_decision_active_gate BEFORE INSERT ON gpt02_stage.preparation_grants FOR EACH ROW EXECUTE FUNCTION gpt02_stage.require_active_prepare_decision();
 -- Hosted Task #200 wrapper; it remains preparation-only and returns dispatch_permitted=false.
 -- Reuses the existing restricted Core preparation transaction; Task #190
 -- wrapper and its catalog lease comment remain unchanged.
