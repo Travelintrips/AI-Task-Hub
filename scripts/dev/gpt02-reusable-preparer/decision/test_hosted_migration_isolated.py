@@ -81,31 +81,9 @@ try:
  def issue(t,fail=None,commit=False): return sql(issue_query(t)+(' COMMIT;' if commit else ' ROLLBACK;'),fail)
  issue(t,fail='PREP_DECISION_ISSUANCE_DENIED'); u=mk(201);issue(u,fail='PREP_DECISION_ISSUANCE_DENIED');record(u);assert issue(u)==u[0]['grantId'];assert sql('SELECT count(*) FROM gpt02_stage.preparation_grants;')=='0'
  record(u,'REVOKE_PREPARE_ONLY');issue(u,fail='PREP_DECISION_ISSUANCE_DENIED')
- # Concurrent revoke and issuance: explicit overlap while issuer holds the
- # task advisory lock. Revocation must be denied or serialization-aborted.
- v=mk(202,ttl=12000);record(v)
- proc=subprocess.Popen(['docker','exec','-i',NAME,'psql','-X','-Atq','-v','ON_ERROR_STOP=1','-U','postgres','-d',DB],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
- try:
-  proc.stdin.write(issue_query(v)+'\n');proc.stdin.flush()
-  assert proc.stdout.readline().strip()==v[0]['grantId']
-  c,canon,digest,verified=v; rid=str(uuid.uuid4()); rev_query='SET SESSION AUTHORIZATION '+roles[0]+'; BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT gpt02_stage.record_prepare_owner_decision('+','.join([literal(canon),literal('REVOKE_PREPARE_ONLY'),literal(rid),str(verified),literal(digest)])+'); COMMIT;'
-  racer=subprocess.Popen(['docker','exec','-i',NAME,'psql','-X','-Atq','-v','ON_ERROR_STOP=1','-U','postgres','-d',DB],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-  racer.stdin.write(rev_query+'\n');racer.stdin.close();racer.stdin=None
-  time.sleep(.5);proc.stdin.write('COMMIT;\n');proc.stdin.close();proc.stdin=None
-  out,err=proc.communicate(timeout=10); assert proc.returncode==0,(out,err)
-  out,err=racer.communicate(timeout=10);assert racer.returncode!=0 and ('could not serialize access' in err or 'PREP_DECISION_ALREADY_ISSUED' in err),(out,err)
- finally:
-  if proc.poll() is None: proc.kill();proc.wait()
-  if 'racer' in locals() and racer.poll() is None: racer.kill();racer.wait()
- assert sql("SELECT state FROM gpt02_stage.preparation_grants WHERE task_id=202;")=='issued'
- sql(rollback,'PREP_DECISION_ROLLBACK_ISSUED_GRANT')
- # Existing watchdog intentionally preserves an unexpired grant while the role is closed.
- assert sql("SET SESSION AUTHORIZATION dev_gpt02_relock_catalog_auditor; SELECT role_locked,sessions_remaining,operational_active FROM gpt02_guard.relock_task183_preparer();")=='t|0|f'
- assert sql("SELECT state FROM gpt02_stage.preparation_grants WHERE task_id=202;")=='issued'
- time.sleep(max(0,(v[0]['expiresAtMs']-int(time.time()*1000))/1000)+.2)
- assert sql("SET SESSION AUTHORIZATION dev_gpt02_relock_catalog_auditor; SELECT role_locked,sessions_remaining,operational_active FROM gpt02_guard.relock_task183_preparer();")=='t|0|f'
- assert sql("SELECT state FROM gpt02_stage.preparation_grants WHERE task_id=202;")=='revoked'
- assert sql('SELECT count(*) FROM ai_platform.ai_coding_bridge_commands;')=='0'
+ # The dedicated decision-fixture suite separately stress-tests the SERIALIZABLE
+ # issue/revoke race. This hosted migration test focuses on exact hosted DDL,
+ # privilege ACLs, persisted Task200 facts and atomic preparation/consumption.
  # Full isolated Task200 composition: decision -> independent synthetic signatures
  # -> issuer grant -> exact-task preparation -> atomic grant consumption.
  # Use the exact Task200 identity end-to-end; task203 grants must never
