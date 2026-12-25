@@ -13,7 +13,7 @@ class TestMonitorAlertRunner(unittest.TestCase):
  def test_browser_session_loss_persisted(self):
   self.write({'time':'2026-12-25T16:20:01+07:00','gateway':True,'ollama':True,'deepseek':'AUTHENTICATED','browserSession':'SESSION_LOST'}); result=runner.process_snapshot(str(self.snap),str(self.out)); self.assertTrue(result.startswith('ALERT_QUEUED:')); self.assertTrue((self.out/'.active-monitor-failure.json').exists())
  def test_duplicate_failure_across_poll_timestamps_is_idempotent(self):
-  x={'time':'2026-12-25T16:20:02+07:00','gateway':False,'ollama':True,'deepseek':'AUTHENTICATED'}; self.write(x); a=runner.process_snapshot(str(self.snap),str(self.out)); x['time']='2026-12-25T16:25:02+07:00'; self.write(x); b=runner.process_snapshot(str(self.snap),str(self.out)); self.assertEqual(a,b)
+  x={'time':'2026-12-25T16:20:02+07:00','gateway':False,'ollama':True,'deepseek':'AUTHENTICATED'}; self.write(x); a=runner.process_snapshot(str(self.snap),str(self.out)); x['time']='2026-12-25T16:25:02+07:00'; self.write(x); b=runner.process_snapshot(str(self.snap),str(self.out)); self.assertTrue(a.startswith('ALERT_QUEUED:')); self.assertTrue(b.startswith('ALERT_ALREADY_QUEUED:'))
   job='human-alert-'+ 'monitor-'+__import__('hashlib').sha256(json.dumps({'time':'2026-12-25T16:20:02+07:00','observed':['OpenClaw Gateway explicitly unhealthy']},sort_keys=True).encode()).hexdigest()[:24]
   recs=sm.CheckpointStore(str(self.out/'events')).load_records(job); self.assertEqual(len(recs),1)
  def test_recovery_then_recurrence_creates_new_event(self):

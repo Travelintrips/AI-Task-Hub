@@ -21,7 +21,7 @@ def _failure_fingerprint(snapshot: dict) -> str | None:
     return hashlib.sha256(json.dumps(observed,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
 def process_snapshot(snapshot_path: str, outbox_root: str) -> str:
-    snapshot=json.loads(Path(snapshot_path).read_text(encoding='utf-8'))
+    snapshot=json.loads(Path(snapshot_path).read_text(encoding='utf-8-sig'))
     root=Path(outbox_root); root.mkdir(parents=True,exist_ok=True)
     state_path=root/'.active-monitor-failure.json'
     fingerprint=_failure_fingerprint(snapshot)
@@ -30,10 +30,11 @@ def process_snapshot(snapshot_path: str, outbox_root: str) -> str:
         except FileNotFoundError: pass
         return 'NO_ALERT'
     if state_path.exists():
-        state=json.loads(state_path.read_text(encoding='utf-8'))
+        state=json.loads(state_path.read_text(encoding='utf-8-sig'))
     else:
         state={}
-    if state.get('fingerprint')==fingerprint:
+    is_new_episode = state.get('fingerprint') != fingerprint
+    if not is_new_episode:
         # Reuse first-observed timestamp so repeated five-minute polls are idempotent.
         snapshot['time']=state['episode_time']
     else:
@@ -44,7 +45,7 @@ def process_snapshot(snapshot_path: str, outbox_root: str) -> str:
     store=CheckpointStore(str(root/'events'))
     record=evaluate_monitor_snapshot(store,snapshot)
     if record is None: return 'NO_ALERT'
-    return 'ALERT_QUEUED:'+record.checkpoint_id
+    return ('ALERT_QUEUED:' if is_new_episode else 'ALERT_ALREADY_QUEUED:')+record.checkpoint_id
 
 def main() -> int:
     ap=argparse.ArgumentParser()
