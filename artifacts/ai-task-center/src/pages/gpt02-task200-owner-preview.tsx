@@ -31,6 +31,9 @@ async function readPreview():Promise<Preview>{
 export default function Gpt02Task200OwnerPreviewPage(){
  const {user,isAuthenticated,isLoading}=useAuth();
  const [reviewed,setReviewed]=useState(false);
+ const [submitting,setSubmitting]=useState(false);
+ const [receipt,setReceipt]=useState<Record<string,unknown>|null>(null);
+ const [submitError,setSubmitError]=useState<string|null>(null);
  const {data,error,isFetching,refetch}=useQuery({queryKey:["gpt02-task200-owner-preview"],queryFn:readPreview,
   enabled:isAuthenticated&&user?.role==="super_admin",retry:false,refetchOnWindowFocus:true});
  if(isLoading)return <div className="p-6">Memeriksa sesi…</div>;
@@ -64,7 +67,30 @@ export default function Gpt02Task200OwnerPreviewPage(){
       <p>Konfirmasi di atas hanya status tinjauan lokal browser. Owner Signer, Issuer Signer, Grant Issuer dan pencatatan keputusan bertanda tangan belum terhubung.</p>
       <p>Dispatch: {String(data.dispatchPermitted)} · Grant: {String(data.grantIssued)} · Final ACK: {String(data.finalAckVerified)}</p>
      </div>
-     <Button disabled={true} className="w-full" aria-label="Tanda tangan Owner belum tersedia"><LockKeyhole className="mr-2 h-4 w-4"/>Tanda tangan Owner belum tersedia</Button>
+     <div className="space-y-2">
+      {submitError?<p role="alert" className="text-sm text-red-700">{submitError}</p>:null}
+      {receipt?<pre className="whitespace-pre-wrap break-all rounded border p-3 text-xs">{JSON.stringify(receipt,null,2)}</pre>:null}
+      <Button type="button" className="w-full" disabled={!reviewed||!data.preparationEligible||submitting||!!receipt}
+       onClick={async()=>{
+        if(!window.confirm("Saya menyetujui persiapan saja untuk Task #200 berdasarkan hash fakta yang ditampilkan. Tidak ada dispatch atau worker."))return;
+        setSubmitting(true);setSubmitError(null);
+        try{
+         const token=getStoredToken();if(!token)throw new Error("Sesi login tidak ditemukan.");
+         const response=await fetch(`${BASE}/api/ai-tasks/200/gpt02-prepare-owner-decision`,{
+          method:"POST",cache:"no-store",credentials:"same-origin",
+          headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json","x-gpt02-intent":"APPROVE_PREPARE_ONLY"},
+          body:JSON.stringify({confirmedFactsSha256:data.factsSha256})
+         });
+         const body=await response.json().catch(()=>({}));
+         if(!response.ok)throw new Error(typeof body.error==="string"?body.error:`HTTP ${response.status}`);
+         setReceipt(body);
+        }catch(e){setSubmitError(e instanceof Error?e.message:"Persetujuan gagal; periksa status sebelum tindakan lain.");}
+        finally{setSubmitting(false);}
+       }}>
+       <LockKeyhole className="mr-2 h-4 w-4"/>{submitting?"Memverifikasi signer dan grant…":"Setujui preparation-only Task #200"}
+      </Button>
+      <p className="text-xs text-muted-foreground">Tindakan ini tidak mengizinkan dispatch. Jika hasil tidak diketahui, retry otomatis dilarang dan receipt harus diperiksa.</p>
+     </div>
     </>:null}
     <Button type="button" variant="outline" onClick={()=>{setReviewed(false);void refetch();}} disabled={isFetching}><RefreshCw className="mr-2 h-4 w-4"/>Muat ulang fakta</Button>
    </CardContent></Card>
