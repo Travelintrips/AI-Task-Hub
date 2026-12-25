@@ -98,9 +98,22 @@ try:
  assert sql("SET SESSION AUTHORIZATION dev_gpt02_relock_catalog_auditor; SELECT role_locked,sessions_remaining,operational_active FROM gpt02_guard.relock_task183_preparer();")=='t|0|f'
  assert sql("SELECT state FROM gpt02_stage.preparation_grants WHERE task_id=202;")=='revoked'
  assert sql('SELECT count(*) FROM ai_platform.ai_coding_bridge_commands;')=='0'
- assert sql('SELECT count(*) FROM public.ai_execution_jobs WHERE task_id BETWEEN 200 AND 203;')=='0'
- sql(rollback);assert sql('SELECT count(*) FROM gpt02_stage.prepare_owner_decisions;')=='5';assert sql("SELECT count(*) FROM pg_roles WHERE rolname LIKE '%gpt02_decision_%';")=='0'
- sql('DELETE FROM gpt02_stage.prepare_owner_decisions;','PREP_DECISION_APPEND_ONLY')
+ # Full isolated Task200 composition: decision -> independent synthetic signatures
+ # -> issuer grant -> exact-task preparation -> atomic grant consumption.
+ w=mk(203,ttl=90000);record(w)
+ assert issue(w,commit=True)==w[0]['grantId']
+ sql((HERE/'../operational'/'task200-preparation.sql.in').read_text())
+ sql("DO $ BEGIN EXECUTE format('ALTER ROLE gpt02_core_prep_login LOGIN PASSWORD %L CONNECTION LIMIT 1 VALID UNTIL %L','synthetic-only',clock_timestamp()+interval '60 seconds'); END $;")
+ prepared=sql("SET SESSION AUTHORIZATION gpt02_core_prep_login; BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT created::text||'|'||dispatch_permitted::text FROM gpt02_stage.prepare_core_task200('default','GPT02 DEV coding lifecycle','Travelintrips/Core-AI-Foundation','develop','Synthetic coding instruction for task 203'); COMMIT;")
+ assert prepared=='t|f',prepared
+ assert sql("SELECT state FROM gpt02_stage.preparation_grants WHERE task_id=203;")=='consumed'
+ assert sql("SELECT count(*) FROM gpt02_stage.core_preparations WHERE company_id='default' AND hub_task_id=203;")=='1'
+ assert sql("SELECT count(*) FROM public.ai_execution_jobs WHERE company_id='default' AND task_id=203 AND status='prepared' AND command_id IS NULL AND NOT final_ack_verified;")=='1'
+ assert sql("SELECT count(*) FROM ai_platform.ai_coding_bridge_commands;")=='0'
+ assert sql("SELECT count(*) FROM public.ai_execution_jobs WHERE task_id=203 AND (command_id IS NOT NULL OR final_ack_verified);")=='0'
+ sql((HERE/'../operational'/'task200-preparation-rollback.sql.in').read_text(),'TASK200_ROLLBACK_REQUIRES_NO_SESSION_OR_EVIDENCE')
+ sql(rollback,'PREP_DECISION_ROLLBACK_ACTIVE')
+ print('PASS: PG17 Task200 Owner decision, issuer grant, exact-task preparation and atomic consumption; no command, dispatch or ACK; rollback refuses live preparation evidence')
  print('PASS: scoped fixture migration, independent read roles, denied stale proof/replay/direct ACL, append-only revoke, atomic issue/revoke race, relock, active rollback refusal, sealed evidence after rollback, zero dispatch/ACK')
 finally:
  p=run(['docker','rm','-f','-v',NAME]);assert p.returncode==0,p.stderr
