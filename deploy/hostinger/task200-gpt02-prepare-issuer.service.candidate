@@ -29,7 +29,9 @@ ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 ProtectKernelLogs=yes
-ProtectProc=invisible
+# Required for cross-UID /proc/<peer>/cgroup identity verification.
+# Keep DynamicUser, ProcSubset=pid and empty capabilities.
+ProtectProc=default
 ProcSubset=pid
 CapabilityBoundingSet=
 AmbientCapabilities=
