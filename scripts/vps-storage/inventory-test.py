@@ -1,6 +1,7 @@
 import copy
 import importlib.util
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -63,15 +64,73 @@ class InventoryTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.build(approval=approval, docker=lambda: [{"ID": A,"Repository":"dev","Tag":"v2"}])
 
+    def metadata(self, snap, pr=958):
+        return {"version": 1, "source": "github-api", "repository": mod.METADATA_REPO,
+                "retrievedAt": NOW.isoformat(), "rows": [{
+                    "path": snap["rows"][0]["path"], "commit": "a" * 40,
+                    "committedAt": NOW.isoformat(), "subject": "Test commit", "pr": pr}]}
+
     def test_pr_metadata_never_authorizes_cleanup(self):
         snap = audit()
         snap["rows"][0]["commit"] = "a" * 40
-        for mapping, expected in [({"a" * 40: 958}, "PR #958"), ({"a" * 40: True}, "PR unknown"), ({}, "PR unknown")]:
-            out = mod.build_inventory(snap, {"approvedImages": []}, NOW, lambda p: "1 GiB", pr_map=mapping)
+        for mapping, expected in [(self.metadata(snap), "PR #958"),
+                                  (self.metadata(snap, True), "PR unknown"),
+                                  ({}, "PR unknown"), (None, "PR unknown")]:
+            with patch.object(mod.subprocess, "check_output", side_effect=AssertionError("No artifact Git execution")):
+                out = mod.build_inventory(snap, {"approvedImages": []}, NOW, lambda p: "1 GiB", metadata=mapping)
             items = out["categories"][1]["items"]
             self.assertIn(expected, items[0]["reason"])
             self.assertIn("PR unknown", items[1]["reason"])
             self.assertTrue(all(i["protected"] for i in items))
+        good = mod.build_inventory(snap, {"approvedImages": []}, NOW, lambda p: "1 GiB", metadata=self.metadata(snap))
+        self.assertIn("GitHub match:", good["categories"][1]["items"][0]["reason"])
+        self.assertIn("Commit:", good["categories"][1]["items"][0]["created"])
+
+    def test_exact_path_sha_source_and_freshness(self):
+        snap = audit()
+        snap["rows"][0]["commit"] = "a" * 40
+        snap["rows"][1]["commit"] = "a" * 40
+        cases = []
+        for key, value in [("repository", "other/repo"), ("source", "local-git"), ("version", True),
+                           ("retrievedAt", (NOW-timedelta(hours=25)).isoformat()),
+                           ("retrievedAt", (NOW+timedelta(hours=1)).isoformat())]:
+            m = self.metadata(snap); m[key] = value; cases.append(m)
+        for key, value in [("path", "/opt/prod/test"), ("commit", "b" * 40),
+                           ("committedAt", "no date"), ("subject", "evil\\x00subject")]:
+            if key == "subject": value = "evil" + chr(0) + "subject"
+            m = self.metadata(snap); m["rows"][0][key] = value; cases.append(m)
+        m = self.metadata(snap); m["rows"].append(copy.deepcopy(m["rows"][0])); cases.append(m)
+        for mapping in cases:
+            items = mod.build_inventory(snap, {"approvedImages": []}, NOW, lambda p: "1 GiB", metadata=mapping)["categories"][1]["items"]
+            self.assertTrue(all("PR unknown" in i["reason"] and i["protected"] for i in items))
+        items = mod.build_inventory(snap, {"approvedImages": []}, NOW, lambda p: "1 GiB", metadata=self.metadata(snap))["categories"][1]["items"]
+        self.assertIn("PR #958", items[0]["reason"])
+        self.assertIn("PR unknown", items[1]["reason"])
+
+    def test_producer_exact_sha_unique_pr_and_no_git(self):
+        spec = importlib.util.spec_from_file_location("github_metadata", Path(__file__).with_name("github-metadata.py"))
+        producer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(producer)
+        snap = audit()
+        snap["rows"][0]["commit"] = "a" * 40
+        snap["rows"][1]["commit"] = "a" * 40
+        for nums, expected in [([958], 958), ([958, 959], None), ([], None)]:
+            calls = []
+            def lookup(endpoint, paginate=False):
+                calls.append(endpoint)
+                if paginate:
+                    return [[{"number": n, "base": {"repo": {"full_name": mod.METADATA_REPO}}} for n in nums]]
+                return {"sha": "a" * 40, "commit": {"committer": {"date": NOW.isoformat()}, "message": "Test commit\\nBody"}}
+            with patch.object(mod.subprocess, "check_output", side_effect=AssertionError("No external process")):
+                value = producer.build_metadata(snap, NOW, lookup)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(len(value["rows"]), 2)
+            self.assertTrue(all(r["pr"] == expected for r in value["rows"]))
+        value = producer.build_metadata(snap, NOW, lambda endpoint, **kw: {"sha": "b" * 40})
+        self.assertEqual(value["rows"], [])
+        bad = copy.deepcopy(snap); bad["rows"][0]["delete_authorized"] = True
+        with self.assertRaises(ValueError):
+            producer.build_metadata(bad, NOW, lambda *args, **kwargs: self.fail("Invalid audit queried"))
 
     def test_unmeasured_artifact_still_protected(self):
         self.assertTrue(all(item["protected"] for item in self.build(measure=lambda path: "Not measured")["categories"][1]["items"]))
