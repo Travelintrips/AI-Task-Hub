@@ -62,3 +62,20 @@ test('composes role allowlisted Secret Manager access and validates decimal CRC3
   await assert.rejects(reader.readSecret('task200-issuer-dsn'),/PREP_SECRET_SCOPE/);
  }finally{rmSync(f.dir,{recursive:true,force:true})}
 });
+test('one fresh bounded token per batch, concurrent secret retrieval, invalid scope denied before exchange',async()=>{
+ const f=fixture('task200-owner-rpc');
+ try{
+  let tokenRequests=0,started=0,release;
+  const barrier=new Promise(resolve=>{release=resolve});
+  const bytes=Buffer.from('fixture-only');
+  const reader=createTask200WifSecretReader({role:'owner',certificatePem:f.certificatePem,privateKeyPem:f.privateKeyPem,
+   tokenTransport:async(host)=>{tokenRequests++;return host==='sts.mtls.googleapis.com'?{access_token:'sts'}:{accessToken:'sa',expireTime:new Date(Date.now()+120000).toISOString()}},
+   secretTransport:async()=>{started++;if(started===3)release();await barrier;return {payload:{data:bytes.toString('base64'),dataCrc32c:checksum(bytes)}}}
+  });
+  await assert.rejects(reader.readSecrets(['task200-issuer-dsn']),/SECRET_BATCH_SCOPE/);
+  await assert.rejects(reader.readSecrets(['task200-owner-dsn','task200-owner-dsn']),/SECRET_BATCH_SCOPE/);
+  assert.equal(tokenRequests,0);
+  const values=await reader.readSecrets(reader.allowedSecrets);
+  assert.equal(Object.keys(values).length,3);assert.equal(tokenRequests,2);assert.equal(started,3);
+ }finally{rmSync(f.dir,{recursive:true,force:true})}
+});

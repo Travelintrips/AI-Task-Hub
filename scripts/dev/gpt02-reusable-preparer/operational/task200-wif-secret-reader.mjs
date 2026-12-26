@@ -68,6 +68,14 @@ export function createTask200WifAccessToken({role,certificatePem,privateKeyPem,t
 export function createTask200WifSecretReader({role,certificatePem,privateKeyPem,tokenTransport,secretTransport,clock=Date.now}){
  const accessToken=createTask200WifAccessToken({role,certificatePem,privateKeyPem,...(tokenTransport?{transport:tokenTransport}:{}),clock});
  const readSecret=buildSecretBroker({role,accessToken,...(secretTransport?{transport:secretTransport}:{})});
- return Object.freeze({readSecret,allowedSecrets:Object.freeze(secretBrokerAllowlist(role))});
+ const allowedSecrets=Object.freeze(secretBrokerAllowlist(role));
+ const readSecrets=async names=>{
+  if(!Array.isArray(names)||names.length<1||names.length>allowedSecrets.length||new Set(names).size!==names.length||names.some(x=>!allowedSecrets.includes(x)))deny('SECRET_BATCH_SCOPE');
+  // One fresh token per one-shot batch, in memory only. No reusable token cache.
+  const token=await accessToken();
+  const read=buildSecretBroker({role,accessToken:async()=>token,...(secretTransport?{transport:secretTransport}:{})});
+  return Object.fromEntries(await Promise.all(names.map(async name=>[name,await read(name)])));
+ };
+ return Object.freeze({readSecret,readSecrets,allowedSecrets});
 }
 export function task200WifIdentity(role){if(!Object.hasOwn(IDENTITIES,role))deny('ROLE');return Object.freeze({...IDENTITIES[role],audience:PROVIDER,projectNumber:PROJECT_NUMBER})}
