@@ -15,8 +15,8 @@ test("Task200 service unit names match exact systemd credential directories",()=
   const socket=readFileSync(`deploy/hostinger/${unit}.socket.candidate`,"utf8");
   assert.match(service,new RegExp(`Description=Task200 ${role} credential-isolated RPC service`));
   assert.match(socket,new RegExp(`Service=${unit}\\.service`));
-  assert.match(service,/ConditionPathExists=\/etc\/gpt02-dev\/task200-operational-release\.approved/);
-  assert.match(socket,/ConditionPathExists=\/etc\/gpt02-dev\/task200-operational-release\.approved/);
+  assert.match(service,/ConditionPathExists=\\/etc\\/gpt02-dev\\/task200-operational-release\\.approved/);
+  assert.match(socket,/ConditionPathExists=\\/etc\\/gpt02-dev\\/task200-operational-release\\.approved/);
  }
 });
 test("Task200 socket units remain disabled by default",()=>{
@@ -25,5 +25,15 @@ test("Task200 socket units remain disabled by default",()=>{
   assert.match(socket,/Intentionally not enabled by default/);
   assert.match(socket,/DirectoryMode=0750/);
   assert.doesNotMatch(socket,/WantedBy=/);
+ }
+});
+test("Owner and Issuer candidate units use their own Cloud KMS X509 custody",()=>{
+ for(const role of ["owner","issuer"]){
+  const service=readFileSync(`deploy/hostinger/task200-gpt02-prepare-${role}.service.candidate`,"utf8");
+  assert.match(service,/Environment=GPT02_PREPARE_CUSTODY_MODE=cloud-kms/);
+  assert.match(service,new RegExp(`LoadCredential=kms-custody\\.json:/etc/gpt02-dev/task200-${role}-kms-custody\\.json`));
+  assert.match(service,new RegExp(`LoadCredential=wif-client\\.pem:/etc/gpt02-dev/task200-${role}-wif-client\\.pem`));
+  assert.match(service,new RegExp(`LoadCredentialEncrypted=wif-client-key\\.pem:/etc/credstore\\.encrypted/task200-${role}-wif-client-key\\.pem`));
+  assert.doesNotMatch(service,/LoadCredentialEncrypted=signing-key\\.pem:/);
  }
 });
