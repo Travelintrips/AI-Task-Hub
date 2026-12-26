@@ -52,6 +52,8 @@ jobs:
         run: node --test scripts/dev/gpt02-task200-owner-grant-orchestration.test.mjs
       - name: Verify synthetic Owner revocation and exact-claims binding
         run: node --test scripts/dev/gpt02-reusable-preparer/operational/operational-flow.test.mjs
+      - name: Verify KMS X.509 custody adapter and Ed25519 signature integrity
+        run: node --test scripts/dev/gpt02-reusable-preparer/operational/kms-custody.test.mjs
       - name: Verify Task200 strict ESM type declarations
         run: node --test scripts/dev/gpt02-task200-orchestration-types.test.mjs
       - name: Verify hosted CST-DEV Task200 migration and rollback contract
