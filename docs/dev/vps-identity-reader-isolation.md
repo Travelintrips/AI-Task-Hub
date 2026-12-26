@@ -81,3 +81,11 @@ the host-published inventory. The exact DEV project and Google Auth URL
 are verified, and the ordinary HOLD/independent owner review, CI and
 preflight remain mandatory. No role/login/credential provisioning or
 permission to delete is included. See scripts/dev/hostinger-dev-compose.md.
+
+The permanent file-mode reader additionally rechecks the live role profile
+within each read-only transaction, including finite future login expiry
+of no more than 90 days, no role memberships or elevated privileges,
+no broad SELECT/DML/password-hash grants and active RLS. A legacy login
+with infinite validity fails closed. A 30-day expiry is recommended;
+credential expiry/rotation is an authorized operator step, not performed
+by this code. Verify the actual database profile again before deployment.

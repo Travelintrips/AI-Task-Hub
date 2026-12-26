@@ -83,7 +83,10 @@ test("route forbids shared postgres/BYPASSRLS database fallback", () => {
   assert.ok(helper.includes("max: 1"));
   assert.ok(!helper.includes("process.env.SUPABASE_DATABASE_URL_DEV"));
   assert.ok(!helper.includes("process.env.SUPABASE_DATABASE_URL"));
-  assert.ok(!helper.includes("password_hash"));
+  // Permit only a catalog privilege-denial predicate, never selecting the column.
+  const withoutPrivilegeCheck = helper.replace(
+    "NOT has_column_privilege(current_user, 'public.users', 'password_hash', 'SELECT')", "");
+  assert.ok(!withoutPrivilegeCheck.includes("password_hash"));
 });
 
 test("manual SQL grants only row-scoped column-level SELECT, never LOGIN or DML", () => {
@@ -126,4 +129,18 @@ test("permanent file mode requires exactly mounted reader credential and no lega
   assert.equal(getVpsIdentityReaderConfig(fileEnv, () => null), null);
   assert.equal(getVpsIdentityReaderConfig(fileEnv, () => validEnv.VPS_STORAGE_IDENTITY_READER_URL_DEV.replace("ai_task_vps_identity_reader_dev.", "postgres.")), null);
   assert.equal(calls.length, 1);
+});
+
+
+test("permanent reader rechecks finite login and least privilege in the read-only transaction", () => {
+  const helper = readFileSync("artifacts/api-server/src/lib/vps-storage-readonly-db.ts", "utf8");
+  const guard = helper.indexOf("const profile = await client.query");
+  assert.ok(guard > helper.indexOf('await client.query("BEGIN READ ONLY")'));
+  assert.ok(guard < helper.indexOf("SELECT set_config"));
+  for (const check of ["NOT rolbypassrls","NOT rolinherit","rolconnlimit = 1",
+    "isfinite(rolvaliduntil)","rolvaliduntil > statement_timestamp()",
+    "interval '90 days'","NOT has_table_privilege","NOT has_column_privilege",
+    "row_security_active","NOT EXISTS (SELECT 1 FROM pg_auth_members",
+    'profile.rows[0].allowed !== true) return "unavailable"'])
+    assert.ok(helper.includes(check), check);
 });
