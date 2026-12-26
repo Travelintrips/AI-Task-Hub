@@ -14,6 +14,10 @@ ROOTS = {Path("/opt/sc-sixflow-dev-releases"), Path("/opt/sc-corporate-ops-dev-r
 SHA = re.compile(r"sha256:[0-9a-f]{64}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,159}")
 MAX_AGE = timedelta(hours=3)
+METADATA_MAX_AGE = timedelta(hours=24)
+METADATA_REPO = "Travelintrips/Sport-Center-Admin"
+METADATA = AUDIT.parent / "verified-metadata-v1.json"
+COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
 def read_root_json(path, limit):
@@ -52,24 +56,67 @@ def display_size(path):
         return "Not measured"
 
 
-def commit_metadata(path, commit):
-    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
-        return "", "Git: unknown"
+def valid_artifact_path(raw):
+    if not isinstance(raw, str):
+        return False
+    path = Path(raw)
+    return (len(raw) <= 160 and str(path) == raw and path.parent in ROOTS
+            and NAME.fullmatch(path.name) is not None)
+
+
+def parse_metadata(value, now):
+    """Validate a host-generated, informational API match; never grant cleanup."""
+    if not isinstance(value, dict) or set(value) != {"version", "source", "repository", "retrievedAt", "rows"}:
+        raise ValueError("Invalid metadata envelope")
+    if type(value["version"]) is not int or value["version"] != 1 or value["source"] != "github-api" or value["repository"] != METADATA_REPO:
+        raise ValueError("Unexpected metadata source")
+    retrieved = datetime.fromisoformat(value["retrievedAt"])
+    if retrieved.tzinfo is None or not -timedelta(minutes=5) <= now - retrieved <= METADATA_MAX_AGE:
+        raise ValueError("Metadata is stale or invalid")
+    rows = value["rows"]
+    if not isinstance(rows, list) or len(rows) > 3000:
+        raise ValueError("Invalid metadata rows")
+    result = {}
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {"path", "commit", "committedAt", "subject", "pr"}:
+            raise ValueError("Invalid metadata row")
+        path, commit, date, subject, pr = (row[k] for k in ("path", "commit", "committedAt", "subject", "pr"))
+        if not valid_artifact_path(path) or not isinstance(commit, str) or not COMMIT.fullmatch(commit):
+            raise ValueError("Invalid metadata identity")
+        if not isinstance(date, str) or len(date) > 40 or datetime.fromisoformat(date).tzinfo is None:
+            raise ValueError("Invalid commit date")
+        if not isinstance(subject, str) or len(subject) > 110 or any(not c.isprintable() for c in subject):
+            raise ValueError("Invalid commit subject")
+        if pr is not None and (type(pr) is not int or not 0 < pr < 100000000):
+            raise ValueError("Invalid PR")
+        if path in result:
+            raise ValueError("Duplicate metadata entry")
+        result[path] = row
+    return result
+
+
+def metadata_index(value, now):
     try:
-        if path.resolve() != path or not path.is_dir():
-            return "", "Git: " + commit[:12]
-        raw = subprocess.check_output(["git", "--no-pager", "-C", str(path), "show", "-s", "--format=%H%x00%cI%x00%s", commit], text=True, timeout=4, stderr=subprocess.DEVNULL).strip()
-        sha, date, subject = raw.split("\x00", 2)
-        if sha != commit:
-            raise ValueError("commit mismatch")
-        datetime.fromisoformat(date)
-        subject = " ".join(subject.split())[:110]
-        return "Commit: " + date, "Git: " + commit[:12] + " | " + subject
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return "", "Git: " + commit[:12]
+        return parse_metadata(value, now)
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        # Optional metadata must not prevent safe size inventory publication.
+        return {}
 
 
-def artifact_items(audit, now, measure=display_size, pr_map=None):
+def commit_metadata(path, commit, mapping):
+    if not isinstance(commit, str) or not COMMIT.fullmatch(commit):
+        return "", "Git: unknown | PR unknown"
+    row = mapping.get(str(path))
+    if not row or row["commit"] != commit:
+        return "", "Git: " + commit[:12] + " | PR unknown"
+    detail = "GitHub match: " + commit[:12]
+    if row["subject"]:
+        detail += " | " + row["subject"]
+    detail += " | PR #" + str(row["pr"]) if row["pr"] is not None else " | PR unknown"
+    return "Commit: " + row["committedAt"], detail
+
+
+def artifact_items(audit, now, measure=display_size, metadata=None):
     if not isinstance(audit, dict) or audit.get("mode") != "audit-only":
         raise ValueError("Audit-only input required")
     timestamp = datetime.fromisoformat(audit["time"])
@@ -87,15 +134,14 @@ def artifact_items(audit, now, measure=display_size, pr_map=None):
         if not isinstance(raw, str):
             raise ValueError("Invalid artifact path")
         path = Path(raw)
-        if len(raw) > 160 or str(path) != raw or path.parent not in ROOTS or not NAME.fullmatch(path.name) or path in paths:
+        if not valid_artifact_path(raw) or path in paths:
             raise ValueError("Artifact outside approved roots or duplicate")
         paths.add(path)
         validated.append((path, row.get("commit")))
+    mapping = metadata_index(metadata, now)
     items = []
     for path, commit in validated:
-        created, detail = commit_metadata(path, commit)
-        number = (pr_map or {}).get(commit) if isinstance(commit, str) else None
-        detail += " | PR #" + str(number) if type(number) is int and 0 < number < 100000000 else " | PR unknown"
+        created, detail = commit_metadata(path, commit, mapping)
         items.append({"id": str(path), "name": path.name, "sizeDisplay": measure(path),
                       "created": created, "protected": True,
                       "reason": "HOLD: deployment and Final ACK unverified | " + detail})
@@ -148,8 +194,8 @@ def image_items(allowed, list_images=list_docker_images):
     return [found[ident] for ident in sorted(found)]
 
 
-def build_inventory(audit, image_approval, now=None, measure=display_size, list_images=list_docker_images, pr_map=None):
-    timestamp, artifacts = artifact_items(audit, now or datetime.now(timezone.utc), measure, pr_map)
+def build_inventory(audit, image_approval, now=None, measure=display_size, list_images=list_docker_images, metadata=None):
+    timestamp, artifacts = artifact_items(audit, now or datetime.now(timezone.utc), measure, metadata)
     images = image_items(approved_images(image_approval), list_images)
     return {"generatedAt": timestamp, "readOnly": True, "categories": [
         {"id": "docker-images", "title": "Docker Images (approved DEV only)", "items": images},
@@ -162,11 +208,11 @@ def main():
         audit = read_root_json(AUDIT, 2_000_000)
         # Absent approval means no Docker metadata is collected or displayed.
         approval = read_root_json(IMAGE_ALLOWLIST, 500_000) if IMAGE_ALLOWLIST.exists() else {"approvedImages": []}
-        mapping_path = AUDIT.parent / "verified-pr-map.json"
-        mapping = read_root_json(mapping_path, 500000) if mapping_path.exists() else {}
-        if not isinstance(mapping, dict) or any(not re.fullmatch(r"[0-9a-f]{40}", k) or type(v) is not int or not 0 < v < 100000000 for k, v in mapping.items()):
-            raise ValueError("Invalid PR metadata")
-        print(json.dumps(build_inventory(audit, approval, pr_map=mapping), ensure_ascii=False))
+        try:
+            metadata = read_root_json(METADATA, 2_000_000)
+        except (OSError, ValueError, TypeError):
+            metadata = None
+        print(json.dumps(build_inventory(audit, approval, metadata=metadata), ensure_ascii=False))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
         # Do not log paths, data contents, image names or credentials on errors.
         raise SystemExit("DEV inventory unavailable; no output published")
