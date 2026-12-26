@@ -8,10 +8,13 @@ DynamicUser=yes
 Environment=NODE_ENV=development
 Environment=APP_ENV=development
 Environment=GPT02_PREPARE_OPERATIONAL_ENABLED=true
+Environment=GPT02_PREPARE_CUSTODY_MODE=cloud-kms
 Environment=PATH=/usr/bin:/bin
 LoadCredentialEncrypted=dsn.json:/etc/credstore.encrypted/task200-owner-dsn.json
 LoadCredential=supabase-ca.pem:/etc/gpt02-dev/supabase-root-ca-2021.crt
-LoadCredentialEncrypted=signing-key.pem:/etc/credstore.encrypted/task200-owner-signing-key.pem
+LoadCredential=kms-custody.json:/etc/gpt02-dev/task200-owner-kms-custody.json
+LoadCredential=wif-client.pem:/etc/gpt02-dev/task200-owner-wif-client.pem
+LoadCredentialEncrypted=wif-client-key.pem:/etc/credstore.encrypted/task200-owner-wif-client-key.pem
 LoadCredential=signer-pins.json:/etc/gpt02-dev/task200-signer-pins.json
 ExecStart=/usr/bin/python3 -I /opt/ai-task-hub/scripts/dev/gpt02-reusable-preparer/operational/rpc-server.py --role owner --node /usr/bin/node --entry /opt/ai-task-hub/scripts/dev/gpt02-reusable-preparer/operational/service-cli.mjs --peer-policy /etc/gpt02-dev/task200-peer-uids.json
 Restart=no
