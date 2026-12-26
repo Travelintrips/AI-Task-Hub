@@ -37,6 +37,11 @@ test('four-role STS exchange and exact service-account impersonation',async()=>{
   }finally{rmSync(f.dir,{recursive:true,force:true})}
  }
 });
+test('rejects a CN that only has the expected identity as a prefix',()=>{
+ const f=fixture('task200-owner-rpc-evil');
+ try{assert.throws(()=>createTask200WifAccessToken({role:'owner',certificatePem:f.certificatePem,privateKeyPem:f.privateKeyPem}),/CERTIFICATE_IDENTITY/)}
+ finally{rmSync(f.dir,{recursive:true,force:true})}
+});
 test('role certificate mismatch and expired service token fail closed',async()=>{
  const f=fixture('task200-owner-rpc');
  try{
