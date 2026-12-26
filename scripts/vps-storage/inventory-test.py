@@ -1,0 +1,71 @@
+import copy
+import importlib.util
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("inventory", Path(__file__).with_name("inventory.py"))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+NOW = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
+A = "sha256:" + "a" * 64
+B = "sha256:" + "b" * 64
+
+
+def audit():
+    return {"mode": "audit-only", "time": NOW.isoformat(), "rows": [
+        {"path": "/opt/sc-sixflow-dev-releases/release-a", "decision": "HOLD_UNVERIFIED", "delete_authorized": False},
+        {"path": "/opt/sc-corporate-ops-dev-releases/release-b", "decision": "HOLD_UNVERIFIED", "delete_authorized": False},
+    ]}
+
+
+class InventoryTest(unittest.TestCase):
+    def build(self, snap=None, approval=None, docker=None, measure=lambda path: "1.0 GiB"):
+        return mod.build_inventory(audit() if snap is None else snap,
+            {"approvedImages": []} if approval is None else approval, NOW, measure,
+            docker or (lambda: self.fail("Unexpected Docker call")))
+
+    def test_audit_contract_no_implicit_docker_call(self):
+        out = self.build()
+        self.assertTrue(out["readOnly"])
+        self.assertEqual(out["generatedAt"], NOW.isoformat())
+        self.assertEqual(out["categories"][0]["items"], [])
+        self.assertEqual(len(out["categories"][1]["items"]), 2)
+        self.assertTrue(all(i["protected"] and i["sizeDisplay"] == "1.0 GiB" for i in out["categories"][1]["items"]))
+
+    def test_only_exact_approved_dev_image_and_all_protected(self):
+        approval = {"approvedImages": [{"id": A, "reference": "dev/repo:v1"}]}
+        docker = lambda: [
+            {"ID": A, "Repository": "prod/repo", "Tag": "v1"},
+            {"ID": B, "Repository": "other", "Tag": "v1"},
+            {"ID": A, "Repository": "dev/repo", "Tag": "v1", "Size": "1GB"},
+        ]
+        images = self.build(approval=approval, docker=docker)["categories"][0]["items"]
+        self.assertEqual(len(images), 1)
+        self.assertEqual(images[0]["name"], "dev/repo:v1")
+        self.assertTrue(images[0]["protected"])
+        self.assertEqual(images[0]["sizeDisplay"], "1GB")
+
+    def test_bad_audit_rejected_before_any_measurement(self):
+        cases = []
+        for key, value in [("mode", "apply"), ("time", (NOW-timedelta(hours=4)).isoformat()), ("time", (NOW+timedelta(hours=1)).isoformat()), ("time", "2026-12-26T12:00:00")]:
+            s = audit(); s[key] = value; cases.append(s)
+        for key, value in [("delete_authorized", True), ("delete_authorized", 0), ("decision", "PASS"), ("path", "/opt/prod/test"), ("path", "/opt/sc-sixflow-dev-releases/../prod"), ("path", "/opt/sc-sixflow-dev-releases/.hidden"), ("path", "/opt/sc-sixflow-dev-releases/" + "x" * 150)]:
+            s = audit(); s["rows"][0][key] = value; cases.append(s)
+        s = audit(); s["rows"].append(copy.deepcopy(s["rows"][0])); cases.append(s)
+        for s in cases:
+            with self.subTest(s=s):
+                with self.assertRaises(ValueError):
+                    self.build(snap=s, measure=lambda path: self.fail("Invalid audit measured"))
+
+    def test_missing_tag_and_malformed_approval_fail_closed(self):
+        for approval in [{"approvedImages":[{"id":"short", "reference":"dev:v1"}]}, {"approvedImages":[{"id": A,"reference":"dev:v1"},{"id": A,"reference":"dev:v2"}]}, {"approvedImages": [{"id": A, "reference": "dev:v1"}]}]:
+            with self.assertRaises(ValueError):
+                self.build(approval=approval, docker=lambda: [{"ID": A,"Repository":"dev","Tag":"v2"}])
+
+    def test_unmeasured_artifact_still_protected(self):
+        self.assertTrue(all(item["protected"] for item in self.build(measure=lambda path: "Not measured")["categories"][1]["items"]))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
