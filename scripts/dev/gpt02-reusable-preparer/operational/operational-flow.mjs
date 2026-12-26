@@ -2,6 +2,7 @@
 import {createHash,createPrivateKey,createPublicKey,randomUUID,sign} from 'node:crypto';
 import {hasRecentVerifiedGpt02DevGoogleOperator as googleGate} from '../../../../artifacts/api-server/src/lib/gpt02-google-auth-gate.mjs';
 import {createOperationalPort,readProtectedCredential} from './role-port.mjs';
+import {buildX509TokenProvider,buildKmsSignWithCustody} from './kms-custody.mjs';
 import {createWriterRpcPort} from './rpc-client.mjs';
 import {canonicalPrepareOnlyClaims,createPrepareOnlyEvidenceProjector} from '../contract.mjs';
 import {createPrepareOnlyOwnerSigner,createPrepareOnlyIssuerSigner} from '../release/prepare-signers.mjs';
@@ -48,12 +49,16 @@ export function buildCustodySigner({kind,config,port,privateKeyPem,clock=Date.no
  if(!['owner','issuer'].includes(kind)||typeof port!=='function'||typeof clock!=='function'||config?.ownerFingerprint===config?.issuerFingerprint)deny('CUSTODY_SCOPE');
  const k=createPrivateKey(privateKeyPem),pub=createPublicKey(k);
  if(k.asymmetricKeyType!=='ed25519'||h(pub.export({type:'spki',format:'der'}))!==config[kind+'Fingerprint'])deny('CUSTODY_PIN');
+ return buildGuardedSigner({kind,config,port,signWithCustody:async bytes=>sign(null,bytes,k).toString('base64url'),clock});
+}
+export function buildGuardedSigner({kind,config,port,signWithCustody,clock=Date.now}){
+ if(!['owner','issuer'].includes(kind)||typeof port!=='function'||typeof clock!=='function'||typeof signWithCustody!=='function'||config?.ownerFingerprint===config?.issuerFingerprint)deny('CUSTODY_SCOPE');
  const read=async(q,column)=>port(async call=>{
   const s=(await call('read',lookupArgs(q))).snapshot;
   if(!exact(s,['decision','facts']))deny('READBACK_DENIED');
   return s[column];
  });
- const shared={readDecision:q=>read(q,'decision'),readFacts:q=>read(q,'facts'),signWithCustody:async bytes=>sign(null,bytes,k).toString('base64url'),clock};
+ const shared={readDecision:q=>read(q,'decision'),readFacts:q=>read(q,'facts'),signWithCustody,clock};
  return kind==='owner'?createPrepareOnlyOwnerSigner({ownerPublicKeyPem:config.ownerPublicKeyPem,ownerFingerprint:config.ownerFingerprint,...shared}):createPrepareOnlyIssuerSigner({config,...shared});
 }
 
@@ -71,6 +76,14 @@ export function createServiceSigner(kind){
  if(!['owner','issuer'].includes(kind))deny('SIGNER_KIND');
  const port=createOperationalPort(kind);
  const config=JSON.parse(readProtectedCredential(kind,'signer-pins.json',8192));
+ const mode=process.env.GPT02_PREPARE_CUSTODY_MODE;
+ if(mode==='cloud-kms'){
+  const kms=JSON.parse(readProtectedCredential(kind,'kms-custody.json',4096));
+  const accessToken=buildX509TokenProvider({kind,config:kms,certificatePem:readProtectedCredential(kind,'wif-client.pem',32768),clientKeyPem:readProtectedCredential(kind,'wif-client-key.pem',8192)});
+  const signWithCustody=buildKmsSignWithCustody({kind,config:kms,publicKeyPem:config[kind+'PublicKeyPem'],fingerprint:config[kind+'Fingerprint'],accessToken});
+  return buildGuardedSigner({kind,config,port,signWithCustody});
+ }
+ if(mode!==undefined&&mode!=='local-pem')deny('CUSTODY_MODE');
  return buildCustodySigner({kind,config,port,privateKeyPem:readProtectedCredential(kind,'signing-key.pem',4096)});
 }
 // The grant transaction has no signing key. The persisted active decision

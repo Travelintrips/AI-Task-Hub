@@ -23,7 +23,7 @@ export function requireOperationalGate(kind,env){
  if(env.NODE_ENV!=='development'||env.APP_ENV!=='development'||env.GPT02_PREPARE_OPERATIONAL_ENABLED!=='true'||env.NODE_TLS_REJECT_UNAUTHORIZED==='0'||env.CREDENTIALS_DIRECTORY!==credentialDirectory(kind))deny('DISABLED');
 }
 export function readProtectedCredential(kind,name,max){
- if(!['dsn.json','supabase-ca.pem','signing-key.pem','signer-pins.json'].includes(name))deny('CREDENTIAL_NAME');
+ if(!['dsn.json','supabase-ca.pem','signing-key.pem','signer-pins.json','kms-custody.json','wif-client.pem','wif-client-key.pem'].includes(name))deny('CREDENTIAL_NAME');
  const fd=openSync(credentialDirectory(kind)+'/'+name,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_CLOEXEC);
  try{const s=fstatSync(fd);if(!s.isFile()||s.nlink!==1||s.size<1||s.size>max||(s.mode&0o077)!==0)deny('CREDENTIAL_FILE');return readFileSync(fd,'utf8')}finally{closeSync(fd)}
 }
