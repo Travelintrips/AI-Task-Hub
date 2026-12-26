@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh repository-scoped CST-DEV GitHub metadata
+
+[Timer]
+OnBootSec=20min
+OnUnitActiveSec=12h
+Unit=vps-storage-metadata.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh CST-DEV protected VPS inventory
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=30min
+Unit=vps-storage-publisher.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,19 @@
+[Unit]
+Description=CST-DEV read-only GitHub metadata refresh
+ConditionPathExists=/etc/ai-task/dev-storage/github-metadata-token
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/cst-dev-vps-storage/host-publisher.py refresh-metadata
+LoadCredential=github-token:/etc/ai-task/dev-storage/github-metadata-token
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/cst-dev-artifact-audit
+Nice=10
+TimeoutStartSec=5min
