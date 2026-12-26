@@ -41,6 +41,20 @@ test("dedicated DEV role, exact project, session pooler and CA required", () => 
   }
 });
 
+test("reader requires 24 decoded password characters, not URL escape length", () => {
+  const withPassword = (password) => {
+    const url = new URL(validEnv.VPS_STORAGE_IDENTITY_READER_URL_DEV);
+    url.password = password;
+    return { ...validEnv, VPS_STORAGE_IDENTITY_READER_URL_DEV: url.href };
+  };
+  assert.equal(getVpsIdentityReaderConfig(withPassword("A".repeat(23))), null);
+  assert.equal(getVpsIdentityReaderConfig(withPassword("%40".repeat(8))), null);
+  assert.equal(getVpsIdentityReaderConfig(withPassword("%40".repeat(23))), null);
+  assert.equal(getVpsIdentityReaderConfig(withPassword("%ZZ".repeat(8))), null);
+  assert.ok(getVpsIdentityReaderConfig(withPassword("A".repeat(24))));
+  assert.ok(getVpsIdentityReaderConfig(withPassword("A".repeat(23) + "%40")));
+});
+
 test("real CST-DEV TEXT user IDs and INTEGER or null company scope", () => {
   const base = { id:"google_123", companyId:2, email:" Admin@Example.INVALID ", role:"super_admin", name:"Synthetic" };
   assert.deepEqual(normalizedVpsIdentityScope(base), { id:"google_123", email:"admin@example.invalid", company:"2" });
