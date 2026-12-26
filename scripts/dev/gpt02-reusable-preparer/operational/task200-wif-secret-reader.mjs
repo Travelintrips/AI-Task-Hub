@@ -30,13 +30,18 @@ function requestJson(host,path,body,{cert,key,bearer}={},timeoutMs=2500){
   req.on('close',()=>clearTimeout(timer));req.on('error',fail);req.end(data);
  });
 }
+function exactSubjectCn(subject,expected){
+ if(typeof subject!=='string')return false;
+ const matches=subject.split(/\n|,/).map(part=>part.trim()).filter(part=>part.startsWith('CN='));
+ return matches.length===1&&matches[0]===('CN='+expected);
+}
 function validateCertificate(role,certificatePem,privateKeyPem,now){
  const identity=IDENTITIES[role];
  if(typeof certificatePem!=='string'||certificatePem.length>32768||typeof privateKeyPem!=='string'||privateKeyPem.length>8192)deny('CERTIFICATE_INPUT');
  const blocks=certificatePem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g);
  if(!blocks||blocks.length!==1||certificatePem.replace(blocks[0],'').trim()!=='')deny('CERTIFICATE_CHAIN');
  const cert=new X509Certificate(blocks[0]),key=createPrivateKey(privateKeyPem);
- if(cert.ca||!cert.checkPrivateKey(key)||!cert.subject.includes('CN='+identity.cn)||Date.parse(cert.validFrom)>now||Date.parse(cert.validTo)<=now)deny('CERTIFICATE_IDENTITY');
+ if(cert.ca||!cert.checkPrivateKey(key)||!exactSubjectCn(cert.subject,identity.cn)||Date.parse(cert.validFrom)>now||Date.parse(cert.validTo)<=now)deny('CERTIFICATE_IDENTITY');
  return cert;
 }
 export function createTask200WifAccessToken({role,certificatePem,privateKeyPem,transport=requestJson,clock=Date.now}){
