@@ -46,3 +46,4 @@ test('KMS guarded signer rejects missing decision, mid-signrevocation and invali
 import './gcp-secret-broker.test.mjs';
 import './task200-wif-secret-reader.test.mjs';
 import './runtime-credentials.test.mjs';
+import './protected-credential-acl.test.mjs';

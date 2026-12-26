@@ -3,6 +3,7 @@ import {constants,openSync,fstatSync,readFileSync,closeSync} from 'node:fs';
 import {X509Certificate} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {buildRuntimeCredentials} from './runtime-credentials.mjs';
+import {verifySystemdCredentialAcl} from './protected-credential-acl.mjs';
 const require=createRequire(import.meta.url);
 const HOST='db.xssrfshdrtdfupgqwfdw.supabase.co',PROJECT='xssrfshdrtdfupgqwfdw';
 const CA_PIN='807025ad50d4ed219d2c9c7d299c004f824eb00cf7f65afef607d07b72e6cafa';
@@ -26,7 +27,12 @@ export function requireOperationalGate(kind,env){
 export function readProtectedCredential(kind,name,max){
  if(!['dsn.json','supabase-ca.pem','signing-key.pem','signer-pins.json','kms-custody.json','wif-client.pem','wif-client-key.pem'].includes(name))deny('CREDENTIAL_NAME');
  const fd=openSync(credentialDirectory(kind)+'/'+name,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_CLOEXEC);
- try{const s=fstatSync(fd);if(!s.isFile()||s.nlink!==1||s.size<1||s.size>max||(s.mode&0o077)!==0)deny('CREDENTIAL_FILE');return readFileSync(fd,'utf8')}finally{closeSync(fd)}
+ try{const s=fstatSync(fd);if(!s.isFile()||s.nlink!==1||s.size<1||s.size>max)deny('CREDENTIAL_FILE');
+  if((s.mode&0o077)!==0){
+   const dirfd=openSync(credentialDirectory(kind),constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW|constants.O_CLOEXEC);
+   try{if(!verifySystemdCredentialAcl(dirfd,fd))deny('CREDENTIAL_FILE')}finally{closeSync(dirfd)}
+  }
+  return readFileSync(fd,'utf8')}finally{closeSync(fd)}
 }
 export function validateCredential(kind,c,ca){
  if(!Object.hasOwn(defs,kind)||!c||Object.keys(c).sort().join(',')!=='database,host,password,port,projectRef,sslMode,user'||c.database!=='postgres'||c.host!==HOST||c.projectRef!==PROJECT||c.port!==5432||c.user!==defs[kind][0]||c.sslMode!=='verify-full'||typeof c.password!=='string'||c.password.length<45||c.password.length>256)deny('CREDENTIAL_SCOPE');
