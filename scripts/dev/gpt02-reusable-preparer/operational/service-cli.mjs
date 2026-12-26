@@ -4,7 +4,7 @@ import {createOperationalPort} from './role-port.mjs';
 async function main(){
  const kind=process.argv[2];
  if(process.argv.length!==3||!['writer','owner','issuer','grant'].includes(kind))throw Error('SCOPE');
- const action=kind==='grant'?createServiceGrantIssuer():(kind==='writer'?null:createServiceSigner(kind));
+ const action=kind==='grant'?await createServiceGrantIssuer():(kind==='writer'?null:await createServiceSigner(kind));
  let size=0;const chunks=[];
  for await(const chunk of process.stdin){size+=chunk.length;if(size>8192)throw Error('SIZE');chunks.push(chunk)}
  const value=JSON.parse(Buffer.concat(chunks).toString('utf8'));
