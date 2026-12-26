@@ -4,6 +4,8 @@ on:
     branches: [develop]
     paths:
       - 'scripts/dev/gpt02-reusable-preparer/operational/**'
+      - 'scripts/dev/gpt02-task200-exact-preparer-wrapper*'
+      - 'scripts/dev/gpt02-task200-preparer-live-rollback.candidate.sql'
       - 'supabase/migrations/20261225104435_task200_cst_dev_runtime_foundation.sql'
       - 'supabase/migrations/20261225132118_task200_hosted_cst_dev_runtime.sql'
       - 'deploy/hostinger/task200-cst-dev-hosted-rollback.sql.candidate'
@@ -52,6 +54,8 @@ jobs:
         run: node --test scripts/dev/gpt02-task200-owner-grant-orchestration.test.mjs
       - name: Verify synthetic Owner revocation and exact-claims binding
         run: node --test scripts/dev/gpt02-reusable-preparer/operational/operational-flow.test.mjs
+      - name: Verify exact Task200 prepare-only wrapper source contract
+        run: node --test scripts/dev/gpt02-task200-exact-preparer-wrapper.test.mjs
       - name: Verify Task200 strict ESM type declarations
         run: node --test scripts/dev/gpt02-task200-orchestration-types.test.mjs
       - name: Verify hosted CST-DEV Task200 migration and rollback contract
