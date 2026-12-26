@@ -30,7 +30,8 @@ export function getVpsIdentityReaderConfig(
     if (!["postgres:", "postgresql:"].includes(url.protocol) ||
         url.hostname !== EXPECTED_POOLER_HOST || url.port !== "5432" ||
         url.username !== READER_ROLE + "." + EXPECTED_DEV_PROJECT ||
-        url.password.length < 24 || url.pathname !== "/postgres" ||
+        Array.from(decodeURIComponent(url.password)).length < 24 ||
+        url.pathname !== "/postgres" ||
         url.search !== "" || url.hash !== "") return null;
     return { connectionString: url.toString(), caFile };
   } catch {
