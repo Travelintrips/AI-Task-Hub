@@ -8,6 +8,11 @@ test('host inventory producer rejects unsafe inputs and never authorizes cleanup
   assert.equal(result.status, 0, result.stderr);
 });
 
+test('host publication is atomic, protected and uses only dedicated GitHub read credentials', () => {
+  const result = spawnSync('python3', ['-I', '-B', 'scripts/vps-storage/host-publisher-test.py'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test('route is Super Admin and DEV-only, with explicit disabled-by-default flag', () => {
   const route = readFileSync('artifacts/api-server/src/routes/vps-storage.ts', 'utf8');
   assert.match(route, /requireAuth, requireRole\("super_admin"\)/);
