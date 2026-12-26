@@ -63,6 +63,16 @@ class InventoryTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.build(approval=approval, docker=lambda: [{"ID": A,"Repository":"dev","Tag":"v2"}])
 
+    def test_pr_metadata_never_authorizes_cleanup(self):
+        snap = audit()
+        snap["rows"][0]["commit"] = "a" * 40
+        for mapping, expected in [({"a" * 40: 958}, "PR #958"), ({"a" * 40: True}, "PR unknown"), ({}, "PR unknown")]:
+            out = mod.build_inventory(snap, {"approvedImages": []}, NOW, lambda p: "1 GiB", pr_map=mapping)
+            items = out["categories"][1]["items"]
+            self.assertIn(expected, items[0]["reason"])
+            self.assertIn("PR unknown", items[1]["reason"])
+            self.assertTrue(all(i["protected"] for i in items))
+
     def test_unmeasured_artifact_still_protected(self):
         self.assertTrue(all(item["protected"] for item in self.build(measure=lambda path: "Not measured")["categories"][1]["items"]))
 
