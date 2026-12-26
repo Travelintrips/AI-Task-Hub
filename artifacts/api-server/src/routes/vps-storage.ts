@@ -47,6 +47,8 @@ router.get("/system/vps-storage", requireAuth, requireRole("super_admin"), async
     const inventory = raw as Record<string, unknown>;
     if (inventory.readOnly !== true || typeof inventory.generatedAt !== "string" ||
         !Number.isFinite(Date.parse(inventory.generatedAt)) ||
+        Date.parse(inventory.generatedAt) < Date.now() - 3 * 60 * 60 * 1000 ||
+        Date.parse(inventory.generatedAt) > Date.now() + 5 * 60 * 1000 ||
         !Array.isArray(inventory.categories) || inventory.categories.length > 20)
       throw Error("Invalid inventory");
     const categories = inventory.categories.map((entry: unknown) => {
@@ -64,7 +66,7 @@ router.get("/system/vps-storage", requireAuth, requireRole("super_admin"), async
             name: safeText(value.name, 240),
             sizeDisplay: safeText(value.sizeDisplay, 60),
             created: safeText(value.created, 100),
-            protected: value.protected !== false,
+            protected: true,
             reason: safeText(value.reason, 240),
           };
         }),

@@ -41,3 +41,20 @@ test('frontend uses current auth provider token and disables deletion', () => {
   assert.match(client, /return \{ \.\.\.query, queryKey: queryOptions\.queryKey \};/);
 
 });
+
+test('inventory rejects stale, future and invalid timestamps; all items protected', () => {
+  const route = readFileSync('artifacts/api-server/src/routes/vps-storage.ts', 'utf8');
+  const start = route.indexOf('if (inventory.readOnly');
+  const end = route.indexOf('const categories = inventory.categories.map', start);
+  assert.ok(start >= 0 && end > start);
+  const check = new Function('inventory', route.slice(start, end));
+  const now = Date.now();
+  for (const [delta, ok] of [[0,true],[-7200000,true],[-10801000,false],[301000,false]]) {
+    const input = {readOnly:true, generatedAt:new Date(now+delta).toISOString(), categories:[]};
+    if (ok) assert.doesNotThrow(() => check(input));
+    else assert.throws(() => check(input));
+  }
+  assert.throws(() => check({readOnly:true,generatedAt:'invalid',categories:[]}));
+  assert.match(route, /protected: true,/);
+  assert.doesNotMatch(route, /protected: value\.protected/);
+});
