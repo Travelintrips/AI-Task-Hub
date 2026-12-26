@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import pg from "pg";
 import type { AuthUser } from "../middleware/auth";
+import { readVpsCredential, VPS_DSN_FILE, VPS_CA_FILE } from "./vps-storage-credentials.ts";
 
 const { Pool } = pg;
 const EXPECTED_DEV_PROJECT = "xssrfshdrtdfupgqwfdw";
@@ -17,12 +18,23 @@ export type ReaderConfig = {
 /** Never fall back to the shared application DB or the broad postgres role. */
 export function getVpsIdentityReaderConfig(
   env: NodeJS.ProcessEnv = process.env,
+  readCredential: (path: string) => string | null = readVpsCredential,
 ): ReaderConfig | null {
   if (env.NODE_ENV !== "development" || env.APP_ENV !== "development" ||
-      env.VPS_STORAGE_INVENTORY_READONLY_ENABLED !== "true" ||
-      env.AI_TASK_DEV_EXPECTED_PROJECT_ID !== EXPECTED_DEV_PROJECT) return null;
+      env.VPS_STORAGE_INVENTORY_READONLY_ENABLED !== "true") return null;
 
-  const raw = env.VPS_STORAGE_IDENTITY_READER_URL_DEV?.trim();
+  const fileMode = env.VPS_STORAGE_CREDENTIAL_MODE === "files";
+  if (env.VPS_STORAGE_CREDENTIAL_MODE !== undefined && !fileMode) return null;
+  if (fileMode ? (env.VPS_STORAGE_EXPECTED_PROJECT_ID !== EXPECTED_DEV_PROJECT ||
+      env.SUPABASE_URL_DEV?.replace(/\/+$/, "") !== "https://" + EXPECTED_DEV_PROJECT + ".supabase.co" ||
+      (env.AI_TASK_DEV_EXPECTED_PROJECT_ID !== undefined &&
+       env.AI_TASK_DEV_EXPECTED_PROJECT_ID !== EXPECTED_DEV_PROJECT) ||
+      env.VPS_STORAGE_IDENTITY_READER_URL_DEV !== undefined ||
+      env.VPS_STORAGE_IDENTITY_READER_URL_DEV_FILE !== VPS_DSN_FILE ||
+      env.VPS_STORAGE_IDENTITY_READER_CA_FILE !== VPS_CA_FILE)
+    : (env.AI_TASK_DEV_EXPECTED_PROJECT_ID !== EXPECTED_DEV_PROJECT ||
+      env.VPS_STORAGE_IDENTITY_READER_URL_DEV_FILE !== undefined)) return null;
+  const raw = (fileMode ? readCredential(VPS_DSN_FILE) : env.VPS_STORAGE_IDENTITY_READER_URL_DEV)?.trim();
   const caFile = env.VPS_STORAGE_IDENTITY_READER_CA_FILE?.trim();
   if (!raw || !caFile || !isAbsolute(caFile)) return null;
   try {
@@ -85,7 +97,7 @@ async function readActiveVpsSuperAdminOnce(
 
   let ca: string;
   try {
-    ca = readFileSync(cfg.caFile, "utf8");
+    ca = env.VPS_STORAGE_CREDENTIAL_MODE === "files" ? (readVpsCredential(VPS_CA_FILE) ?? "") : readFileSync(cfg.caFile, "utf8");
     if (ca.length > 65536 || !ca.includes("BEGIN CERTIFICATE")) return "unavailable";
   } catch {
     return "unavailable";

@@ -96,3 +96,34 @@ test("manual SQL grants only row-scoped column-level SELECT, never LOGIN or DML"
   assert.ok(source.includes("current_setting('ai_task_vps.identity_email', true)"));
   assert.ok(source.includes("current_setting('ai_task_vps.identity_company', true)"));
 });
+
+test("permanent file mode requires exactly mounted reader credential and no legacy fallback", () => {
+  const root = "/run/cst-dev-vps-storage-credentials";
+  const fileEnv = {
+    NODE_ENV: "development", APP_ENV: "development",
+    VPS_STORAGE_INVENTORY_READONLY_ENABLED: "true",
+    VPS_STORAGE_CREDENTIAL_MODE: "files",
+    VPS_STORAGE_EXPECTED_PROJECT_ID: project,
+    SUPABASE_URL_DEV: "https://" + project + ".supabase.co",
+    VPS_STORAGE_IDENTITY_READER_URL_DEV_FILE: root + "/reader.dsn",
+    VPS_STORAGE_IDENTITY_READER_CA_FILE: root + "/reader-ca.pem",
+  };
+  const calls = [];
+  const read = path => { calls.push(path); return validEnv.VPS_STORAGE_IDENTITY_READER_URL_DEV; };
+  assert.ok(getVpsIdentityReaderConfig(fileEnv, read));
+  assert.deepEqual(calls, [root + "/reader.dsn"]);
+  for (const patch of [
+    {VPS_STORAGE_IDENTITY_READER_URL_DEV: validEnv.VPS_STORAGE_IDENTITY_READER_URL_DEV},
+    {VPS_STORAGE_IDENTITY_READER_URL_DEV_FILE: "/etc/passwd"},
+    {VPS_STORAGE_IDENTITY_READER_CA_FILE: "/etc/passwd"},
+    {VPS_STORAGE_EXPECTED_PROJECT_ID: "wrong"},
+    {SUPABASE_URL_DEV: "https://wrong.invalid"},
+    {AI_TASK_DEV_EXPECTED_PROJECT_ID: "wrong"},
+    {VPS_STORAGE_CREDENTIAL_MODE: "wrong"},
+    {VPS_STORAGE_CREDENTIAL_MODE: undefined, AI_TASK_DEV_EXPECTED_PROJECT_ID: project},
+    {NODE_ENV: "production"},
+  ]) assert.equal(getVpsIdentityReaderConfig({...fileEnv,...patch}, read), null);
+  assert.equal(getVpsIdentityReaderConfig(fileEnv, () => null), null);
+  assert.equal(getVpsIdentityReaderConfig(fileEnv, () => validEnv.VPS_STORAGE_IDENTITY_READER_URL_DEV.replace("ai_task_vps_identity_reader_dev.", "postgres.")), null);
+  assert.equal(calls.length, 1);
+});

@@ -2,7 +2,7 @@
 Never store or log a Docker inspection, resolved config, or activation document.
 """
 import hashlib
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -10,6 +10,7 @@ import re
 import stat
 import subprocess
 import sys
+from urllib.parse import urlsplit, unquote
 
 NAME = "ai-task-development"
 ROOT = Path("/etc/ai-task/b00106-successor-activation")
@@ -157,6 +158,31 @@ AUTH_BIND = (AUTH_TARGET, AUTH_SOURCE, "bind", True)
 
 
 
+# Dedicated inventory-only lane; no worker, database write or release grant.
+VPS_FIELD = "vpsStorageReadOnly"
+VPS_PROJECT = "xssrfshdrtdfupgqwfdw"
+VPS_PUBLISHED = "/var/lib/cst-dev-vps-storage-published"
+VPS_CREDS = "/etc/ai-task/dev-storage/runtime"
+VPS_DEST = "/run/cst-dev-vps-storage"
+VPS_CRED_DEST = "/run/cst-dev-vps-storage-credentials"
+VPS_ENV = {
+    "VPS_STORAGE_INVENTORY_READONLY_ENABLED": "true",
+    "VPS_STORAGE_CREDENTIAL_MODE": "files",
+    "VPS_STORAGE_EXPECTED_PROJECT_ID": VPS_PROJECT,
+    "VPS_STORAGE_INVENTORY_PATH": VPS_DEST + "/inventory.json",
+    "VPS_STORAGE_IDENTITY_READER_URL_DEV_FILE": VPS_CRED_DEST + "/reader.dsn",
+    "VPS_STORAGE_IDENTITY_READER_CA_FILE": VPS_CRED_DEST + "/reader-ca.pem",
+    "VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS_FILE": VPS_CRED_DEST + "/google-uids",
+}
+VPS_FILES = {"reader.dsn": 4096, "reader-ca.pem": 65536, "google-uids": 4096}
+VPS_MOUNTS = [
+    {"type":"bind", "source":source, "target":target,
+     "read_only":True, "bind":{}}  # Explicit create_host_path: false normalizes to {}.
+    for source,target in [(VPS_PUBLISHED,VPS_DEST),(VPS_CREDS,VPS_CRED_DEST)]
+]
+VPS_BINDS = {(v["target"],v["source"],"bind",True) for v in VPS_MOUNTS}
+
+
 class Hold(Exception):
     pass
 
@@ -232,14 +258,22 @@ def env(lines):
     return dict(line.split("=", 1) for line in lines)
 
 
-def check_shape(live, cfg, app, add_auth=False):
+def check_shape(live, cfg, app, add_auth=False, vps_delta=0):
     mounts = {(v["Destination"], v["Source"], v["Type"], not v["RW"]) for v in live["Mounts"]}
     binds = {(v["target"], v["source"], v["type"], bool(v.get("read_only"))) for v in app["volumes"]}
     nets = {cfg["networks"][key]["name"] for key in app["networks"]}
     ports = {(key, p["HostIp"], p["HostPort"]) for key, items in live["HostConfig"]["PortBindings"].items()
              for p in items}
     wanted = {(str(p["target"])+"/"+p["protocol"], p["host_ip"], str(p["published"])) for p in app["ports"]}
-    require(binds == (mounts | {AUTH_BIND} if add_auth else mounts) and len(binds) == len(app["volumes"]), "MOUNTS")
+    allowed = mounts | {AUTH_BIND} if add_auth else mounts
+    require(vps_delta in (-1, 0, 1) and not (vps_delta and add_auth), "VPS_SHAPE_DELTA")
+    if vps_delta == 1:
+        require(not (mounts & VPS_BINDS), "VPS_PRIOR_MOUNTS")
+        allowed |= VPS_BINDS
+    elif vps_delta == -1:
+        require(VPS_BINDS <= mounts, "VPS_PRIOR_MOUNTS")
+        allowed -= VPS_BINDS
+    require(binds == allowed and len(binds) == len(app["volumes"]), "MOUNTS")
     require(nets == set(live["NetworkSettings"]["Networks"]), "NETWORKS")
     require(ports == wanted, "PORTS")
     require(app["restart"] == live["HostConfig"]["RestartPolicy"]["Name"]
@@ -308,6 +342,105 @@ def validate_env(before, after, expected, add_auth=False):
     require(after.get(REVIEW+"MERGE") == expected and
             SHA.fullmatch(after.get(SOURCE, "")) and after[SOURCE] == after.get(REVIEW+"HEAD")
             and re.fullmatch(r"[1-9][0-9]{0,8}", after.get(REVIEW+"PR", "")), "REVIEW_MISMATCH")
+
+
+def validate_vps_manifest(spec):
+    require(isinstance(spec, dict) and set(spec) == {"kind","grantsDeletion","credentialSha256"}
+            and spec["kind"] == "CST_DEV_VPS_STORAGE_READONLY_V1"
+            and spec["grantsDeletion"] is False
+            and isinstance(spec["credentialSha256"], dict)
+            and set(spec["credentialSha256"]) == set(VPS_FILES)
+            and all(isinstance(x,str) and re.fullmatch(r"[a-f0-9]{64}",x)
+                    for x in spec["credentialSha256"].values()), "VPS_MANIFEST")
+
+
+def vps_related_mount(v):
+    def intersects(a,b):
+        a,b=Path(a),Path(b)
+        return a.is_relative_to(b) or b.is_relative_to(a)
+    return any(intersects(v["source"], m["source"]) or intersects(v["target"],m["target"])
+               for m in VPS_MOUNTS)
+
+
+def vps_scope(settings, app, spec):
+    actual = {k:v for k,v in settings.items() if k.startswith("VPS_STORAGE_")}
+    related = [v for v in app["volumes"] if vps_related_mount(v)]
+    if spec is None:
+        require(not actual and not related, "VPS_UNAPPROVED_SCOPE")
+        return
+    validate_vps_manifest(spec)
+    require(actual == VPS_ENV and related == VPS_MOUNTS, "VPS_EXACT_ENV_OR_MOUNT")
+    require(settings.get("NODE_ENV") == settings.get("APP_ENV") == "development"
+            and settings.get(HOLD_MARKER) == "true"
+            and settings.get("SUPABASE_URL_DEV", "").rstrip("/") == "https://"+VPS_PROJECT+".supabase.co"
+            and settings.get("AI_TASK_DEV_EXPECTED_PROJECT_ID") in (None,VPS_PROJECT)
+            and len(settings.get("SESSION_SECRET","")) >= 32
+            and settings["SESSION_SECRET"] != "fallback-secret-change-in-production", "VPS_DEV_IDENTITY")
+
+
+def vps_directory(path):
+    p=Path(path)
+    for parent in p.parents:
+        st=parent.lstat()
+        require(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode & 0o022, "VPS_DIRECTORY_PARENT")
+    st=p.lstat()
+    require(stat.S_ISDIR(st.st_mode) and (st.st_uid,st.st_gid,stat.S_IMODE(st.st_mode))==(0,1000,0o750),
+            "VPS_DIRECTORY_CUSTODY")
+    return (st.st_dev,st.st_ino,st.st_uid,st.st_gid,st.st_mode)
+
+
+def vps_read_file(path, limit):
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    try:
+        st=os.fstat(fd)
+        require(stat.S_ISREG(st.st_mode) and st.st_nlink==1
+                and (st.st_uid,st.st_gid,stat.S_IMODE(st.st_mode))==(0,1000,0o640)
+                and 0<st.st_size<=limit, "VPS_FILE_CUSTODY")
+        raw=os.read(fd,limit+1)
+        end=os.fstat(fd)
+        sig=lambda x:(x.st_dev,x.st_ino,x.st_mode,x.st_uid,x.st_gid,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns)
+        require(len(raw)==st.st_size and sig(st)==sig(end), "VPS_FILE_CHANGED")
+        return raw,sig(st)
+    finally:
+        os.close(fd)
+
+
+def vps_custody(spec):
+    # No credential contents or individual digests leave the planner.
+    validate_vps_manifest(spec)
+    dirs=[vps_directory(VPS_PUBLISHED),vps_directory(VPS_CREDS)]
+    require({p.name for p in Path(VPS_CREDS).iterdir()}==set(VPS_FILES), "VPS_CREDENTIAL_DIRECTORY_CONTENT")
+    files={}
+    stamps={}
+    for name,limit in VPS_FILES.items():
+        raw,stamp=vps_read_file(Path(VPS_CREDS)/name,limit)
+        require(digest(raw)==spec["credentialSha256"][name], "VPS_CREDENTIAL_DIGEST")
+        files[name]=raw
+        stamps[name]=stamp
+    url=urlsplit(files["reader.dsn"].decode("utf8").strip())
+    require(url.scheme in ("postgres","postgresql") and url.hostname=="aws-1-ap-southeast-2.pooler.supabase.com"
+            and url.port==5432 and url.username=="ai_task_vps_identity_reader_dev."+VPS_PROJECT
+            and len(unquote(url.password or ""))>=24 and url.path=="/postgres"
+            and not url.query and not url.fragment, "VPS_SCOPED_READER")
+    require(b"-----BEGIN CERTIFICATE-----" in files["reader-ca.pem"]
+            and b"-----END CERTIFICATE-----" in files["reader-ca.pem"], "VPS_CA")
+    uids=files["google-uids"].decode("ascii").strip().split(",")
+    require(1<=len(uids)<=4 and len(set(uids))==len(uids)
+            and all(re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}",u) for u in uids),
+            "VPS_GOOGLE_UIDS")
+    raw,_=vps_read_file(Path(VPS_PUBLISHED)/"inventory.json",2_000_000)
+    data=json.loads(raw)
+    date=datetime.fromisoformat(data["generatedAt"])
+    require(data["readOnly"] is True and date.tzinfo is not None
+            and -timedelta(minutes=5)<=datetime.now(timezone.utc)-date<=timedelta(hours=3)
+            and isinstance(data["categories"],list) and len(data["categories"])<=20
+            and all(isinstance(c["items"],list) and len(c["items"])<=3000
+                    and all(r["protected"] is True for r in c["items"]) for c in data["categories"]),
+            "VPS_INVENTORY_PROTECTION")
+    require(dirs==[vps_directory(VPS_PUBLISHED),vps_directory(VPS_CREDS)], "VPS_DIRECTORY_CHANGED")
+    # The inventory inode may refresh atomically while the app is being built.
+    # Only custody directory identity and exact credential files are pinned.
+    return dirs,stamps
 
 
 def digest(raw):
@@ -925,7 +1058,7 @@ def g3_lane_transition(before, after, old_obs, new_obs, old_runtime, new_runtime
     return G3_RUNTIME_KEYS
 
 
-def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=frozenset(), expected=None, running=None, disable_only=False, g3_delta=frozenset()):
+def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=frozenset(), expected=None, running=None, disable_only=False, g3_delta=frozenset(), vps_delta=frozenset()):
     require(after.get("NODE_ENV") == after.get("APP_ENV") == "development"
             and after.get("PUBLIC_APP_BASE_URL") == "https://dev-ai-task.cstlogistic.co.id"
             and after.get("RUN_STARTUP_MIGRATIONS") == "false"
@@ -968,7 +1101,7 @@ def validate_hold_env(before, after, job08_delta=frozenset(), b00106_delta=froze
     require(not any(("B00106" in k or "B00107" in k) and v.lower() == "true"
                     and k not in ({HOLD_MARKER, "B00106_GITHUB_APP_REVIEW_AUTH_ENABLED"} | allowed_on)
                     for k, v in after.items()), "HOLD_UNKNOWN_ACTIVE_FLAG")
-    ignored = HOLD_OFF | {HOLD_MARKER} | job08_delta | b00106_delta | g3_delta | {B00106_SOURCE_MERGE,
+    ignored = HOLD_OFF | {HOLD_MARKER} | job08_delta | b00106_delta | g3_delta | vps_delta | {B00106_SOURCE_MERGE,
               B00106_REFRESH_CONSENT_PR, B00106_REFRESH_CONSENT_HEAD, B00106_REFRESH_DEADLINE,
               B00106_REFRESH_DEPLOYED_SHA, B00106_REFRESH_CONSENT_BASE_SHA}
     require({k:v for k, v in before.items() if k not in ignored} ==
@@ -1080,7 +1213,7 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
                 and re.fullmatch(r"[a-f0-9]{64}", prior[field]),
                 "HOLD_LEGACY_AUTHORITY_TRANSITION")
         transition_stamp = verify_legacy_replacement_exclusion_backup(prior[field])
-    allowed_shapes = (keys, keys | {"job08Activation"},
+    allowed_shapes = (keys, keys | {VPS_FIELD}, keys | {"job08Activation"},
                       keys | {"b00106RefreshActivation"},
                       keys | {"b00106RefreshActivation", "b00106ConsumedContinuation"},
                       keys | {"b00106DisableOnly"},
@@ -1100,6 +1233,8 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
             and re.fullmatch(r"[A-Za-z0-9_.:-]{12,180}", data["ownerDecisionRef"])
             and all(data[k] is False for k in ("grantsClaim", "grantsExecution", "grantsAck"))
             and (authority_matches or transition_stamp is not None), "HOLD_MANIFEST_BINDING")
+    if VPS_FIELD in data:
+        validate_vps_manifest(data[VPS_FIELD])
     if "b00106Generation3Runtime" in data:
         validate_g3_runtime_manifest(data["b00106Generation3Runtime"],data)
     if "b00106Generation3Observe" in data:
@@ -1260,6 +1395,9 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     old_g3 = None
     old_g3_runtime = None
     old_manifest = None
+    old_vps = None
+    new_vps = manifest.get(VPS_FIELD)
+    require(new_vps is None or held, "VPS_PRIOR_HOLD_REQUIRED")
     new_g3_runtime = manifest.get("b00106Generation3Runtime")
     new_g3 = manifest.get("b00106Generation3Observe")
     old_authority_transition_stamp = None
@@ -1297,6 +1435,14 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
         old_b00106 = old_manifest.get("b00106RefreshActivation")
         old_g3 = old_manifest.get("b00106Generation3Observe")
         old_g3_runtime = old_manifest.get("b00106Generation3Runtime")
+        old_vps = old_manifest.get(VPS_FIELD)
+        if old_vps is not None or new_vps is not None:
+            require(all(x is None for x in (old_spec,old_b00106,old_g3,old_g3_runtime,
+                    old_manifest.get("b00106DisableOnly"),new_spec,new_b00106,new_g3,new_g3_runtime,new_disable,continuation)),
+                    "VPS_EXCLUSIVE_HOLD_LANE")
+            require(old_vps is None or new_vps is None or old_vps == new_vps,
+                    "VPS_CREDENTIAL_CHANGE_REQUIRES_NEW_LANE")
+        vps_scope(before,old,old_vps)
         previous_overlay = old_path.with_name("compose-hold.yml")
         previous_overlay_stamp = protected_hold(previous_overlay)
         if running == expected:
@@ -1308,6 +1454,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
             validate_hold_env(before, before, delta, b00106_delta,
                               expected if before.get(B00106_SOURCE_MERGE) else None, running,
                               disable_only=new_disable is not None, g3_delta=g3_delta)
+            vps_stamp=vps_custody(new_vps) if new_vps is not None else None
             verify_hold_review(manifest, expected)
             if new_g3_runtime is not None:
                 verify_g3_runtime_review(manifest)
@@ -1317,11 +1464,13 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
             require(keys == auth_custody() and authority == hold_authority(before)
                     and core == check_core_off() and stamp == protected_hold(path)
                     and previous_overlay_stamp == protected_hold(previous_overlay)
+                    and (new_vps is None or vps_stamp==vps_custody(new_vps))
                     and unchanged_replacement_exclusion_backup(old_authority_transition_stamp),
                     "HOLD_EVIDENCE_CHANGED")
             return ["CURRENT"]
         extra = extra[:-1]
     else:
+        vps_scope(before,old,None)
         require(before.get(REVIEW+"MERGE") == running and running != expected,
                 "HOLD_PRIOR_BINDING")
         old_path = None
@@ -1338,9 +1487,14 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     overlay_stamp = protected_hold(nxt)
     new_extra = extra + [str(nxt)]
     cfg, new = compose(base + new_extra)
-    check_shape(live, cfg, new)
-    require({k:v for k,v in old.items() if k not in {"environment","image"}} ==
-            {k:v for k,v in new.items() if k not in {"environment","image"}}, "HOLD_SERVICE_DRIFT")
+    vps_mount_delta=int(new_vps is not None)-int(old_vps is not None)
+    check_shape(live, cfg, new, vps_delta=vps_mount_delta)
+    ignore={"environment","image"}|({"volumes"} if vps_mount_delta else set())
+    require({k:v for k,v in old.items() if k not in ignore} ==
+            {k:v for k,v in new.items() if k not in ignore}, "HOLD_SERVICE_DRIFT")
+    if vps_mount_delta:
+        require([v for v in old["volumes"] if not vps_related_mount(v)] ==
+                [v for v in new["volumes"] if not vps_related_mount(v)], "VPS_UNRELATED_MOUNT_DRIFT")
     require(new["image"] == "ai-task-hub:dev-hold-" + expected[:12]
             and new["image"] != old["image"], "HOLD_DISTINCT_IMAGE")
     rollback, = docker("image", "inspect", old["image"])
@@ -1353,12 +1507,15 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
         defaults = env(image["Config"]["Env"])
     target = {**defaults, **new["environment"]}
     require(auth_state(target, new), "HOLD_AUTH_REQUIRED")
+    vps_scope(target,new,new_vps)
+    vps_stamp=vps_custody(new_vps) if new_vps is not None else None
     delta = job08_transition(before, target, old_spec, new_spec, running, expected, core)
     b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"], disable_only=new_disable is not None, continuation=continuation)
     disable_delta = b00106_disable_only_transition(before, target, new_disable, manifest, running, expected)
     g3_delta = g3_lane_transition(before, target, old_g3, new_g3, old_g3_runtime, new_g3_runtime, old_manifest, manifest, running, expected)
     validate_hold_env(before, target, delta, b00106_delta, expected, running,
-                      disable_only=new_disable is not None, g3_delta=g3_delta)
+                      disable_only=new_disable is not None, g3_delta=g3_delta,
+                      vps_delta=frozenset(VPS_ENV) if vps_mount_delta else frozenset())
     require(authority == hold_authority(target), "HOLD_AUTHORITY_CHANGED")
     verify_hold_review(manifest, expected)
     if new_g3_runtime is not None:
@@ -1372,12 +1529,14 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
             and core == check_core_off() and stamp == protected_hold(path) and overlay_stamp == protected_hold(nxt)
             and (old_path is None or old_stamp == protected_hold(old_path))
             and (previous_overlay is None or previous_overlay_stamp == protected_hold(previous_overlay))
+            and (new_vps is None or vps_stamp==vps_custody(new_vps))
             and unchanged_replacement_exclusion_backup(old_authority_transition_stamp),
             "HOLD_EVIDENCE_CHANGED")
     ids = [protected(Path(f)) for f in extra]
     fingerprint = digest(json.dumps([ids, stamp, overlay_stamp, old_stamp, previous_overlay_stamp,
                                      old_authority_transition_stamp, keys, authority, core,
-                                     sorted(disable_delta), *([sorted(g3_delta)] if g3_delta else [])]).encode())
+                                     sorted(disable_delta), *([sorted(g3_delta)] if g3_delta else []),
+                                     *([vps_stamp] if new_vps is not None else [])]).encode())
     return ["PRESERVE "+live["Id"]+" "+new["image"]+" "+fingerprint, *new_extra]
 
 

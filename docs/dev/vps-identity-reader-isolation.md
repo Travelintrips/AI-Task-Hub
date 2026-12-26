@@ -66,3 +66,18 @@ Do not paste credentials, JWTs, user IDs or session material into chat or GitHub
 
 NO GO: This PR must not automatically run SQL, enable DB LOGIN, configure
 secrets or inventory flag, restart live services, modify PROD, or dispatch GPT02.
+
+## Permanent reviewed HOLD integration
+
+The original environment-based settings above describe the earlier isolated
+preview and synthetic tests, not a permanent release. The permanent lane
+uses the fixed `VPS_STORAGE_CREDENTIAL_MODE=files` configuration in the
+reviewed Hostinger DEV planner, not a password-bearing Docker environment.
+The app must receive the separately provisioned, root-owned scoped
+reader.dsn, trusted reader-ca.pem and approved google-uids via the
+read-only credential directory; absent, arbitrary or mixed file/env
+credentials fail closed. The second read-only directory contains only
+the host-published inventory. The exact DEV project and Google Auth URL
+are verified, and the ordinary HOLD/independent owner review, CI and
+preflight remain mandatory. No role/login/credential provisioning or
+permission to delete is included. See scripts/dev/hostinger-dev-compose.md.

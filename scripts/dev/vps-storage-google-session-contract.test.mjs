@@ -171,3 +171,23 @@ test("Google login route passes trusted getUser.last_sign_in_at as a separate pr
   assert.match(google,/registeredUser\.role === "super_admin" && verifiedGoogleOAuthAt !== null/);
   assert.doesNotMatch(google,/authUser\.user_metadata\?\.last_sign_in_at/);
 });
+
+test("permanent Google UUID custody requires exactly fixed allowlist file and no env fallback", () => {
+  const config = {...env, VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS: undefined,
+    VPS_STORAGE_CREDENTIAL_MODE: "files",
+    VPS_STORAGE_EXPECTED_PROJECT_ID: "xssrfshdrtdfupgqwfdw",
+    SUPABASE_URL_DEV: "https://xssrfshdrtdfupgqwfdw.supabase.co",
+    VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS_FILE: "/run/cst-dev-vps-storage-credentials/google-uids"};
+  const calls = [];
+  const read = p => { calls.push(p); return trustedId; };
+  assert.equal(verified(admin, config, now, read), true);
+  assert.deepEqual(calls, [config.VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS_FILE]);
+  assert.equal(verified(admin, {...config,VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS:trustedId}, now, read), false);
+  assert.equal(verified(admin, {...config,VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS_FILE:"/etc/passwd"}, now, read), false);
+  assert.equal(verified(admin, {...config,VPS_STORAGE_CREDENTIAL_MODE:undefined}, now, read), false);
+  assert.equal(verified(admin, {...config,SUPABASE_URL_DEV:"https://wrong.invalid"}, now, read), false);
+  assert.equal(verified(admin, config, now, () => null), false);
+  assert.equal(verified(admin, config, now, () => outsiderId), false);
+  assert.equal(verified({...admin,authSource:"email"}, config, now, read), false);
+  assert.equal(calls.length, 1);
+});
