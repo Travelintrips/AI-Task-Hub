@@ -119,15 +119,13 @@ async function readActiveVpsSuperAdminOnce(
     client = await pool.connect();
     await client.query("BEGIN READ ONLY");
     if (env.VPS_STORAGE_CREDENTIAL_MODE === "files") {
-      // Permanent credentials must remain least-privilege and finite-lived.
-      // Catalog read only; a role with infinite/expired/overlong validity or
-      // broad grants must not serve an inventory request, even with valid OAuth.
+      // Owner-approved permanent credentials may have no password expiration.
+      // Catalog read only; expired credentials or broad grants still fail closed,
+      // even with valid OAuth. All least-privilege checks remain mandatory.
       const profile = await client.query<{ allowed: boolean }>(
         "SELECT (current_user::text = $1 AND rolcanlogin AND NOT rolsuper " +
         "AND NOT rolbypassrls AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolinherit " +
-        "AND rolconnlimit = 1 AND rolvaliduntil IS NOT NULL AND isfinite(rolvaliduntil) " +
-        "AND rolvaliduntil > statement_timestamp() " +
-        "AND rolvaliduntil <= statement_timestamp() + interval '90 days' " +
+        "AND rolconnlimit = 1 AND (rolvaliduntil IS NULL OR rolvaliduntil > statement_timestamp()) " +
         "AND NOT has_table_privilege(current_user, 'public.users', 'SELECT') " +
         "AND NOT has_table_privilege(current_user, 'public.users', 'INSERT,UPDATE,DELETE,TRUNCATE') " +
         "AND NOT has_column_privilege(current_user, 'public.users', 'password_hash', 'SELECT') " +

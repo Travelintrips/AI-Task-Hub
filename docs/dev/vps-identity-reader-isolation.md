@@ -83,9 +83,11 @@ preflight remain mandatory. No role/login/credential provisioning or
 permission to delete is included. See scripts/dev/hostinger-dev-compose.md.
 
 The permanent file-mode reader additionally rechecks the live role profile
-within each read-only transaction, including finite future login expiry
-of no more than 90 days, no role memberships or elevated privileges,
-no broad SELECT/DML/password-hash grants and active RLS. A legacy login
-with infinite validity fails closed. A 30-day expiry is recommended;
-credential expiry/rotation is an authorized operator step, not performed
-by this code. Verify the actual database profile again before deployment.
+within each read-only transaction, including nonexpired login validity,
+no role memberships or elevated privileges, no broad SELECT/DML/password-hash
+grants and active RLS. Per the owner's decision, password validity may be
+unlimited (NULL or PostgreSQL infinity); a future finite expiry is also
+accepted, but an expired login fails closed. This code sets no expiration
+or rotation schedule and makes no database credential or role changes.
+Revoke or rotate promptly if compromise is suspected. Verify the actual
+database profile again before deployment.

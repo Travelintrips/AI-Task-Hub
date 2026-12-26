@@ -132,15 +132,17 @@ test("permanent file mode requires exactly mounted reader credential and no lega
 });
 
 
-test("permanent reader rechecks finite login and least privilege in the read-only transaction", () => {
+test("permanent reader accepts unlimited or unexpired login and rechecks least privilege", () => {
   const helper = readFileSync("artifacts/api-server/src/lib/vps-storage-readonly-db.ts", "utf8");
   const guard = helper.indexOf("const profile = await client.query");
   assert.ok(guard > helper.indexOf('await client.query("BEGIN READ ONLY")'));
   assert.ok(guard < helper.indexOf("SELECT set_config"));
   for (const check of ["NOT rolbypassrls","NOT rolinherit","rolconnlimit = 1",
-    "isfinite(rolvaliduntil)","rolvaliduntil > statement_timestamp()",
-    "interval '90 days'","NOT has_table_privilege","NOT has_column_privilege",
+    "(rolvaliduntil IS NULL OR rolvaliduntil > statement_timestamp())",
+    "NOT has_table_privilege","NOT has_column_privilege",
     "row_security_active","NOT EXISTS (SELECT 1 FROM pg_auth_members",
     'profile.rows[0].allowed !== true) return "unavailable"'])
     assert.ok(helper.includes(check), check);
+  assert.ok(!helper.includes("isfinite(rolvaliduntil)"));
+  assert.ok(!helper.includes("rolvaliduntil <="));
 });
