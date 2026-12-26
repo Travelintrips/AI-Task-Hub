@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildSecretBroker,validateSecretScope,secretBrokerAllowlist} from './gcp-secret-broker.mjs';
 function crc32c(bytes){let c=0xffffffff;for(const b of bytes){c^=b;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0x82f63b78:0)}return (c^0xffffffff)>>>0}
-function wire(bytes){const b=Buffer.alloc(4);b.writeUInt32BE(crc32c(bytes));return b.toString('base64')}
+function wire(bytes){return String(crc32c(bytes))}
 test('fixed role allowlists and exact Secret Manager resource',()=>{
  assert.deepEqual(secretBrokerAllowlist('owner'),['task200-owner-dsn','task200-owner-ed25519-private','task200-signer-public-pins']);
  assert.deepEqual(secretBrokerAllowlist('issuer'),['task200-issuer-dsn','task200-issuer-ed25519-private','task200-signer-public-pins']);
