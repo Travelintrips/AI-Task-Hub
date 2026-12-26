@@ -27,6 +27,7 @@ export function getVpsIdentityReaderConfig(
   if (!raw || !caFile || !isAbsolute(caFile)) return null;
   try {
     const url = new URL(raw);
+    // URL.password is percent-encoded; require 24 actual decoded characters.
     if (!["postgres:", "postgresql:"].includes(url.protocol) ||
         url.hostname !== EXPECTED_POOLER_HOST || url.port !== "5432" ||
         url.username !== READER_ROLE + "." + EXPECTED_DEV_PROJECT ||
