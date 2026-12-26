@@ -58,7 +58,22 @@ export function normalizedVpsIdentityScope(
  * DEV pool (which currently connects as postgres with BYPASSRLS).
  * Missing role/credential/CA -> unavailable, with no legacy fallback.
  */
+let readerBusy = false;
+
 export async function readActiveVpsSuperAdmin(
+  user: AuthUser | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<"match" | "denied" | "unavailable"> {
+  if (readerBusy) return "unavailable";
+  readerBusy = true;
+  try {
+    return await readActiveVpsSuperAdminOnce(user, env);
+  } finally {
+    readerBusy = false;
+  }
+}
+
+async function readActiveVpsSuperAdminOnce(
   user: AuthUser | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<"match" | "denied" | "unavailable"> {
