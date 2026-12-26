@@ -40,3 +40,9 @@ test('no cross-role operation and no retry on unknown commit',async()=>{const c=
 
 test('KMS adapter through persisted decision and both guarded signers to grant, no dispatch or ACK',async()=>{const s=setup();await s.writer(s.input);const env=await s.makeRemote('issuer')(await s.makeRemote('owner')(s.f.claims));const r=await s.issue(env);assert.equal(r.grantIssued,true);assert.equal(r.dispatchPermitted,false);assert.equal(r.finalAckVerified,false);assert.deepEqual(s.counts(),{writes:1,reads:8});});
 test('KMS guarded signer rejects missing decision, mid-signrevocation and invalid response',async()=>{const s=setup();await assert.rejects(s.makeRemote('owner')(s.f.claims),/NOT_ACTIVE/);await s.writer(s.input);await assert.rejects(s.makeRemote('owner',{verifiedDataCrc32c:false})(s.f.claims),/SIGN_RESPONSE/);const r=setup(undefined,{revokeRead:3});await r.writer(r.input);await assert.rejects(r.makeRemote('owner')(r.f.claims),/NOT_ACTIVE/);});
+
+// The official task200-source-contract workflow runs this entry point.
+// Include the affected credential suites so they cannot be omitted from CI.
+import './gcp-secret-broker.test.mjs';
+import './task200-wif-secret-reader.test.mjs';
+import './runtime-credentials.test.mjs';
