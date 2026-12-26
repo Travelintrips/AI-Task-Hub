@@ -1,7 +1,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {createHash,generateKeyPairSync,randomUUID} from 'node:crypto';
+import {createHash,generateKeyPairSync,randomUUID,sign} from 'node:crypto';
 import {canonicalPrepareOnlyClaims,createPrepareOnlyEvidenceProjector} from '../contract.mjs';
-import {buildDecisionWriter,buildCustodySigner,buildGrantIssuer} from './operational-flow.mjs';
+import {buildDecisionWriter,buildCustodySigner,buildGuardedSigner,buildGrantIssuer} from './operational-flow.mjs';
+import {buildKmsSignWithCustody,crc32c} from './kms-custody.mjs';
 import {requireOperationalGate,runScopedTransaction,validateCredential} from './role-port.mjs';
 const h=x=>createHash('sha256').update(x).digest('hex'), now=1800000000000;
 const kp=()=>generateKeyPairSync('ed25519'),o=kp(),i=kp(),pin=k=>h(k.publicKey.export({type:'spki',format:'der'})),pem=k=>k.publicKey.export({type:'spki',format:'pem'}),priv=k=>k.privateKey.export({type:'pkcs8',format:'pem'});
@@ -17,7 +18,13 @@ function setup(f=fixture(),opts={}){let decision=null,revoked=false,writes=0,rea
  });
  const writer=buildDecisionWriter({port:port('writer'),authenticate:async()=>auth,clock:()=>now});
  const make=(kind,key=kind==='owner'?o:i)=>buildCustodySigner({kind,config,port:port(kind),privateKeyPem:priv(key),clock:()=>now});
- const input={action:'APPROVE_PREPARE_ONLY',claims:f.claims,confirmedClaimsSha256:h(canonicalPrepareOnlyClaims(f.claims))};return {f,auth,writer,make,input,issue:buildGrantIssuer({port:port('grant'),config,clock:()=>now}),counts:()=>({writes,reads})};}
+ const makeRemote=(kind,override={})=>{
+  const key=kind==='owner'?o:i;
+  const kms={role:kind,audience:'//iam.googleapis.com/projects/123456/locations/global/workloadIdentityPools/fixture-pool/providers/fixture-provider',serviceAccount:'fixture-'+kind+'@fixture-dev.iam.gserviceaccount.com',keyVersion:'projects/fixture-dev/locations/fixture-region/keyRings/fixture-ring/cryptoKeys/fixture-'+kind+'/cryptoKeyVersions/1'};
+  const custody=buildKmsSignWithCustody({kind,config:kms,publicKeyPem:pem(key),fingerprint:pin(key),accessToken:async()=>'fixture-token',transport:async(host,path,body)=>{const sig=sign(null,Buffer.from(body.data,'base64'),key.privateKey);return {name:kms.keyVersion,protectionLevel:'SOFTWARE',verifiedDataCrc32c:true,signature:sig.toString('base64'),signatureCrc32c:String(crc32c(sig)),...override}}});
+  return buildGuardedSigner({kind,config,port:port(kind),signWithCustody:custody,clock:()=>now});
+ };
+ const input={action:'APPROVE_PREPARE_ONLY',claims:f.claims,confirmedClaimsSha256:h(canonicalPrepareOnlyClaims(f.claims))};return {f,auth,writer,make,makeRemote,input,issue:buildGrantIssuer({port:port('grant'),config,clock:()=>now}),counts:()=>({writes,reads})};}
 test('trusted intent to persisted readback to distinct custody and projection',async()=>{const s=setup();assert.equal((await s.writer(s.input)).grantIssued,false);const env=await s.make('issuer')(await s.make('owner')(s.f.claims));assert.equal(createPrepareOnlyEvidenceProjector(config)(env,s.f.facts,now).matched,true);assert.deepEqual(s.counts(),{writes:1,reads:8});});
 test('wrong digest or unauthenticated explicit intent denied before write',async()=>{for(const auth of [{sameOrigin:false},{explicitIntent:'dispatch'},{user:{id:'other',role:'super_admin',authSource:'supabase_google_identity',authVerifiedAt:now}},{user:{id:'fixture-owner',role:'super_admin',authSource:'email_only',authVerifiedAt:now}}]){const s=setup(undefined,{auth});await assert.rejects(s.writer(s.input),/FRESH_GOOGLE_OWNER/);assert.equal(s.counts().writes,0);}const s=setup();await assert.rejects(s.writer({...s.input,confirmedClaimsSha256:h('wrong')}),/CONFIRMATION_DIGEST/);});
 test('no persisted decision and wrong key fail closed',async()=>{const s=setup();await assert.rejects(s.make('owner')(s.f.claims),/NOT_ACTIVE/);assert.throws(()=>s.make('issuer',o),/CUSTODY_PIN/);});
@@ -30,3 +37,6 @@ test('default-off and wrong role, wrong host, insecure TLS denied before connect
 function client({denyCatalog=false,denyGate=false,unknown=false,missingPin=false}={}){const calls=[];return {calls,query:async(sql)=>{calls.push(sql);if(sql.startsWith('SELECT p.oid'))return {rows:missingPin?[]:[{oid:'123'}]};if(sql.startsWith('SELECT EXISTS'))return {rows:[{authorized:sql.includes('pg_trigger')?!denyGate:!denyCatalog}]};if(sql.startsWith('SELECT gpt02_stage'))return {rows:[{id:'ok'}]};if(sql==='COMMIT')return {command:unknown?'UNKNOWN':'COMMIT'};return {command:sql};}}}
 test('catalog/function/trigger pin failure blocks write; rollback is attempted',async()=>{for(const config of [{denyCatalog:true},{denyGate:true},{missingPin:true}]){const c=client(config);await assert.rejects(runScopedTransaction(c,'writer',call=>call('record',[])));assert.equal(c.calls.some(x=>x.startsWith('SELECT gpt02_stage')),false);assert.equal(c.calls.at(-1),'ROLLBACK')}});
 test('no cross-role operation and no retry on unknown commit',async()=>{const c=client();await assert.rejects(runScopedTransaction(c,'writer',call=>call('issue',[])),/FUNCTION_SCOPE/);assert.equal(c.calls.at(-1),'ROLLBACK');const d=client({unknown:true});await assert.rejects(runScopedTransaction(d,'writer',call=>call('record',[])),/COMMIT_UNKNOWN_NO_RETRY/);assert.equal(d.calls.filter(x=>x==='COMMIT').length,1);assert.equal(d.calls.includes('ROLLBACK'),false);});
+
+test('KMS adapter through persisted decision and both guarded signers to grant, no dispatch or ACK',async()=>{const s=setup();await s.writer(s.input);const env=await s.makeRemote('issuer')(await s.makeRemote('owner')(s.f.claims));const r=await s.issue(env);assert.equal(r.grantIssued,true);assert.equal(r.dispatchPermitted,false);assert.equal(r.finalAckVerified,false);assert.deepEqual(s.counts(),{writes:1,reads:8});});
+test('KMS guarded signer rejects missing decision, mid-signrevocation and invalid response',async()=>{const s=setup();await assert.rejects(s.makeRemote('owner')(s.f.claims),/NOT_ACTIVE/);await s.writer(s.input);await assert.rejects(s.makeRemote('owner',{verifiedDataCrc32c:false})(s.f.claims),/SIGN_RESPONSE/);const r=setup(undefined,{revokeRead:3});await r.writer(r.input);await assert.rejects(r.makeRemote('owner')(r.f.claims),/NOT_ACTIVE/);});
