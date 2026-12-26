@@ -27,13 +27,23 @@ test("Task200 socket units remain disabled by default",()=>{
   assert.doesNotMatch(socket,/WantedBy=/);
  }
 });
-test("Owner and Issuer candidate units use their own Cloud KMS X509 custody",()=>{
- for(const role of ["owner","issuer"]){
-  const service=readFileSync(`deploy/hostinger/task200-gpt02-prepare-${role}.service.candidate`,"utf8");
-  assert.ok(service.includes("Environment=GPT02_PREPARE_CUSTODY_MODE=cloud-kms"));
-  assert.ok(service.includes(`LoadCredential=kms-custody.json:/etc/gpt02-dev/task200-${role}-kms-custody.json`));
-  assert.ok(service.includes(`LoadCredential=wif-client.pem:/etc/gpt02-dev/task200-${role}-wif-client.pem`));
-  assert.ok(service.includes(`LoadCredentialEncrypted=wif-client-key.pem:/etc/credstore.encrypted/task200-${role}-wif-client-key.pem`));
-  assert.doesNotMatch(service,/LoadCredentialEncrypted=signing-key\.pem:/);
+test("All four candidates use role-specific Secret Manager WIF input without local DSN fallback",()=>{
+ for(const [role,unit] of Object.entries(roles)){
+  const service=readFileSync(`deploy/hostinger/${unit}.service.candidate`,"utf8");
+  const lines=service.split("\n");
+  assert.deepEqual(lines.filter(x=>x.startsWith("Environment=GPT02_PREPARE_CREDENTIAL_MODE=")),["Environment=GPT02_PREPARE_CREDENTIAL_MODE=secret-manager"]);
+  assert.deepEqual(lines.filter(x=>x.startsWith("Environment=GPT02_PREPARE_CUSTODY_MODE=")),["owner","issuer"].includes(role)?["Environment=GPT02_PREPARE_CUSTODY_MODE=local-pem"]:[]);
+  assert.deepEqual(lines.filter(x=>/^(LoadCredential|LoadCredentialEncrypted|SetCredential|SetCredentialEncrypted)=wif-client(-key)?\.pem:/.test(x)),[
+   `LoadCredential=wif-client.pem:/run/task200-wif-delivery/${role}/client.pem`,
+   `LoadCredential=wif-client-key.pem:/run/task200-wif-delivery/${role}/client-key.pem`
+  ]);
+  assert.doesNotMatch(service,/^(?:LoadCredential|LoadCredentialEncrypted|SetCredential|SetCredentialEncrypted)=(?:dsn\.json|signing-key\.pem|kms-custody\.json):/m);
+  assert.ok(lines.includes("LoadCredential=supabase-ca.pem:/etc/gpt02-dev/supabase-root-ca-2021.crt"));
+  assert.ok(lines.includes("LoadCredential=signer-pins.json:/etc/gpt02-dev/task200-signer-pins.json"));
+  assert.ok(lines.includes("DynamicUser=yes"));
+  assert.ok(lines.includes("UMask=0077"));
+  assert.ok(lines.includes("NoNewPrivileges=yes"));
+  assert.ok(lines.includes("ProtectSystem=strict"));
+  for(const other of Object.keys(roles).filter(x=>x!==role))assert.ok(!service.includes(`/run/task200-wif-delivery/${other}/`));
  }
 });
