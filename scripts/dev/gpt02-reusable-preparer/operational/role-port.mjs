@@ -48,8 +48,15 @@ const catalog=`SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolnam
  AND NOT pg_catalog.has_database_privilege(r.oid,current_database(),'CREATE')
  AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND pg_catalog.has_schema_privilege(r.oid,n.oid,'CREATE'))
  AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class t JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
+ CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(t.relacl,pg_catalog.acldefault('r',t.relowner))) acl
  WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND t.relkind IN ('r','p','v','m','f')
- AND (pg_catalog.has_table_privilege(r.oid,t.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR pg_catalog.has_any_column_privilege(r.oid,t.oid,'SELECT,INSERT,UPDATE,REFERENCES')))
+ AND acl.grantee=r.oid AND acl.privilege_type IN ('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'))
+ AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class t ON t.oid=a.attrelid
+ JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
+ CROSS JOIN LATERAL pg_catalog.aclexplode(a.attacl) acl
+ WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND t.relkind IN ('r','p','v','m','f')
+ AND a.attnum>0 AND NOT a.attisdropped AND acl.grantee=r.oid
+ AND acl.privilege_type IN ('SELECT','INSERT','UPDATE','REFERENCES'))
  AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON p.pronamespace=n.oid
  WHERE n.nspname IN ('gpt02_stage','gpt02_guard','ai_platform','gpt02_relock_audit') AND pg_catalog.has_schema_privilege(r.oid,n.oid,'USAGE') AND pg_catalog.has_function_privilege(r.oid,p.oid,'EXECUTE') AND NOT(p.oid=ANY($2::oid[])))
  ) AS authorized`;

@@ -47,3 +47,4 @@ import './gcp-secret-broker.test.mjs';
 import './task200-wif-secret-reader.test.mjs';
 import './runtime-credentials.test.mjs';
 import './protected-credential-acl.test.mjs';
+import './role-port-privilege-contract.test.mjs';
