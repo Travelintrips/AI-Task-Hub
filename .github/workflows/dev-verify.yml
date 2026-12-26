@@ -144,6 +144,8 @@ jobs:
         run: python3 -B scripts/dev/b00104-boot-admission/test_boot_admission.py
       - name: Verify DEV VPS inventory is read-only and scoped
         run: node --test scripts/dev/vps-storage-readonly.test.mjs
+      - name: Verify DEV VPS inventory publisher and stale image behavior
+        run: python3 -I -B scripts/vps-storage/inventory-test.py
       - name: Verify VPS Storage requires recent Google identity and active Super Admin
         run: node --experimental-strip-types --test scripts/dev/vps-storage-google-session-contract.test.mjs
       - name: Verify DEV Google login remains and email-only UI fails closed
