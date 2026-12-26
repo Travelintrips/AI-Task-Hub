@@ -59,10 +59,26 @@ class InventoryTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.build(snap=s, measure=lambda path: self.fail("Invalid audit measured"))
 
-    def test_missing_tag_and_malformed_approval_fail_closed(self):
-        for approval in [{"approvedImages":[{"id":"short", "reference":"dev:v1"}]}, {"approvedImages":[{"id": A,"reference":"dev:v1"},{"id": A,"reference":"dev:v2"}]}, {"approvedImages": [{"id": A, "reference": "dev:v1"}]}]:
+    def test_missing_or_changed_approved_image_is_reported_stale_and_protected(self):
+        approval = {"approvedImages": [{"id": A, "reference": "dev/repo:v1"}]}
+        images = self.build(approval=approval, docker=lambda: [
+            {"ID": B, "Repository": "other", "Tag": "v1"},
+            {"ID": A, "Repository": "dev/repo", "Tag": "v2"},
+        ])["categories"][0]["items"]
+        self.assertEqual(len(images), 1)
+        self.assertEqual(images[0]["id"], A)
+        self.assertEqual(images[0]["sizeDisplay"], "Not present")
+        self.assertTrue(images[0]["protected"])
+        self.assertIn("STALE:", images[0]["reason"])
+        self.assertIn("no deletion authorization", images[0]["reason"])
+
+    def test_malformed_approval_still_fails_closed(self):
+        for approval in [
+            {"approvedImages":[{"id":"short", "reference":"dev:v1"}]},
+            {"approvedImages":[{"id": A,"reference":"dev:v1"},{"id": A,"reference":"dev:v2"}]},
+        ]:
             with self.assertRaises(ValueError):
-                self.build(approval=approval, docker=lambda: [{"ID": A,"Repository":"dev","Tag":"v2"}])
+                self.build(approval=approval, docker=lambda: [])
 
     def metadata(self, snap, pr=958):
         return {"version": 1, "source": "github-api", "repository": mod.METADATA_REPO,
