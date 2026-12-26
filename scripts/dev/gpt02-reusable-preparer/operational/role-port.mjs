@@ -2,6 +2,7 @@
 import {constants,openSync,fstatSync,readFileSync,closeSync} from 'node:fs';
 import {X509Certificate} from 'node:crypto';
 import {createRequire} from 'node:module';
+import {buildRuntimeCredentials} from './runtime-credentials.mjs';
 const require=createRequire(import.meta.url);
 const HOST='db.xssrfshdrtdfupgqwfdw.supabase.co',PROJECT='xssrfshdrtdfupgqwfdw';
 const CA_PIN='807025ad50d4ed219d2c9c7d299c004f824eb00cf7f65afef607d07b72e6cafa';
@@ -70,11 +71,19 @@ export async function runScopedTransaction(client,kind,op){
  }catch(e){if(committing)deny('COMMIT_UNKNOWN_NO_RETRY');if(begun)try{await client.query('ROLLBACK')}catch{deny('ROLLBACK_UNKNOWN_NO_RETRY')}throw e;}
 }
 // No alternative credentials/host/driver or environment passed from HTTP.
-export function createOperationalPort(kind){
+const trustedCredentials=new WeakMap();
+export function createOperationalCredentials(kind){
  requireOperationalGate(kind,process.env);
+ const credentials=buildRuntimeCredentials({kind,mode:process.env.GPT02_PREPARE_CREDENTIAL_MODE,readLocal:(name,max)=>{requireOperationalGate(kind,process.env);return readProtectedCredential(kind,name,max)}});
+ trustedCredentials.set(credentials,kind);
+ return credentials;
+}
+export function createOperationalPort(kind,credentials=createOperationalCredentials(kind)){
+ requireOperationalGate(kind,process.env);
+ if(trustedCredentials.get(credentials)!==kind)deny('CREDENTIAL_SOURCE');
  return async op=>{
   requireOperationalGate(kind,process.env);
-  const cfg=validateCredential(kind,JSON.parse(readProtectedCredential(kind,'dsn.json',4096)),readProtectedCredential(kind,'supabase-ca.pem',8192));
+  const cfg=validateCredential(kind,await credentials.dsn(),readProtectedCredential(kind,'supabase-ca.pem',8192));
   const {Client}=require('/opt/gpt02-reader-runtime/node_modules/pg');const client=new Client(cfg);
   try{await client.connect();const s=client.connection?.stream;if(s?.encrypted!==true||s.authorized!==true)deny('TLS');return await runScopedTransaction(client,kind,op)}
   finally{await client.end()}

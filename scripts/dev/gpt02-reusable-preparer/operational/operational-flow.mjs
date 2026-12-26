@@ -1,7 +1,7 @@
 // Operational composition. Must remain default-off; no fixture DB adapter is reused.
 import {createHash,createPrivateKey,createPublicKey,randomUUID,sign} from 'node:crypto';
 import {hasRecentVerifiedGpt02DevGoogleOperator as googleGate} from '../../../../artifacts/api-server/src/lib/gpt02-google-auth-gate.mjs';
-import {createOperationalPort,readProtectedCredential} from './role-port.mjs';
+import {createOperationalPort,createOperationalCredentials,readProtectedCredential} from './role-port.mjs';
 import {buildX509TokenProvider,buildKmsSignWithCustody} from './kms-custody.mjs';
 import {createWriterRpcPort} from './rpc-client.mjs';
 import {canonicalPrepareOnlyClaims,createPrepareOnlyEvidenceProjector} from '../contract.mjs';
@@ -72,19 +72,21 @@ export function createRequestDecisionWriter(req,companyId){
   explicitIntent:req.get('x-gpt02-intent'),
  })});
 }
-export function createServiceSigner(kind){
+export async function createServiceSigner(kind){
  if(!['owner','issuer'].includes(kind))deny('SIGNER_KIND');
- const port=createOperationalPort(kind);
- const config=JSON.parse(readProtectedCredential(kind,'signer-pins.json',8192));
+ const credentials=createOperationalCredentials(kind);
+ const port=createOperationalPort(kind,credentials);
+ const config=await credentials.signerPins();
  const mode=process.env.GPT02_PREPARE_CUSTODY_MODE;
  if(mode==='cloud-kms'){
+  if(process.env.GPT02_PREPARE_CREDENTIAL_MODE==='secret-manager')deny('CUSTODY_MODE');
   const kms=JSON.parse(readProtectedCredential(kind,'kms-custody.json',4096));
   const accessToken=buildX509TokenProvider({kind,config:kms,certificatePem:readProtectedCredential(kind,'wif-client.pem',32768),clientKeyPem:readProtectedCredential(kind,'wif-client-key.pem',8192)});
   const signWithCustody=buildKmsSignWithCustody({kind,config:kms,publicKeyPem:config[kind+'PublicKeyPem'],fingerprint:config[kind+'Fingerprint'],accessToken});
   return buildGuardedSigner({kind,config,port,signWithCustody});
  }
  if(mode!==undefined&&mode!=='local-pem')deny('CUSTODY_MODE');
- return buildCustodySigner({kind,config,port,privateKeyPem:readProtectedCredential(kind,'signing-key.pem',4096)});
+ return buildCustodySigner({kind,config,port,privateKeyPem:await credentials.signingKey()});
 }
 // The grant transaction has no signing key. The persisted active decision
 // trigger enforces freshness and revocation atomically in the issuer session.
@@ -107,7 +109,8 @@ export function buildGrantIssuer({port,config,clock=Date.now}){
   });
  };
 }
-export function createServiceGrantIssuer(){
- const port=createOperationalPort('grant');
- return buildGrantIssuer({port,config:JSON.parse(readProtectedCredential('grant','signer-pins.json',8192))});
+export async function createServiceGrantIssuer(){
+ const credentials=createOperationalCredentials('grant');
+ const port=createOperationalPort('grant',credentials);
+ return buildGrantIssuer({port,config:await credentials.signerPins()});
 }
