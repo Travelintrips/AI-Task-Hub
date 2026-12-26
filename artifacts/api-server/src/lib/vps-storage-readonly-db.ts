@@ -27,10 +27,12 @@ export function getVpsIdentityReaderConfig(
   if (!raw || !caFile || !isAbsolute(caFile)) return null;
   try {
     const url = new URL(raw);
+    // URL.password is percent-encoded; require 24 actual decoded characters.
     if (!["postgres:", "postgresql:"].includes(url.protocol) ||
         url.hostname !== EXPECTED_POOLER_HOST || url.port !== "5432" ||
         url.username !== READER_ROLE + "." + EXPECTED_DEV_PROJECT ||
-        url.password.length < 24 || url.pathname !== "/postgres" ||
+        Array.from(decodeURIComponent(url.password)).length < 24 ||
+        url.pathname !== "/postgres" ||
         url.search !== "" || url.hash !== "") return null;
     return { connectionString: url.toString(), caFile };
   } catch {
@@ -58,7 +60,22 @@ export function normalizedVpsIdentityScope(
  * DEV pool (which currently connects as postgres with BYPASSRLS).
  * Missing role/credential/CA -> unavailable, with no legacy fallback.
  */
+let readerBusy = false;
+
 export async function readActiveVpsSuperAdmin(
+  user: AuthUser | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<"match" | "denied" | "unavailable"> {
+  if (readerBusy) return "unavailable";
+  readerBusy = true;
+  try {
+    return await readActiveVpsSuperAdminOnce(user, env);
+  } finally {
+    readerBusy = false;
+  }
+}
+
+async function readActiveVpsSuperAdminOnce(
   user: AuthUser | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<"match" | "denied" | "unavailable"> {
