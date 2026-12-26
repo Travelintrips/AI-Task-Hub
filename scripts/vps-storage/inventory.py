@@ -52,7 +52,24 @@ def display_size(path):
         return "Not measured"
 
 
-def artifact_items(audit, now, measure=display_size):
+def commit_metadata(path, commit):
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return "", "Git: unknown"
+    try:
+        if path.resolve() != path or not path.is_dir():
+            return "", "Git: " + commit[:12]
+        raw = subprocess.check_output(["git", "--no-pager", "-C", str(path), "show", "-s", "--format=%H%x00%cI%x00%s", commit], text=True, timeout=4, stderr=subprocess.DEVNULL).strip()
+        sha, date, subject = raw.split("\x00", 2)
+        if sha != commit:
+            raise ValueError("commit mismatch")
+        datetime.fromisoformat(date)
+        subject = " ".join(subject.split())[:110]
+        return "Commit: " + date, "Git: " + commit[:12] + " | " + subject
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return "", "Git: " + commit[:12]
+
+
+def artifact_items(audit, now, measure=display_size, pr_map=None):
     if not isinstance(audit, dict) or audit.get("mode") != "audit-only":
         raise ValueError("Audit-only input required")
     timestamp = datetime.fromisoformat(audit["time"])
@@ -73,12 +90,15 @@ def artifact_items(audit, now, measure=display_size):
         if len(raw) > 160 or str(path) != raw or path.parent not in ROOTS or not NAME.fullmatch(path.name) or path in paths:
             raise ValueError("Artifact outside approved roots or duplicate")
         paths.add(path)
-        validated.append(path)
-    items = [{
-        "id": str(path), "name": path.name, "sizeDisplay": measure(path),
-        "created": "", "protected": True,
-        "reason": "HOLD: deployment and Final ACK unverified",
-    } for path in validated]
+        validated.append((path, row.get("commit")))
+    items = []
+    for path, commit in validated:
+        created, detail = commit_metadata(path, commit)
+        number = (pr_map or {}).get(commit) if isinstance(commit, str) else None
+        detail += " | PR #" + str(number) if type(number) is int and 0 < number < 100000000 else " | PR unknown"
+        items.append({"id": str(path), "name": path.name, "sizeDisplay": measure(path),
+                      "created": created, "protected": True,
+                      "reason": "HOLD: deployment and Final ACK unverified | " + detail})
     return timestamp.isoformat(), items
 
 
@@ -128,8 +148,8 @@ def image_items(allowed, list_images=list_docker_images):
     return [found[ident] for ident in sorted(found)]
 
 
-def build_inventory(audit, image_approval, now=None, measure=display_size, list_images=list_docker_images):
-    timestamp, artifacts = artifact_items(audit, now or datetime.now(timezone.utc), measure)
+def build_inventory(audit, image_approval, now=None, measure=display_size, list_images=list_docker_images, pr_map=None):
+    timestamp, artifacts = artifact_items(audit, now or datetime.now(timezone.utc), measure, pr_map)
     images = image_items(approved_images(image_approval), list_images)
     return {"generatedAt": timestamp, "readOnly": True, "categories": [
         {"id": "docker-images", "title": "Docker Images (approved DEV only)", "items": images},
@@ -142,7 +162,11 @@ def main():
         audit = read_root_json(AUDIT, 2_000_000)
         # Absent approval means no Docker metadata is collected or displayed.
         approval = read_root_json(IMAGE_ALLOWLIST, 500_000) if IMAGE_ALLOWLIST.exists() else {"approvedImages": []}
-        print(json.dumps(build_inventory(audit, approval), ensure_ascii=False))
+        mapping_path = AUDIT.parent / "verified-pr-map.json"
+        mapping = read_root_json(mapping_path, 500000) if mapping_path.exists() else {}
+        if not isinstance(mapping, dict) or any(not re.fullmatch(r"[0-9a-f]{40}", k) or type(v) is not int or not 0 < v < 100000000 for k, v in mapping.items()):
+            raise ValueError("Invalid PR metadata")
+        print(json.dumps(build_inventory(audit, approval, pr_map=mapping), ensure_ascii=False))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
         # Do not log paths, data contents, image names or credentials on errors.
         raise SystemExit("DEV inventory unavailable; no output published")
