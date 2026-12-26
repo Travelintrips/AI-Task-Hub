@@ -8,6 +8,8 @@ test('Task200 wrapper is exact task and exact instruction digest only',()=>{
  assert.match(body,/length\(p_instruction\) <> 1000/);
  assert.match(body,/e8196024656bac13c4a680bb7bcd5b7804b7398c373f0b9643ea88fe64e97218/);
  assert.match(body,/GPT02 DEV prepare-only task 200 instruction sha256/);
+ assert.match(body,/COMMENT ON FUNCTION gpt02_stage\\.prepare_core_task/);
+ assert.ok(body.indexOf('COMMENT ON FUNCTION')>body.indexOf('$task200_prepare_only$;'));
  assert.doesNotMatch(body,/p_task\s*>\s*139/);
 });
 test('preparer lease is bounded, isolated and default dormant',()=>{
