@@ -29,3 +29,47 @@ SHA-only verified-pr-map.json as provenance.
 
 The application must not gain a GitHub token, deletion permission, or a
 new runtime network dependency as part of this change.
+
+## Scheduled publisher proposal (not an installation)
+
+The four `deploy/hostinger/vps-storage-*.candidate` templates deliberately
+are not installed/enabled service units. The publisher reads the existing
+audit and refreshes the protected display snapshot every 30 minutes
+without network access. The separate metadata refresher is proposed
+every 12 hours, with its own GitHub credential; it never grants cleanup.
+A missing image allowlist means no Docker enumeration. An invalid
+approval, audit, or output custody fails closed. An old snapshot is not
+made fresh by publication: the existing API's three-hour age gate still
+applies. Absent/stale metadata is reported as unknown.
+
+Before any persistent activation, independently review the exact DEV
+release and integration under the official release planner and owner
+approval, preserving B001-06 HOLD and all existing security gates:
+
+- Host source scripts must be reviewed and installed under
+  `/usr/local/lib/cst-dev-vps-storage` with root custody and no untrusted
+  write access. Keep the existing root-only audit unchanged.
+- Proposed output directory: `/var/lib/cst-dev-vps-storage-published`
+  root:1000 mode 0750; `inventory.json` root:1000 mode 0640. Confirm the
+  authorized DEV container's reader GID before approving. Propose a
+  read-only directory bind mount to `/run/cst-dev-vps-storage` and set
+  `VPS_STORAGE_INVENTORY_PATH=/run/cst-dev-vps-storage/inventory.json`
+  only through separately approved release configuration. Do not bind a
+  single file: atomic replacement would leave a pinned inode.
+- Provision the metadata token only through the authorized operator,
+  in `/etc/ai-task/dev-storage` (root:root 0700), with
+  `github-metadata-token` root:root 0600. Verify the fine-grained token
+  is limited to Travelintrips/Sport-Center-Admin with read-only
+  Contents/Pull requests access and an expiry; token format alone cannot
+  verify scope. The metadata service uses systemd LoadCredential and
+  does not inherit the host's GitHub authentication. Never send the
+  credential to the app or print it in logs. Leave this timer disabled
+  if no dedicated credential is authorized.
+- Before enabling timers, verify unit isolation on DEV, the output
+  ownership and size, and the consumer's inability to write. Verify
+  canonical Google Super Admin, live scoped DEV identity reader and
+  fresh snapshot through the existing gated endpoint. Review rollback
+  of the approved release and timer disablement.
+- No mount, env, unit installation, credential provisioning, Docker
+  removal, production change, task dispatch, release grant, or deletion
+  permission is included in this source-only change.
