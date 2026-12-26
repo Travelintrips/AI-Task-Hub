@@ -156,3 +156,50 @@ A consent-only PR is not a deployment ticket. Coordinate all DEV deployment oper
 6. Require independent reservation readback, actual fenced lifecycle evidence and receiver Final ACK; reconcile ambiguous writes without blind retries. The final disable-only release must itself be separately reviewed and verified. Global workers, dispatcher, production workers and PROD remain unchanged/OFF.
 
 This is an operator runbook clarification only. It does not change runtime gates, consent freshness, manifests, database, permissions, or grant reservation or execution.
+
+### Reviewed DEV VPS inventory-only lane (default OFF)
+
+Separate exact-SHA independent HOLD release; not a B001-06 activation,
+Task #200 execution, production deployment or cleanup authority. Requires
+an already-held ordinary predecessor; cannot share the release manifest
+with JOB08, B001-06 refresh/disable/observer/runtime/continuation lanes.
+The normal exact review, CI, forward ancestry, root authority, rollback,
+Core and global-worker-off gates remain mandatory.
+
+The root-only release manifest adds just `vpsStorageReadOnly` with exactly
+`kind: CST_DEV_VPS_STORAGE_READONLY_V1`, `grantsDeletion: false` and
+`credentialSha256`: three keys `reader.dsn`, `reader-ca.pem`, `google-uids`
+mapped to SHA256 of the exact independently provisioned file bytes. Keep
+all normal claim/execution/ACK grants false; no old receipt or owner ref
+may be reused. No source/CI secret or individual digest output.
+
+Only the seven exact variables in planner `VPS_ENV` and two exact
+read-only directory mounts in `VPS_MOUNTS` are accepted. Both use
+`bind.create_host_path: false`. The app receives only
+`/run/cst-dev-vps-storage` (fresh protected inventory) and
+`/run/cst-dev-vps-storage-credentials` (dedicated DEV reader DSN, TLS CA,
+approved Supabase Auth UUIDs). Do not mount the token, parent secret
+directory, audit directory, Docker socket or any other storage. The
+existing Google session signing secret, auth project and global run
+settings may not be changed. The integration must never set a legacy
+password-bearing DSN or Google UID environment variable.
+
+Host custody is checked before and after build: fixed root-owned
+directories group 1000 mode 0750, regular single-link root:1000 files
+0640, no symlink/untrusted parent, exact three credential names and
+file digests, exact scoped reader role, DEV endpoint/project, TLS CA,
+canonical UID allowlist, and a fresh read-only inventory with every row
+protected. Credential stamps and directory identity enter the ordinary
+release fingerprint; inventory inode can refresh atomically without
+changing that identity. User authorization is still the existing recent
+Supabase Google OAuth plus a live active Super Admin readback under the
+separate scoped reader. The planner never provisions the role or secret,
+enables units, creates approval evidence or deploys on its own.
+
+Future ordinary HOLD releases must either carry precisely the same
+scope or remove both mounts and all seven flags together through a
+separately reviewed forward release. Changed credentials require a new
+reviewed lane after disable; no silent rotation or unrelated changes.
+Publisher/metadata timers require separately verified host provisioning
+from PR #643, and no metadata token means the refresh timer stays OFF.
+No actual activation or release manifest is created by this source PR.

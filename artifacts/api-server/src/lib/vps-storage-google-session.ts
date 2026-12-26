@@ -1,4 +1,5 @@
 import type { AuthUser } from "../middleware/auth";
+import { readVpsCredential, VPS_UID_FILE } from "./vps-storage-credentials.ts";
 
 const UTC_FRESHNESS_MS = 10 * 60_000;
 const ALLOWED_IDENTITY_PROVIDERS = new Set(["email", "phone", "google"]);
@@ -84,6 +85,7 @@ export function hasRecentGoogleVerifiedVpsSession(
   user: AuthUser | undefined,
   env: NodeJS.ProcessEnv = process.env,
   nowMs: number = Date.now(),
+  readCredential: (path: string) => string | null = readVpsCredential,
 ): boolean {
   if (env.NODE_ENV !== "development" || env.APP_ENV !== "development") return false;
   if (env.VPS_STORAGE_INVENTORY_READONLY_ENABLED !== "true") return false;
@@ -94,7 +96,14 @@ export function hasRecentGoogleVerifiedVpsSession(
 
   const id = user.authSupabaseId?.trim().toLowerCase();
   if (!id || !UUID.test(id)) return false;
-  const rawAllowed = env.VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS?.trim();
+  const fileMode = env.VPS_STORAGE_CREDENTIAL_MODE === "files";
+  if (env.VPS_STORAGE_CREDENTIAL_MODE !== undefined && !fileMode) return false;
+  if (fileMode ? (env.VPS_STORAGE_EXPECTED_PROJECT_ID !== "xssrfshdrtdfupgqwfdw" ||
+      env.SUPABASE_URL_DEV?.replace(/\/+$/, "") !== "https://xssrfshdrtdfupgqwfdw.supabase.co" ||
+      env.VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS !== undefined ||
+      env.VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS_FILE !== VPS_UID_FILE)
+    : env.VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS_FILE !== undefined) return false;
+  const rawAllowed = (fileMode ? readCredential(VPS_UID_FILE) : env.VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS)?.trim();
   if (!rawAllowed) return false;
   const allowed = rawAllowed.split(",").map((v) => v.trim().toLowerCase());
   if (allowed.length > 4 || allowed.some((v) => !UUID.test(v))) return false;

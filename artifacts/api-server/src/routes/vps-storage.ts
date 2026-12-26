@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
+import { VPS_INVENTORY_FILE } from "../lib/vps-storage-credentials.ts";
 import { readActiveVpsSuperAdmin } from "../lib/vps-storage-readonly-db";
 import { hasRecentGoogleVerifiedVpsSession } from "../lib/vps-storage-google-session";
 import { GetVpsStorageInventoryResponse } from "@workspace/api-zod";
@@ -36,7 +37,8 @@ router.get("/system/vps-storage", requireAuth, requireRole("super_admin"), async
     return;
   }
   const source = process.env.VPS_STORAGE_INVENTORY_PATH;
-  if (!source || !isAbsolute(source)) {
+  if (!source || !isAbsolute(source) ||
+      (process.env.VPS_STORAGE_CREDENTIAL_MODE === "files" && source !== VPS_INVENTORY_FILE)) {
     res.status(503).json({ error: "Inventaris host belum dihubungkan" }); return;
   }
   try {

@@ -846,6 +846,143 @@ class Planner(unittest.TestCase):
         with self.assertRaises((m.Hold,KeyError)): self.run_plan()
 
 
+    def setup_vps_lane(self, active=False, disable=False):
+        self.setup_hold()
+        old=self.old["services"]["app"]
+        old.update(image="ai-task-hub:dev-hold-"+PRIOR[:12])
+        old["environment"].update({k:"false" for k in m.HOLD_OFF|m.JOB08_OFF})
+        old["environment"].update({m.HOLD_MARKER:"true",m.B00106_SOURCE_MERGE:PRIOR,
+             "SESSION_SECRET":"synthetic-only-"*3,"SUPABASE_URL_DEV":"https://"+m.VPS_PROJECT+".supabase.co"})
+        spec={"kind":"CST_DEV_VPS_STORAGE_READONLY_V1","grantsDeletion":False,
+              "credentialSha256":{k:"a"*64 for k in m.VPS_FILES}}
+        prior_release=m.HOLD_ROOT/("release-"+PRIOR)/"release.json"
+        old_overlay=str(prior_release.with_name("compose-hold.yml"))
+        prior_doc={**self.manifest,"mergeSha":PRIOR,"candidateSha":HEAD,
+                   "priorMergeSha":NEW,"priorImage":"ai-task-hub:dev-prior","ownerDecisionRef":"owner-vps-prior"}
+        if active:
+            prior_doc[m.VPS_FIELD]=spec
+            old["environment"].update(m.VPS_ENV)
+            old["volumes"].extend(copy.deepcopy(m.VPS_MOUNTS))
+            self.ct["Mounts"].extend({"Type":"bind","Source":v["source"],"Destination":v["target"],"RW":False} for v in m.VPS_MOUNTS)
+        self.ct["Config"]["Env"]=["=".join(kv) for kv in old["environment"].items()]
+        self.ct["Config"]["Image"]=old["image"]
+        self.labels[m.CONFIG+"project.config_files"]=",".join(LOCAL+EXTRA+[old_overlay])
+        self.new=copy.deepcopy(self.old)
+        self.app=self.new["services"]["app"]
+        self.app["image"]="ai-task-hub:dev-hold-"+TARGET[:12]
+        self.app["environment"][m.B00106_SOURCE_MERGE]=TARGET
+        self.manifest["priorImage"]=old["image"]
+        if disable:
+            for k in m.VPS_ENV: self.app["environment"].pop(k,None)
+            self.app["volumes"]=[v for v in self.app["volumes"] if not m.vps_related_mount(v)]
+        else:
+            self.manifest[m.VPS_FIELD]=copy.deepcopy(spec)
+            if not active:
+                self.app["environment"].update(m.VPS_ENV)
+                self.app["volumes"].extend(copy.deepcopy(m.VPS_MOUNTS))
+        target_release=m.HOLD_ROOT/("release-"+TARGET)/"release.json"
+        def read_bytes(path):
+            if path==prior_release: return json.dumps(prior_doc).encode()
+            if path==target_release: return json.dumps(self.manifest).encode()
+            return self.files[path.name]
+        m.Path.read_bytes.side_effect=read_bytes
+        self.storage_custody=self.mock(m,"vps_custody",return_value=("directories","credentials"))
+        def command(*a):
+            if a[0]=="inspect": return [self.ct]
+            if a[0]=="image":
+                ident=("sha256:"+"2"*64) if a[-1]==self.app["image"] else self.rollback_id
+                return [{"Id":ident,"Config":{"User":"node","Env":[]}}]
+            req=list(a[4:-3:2])
+            if req==BASE+EXTRA+[old_overlay]: return self.old
+            self.assertEqual(req,BASE+EXTRA+[self.hold_final])
+            return self.new
+        self.docker.side_effect=command
+
+    def test_vps_only_reviewed_readonly_mount_and_file_env(self):
+        self.setup_vps_lane()
+        a=self.run_plan()
+        self.assertEqual(a,self.run_plan(built=True))
+        self.assertEqual(a[1:],EXTRA+[self.hold_final])
+        self.assertEqual(self.hold_review.call_count,2)
+        self.assertEqual(self.storage_custody.call_count,4)
+        self.assertTrue(all(self.app["environment"][k]=="false" for k in m.HOLD_OFF|m.JOB08_OFF))
+        self.assertTrue(all(self.manifest[k] is False for k in ("grantsClaim","grantsExecution","grantsAck")))
+
+    def test_vps_reject_raw_secret_extra_flag_arbitrary_path_and_privilege(self):
+        self.setup_vps_lane()
+        for k,v in [("VPS_STORAGE_IDENTITY_READER_URL_DEV","never"),
+                    ("VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS","synthetic"),
+                    ("VPS_STORAGE_INVENTORY_PATH","/etc/passwd"),
+                    ("VPS_STORAGE_CREDENTIAL_MODE","legacy"),
+                    ("VPS_STORAGE_DELETE_ENABLED","true"),
+                    ("SUPABASE_URL_DEV","https://wrong.invalid"),
+                    ("SESSION_SECRET","fallback-secret-change-in-production"),
+                    ("AI_DISPATCHER_ENABLED","true"),("QA_VARIABLE","changed")]:
+            with self.subTest(k=k),patch.dict(self.app["environment"],{k:v}),self.assertRaises(m.Hold):
+                self.run_plan()
+        self.hold_review.assert_not_called()
+
+    def test_vps_reject_mount_drift_and_unapproved_manifest(self):
+        self.setup_vps_lane()
+        original=copy.deepcopy(self.app["volumes"])
+        for patching in ({"source":"/etc"},{"target":"/run/credentials"},{"read_only":False},
+                         {"bind":{"create_host_path":True}}):
+            self.app["volumes"]=copy.deepcopy(original)
+            self.app["volumes"][-1].update(patching)
+            with self.subTest(patching=patching),self.assertRaises(m.Hold): self.run_plan()
+        self.app["volumes"]=original
+        self.manifest[m.VPS_FIELD]["grantsDeletion"]=True
+        with self.assertRaisesRegex(m.Hold,"VPS_MANIFEST"): self.run_plan()
+        self.manifest.pop(m.VPS_FIELD)
+        with self.assertRaises(m.Hold): self.run_plan()
+
+    def test_vps_requires_prior_hold_and_independent_review(self):
+        self.setup_vps_lane()
+        self.hold_review.side_effect=m.Hold("HOLD_REVIEW_UNAVAILABLE_OR_INVALID")
+        with self.assertRaisesRegex(m.Hold,"HOLD_REVIEW"): self.run_plan()
+        self.ct["Config"]["Env"]=[v for v in self.ct["Config"]["Env"] if not v.startswith(m.HOLD_MARKER+"=")]
+        self.old["services"]["app"]["environment"].pop(m.HOLD_MARKER)
+        with self.assertRaises(m.Hold): self.run_plan()
+
+    def test_vps_credential_change_or_manifest_conflict_fails(self):
+        self.setup_vps_lane()
+        self.storage_custody.side_effect=[("one",),("two",)]
+        with self.assertRaisesRegex(m.Hold,"HOLD_EVIDENCE_CHANGED"): self.run_plan()
+        self.storage_custody.side_effect=None
+        self.manifest["job08Activation"]={}
+        with self.assertRaisesRegex(m.Hold,"HOLD_MANIFEST_BINDING"): self.run_plan()
+
+    def test_vps_forward_release_keeps_exact_prior_scope(self):
+        self.setup_vps_lane(active=True)
+        self.run_plan()
+        self.manifest[m.VPS_FIELD]["credentialSha256"]["reader.dsn"]="b"*64
+        with self.assertRaisesRegex(m.Hold,"VPS_CREDENTIAL_CHANGE"): self.run_plan()
+
+    def test_vps_forward_disable_removes_only_those_mounts_and_flags(self):
+        self.setup_vps_lane(active=True,disable=True)
+        self.run_plan()
+        self.storage_custody.assert_not_called()
+        self.assertFalse(any(k.startswith("VPS_STORAGE_") for k in self.app["environment"]))
+
+    def test_vps_custody_binds_digest_reader_role_and_protected_fresh_inventory(self):
+        now=m.datetime.now(m.timezone.utc).isoformat()
+        files={"reader.dsn": b"postgresql://ai_task_vps_identity_reader_dev." + m.VPS_PROJECT.encode()
+               + b":synthetic-password-only-123456789@aws-1-ap-southeast-2.pooler.supabase.com:5432/postgres",
+               "reader-ca.pem":b"-----BEGIN CERTIFICATE-----\nsynthetic\n-----END CERTIFICATE-----",
+               "google-uids":b"aabbbbbb-2222-4333-8444-555555555555",
+               "inventory.json":json.dumps({"readOnly":True,"generatedAt":now,
+                       "categories":[{"items":[{"protected":True}]}]}).encode()}
+        spec={"kind":"CST_DEV_VPS_STORAGE_READONLY_V1","grantsDeletion":False,
+              "credentialSha256":{k:m.digest(files[k]) for k in m.VPS_FILES}}
+        with patch.object(m,"vps_directory",return_value=("directory",)),patch.object(m.Path,"iterdir",return_value=[Path(k) for k in m.VPS_FILES]),patch.object(m,"vps_read_file",side_effect=lambda p,limit:(files[p.name],("stamp",))):
+            m.vps_custody(spec)
+            files["inventory.json"]=json.dumps({"readOnly":True,"generatedAt":now,"categories":[{"items":[{"protected":False}]}]}).encode()
+            with self.assertRaisesRegex(m.Hold,"VPS_INVENTORY_PROTECTION"): m.vps_custody(spec)
+            files["reader.dsn"]=files["reader.dsn"].replace(b"ai_task_vps_identity_reader_dev.",b"postgres.")
+            with self.assertRaisesRegex(m.Hold,"VPS_CREDENTIAL_DIGEST"): m.vps_custody(spec)
+            spec["credentialSha256"]["reader.dsn"]=m.digest(files["reader.dsn"])
+            with self.assertRaisesRegex(m.Hold,"VPS_SCOPED_READER"): m.vps_custody(spec)
+
     def test_hold_global_worker_gate_and_core_identity(self):
         self.setup_hold()
         self.core.side_effect=m.Hold("HOLD_GLOBAL_WORKERS_NOT_OFF")

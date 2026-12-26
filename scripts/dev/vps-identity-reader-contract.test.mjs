@@ -83,7 +83,10 @@ test("route forbids shared postgres/BYPASSRLS database fallback", () => {
   assert.ok(helper.includes("max: 1"));
   assert.ok(!helper.includes("process.env.SUPABASE_DATABASE_URL_DEV"));
   assert.ok(!helper.includes("process.env.SUPABASE_DATABASE_URL"));
-  assert.ok(!helper.includes("password_hash"));
+  // Permit only a catalog privilege-denial predicate, never selecting the column.
+  const withoutPrivilegeCheck = helper.replace(
+    "NOT has_column_privilege(current_user, 'public.users', 'password_hash', 'SELECT')", "");
+  assert.ok(!withoutPrivilegeCheck.includes("password_hash"));
 });
 
 test("manual SQL grants only row-scoped column-level SELECT, never LOGIN or DML", () => {
@@ -95,4 +98,51 @@ test("manual SQL grants only row-scoped column-level SELECT, never LOGIN or DML"
   assert.ok(source.includes("current_setting('ai_task_vps.identity_id', true)"));
   assert.ok(source.includes("current_setting('ai_task_vps.identity_email', true)"));
   assert.ok(source.includes("current_setting('ai_task_vps.identity_company', true)"));
+});
+
+test("permanent file mode requires exactly mounted reader credential and no legacy fallback", () => {
+  const root = "/run/cst-dev-vps-storage-credentials";
+  const fileEnv = {
+    NODE_ENV: "development", APP_ENV: "development",
+    VPS_STORAGE_INVENTORY_READONLY_ENABLED: "true",
+    VPS_STORAGE_CREDENTIAL_MODE: "files",
+    VPS_STORAGE_EXPECTED_PROJECT_ID: project,
+    SUPABASE_URL_DEV: "https://" + project + ".supabase.co",
+    VPS_STORAGE_IDENTITY_READER_URL_DEV_FILE: root + "/reader.dsn",
+    VPS_STORAGE_IDENTITY_READER_CA_FILE: root + "/reader-ca.pem",
+  };
+  const calls = [];
+  const read = path => { calls.push(path); return validEnv.VPS_STORAGE_IDENTITY_READER_URL_DEV; };
+  assert.ok(getVpsIdentityReaderConfig(fileEnv, read));
+  assert.deepEqual(calls, [root + "/reader.dsn"]);
+  for (const patch of [
+    {VPS_STORAGE_IDENTITY_READER_URL_DEV: validEnv.VPS_STORAGE_IDENTITY_READER_URL_DEV},
+    {VPS_STORAGE_IDENTITY_READER_URL_DEV_FILE: "/etc/passwd"},
+    {VPS_STORAGE_IDENTITY_READER_CA_FILE: "/etc/passwd"},
+    {VPS_STORAGE_EXPECTED_PROJECT_ID: "wrong"},
+    {SUPABASE_URL_DEV: "https://wrong.invalid"},
+    {AI_TASK_DEV_EXPECTED_PROJECT_ID: "wrong"},
+    {VPS_STORAGE_CREDENTIAL_MODE: "wrong"},
+    {VPS_STORAGE_CREDENTIAL_MODE: undefined, AI_TASK_DEV_EXPECTED_PROJECT_ID: project},
+    {NODE_ENV: "production"},
+  ]) assert.equal(getVpsIdentityReaderConfig({...fileEnv,...patch}, read), null);
+  assert.equal(getVpsIdentityReaderConfig(fileEnv, () => null), null);
+  assert.equal(getVpsIdentityReaderConfig(fileEnv, () => validEnv.VPS_STORAGE_IDENTITY_READER_URL_DEV.replace("ai_task_vps_identity_reader_dev.", "postgres.")), null);
+  assert.equal(calls.length, 1);
+});
+
+
+test("permanent reader accepts unlimited or unexpired login and rechecks least privilege", () => {
+  const helper = readFileSync("artifacts/api-server/src/lib/vps-storage-readonly-db.ts", "utf8");
+  const guard = helper.indexOf("const profile = await client.query");
+  assert.ok(guard > helper.indexOf('await client.query("BEGIN READ ONLY")'));
+  assert.ok(guard < helper.indexOf("SELECT set_config"));
+  for (const check of ["NOT rolbypassrls","NOT rolinherit","rolconnlimit = 1",
+    "(rolvaliduntil IS NULL OR rolvaliduntil > statement_timestamp())",
+    "NOT has_table_privilege","NOT has_column_privilege",
+    "row_security_active","NOT EXISTS (SELECT 1 FROM pg_auth_members",
+    'profile.rows[0].allowed !== true) return "unavailable"'])
+    assert.ok(helper.includes(check), check);
+  assert.ok(!helper.includes("isfinite(rolvaliduntil)"));
+  assert.ok(!helper.includes("rolvaliduntil <="));
 });
