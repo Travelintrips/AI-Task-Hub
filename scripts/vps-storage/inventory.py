@@ -189,8 +189,17 @@ def image_items(allowed, list_images=list_docker_images):
             "created": str(row.get("CreatedAt", ""))[:100], "protected": True,
             "reason": "HOLD: independent reference, rollback and release checks required",
         }
-    if set(found) != set(allowed):
-        raise ValueError("Approved exact DEV image missing or tag changed")
+    # An allowlisted image may have been removed outside this inventory.
+    # Keep a protected, explicit stale row so the publisher can refresh the
+    # snapshot instead of failing forever on a missing historical image.
+    # This is informational only: it does not authorize any cleanup.
+    for ident, ref in allowed.items():
+        if ident not in found:
+            found[ident] = {
+                "id": ident, "name": ref, "sizeDisplay": "Not present",
+                "created": "", "protected": True,
+                "reason": "STALE: allowlisted image is absent from Docker; verify host state; no deletion authorization",
+            }
     return [found[ident] for ident in sorted(found)]
 
 
