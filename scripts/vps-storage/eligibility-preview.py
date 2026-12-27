@@ -124,9 +124,11 @@ def main():
     parser.add_argument("--inventory", type=Path, default=INVENTORY)
     parser.add_argument("--audit", type=Path, default=AUDIT)
     args = parser.parse_args()
-    for path in (args.inventory, args.audit):
+    expected_modes = {args.inventory: 0o640, args.audit: 0o600}
+    for path, expected_mode in expected_modes.items():
         st = path.lstat()
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or stat.S_IMODE(st.st_mode) != 0o640:
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or
+                st.st_nlink != 1 or stat.S_IMODE(st.st_mode) != expected_mode):
             raise SystemExit("Trusted root-owned input required")
     inventory = json.loads(args.inventory.read_text())
     audit = json.loads(args.audit.read_text())
