@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 test('host inventory producer rejects unsafe inputs and never authorizes cleanup', () => {
@@ -226,9 +228,16 @@ test('Unix host socket server is status-only and uses SO_PEERCRED', () => {
 });
 
 test('status-only systemd candidate passes systemd-analyze verify', () => {
-  const result = spawnSync('systemd-analyze', ['verify', 'deploy/hostinger/vps-storage-status.service.candidate'], { encoding: 'utf8' });
-  assert.equal(result.status, 0, result.stderr + result.stdout);
   const unit = readFileSync('deploy/hostinger/vps-storage-status.service.candidate', 'utf8');
+  const dir = mkdtempSync(join(tmpdir(), 'vps-storage-unit-'));
+  const path = join(dir, 'vps-storage-status.service');
+  try {
+    writeFileSync(path, unit, { mode: 0o600 });
+    const result = spawnSync('systemd-analyze', ['verify', path], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
   assert.match(unit, /RestrictAddressFamilies=AF_UNIX/);
   assert.match(unit, /NoNewPrivileges=true/);
   assert.doesNotMatch(unit, /docker|ExecStartPost|ExecStopPost|DATABASE_URL/i);
