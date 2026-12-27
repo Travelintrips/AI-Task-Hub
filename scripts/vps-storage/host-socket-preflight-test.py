@@ -44,7 +44,7 @@ class SocketPreflightTests(unittest.TestCase):
         self.assertEqual(self.exchange(b"{bad-json")["code"],"INVALID_REQUEST")
 
     def test_rejects_oversized_request(self):
-        r=self.exchange(b"x"*(mod.MAX_REQUEST+1))
+        r=mod.response_for_bytes(b"x"*(mod.MAX_REQUEST+1),(1,os.getuid(),os.getgid()),{os.getuid()})
         self.assertEqual(r["code"],"REQUEST_TOO_LARGE")
 
     def test_no_key_config_means_no_verifier_or_execution(self):
