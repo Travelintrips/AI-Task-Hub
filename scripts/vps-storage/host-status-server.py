@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Unix-domain status-only server. No deletion or host resource operation."""
+import argparse
+import os
+import socket
+import stat
+from pathlib import Path
+from host_status_protocol import response_for_bytes, encode_response
+
+MAX_RESPONSE_BYTES = 2048
+
+def handle_client(conn, allowed_uids, trust_config_state='valid'):
+    if not hasattr(socket, 'SO_PEERCRED'):
+        raise RuntimeError('SO_PEERCRED is required on this Linux host')
+    creds = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+    _pid = int.from_bytes(creds[0:4], byteorder='little', signed=True)
+    peer_uid = int.from_bytes(creds[4:8], byteorder='little', signed=False)
+    data = conn.recv(1025)
+    response = response_for_bytes(data, peer_uid, allowed_uids, trust_config_state)
+    encoded = encode_response(response)
+    if len(encoded) > MAX_RESPONSE_BYTES:
+        raise RuntimeError('internal response size limit exceeded')
+    conn.sendall(encoded)
+
+def serve(socket_path, allowed_uids, trust_config_state='valid'):
+    path = Path(socket_path)
+    parent = path.parent
+    parent_stat = parent.lstat()
+    if not stat.S_ISDIR(parent_stat.st_mode) or parent_stat.st_uid != 0 or stat.S_IMODE(parent_stat.st_mode) != 0o750:
+        raise RuntimeError('socket parent must be root-owned mode 0750')
+    if path.exists() or path.is_symlink():
+        raise RuntimeError('refusing to replace existing socket path')
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        server.bind(str(path))
+        os.chown(path, 0, 0, follow_symlinks=False)
+        os.chmod(path, 0o660, follow_symlinks=False)
+        server.listen(8)
+        while True:
+            conn, _ = server.accept()
+            with conn:
+                handle_client(conn, allowed_uids, trust_config_state)
+    finally:
+        server.close()
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--socket-path', required=True)
+    parser.add_argument('--allowed-uids', required=True)
+    args = parser.parse_args()
+    allowed = {int(x) for x in args.allowed_uids.split(',') if x}
+    if not allowed or any(x < 0 for x in allowed):
+        raise SystemExit('at least one non-negative allowed UID is required')
+    serve(args.socket_path, allowed)
+
+if __name__ == '__main__':
+    main()
