@@ -31,7 +31,7 @@ export async function consumeVpsDeletionPermitNonce(
       "(nonce, permit_id, environment, preview_digest, resource_fingerprint, " +
       "requester_subject, approver_subject, issued_at, expires_at) " +
       "VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8::timestamptz,$9::timestamptz) " +
-      "ON CONFLICT DO NOTHING RETURNING nonce",
+      "ON CONFLICT DO NOTHING",
       [claims.nonce, claims.permitId, claims.environment, claims.previewDigest,
        claims.resourceFingerprint, claims.requesterSubject, claims.approverSubject,
        claims.issuedAt, claims.expiresAt],
