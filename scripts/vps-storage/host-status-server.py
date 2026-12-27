@@ -28,7 +28,7 @@ def handle_client(conn, allowed_uids, trust_config_state='missing'):
         raise RuntimeError('internal response size limit exceeded')
     conn.sendall(encoded)
 
-def serve(socket_path, allowed_uids, trust_config_state='missing'):
+def serve(socket_path, allowed_uids, trust_config_state='missing', socket_gid=0):
     path = Path(socket_path)
     parent = path.parent
     parent_stat = parent.lstat()
@@ -39,7 +39,7 @@ def serve(socket_path, allowed_uids, trust_config_state='missing'):
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         server.bind(str(path))
-        os.chown(path, 0, 0, follow_symlinks=False)
+        os.chown(path, 0, socket_gid, follow_symlinks=False)
         os.chmod(path, 0o660, follow_symlinks=False)
         server.listen(8)
         while True:
@@ -53,11 +53,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--socket-path', required=True)
     parser.add_argument('--allowed-uids', required=True)
+    parser.add_argument('--socket-gid', type=int, default=0)
     args = parser.parse_args()
     allowed = {int(x) for x in args.allowed_uids.split(',') if x}
     if not allowed or any(x < 0 for x in allowed):
         raise SystemExit('at least one non-negative allowed UID is required')
-    serve(args.socket_path, allowed)
+    if args.socket_gid < 0:
+        raise SystemExit('socket GID must be non-negative')
+    serve(args.socket_path, allowed, socket_gid=args.socket_gid)
 
 if __name__ == '__main__':
     main()
