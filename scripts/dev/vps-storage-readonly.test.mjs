@@ -184,3 +184,13 @@ test('Owner trust config is bound to Ed25519 permit verification and durable non
   assert.match(source, /expectedResourceFingerprint/);
   assert.doesNotMatch(source, /docker\.remove|unlink\(|rmdir\(|exec\(/);
 });
+
+test('synthetic receipt simulator records no-op intent/completion only', () => {
+  const result = spawnSync('node', ['--test', 'scripts/vps-storage/synthetic-receipts.test.mjs'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/synthetic-receipts.mjs', 'utf8');
+  assert.match(source, /NO_RESOURCE_OPERATION/);
+  assert.match(source, /SIMULATION_ONLY/);
+  assert.match(source, /handle\.sync\(\)/);
+  assert.doesNotMatch(source, /docker\s*\.\s*(remove|prune)|child_process|spawn\(|execFile\(|unlink\(|rmdir\(|rmSync/);
+});
