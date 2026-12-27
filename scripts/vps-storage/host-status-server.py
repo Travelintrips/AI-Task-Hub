@@ -5,7 +5,13 @@ import os
 import socket
 import stat
 from pathlib import Path
-from host_status_protocol import response_for_bytes, encode_response
+import importlib.util
+_protocol_path = Path(__file__).with_name('host-status-protocol.py')
+_spec = importlib.util.spec_from_file_location('host_status_protocol', _protocol_path)
+_protocol = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_protocol)
+response_for_bytes = _protocol.response_for_bytes
+encode_response = _protocol.encode_response
 
 MAX_RESPONSE_BYTES = 2048
 
