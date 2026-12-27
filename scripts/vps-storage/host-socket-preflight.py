@@ -31,19 +31,22 @@ def response_for(request, peer, allowed_uids, authority_config):
             "environment": "CST-DEV", "destructiveOperations": 0}
 
 
+def response_for_bytes(data, peer, allowed_uids, authority_config=False):
+    if not isinstance(data, bytes) or len(data) > MAX_REQUEST:
+        return {"ok": False, "code": "REQUEST_TOO_LARGE"}
+    try:
+        request = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        request = None
+    return response_for(request, peer, allowed_uids, authority_config)
+
+
 def serve_once(sock, allowed_uids, authority_config=False):
     conn, _ = sock.accept()
     with conn:
         peer = peer_credentials(conn)
         data = conn.recv(MAX_REQUEST + 1)
-        if len(data) > MAX_REQUEST:
-            result = {"ok": False, "code": "REQUEST_TOO_LARGE"}
-        else:
-            try:
-                request = json.loads(data.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                request = None
-            result = response_for(request, peer, allowed_uids, authority_config)
+        result = response_for_bytes(data, peer, allowed_uids, authority_config)
         conn.sendall(json.dumps(result, separators=(",", ":")).encode("utf-8"))
 
 
