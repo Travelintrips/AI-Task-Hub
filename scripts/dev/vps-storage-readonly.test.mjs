@@ -77,3 +77,14 @@ test('manual deletion remains fail-closed until separate host permit authority e
   assert.match(guardrails, /active application image/);
   assert.match(guardrails, /append-only audit receipt/);
 });
+
+test('host eligibility preview is strictly read-only and fail-closed', () => {
+  const result = spawnSync('python3', ['-I', '-B', 'scripts/vps-storage/eligibility-preview-test.py'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const source = readFileSync('scripts/vps-storage/eligibility-preview.py', 'utf8');
+  assert.match(source, /eligibleCount/);
+  assert.match(source, /destructiveOperations/);
+  assert.match(source, /docker.*ps/);
+  assert.match(source, /docker.*inspect/);
+  assert.doesNotMatch(source, /docker image rm|docker rmi|docker system prune|shutil\\.rmtree|os\\.remove\\(/);
+});
