@@ -14,7 +14,7 @@ async function fixture(category) {
   const trustDir = join(root, "trust");
   const resourceDir = join(root, "resources");
   const receiptDir = join(root, "receipts");
-  await mkdir(trustDir, { mode: 0o700 }); await chmod(trustDir, 0o700);
+  await mkdir(trustDir, { mode: 0o750 }); await chmod(trustDir, 0o750);
   await mkdir(resourceDir, { mode: 0o700 }); await chmod(resourceDir, 0o700);
   await mkdir(receiptDir, { mode: 0o700 }); await chmod(receiptDir, 0o700);
   const pair = generateKeyPairSync("ed25519");
