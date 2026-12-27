@@ -8,7 +8,7 @@ test("status-only systemd candidate is isolated and has no mutation capability",
   const unit = await readFile(path, "utf8");
   for (const token of [
     "User=root",
-    "Group=root",
+    "Group=1000",
     "RuntimeDirectory=cst-dev-vps-storage-status",
     "RuntimeDirectoryMode=0750
     RuntimeDirectoryGroup=1000",
