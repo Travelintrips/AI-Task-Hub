@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { consumeVpsDeletionPermitNonce } from "./nonce-ledger.mjs";
+import { consumeVpsDeletionPermitNonce } from "./vps-storage-nonce-ledger.mjs";
 
 const claims = () => ({
   nonce: "22222222-2222-4222-8222-222222222222",
