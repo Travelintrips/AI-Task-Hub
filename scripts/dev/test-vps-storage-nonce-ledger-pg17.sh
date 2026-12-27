@@ -7,6 +7,7 @@ command -v docker >/dev/null
 umask 077
 PASSWORD="$(openssl rand -hex 32)"
 CIDFILE="$(mktemp)"
+rm -f "$CIDFILE"
 cleanup() {
   if [ -s "$CIDFILE" ]; then docker rm -f "$(cat "$CIDFILE")" >/dev/null 2>&1 || true; fi
   rm -f "$CIDFILE"
