@@ -73,3 +73,23 @@ approval, preserving B001-06 HOLD and all existing security gates:
 - No mount, env, unit installation, credential provisioning, Docker
   removal, production change, task dispatch, release grant, or deletion
   permission is included in this source-only change.
+
+## Owner-local Ed25519 public key export
+
+The Owner can derive the public key and its SHA-256 SPKI fingerprint locally
+without transferring or printing the private key. Keep the private key on
+the Owner-controlled workstation, as a regular single-link file owned by
+the invoking Owner with mode 0600. Symlink paths are rejected.
+
+    VPS_STORAGE_OWNER_PRIVATE_KEY_FILE=/absolute/local/owner-ed25519.pem \
+      node scripts/vps-storage/owner-sign-permit-cli.mjs --export-public-key
+
+The command emits only a JSON object containing `algorithm`,
+`publicKeyPem`, and `fingerprintSha256`. The Owner should independently
+verify the fingerprint through the approved out-of-band channel before
+the public key is provisioned root-owned on the DEV host. Do not send,
+upload, commit, or copy the private key to the VPS or GitHub.
+
+The existing CLI signing mode accepts a reviewed permit payload file and
+uses the same Owner-local key custody checks. Public-key export does not
+issue a permit, activate the host verifier, or authorize resource deletion.
