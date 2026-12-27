@@ -393,8 +393,42 @@ jobs:
           set -euo pipefail
           scan="$(mktemp)"
           trap 'rm -f "$scan"' EXIT
-          ssh-keyscan -T 10 -p 22 -t ed25519 "$CST_DEV_HOST" > "$scan"
-          test "$(wc -l < "$scan")" -eq 1
-          actual="$(ssh-keygen -lf "$scan" | awk '{print $2}')"
-          test "$actual" = "$EXPECTED_FINGERPRINT"
+          # TCP and banner checks are observations, not trusted host evidence.
+          python3 - <<'PY'
+          import os
+          import socket
+          with socket.create_connection((os.environ["CST_DEV_HOST"], 22), timeout=8) as conn:
+              conn.settimeout(8)
+              print("TCP_22_CONNECTED", flush=True)
+              with conn.makefile("rb") as stream:
+                  banner = stream.readline(256)
+              if not banner.startswith(b"SSH-2.0-"):
+                  raise SystemExit("SSH_BANNER_MISSING_OR_INVALID")
+              print("SSH_BANNER_PRESENT", flush=True)
+          PY
+          if ssh-keyscan -4 -v -T 15 -p 22 -t ed25519 "$CST_DEV_HOST" > "$scan"; then
+            printf '%s\n' 'SSH_KEYSCAN_EXIT_0'
+          else
+            rc=$?
+            printf 'SSH_KEYSCAN_FAILED exit=%s lines=%s\n' "$rc" "$(wc -l < "$scan")" >&2
+            exit "$rc"
+          fi
+          # Some OpenSSH versions write the banner/comment to stdout.
+          # Ignore only inert comments and blank lines; require exactly one valid record.
+          normalized="$(mktemp)"
+          trap 'rm -f "$scan" "$normalized"' EXIT
+          if ! awk -v host="$CST_DEV_HOST" '
+            /^[[:space:]]*$/ || /^#/ { next }
+            NF == 3 && $1 == host && $2 == "ssh-ed25519" { print; count++; next }
+            { invalid=1 }
+            END { if (invalid || count != 1) exit 1 }
+          ' "$scan" > "$normalized"; then
+            printf 'SSH_HOST_KEY_RECORD_INVALID raw_lines=%s key_records=%s\n' "$(wc -l < "$scan")" "$(wc -l < "$normalized")" >&2
+            exit 1
+          fi
+          actual="$(ssh-keygen -lf "$normalized" | awk '{print $2}')"
+          if [ "$actual" != "$EXPECTED_FINGERPRINT" ]; then
+            echo 'SSH_HOST_KEY_FINGERPRINT_MISMATCH' >&2
+            exit 1
+          fi
           printf '%s\n' 'PASS: TCP/22 host identity verified; no SSH authentication or deployment attempted.'
