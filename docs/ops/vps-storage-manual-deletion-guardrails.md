@@ -56,7 +56,7 @@ Do not give the API container the Docker socket, host root, or write access to r
 
 ### 6. Rollback and audit
 
-Deletion is not generally reversible. Therefore rollback means stopping the batch on any error, retaining all unrelated resources, and recording the exact pre/post identities. Do not promise recovery of deleted bytes. Receipts must be append-only and include actor, approver, resource fingerprint, permit ID, preview digest, timestamps, result and error class, without secrets.
+Deletion is not generally reversible. Therefore rollback means stopping the batch on any error, retaining all unrelated resources, and recording the exact pre/post identities. Do not promise recovery of deleted bytes. The executor must write an append-only audit receipt before and after every action. Receipts include actor, approver, resource fingerprint, permit ID, preview digest, timestamps, result and error class, without secrets.
 
 ## Explicit current gate
 
