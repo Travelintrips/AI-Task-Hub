@@ -31,7 +31,7 @@ done
 test "$ready" = true
 "${PSQL[@]}" -f "$MIGRATION"
 "${PSQL[@]}" <<'SQL'
-CREATE ROLE vps_nonce_writer LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+CREATE POLICY nonce_owner_test ON vps_storage_private.deletion_permit_nonces\n  FOR ALL TO postgres USING (true) WITH CHECK (true);\nCREATE ROLE vps_nonce_writer LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
 GRANT USAGE ON SCHEMA vps_storage_private TO vps_nonce_writer;
 GRANT INSERT ON vps_storage_private.deletion_permit_nonces TO vps_nonce_writer;
 CREATE POLICY nonce_insert_only ON vps_storage_private.deletion_permit_nonces
