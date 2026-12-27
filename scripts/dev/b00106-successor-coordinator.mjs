@@ -1,3 +1,4 @@
+import {rejectSpentContinuation} from '../../artifacts/api-server/src/lib/b00106-generation3-spent-recovery.mjs';
 // Dedicated successor coordinator. Reuses the existing source-plan and
 // worker instruction contract, never generic registration or dispatch.
 // A private durable journal precedes every external mutation. Unknown
@@ -75,6 +76,9 @@ export function successorTransport({token,kind,enabled,generation=1,fetchImpl=fe
   if(!get&&!continuation&&!(kind==='producer'?producerActions:receiverActions).includes(action))deny('PRINCIPAL_PATH_DENIED');
   if(continuation&&body!==undefined&&!exact(body,[]))deny('CALLER_AUTHORITY_FORBIDDEN');
   if(get&&body!==undefined)deny('READ_ONLY_BODY_DENIED');
+  // This fixed producer has no caller-selectable successor or reservation.
+  if(continuation)rejectSpentContinuation({identity:generation3Identity(),
+   receiptId:G3_REPAIR.receiptId,reservationSha256:G3_REPAIR.reservationSha256});
   // Recovery POST includes multiple independent checkpoint/admission reads.
   // Four reads can each consume up to 45 seconds; leave 30 seconds for DB
   // work/response, without changing default GET or other mutation deadlines.
