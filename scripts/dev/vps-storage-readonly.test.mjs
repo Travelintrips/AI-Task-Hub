@@ -86,5 +86,7 @@ test('host eligibility preview is strictly read-only and fail-closed', () => {
   assert.match(source, /destructiveOperations/);
   assert.match(source, /docker.*ps/);
   assert.match(source, /docker.*inspect/);
-  assert.doesNotMatch(source, /docker image rm|docker rmi|docker system prune|shutil\\.rmtree|os\\.remove\\(/);
+  for (const forbidden of ['docker image rm', 'docker rmi', 'docker system prune', 'shutil.rmtree', 'os.remove(']) {
+    assert.equal(source.includes(forbidden), false, `unexpected destructive primitive: ${forbidden}`);
+  }
 });
