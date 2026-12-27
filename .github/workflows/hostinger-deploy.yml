@@ -393,8 +393,37 @@ jobs:
           set -euo pipefail
           scan="$(mktemp)"
           trap 'rm -f "$scan"' EXIT
-          ssh-keyscan -T 10 -p 22 -t ed25519 "$CST_DEV_HOST" > "$scan"
-          test "$(wc -l < "$scan")" -eq 1
+          # TCP and banner checks are observations, not trusted host evidence.
+          python3 - <<'PY'
+          import os
+          import socket
+          with socket.create_connection((os.environ["CST_DEV_HOST"], 22), timeout=8) as conn:
+              conn.settimeout(8)
+              print("TCP_22_CONNECTED", flush=True)
+              with conn.makefile("rb") as stream:
+                  banner = stream.readline(256)
+              if not banner.startswith(b"SSH-2.0-"):
+                  raise SystemExit("SSH_BANNER_MISSING_OR_INVALID")
+              print("SSH_BANNER_PRESENT", flush=True)
+          PY
+          if ssh-keyscan -4 -v -T 15 -p 22 -t ed25519 "$CST_DEV_HOST" > "$scan"; then
+            printf '%s\n' 'SSH_KEYSCAN_EXIT_0'
+          else
+            rc=$?
+            printf 'SSH_KEYSCAN_FAILED exit=%s lines=%s\n' "$rc" "$(wc -l < "$scan")" >&2
+            exit "$rc"
+          fi
+          if [ "$(wc -l < "$scan")" -ne 1 ]; then
+            printf 'SSH_HOST_KEY_COUNT_INVALID lines=%s\n' "$(wc -l < "$scan")" >&2
+            exit 1
+          fi
+          if ! awk -v host="$CST_DEV_HOST" 'NF == 3 && $1 == host && $2 == "ssh-ed25519" { ok=1 } END { exit !ok }' "$scan"; then
+            echo 'SSH_HOST_KEY_FORMAT_INVALID' >&2
+            exit 1
+          fi
           actual="$(ssh-keygen -lf "$scan" | awk '{print $2}')"
-          test "$actual" = "$EXPECTED_FINGERPRINT"
+          if [ "$actual" != "$EXPECTED_FINGERPRINT" ]; then
+            echo 'SSH_HOST_KEY_FINGERPRINT_MISMATCH' >&2
+            exit 1
+          fi
           printf '%s\n' 'PASS: TCP/22 host identity verified; no SSH authentication or deployment attempted.'
