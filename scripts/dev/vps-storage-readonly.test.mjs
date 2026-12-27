@@ -161,3 +161,15 @@ test('Owner-local Ed25519 signer keeps private key local and enforces key custod
   assert.match(source, /asymmetricKeyType !== "ed25519"/);
   assert.doesNotMatch(source, /fetch\(|https?:\/\/|process\.env\.[A-Z_]*PRIVATE_KEY/);
 });
+
+test('VPS Storage root-owned trust config validates scope, key type and fingerprint', () => {
+  const result = spawnSync('node', ['--test', 'scripts/vps-storage/trust-config.test.mjs'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/trust-config.mjs', 'utf8');
+  assert.match(source, /expectedUid = 0/);
+  assert.match(source, /mode 0750/);
+  assert.match(source, /mode 0400/);
+  assert.match(source, /fingerprint mismatch/);
+  assert.match(source, /CST-DEV/);
+  assert.doesNotMatch(source, /privateKey|createPrivateKey|unlink\(|rmdir\(/);
+});
