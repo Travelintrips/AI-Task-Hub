@@ -35,6 +35,19 @@ class HostStatusServerTests(unittest.TestCase):
         finally:
             left.close()
             right.close()
+    def test_default_server_status_does_not_claim_trust_ready(self):
+        left, right = socket.socketpair()
+        try:
+            left.sendall(b'{"op":"status","protocol":1}')
+            module.handle_client(right, {__import__('os').getuid()})
+            import json
+            result = json.loads(left.recv(2048))
+            self.assertFalse(result['ok'])
+            self.assertEqual(result['code'], 'AUTHORITY_NOT_READY')
+            self.assertEqual(result['destructiveOperations'], 0)
+        finally:
+            left.close()
+            right.close()
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
