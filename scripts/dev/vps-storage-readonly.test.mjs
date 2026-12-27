@@ -119,3 +119,13 @@ test('Ed25519 permit verifier enforces exact signed claims and replay guard', ()
   assert.match(source, /durable nonce ledger required/);
   assert.doesNotMatch(source, /child_process|docker image rm|docker rmi|unlinkSync|rmdirSync/);
 });
+
+test('durable nonce ledger is atomic and rollback-safe', () => {
+  const result = spawnSync('node', ['--test', 'artifacts/api-server/src/lib/vps-storage-nonce-ledger.test.mjs'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const migration = readFileSync('artifacts/api-server/migrations/20261227_vps_storage_deletion_nonce_ledger.sql', 'utf8');
+  assert.match(migration, /nonce uuid PRIMARY KEY/);
+  assert.match(migration, /permit_id uuid NOT NULL UNIQUE/);
+  assert.match(migration, /FORCE ROW LEVEL SECURITY/);
+  assert.match(migration, /REVOKE ALL/);
+});
