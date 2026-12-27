@@ -173,3 +173,14 @@ test('VPS Storage root-owned trust config validates scope, key type and fingerpr
   assert.match(source, /CST-DEV/);
   assert.doesNotMatch(source, /privateKey|createPrivateKey|unlink\(|rmdir\(/);
 });
+
+test('Owner trust config is bound to Ed25519 permit verification and durable nonce consumer', () => {
+  const result = spawnSync('node', ['--test', 'scripts/vps-storage/owner-permit-verifier.test.mjs'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/owner-permit-verifier.mjs', 'utf8');
+  assert.match(source, /trusted-keys\.json/);
+  assert.match(source, /consumeNonce/);
+  assert.match(source, /expectedPreviewDigest/);
+  assert.match(source, /expectedResourceFingerprint/);
+  assert.doesNotMatch(source, /docker\.remove|unlink\(|rmdir\(|exec\(/);
+});
