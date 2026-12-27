@@ -214,3 +214,13 @@ test('host socket protocol accepts status-only requests and rejects mutation req
   assert.match(source, /destructiveOperations/);
   assert.doesNotMatch(source, /docker\.remove|subprocess|Popen|os\.unlink|Path\([^)]*\)\.unlink/);
 });
+
+test('Unix host socket server is status-only and uses SO_PEERCRED', () => {
+  const result = spawnSync('python3', ['scripts/vps-storage/host-status-server-test.py'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/host-status-server.py', 'utf8');
+  assert.match(source, /SO_PEERCRED/);
+  assert.match(source, /socket\.AF_UNIX/);
+  assert.match(source, /refusing to replace existing socket path/);
+  assert.doesNotMatch(source, /subprocess|Popen|docker\.remove|unlink\(|rmdir\(/);
+});
