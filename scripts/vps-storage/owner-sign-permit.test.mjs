@@ -54,3 +54,23 @@ test("rejects PROD, same approver and excessive lifetime",async()=>{
   }
  } finally { await rm(dir,{recursive:true,force:true}); }
 });
+
+test("Owner-local CLI emits signed envelope and keeps private key off stdout",async()=>{
+ const {mkdtemp,writeFile,chmod,rm}=await import("node:fs/promises");
+ const {tmpdir}=await import("node:os"); const {join}=await import("node:path");
+ const {spawnSync}=await import("node:child_process");
+ const dir=await mkdtemp(join(tmpdir(),"vps-owner-cli-"));
+ try {
+  const {publicKey,privateKey}=generateKeyPairSync("ed25519");
+  const keyPath=join(dir,"owner.pem"), payloadPath=join(dir,"payload.json");
+  await writeFile(keyPath,privateKey.export({type:"pkcs8",format:"pem"}),{mode:0o600}); await chmod(keyPath,0o600);
+  await writeFile(payloadPath,JSON.stringify(payload()));
+  const run=spawnSync(process.execPath,["scripts/vps-storage/owner-sign-permit-cli.mjs",payloadPath],{
+   encoding:"utf8",env:{...process.env,VPS_STORAGE_OWNER_PRIVATE_KEY_FILE:keyPath}
+  });
+  assert.equal(run.status,0,run.stderr);
+  const envelope=JSON.parse(run.stdout);
+  assert.equal(verify(null,Buffer.from(canonicalJson(envelope.payload)),publicKey,Buffer.from(envelope.signature,"base64url")),true);
+  assert.equal(run.stdout.includes("PRIVATE KEY"),false);
+ } finally { await rm(dir,{recursive:true,force:true}); }
+});
