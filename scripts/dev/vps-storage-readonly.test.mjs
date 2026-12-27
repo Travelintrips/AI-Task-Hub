@@ -90,3 +90,10 @@ test('host eligibility preview is strictly read-only and fail-closed', () => {
     assert.equal(source.includes(forbidden), false, `unexpected destructive primitive: ${forbidden}`);
   }
 });
+
+test('preview accepts distinct protected modes for inventory and audit inputs', () => {
+  const source = readFileSync('scripts/vps-storage/eligibility-preview.py', 'utf8');
+  assert.match(source, /expected_modes = \{args\.inventory: 0o640, args\.audit: 0o600\}/);
+  assert.match(source, /st\.st_nlink != 1/);
+  assert.match(source, /stat\.S_IMODE\(st\.st_mode\) != expected_mode/);
+});
