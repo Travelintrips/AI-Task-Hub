@@ -151,3 +151,13 @@ test('host socket preflight is status-only and fail-closed without external auth
     assert.equal(source.includes(forbidden), false, `unexpected host mutation primitive: ${forbidden}`);
   }
 });
+
+test('Owner-local Ed25519 signer keeps private key local and enforces key custody', () => {
+  const result = spawnSync('node', ['--test', 'scripts/vps-storage/owner-sign-permit.test.mjs'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/owner-sign-permit.mjs', 'utf8');
+  assert.match(source, /O_NOFOLLOW/);
+  assert.match(source, /mode 0600/);
+  assert.match(source, /asymmetricKeyType !== "ed25519"/);
+  assert.doesNotMatch(source, /fetch\(|https?:\/\/|process\.env\.[A-Z_]*PRIVATE_KEY/);
+});
