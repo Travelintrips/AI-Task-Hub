@@ -109,3 +109,13 @@ test('synthetic deletion harness validates permits without touching host resourc
     assert.equal(source.includes(forbidden), false, `unexpected host execution primitive: ${forbidden}`);
   }
 });
+
+test('Ed25519 permit verifier enforces exact signed claims and replay guard', () => {
+  const result = spawnSync('node', ['--test', 'scripts/vps-storage/permit-verifier.test.mjs'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/permit-verifier.mjs', 'utf8');
+  assert.match(source, /createPublicKey/);
+  assert.match(source, /verifySignature/);
+  assert.match(source, /durable nonce ledger required/);
+  assert.doesNotMatch(source, /child_process|docker image rm|docker rmi|unlinkSync|rmdirSync/);
+});
