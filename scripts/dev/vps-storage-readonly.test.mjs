@@ -224,3 +224,12 @@ test('Unix host socket server is status-only and uses SO_PEERCRED', () => {
   assert.match(source, /refusing to replace existing socket path/);
   assert.doesNotMatch(source, /subprocess|Popen|docker\.remove|unlink\(|rmdir\(/);
 });
+
+test('status-only systemd candidate passes systemd-analyze verify', () => {
+  const result = spawnSync('systemd-analyze', ['verify', 'deploy/hostinger/vps-storage-status.service.candidate'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const unit = readFileSync('deploy/hostinger/vps-storage-status.service.candidate', 'utf8');
+  assert.match(unit, /RestrictAddressFamilies=AF_UNIX/);
+  assert.match(unit, /NoNewPrivileges=true/);
+  assert.doesNotMatch(unit, /docker|ExecStartPost|ExecStopPost|DATABASE_URL/i);
+});
