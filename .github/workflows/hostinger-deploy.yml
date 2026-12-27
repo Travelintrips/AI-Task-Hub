@@ -413,15 +413,20 @@ jobs:
             printf 'SSH_KEYSCAN_FAILED exit=%s lines=%s\n' "$rc" "$(wc -l < "$scan")" >&2
             exit "$rc"
           fi
-          if [ "$(wc -l < "$scan")" -ne 1 ]; then
-            printf 'SSH_HOST_KEY_COUNT_INVALID lines=%s\n' "$(wc -l < "$scan")" >&2
+          # Some OpenSSH versions write the banner/comment to stdout.
+          # Ignore only inert comments and blank lines; require exactly one valid record.
+          normalized="$(mktemp)"
+          trap 'rm -f "$scan" "$normalized"' EXIT
+          if ! awk -v host="$CST_DEV_HOST" '
+            /^[[:space:]]*$/ || /^#/ { next }
+            NF == 3 && $1 == host && $2 == "ssh-ed25519" { print; count++; next }
+            { invalid=1 }
+            END { if (invalid || count != 1) exit 1 }
+          ' "$scan" > "$normalized"; then
+            printf 'SSH_HOST_KEY_RECORD_INVALID raw_lines=%s key_records=%s\n' "$(wc -l < "$scan")" "$(wc -l < "$normalized")" >&2
             exit 1
           fi
-          if ! awk -v host="$CST_DEV_HOST" 'NF == 3 && $1 == host && $2 == "ssh-ed25519" { ok=1 } END { exit !ok }' "$scan"; then
-            echo 'SSH_HOST_KEY_FORMAT_INVALID' >&2
-            exit 1
-          fi
-          actual="$(ssh-keygen -lf "$scan" | awk '{print $2}')"
+          actual="$(ssh-keygen -lf "$normalized" | awk '{print $2}')"
           if [ "$actual" != "$EXPECTED_FINGERPRINT" ]; then
             echo 'SSH_HOST_KEY_FINGERPRINT_MISMATCH' >&2
             exit 1
