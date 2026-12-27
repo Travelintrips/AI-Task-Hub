@@ -9,7 +9,7 @@ test("status-only systemd candidate is isolated and has no mutation capability",
   for (const token of [
     "User=root",
     "Group=root",
-    "RuntimeDirectory=cst-dev-vps-storage",
+    "RuntimeDirectory=cst-dev-vps-storage-status",
     "RuntimeDirectoryMode=0750",
     "--allowed-uids 1000",
     "NoNewPrivileges=true",
