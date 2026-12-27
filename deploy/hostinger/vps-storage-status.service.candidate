@@ -3,7 +3,7 @@ Description=CST DEV VPS Storage status-only Unix socket (candidate)
 Documentation=https://github.com/Travelintrips/AI-Task-Hub
 After=local-fs.target
 ConditionPathIsExecutable=/usr/bin/python3
-ConditionPathIsExecutable=/usr/local/lib/cst-dev-vps-storage-status-status/host-status-server.py
+ConditionPathIsExecutable=/usr/local/lib/cst-dev-vps-storage-status/host-status-server.py
 
 [Service]
 Type=simple
@@ -12,7 +12,7 @@ Group=root
 RuntimeDirectory=cst-dev-vps-storage-status
 RuntimeDirectoryMode=0750
 UMask=0077
-ExecStart=/usr/bin/python3 -I -B /usr/local/lib/cst-dev-vps-storage-status-status/host-status-server.py --socket-path /run/cst-dev-vps-storage-status/status.sock --allowed-uids 1000
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/cst-dev-vps-storage-status/host-status-server.py --socket-path /run/cst-dev-vps-storage-status/status.sock --allowed-uids 1000
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=5s
@@ -33,7 +33,7 @@ AmbientCapabilities=
 ReadWritePaths=/run/cst-dev-vps-storage-status
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=cst-dev-vps-storage-status-status
+SyslogIdentifier=cst-dev-vps-storage-status
 
 [Install]
 WantedBy=multi-user.target
