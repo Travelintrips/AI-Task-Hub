@@ -40,7 +40,7 @@ class SyntheticStore:
         return cls(root, {}, {})
 
     def add_artifact(self, name, content):
-        if not re.fullmatch(r"synthetic-[a-f0-9]{8}\\.tmp", name):
+        if not re.fullmatch(r"synthetic-[a-f0-9]{8}\.tmp", name):
             raise ValueError("synthetic artifact name required")
         path = self.root / name
         path.write_bytes(content)
