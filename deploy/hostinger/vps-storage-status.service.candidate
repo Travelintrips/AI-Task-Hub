@@ -8,10 +8,9 @@ ConditionFileIsExecutable=/usr/local/lib/cst-dev-vps-storage-status/host-status-
 [Service]
 Type=simple
 User=root
-Group=root
+Group=1000
 RuntimeDirectory=cst-dev-vps-storage-status
 RuntimeDirectoryMode=0750
-RuntimeDirectoryGroup=1000
 UMask=0077
 ExecStart=/usr/bin/python3 -I -B /usr/local/lib/cst-dev-vps-storage-status/host-status-server.py --socket-path /run/cst-dev-vps-storage-status/status.sock --allowed-uids 1000 --socket-gid 1000
 Restart=on-failure
