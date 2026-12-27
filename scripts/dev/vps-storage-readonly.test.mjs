@@ -194,3 +194,13 @@ test('synthetic receipt simulator records no-op intent/completion only', () => {
   assert.match(source, /handle\.sync\(\)/);
   assert.doesNotMatch(source, /docker\s*\.\s*(remove|prune)|child_process|spawn\(|execFile\(|unlink\(|rmdir\(|rmSync/);
 });
+
+test('Owner permit end-to-end reaches no-op receipt simulator only', () => {
+  const result = spawnSync('node', ['--test', 'scripts/vps-storage/owner-e2e-noop.test.mjs'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/owner-e2e-noop.test.mjs', 'utf8');
+  assert.match(source, /recordSyntheticPermitSimulation/);
+  assert.match(source, /operationCount,0/);
+  assert.match(source, /NO_RESOURCE_OPERATION/);
+  assert.doesNotMatch(source, /docker\s*\.\s*(remove|prune)|child_process|spawn\(|execFile\(/);
+});
