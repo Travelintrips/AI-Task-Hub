@@ -15,7 +15,7 @@ encode_response = _protocol.encode_response
 
 MAX_RESPONSE_BYTES = 2048
 
-def handle_client(conn, allowed_uids, trust_config_state='valid'):
+def handle_client(conn, allowed_uids, trust_config_state='missing'):
     if not hasattr(socket, 'SO_PEERCRED'):
         raise RuntimeError('SO_PEERCRED is required on this Linux host')
     creds = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
@@ -28,7 +28,7 @@ def handle_client(conn, allowed_uids, trust_config_state='valid'):
         raise RuntimeError('internal response size limit exceeded')
     conn.sendall(encoded)
 
-def serve(socket_path, allowed_uids, trust_config_state='valid'):
+def serve(socket_path, allowed_uids, trust_config_state='missing'):
     path = Path(socket_path)
     parent = path.parent
     parent_stat = parent.lstat()
