@@ -202,5 +202,5 @@ test('Owner permit end-to-end reaches no-op receipt simulator only', () => {
   assert.match(source, /recordSyntheticPermitSimulation/);
   assert.match(source, /operationCount,0/);
   assert.match(source, /NO_RESOURCE_OPERATION/);
-  assert.doesNotMatch(source, /docker\\s*\\.\\s*(remove|prune)|child_process|spawn\\(|execFile\\(/);
+  assert.doesNotMatch(source, /docker\s*\.\s*(remove|prune)|child_process|spawn\(|execFile\(/);
 });
