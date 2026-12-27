@@ -139,3 +139,15 @@ test('verified permit composition consumes durable nonce only after successful s
   assert.match(source, /permit nonce already consumed/);
   assert.doesNotMatch(source, /docker image rm|docker rmi|unlinkSync|rmdirSync|child_process/);
 });
+
+test('host socket preflight is status-only and fail-closed without external authority', () => {
+  const result = spawnSync('python3', ['-I', '-B', 'scripts/vps-storage/host-socket-preflight-test.py'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/host-socket-preflight.py', 'utf8');
+  assert.match(source, /SO_PEERCRED/);
+  assert.match(source, /AUTHORITY_NOT_PROVISIONED/);
+  assert.match(source, /REQUEST_TOO_LARGE/);
+  for (const forbidden of ['docker image rm', 'docker rmi', 'subprocess.', 'os.system(', 'unlink(', 'rmdir(']) {
+    assert.equal(source.includes(forbidden), false, `unexpected host mutation primitive: ${forbidden}`);
+  }
+});
