@@ -19,7 +19,7 @@ test("nonce consume uses one atomic insert and commits on first use", async () =
   const client={query:async(sql,params)=>{calls.push({sql,params}); if(sql.startsWith("INSERT")) return {rowCount:1,rows:[{nonce:params[0]}]}; return {rowCount:null,rows:[]};}};
   assert.equal(await consumeVpsDeletionPermitNonce(client,claims()),true);
   assert.equal(calls[0].sql,"BEGIN");
-  assert.match(calls[1].sql,/ON CONFLICT DO NOTHING RETURNING nonce/);
+  assert.match(calls[1].sql,/ON CONFLICT DO NOTHING/);\n  assert.doesNotMatch(calls[1].sql,/RETURNING/);
   assert.equal(calls[2].sql,"COMMIT");
 });
 
