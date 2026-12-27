@@ -14,6 +14,7 @@ on:
         options:
           - development
           - production
+          - development-connectivity
 
 concurrency:
   group: hostinger-${{ github.event_name == 'workflow_dispatch' && inputs.target || github.ref_name }}
@@ -351,3 +352,83 @@ jobs:
              git reset --hard \"$EXPECTED_SHA\"; \
              test \"\$(git rev-parse HEAD)\" = \"$EXPECTED_SHA\" || { echo 'DEV_RELEASE_HEAD_MISMATCH'; exit 1; }; \
              AI_TASK_DEV_EXPECTED_SHA=\"$EXPECTED_SHA\" AI_TASK_APP_ROOT=\"\$APP_ROOT\" bash deploy/hostinger/deploy.sh development"
+
+  # Manual transport diagnostic only; never logs in or runs a remote command.
+  test-development-connectivity:
+    name: CST-DEV private transport probe (no deployment)
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      inputs.target == 'development-connectivity' &&
+      github.ref == 'refs/heads/develop' &&
+      github.repository == 'Travelintrips/AI-Task-Hub'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    environment: development
+    permissions:
+      id-token: write
+    steps:
+      - name: Verify workload identity configuration is present
+        env:
+          CLIENT_ID: ${{ vars.TS_OAUTH_CLIENT_ID }}
+          AUDIENCE: ${{ vars.TS_AUDIENCE }}
+        run: |
+          set -euo pipefail
+          test -n "$CLIENT_ID"
+          test -n "$AUDIENCE"
+          test "$AUDIENCE" = "api.tailscale.com/$CLIENT_ID"
+      - name: Join authorized DEV tailnet using workload identity
+        uses: tailscale/github-action@53acf823325fe9ca47f4cdaa951f90b4b0de5bb9 # v4.1.1
+        with:
+          oauth-client-id: ${{ vars.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:github-dev
+          timeout: 45s
+          retry: 2
+          use-cache: 'false'
+      - name: Verify CST-DEV SSH host identity with no authentication
+        env:
+          CST_DEV_HOST: 100.83.165.23
+          EXPECTED_FINGERPRINT: SHA256:JwJ2yJtDrk5W3ptIfWGIxPHytDEaoHfPZ8WW/5ikUHc
+        run: |
+          set -euo pipefail
+          scan="$(mktemp)"
+          trap 'rm -f "$scan"' EXIT
+          # TCP and banner checks are observations, not trusted host evidence.
+          python3 - <<'PY'
+          import os
+          import socket
+          with socket.create_connection((os.environ["CST_DEV_HOST"], 22), timeout=8) as conn:
+              conn.settimeout(8)
+              print("TCP_22_CONNECTED", flush=True)
+              with conn.makefile("rb") as stream:
+                  banner = stream.readline(256)
+              if not banner.startswith(b"SSH-2.0-"):
+                  raise SystemExit("SSH_BANNER_MISSING_OR_INVALID")
+              print("SSH_BANNER_PRESENT", flush=True)
+          PY
+          if ssh-keyscan -4 -v -T 15 -p 22 -t ed25519 "$CST_DEV_HOST" > "$scan"; then
+            printf '%s\n' 'SSH_KEYSCAN_EXIT_0'
+          else
+            rc=$?
+            printf 'SSH_KEYSCAN_FAILED exit=%s lines=%s\n' "$rc" "$(wc -l < "$scan")" >&2
+            exit "$rc"
+          fi
+          # Some OpenSSH versions write the banner/comment to stdout.
+          # Ignore only inert comments and blank lines; require exactly one valid record.
+          normalized="$(mktemp)"
+          trap 'rm -f "$scan" "$normalized"' EXIT
+          if ! awk -v host="$CST_DEV_HOST" '
+            /^[[:space:]]*$/ || /^#/ { next }
+            NF == 3 && $1 == host && $2 == "ssh-ed25519" { print; count++; next }
+            { invalid=1 }
+            END { if (invalid || count != 1) exit 1 }
+          ' "$scan" > "$normalized"; then
+            printf 'SSH_HOST_KEY_RECORD_INVALID raw_lines=%s key_records=%s\n' "$(wc -l < "$scan")" "$(wc -l < "$normalized")" >&2
+            exit 1
+          fi
+          actual="$(ssh-keygen -lf "$normalized" | awk '{print $2}')"
+          if [ "$actual" != "$EXPECTED_FINGERPRINT" ]; then
+            echo 'SSH_HOST_KEY_FINGERPRINT_MISMATCH' >&2
+            exit 1
+          fi
+          printf '%s\n' 'PASS: TCP/22 host identity verified; no SSH authentication or deployment attempted.'

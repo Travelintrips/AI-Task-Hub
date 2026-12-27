@@ -1,3 +1,4 @@
+import {spentStateDigest,classifySpentRecovery} from '../../artifacts/api-server/src/lib/b00106-generation3-spent-recovery.mjs';
 // Executed inside the existing coordinator lock. The fixture and authenticated
 // transport journals are separate; neither grants authority or starts a worker.
 import {canonicalJson,evidenceHash,B006_WORKER} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
@@ -75,6 +76,8 @@ export async function continueGeneration3TransportLocked({store,originalJournal,
   stamp(old.lease_until)>=now()||!h?.result||h.result.instructionSha256!==evidenceHash(canonicalJson(h.instruction)+'\n')||
   Object.keys(s).some(k=>!['reserve','claim-initial','handoff-initial'].includes(k)))deny('TRANSPORT_ORIGINAL_JOURNAL');
  const binding={journalSha256:evidenceHash(originalJournal),reservationSha256:r.reservationSha256,receiptId:r.receiptId};
+ if(evidenceHash(canonicalJson(originalJournal)+'\n')===spentStateDigest)
+  return inspectSpentArchive({store,originalJournal});
  const checked=async()=>{
   const v=await request('continuation-readback');
   if(v?.fixtureOnly!==false||v.independentDbAuthenticated!==true||v.rootCustodyVerified!==true||
@@ -123,13 +126,12 @@ export async function continueGeneration3TransportLocked({store,originalJournal,
   grantsClaim:false,grantsExecution:false,grantsAck:false};
 }
 
-// The approved incident gets exactly one separate durable transport journal.
-// The old intent remains immutable and is never renamed or repurposed.
+// Preserve both spent intents for independent readback.
 export const G3_TRANSPORT_RECOVERY_JOURNAL='native-continuation-transport-recovery.json';
-async function approvedRecoveryStore({store,originalJournal,review,now=Date.now},recording=false){
+async function readApprovedRecoveryEntry({store,originalJournal,review,now=Date.now}){
  const approval=requireAuthenticatedGeneration3TransportRecovery(review,now()),scope=approval.statement.transportRecovery;
  const first=['reserve','claim-initial','handoff-initial'],steps=originalJournal?.steps;
- if(!steps||first.some(k=>!steps[k]?.result)||(!recording&&Object.keys(steps).length!==3))deny('RECOVERY_ORIGINAL_STATE');
+ if(!steps||first.some(k=>!steps[k]?.result))deny('RECOVERY_ORIGINAL_STATE');
  const historical={...originalJournal,steps:Object.fromEntries(first.map(k=>[k,steps[k]]))};
  if(evidenceHash(canonicalJson(historical)+'\n')!==scope.originalCoordinatorJournalFileSha256)deny('RECOVERY_ORIGINAL_STATE');
  const checkOriginal=async()=>{
@@ -143,33 +145,43 @@ async function approvedRecoveryStore({store,originalJournal,review,now=Date.now}
  const binding={approvalProofSha256:approval.proofSha256,originalIntentFileSha256:scope.originalTransportIntentFileSha256,
   originalStateFileSha256:scope.originalCoordinatorJournalFileSha256};
  const read=async()=>{
-  await checkOriginal();
   const x=await store.readEntry(G3_TRANSPORT_RECOVERY_JOURNAL);
+  await checkOriginal();
   if(!x.found)return x;
+  if(scope.originalCoordinatorJournalFileSha256===spentStateDigest)deny('SPENT_HANDOFF_HOLD');
   if(Object.keys(x.value).sort().join(',')!=='binding,transport'||!same(x.value.binding,binding))deny('RECOVERY_BINDING_CHANGED');
   return {found:true,value:x.value.transport};
  };
- return {readEntry:async name=>{if(name!==G3_TRANSPORT_JOURNAL)deny('RECOVERY_JOURNAL_SCOPE');return read()},
-  write:async(name,value)=>{
-   if(name!==G3_TRANSPORT_JOURNAL||recording)deny('RECOVERY_JOURNAL_SCOPE');
-   requireAuthenticatedGeneration3TransportRecovery(review,now());
-   await checkOriginal();
-   await store.write(G3_TRANSPORT_RECOVERY_JOURNAL,{binding,transport:value});
-  }};
+ return read();
 }
-export async function reconcileGeneration3TransportLocked({store,originalJournal,review,now=Date.now,...opts}={}){
- const adapter=await approvedRecoveryStore({store,originalJournal,review,now});
- return continueGeneration3TransportLocked({...opts,originalJournal,now,store:adapter});
+
+// The coordinator already holds the store lock. Read only the two fixed
+// sidecars. Absence, drift or a new approval cannot reset the attempt budget.
+export async function reconcileGeneration3TransportLocked({store,originalJournal,review,now=Date.now}={}){
+ requireAuthenticatedGeneration3TransportRecovery(review,now());
+ return inspectSpentArchive({store,originalJournal});
+}
+
+async function inspectSpentArchive({store,originalJournal}){
+ const digest=value=>evidenceHash(canonicalJson(value)+'\n');
+ const read=async name=>{
+  const entry=await store.readEntry(name);
+  return entry?.found===true?digest(entry.value):null;
+ };
+ const stateHash=await read('state.json');
+ return classifySpentRecovery({
+  stateHash:originalJournal&&stateHash===digest(originalJournal)?stateHash:null,
+  intentHash:await read(G3_TRANSPORT_JOURNAL),
+  recoveryHash:await read(G3_TRANSPORT_RECOVERY_JOURNAL)
+ });
 }
 export async function readGeneration3RecoveryHandoffLocked({store,originalJournal,review,now=Date.now}={}){
- const adapter=await approvedRecoveryStore({store,originalJournal,review,now},true);
- const entry=await adapter.readEntry(G3_TRANSPORT_JOURNAL);
+ const entry=await readApprovedRecoveryEntry({store,originalJournal,review,now});
  if(!entry.found)deny('RECOVERY_HANDOFF_REQUIRED');
  return inspectGeneration3TransportHandoff(originalJournal,entry.value);
 }
 
-// QA-only reconciliation candidate. Production remains fail-closed until
-// the original transport intent has an independently reviewed recovery approval.
+// Legacy protocol simulation only. Never substitutes for the spent live intent.
 // Reuse the existing transport and its transactional claim; isolate its journal.
 export const G3_TRANSPORT_RECOVERY_QA_JOURNAL='native-continuation-transport-recovery-qa.json';
 export async function reconcileGeneration3TransportFixtureLocked({store,originalJournal,recoveryFixture,...opts}={}){

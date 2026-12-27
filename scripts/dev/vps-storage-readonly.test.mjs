@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 test('host inventory producer rejects unsafe inputs and never authorizes cleanup', () => {
@@ -160,4 +162,83 @@ test('Owner-local Ed25519 signer keeps private key local and enforces key custod
   assert.match(source, /mode 0600/);
   assert.match(source, /asymmetricKeyType !== "ed25519"/);
   assert.doesNotMatch(source, /fetch\(|https?:\/\/|process\.env\.[A-Z_]*PRIVATE_KEY/);
+});
+
+test('VPS Storage root-owned trust config validates scope, key type and fingerprint', () => {
+  const result = spawnSync('node', ['--test', 'scripts/vps-storage/trust-config.test.mjs'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/trust-config.mjs', 'utf8');
+  assert.match(source, /expectedUid = 0/);
+  assert.match(source, /mode 0750/);
+  assert.match(source, /mode 0400/);
+  assert.match(source, /fingerprint mismatch/);
+  assert.match(source, /CST-DEV/);
+  assert.doesNotMatch(source, /privateKey|createPrivateKey|unlink\(|rmdir\(/);
+});
+
+test('Owner trust config is bound to Ed25519 permit verification and durable nonce consumer', () => {
+  const result = spawnSync('node', ['--test', 'scripts/vps-storage/owner-permit-verifier.test.mjs'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/owner-permit-verifier.mjs', 'utf8');
+  assert.match(source, /trusted-keys\.json/);
+  assert.match(source, /consumeNonce/);
+  assert.match(source, /expectedPreviewDigest/);
+  assert.match(source, /expectedResourceFingerprint/);
+  assert.doesNotMatch(source, /docker\.remove|unlink\(|rmdir\(|exec\(/);
+});
+
+test('synthetic receipt simulator records no-op intent/completion only', () => {
+  const result = spawnSync('node', ['--test', 'scripts/vps-storage/synthetic-receipts.test.mjs'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/synthetic-receipts.mjs', 'utf8');
+  assert.match(source, /NO_RESOURCE_OPERATION/);
+  assert.match(source, /SIMULATION_ONLY/);
+  assert.match(source, /handle\.sync\(\)/);
+  assert.doesNotMatch(source, /docker\s*\.\s*(remove|prune)|child_process|spawn\(|execFile\(|unlink\(|rmdir\(|rmSync/);
+});
+
+test('Owner permit end-to-end reaches no-op receipt simulator only', () => {
+  const result = spawnSync('node', ['--test', 'scripts/vps-storage/owner-e2e-noop.test.mjs'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/owner-e2e-noop.test.mjs', 'utf8');
+  assert.match(source, /recordSyntheticPermitSimulation/);
+  assert.match(source, /operationCount,0/);
+  assert.match(source, /NO_RESOURCE_OPERATION/);
+  assert.doesNotMatch(source, /docker\s*\.\s*(remove|prune)|child_process|spawn\(|execFile\(/);
+});
+
+test('host socket protocol accepts status-only requests and rejects mutation requests', () => {
+  const result = spawnSync('python3', ['scripts/vps-storage/host-status-protocol-test.py'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/host-status-protocol.py', 'utf8');
+  assert.match(source, /EXPECTED_REQUEST = {"op": "status", "protocol": 1}/);
+  assert.match(source, /MAX_REQUEST_BYTES = 1024/);
+  assert.match(source, /destructiveOperations/);
+  assert.doesNotMatch(source, /docker\.remove|subprocess|Popen|os\.unlink|Path\([^)]*\)\.unlink/);
+});
+
+test('Unix host socket server is status-only and uses SO_PEERCRED', () => {
+  const result = spawnSync('python3', ['scripts/vps-storage/host-status-server-test.py'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/host-status-server.py', 'utf8');
+  assert.match(source, /SO_PEERCRED/);
+  assert.match(source, /socket\.AF_UNIX/);
+  assert.match(source, /refusing to replace existing socket path/);
+  assert.doesNotMatch(source, /subprocess|Popen|docker\.remove|unlink\(|rmdir\(/);
+});
+
+test('status-only systemd candidate passes systemd-analyze verify', () => {
+  const unit = readFileSync('deploy/hostinger/vps-storage-status.service.candidate', 'utf8');
+  const dir = mkdtempSync(join(tmpdir(), 'vps-storage-unit-'));
+  const path = join(dir, 'vps-storage-status.service');
+  try {
+    writeFileSync(path, unit, { mode: 0o600 });
+    const result = spawnSync('systemd-analyze', ['verify', path], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.match(unit, /RestrictAddressFamilies=AF_UNIX/);
+  assert.match(unit, /NoNewPrivileges=true/);
+  assert.doesNotMatch(unit, /docker|ExecStartPost|ExecStopPost|DATABASE_URL/i);
 });
