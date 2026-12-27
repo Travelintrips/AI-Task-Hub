@@ -242,3 +242,13 @@ test('status-only systemd candidate passes systemd-analyze verify', () => {
   assert.match(unit, /NoNewPrivileges=true/);
   assert.doesNotMatch(unit, /docker|ExecStartPost|ExecStopPost|DATABASE_URL/i);
 });
+
+test('Owner Ed25519 verifier executes only synthetic resources and writes audit receipts', () => {
+  const result = spawnSync('node', ['--test', 'scripts/vps-storage/owner-synthetic-executor.test.mjs'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/owner-synthetic-executor.mjs', 'utf8');
+  assert.match(source, /verifyOwnerVpsStoragePermit/);
+  assert.match(source, /SYNTHETIC_RESOURCE_REMOVED/);
+  assert.match(source, /destructiveOperationsOnHost: 0/);
+  assert.doesNotMatch(source, /child_process|spawn\(|execFile\(|docker\.remove|docker\.prune/);
+});
