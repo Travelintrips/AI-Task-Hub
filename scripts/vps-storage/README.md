@@ -77,7 +77,10 @@ approval, preserving B001-06 HOLD and all existing security gates:
 ## Owner-local Ed25519 public key export
 
 The Owner can derive the public key and its SHA-256 SPKI fingerprint locally
-without transferring or printing the private key. Keep the private key on
+without transferring or printing the private key. Run this command in Linux
+or WSL2, not directly in Windows PowerShell. Keep the private key inside the
+WSL Linux filesystem, not under `/mnt/c`, so POSIX ownership and mode 0600
+can be enforced. Keep the private key on
 the Owner-controlled workstation, as a regular single-link file owned by
 the invoking Owner with mode 0600. Symlink paths are rejected.
 
