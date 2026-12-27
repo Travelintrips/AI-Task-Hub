@@ -204,3 +204,13 @@ test('Owner permit end-to-end reaches no-op receipt simulator only', () => {
   assert.match(source, /NO_RESOURCE_OPERATION/);
   assert.doesNotMatch(source, /docker\s*\.\s*(remove|prune)|child_process|spawn\(|execFile\(/);
 });
+
+test('host socket protocol accepts status-only requests and rejects mutation requests', () => {
+  const result = spawnSync('python3', ['scripts/vps-storage/host-status-protocol-test.py'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/host-status-protocol.py', 'utf8');
+  assert.match(source, /EXPECTED_REQUEST = {"op": "status", "protocol": 1}/);
+  assert.match(source, /MAX_REQUEST_BYTES = 1024/);
+  assert.match(source, /destructiveOperations/);
+  assert.doesNotMatch(source, /docker\.remove|subprocess|Popen|os\.unlink|Path\([^)]*\)\.unlink/);
+});
