@@ -34,15 +34,18 @@ test "$ready" = true
 CREATE ROLE vps_nonce_writer LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
 GRANT USAGE ON SCHEMA vps_storage_private TO vps_nonce_writer;
 GRANT INSERT ON vps_storage_private.deletion_permit_nonces TO vps_nonce_writer;
+CREATE POLICY nonce_insert_only ON vps_storage_private.deletion_permit_nonces
+  FOR INSERT TO vps_nonce_writer
+  WITH CHECK (environment = 'CST-DEV' AND requester_subject <> approver_subject);
 SQL
 # Insert exactly one synthetic permit row; the second insert must conflict.
 nonce=22222222-2222-4222-8222-222222222222
 permit=11111111-1111-4111-8111-111111111111
-"${PSQL[@]}" -Atc "INSERT INTO vps_storage_private.deletion_permit_nonces
+"${PSQL[@]}" -Atc "SET ROLE vps_nonce_writer; INSERT INTO vps_storage_private.deletion_permit_nonces
 (nonce,permit_id,environment,preview_digest,resource_fingerprint,requester_subject,approver_subject,issued_at,expires_at)
 VALUES ('$nonce','$permit','CST-DEV',repeat('a',64),repeat('b',64),'requester','approver',now(),now()+interval '2 minutes')
 ON CONFLICT DO NOTHING RETURNING nonce" | grep -qx "$nonce"
-second="$("${PSQL[@]}" -Atc "INSERT INTO vps_storage_private.deletion_permit_nonces
+second="$("${PSQL[@]}" -Atc "SET ROLE vps_nonce_writer; INSERT INTO vps_storage_private.deletion_permit_nonces
 (nonce,permit_id,environment,preview_digest,resource_fingerprint,requester_subject,approver_subject,issued_at,expires_at)
 VALUES ('$nonce','$permit','CST-DEV',repeat('a',64),repeat('b',64),'requester','approver',now(),now()+interval '2 minutes')
 ON CONFLICT DO NOTHING RETURNING nonce")"
