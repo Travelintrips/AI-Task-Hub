@@ -206,3 +206,68 @@ test('QA recovery denies changed persisted binding and changed historical intent
  await assert.rejects(v.runRecovery(),/RECOVERY_FIXTURE_BINDING/);
  assert.equal(v.counts()[0],1);
 });
+
+import {classifySpentRecovery,rejectSpentContinuation} from '../../artifacts/api-server/src/lib/b00106-generation3-spent-recovery.mjs';
+import {reconcileGeneration3TransportLocked} from './b00106-generation3-continuation-coordinator.mjs';
+import {successorTransport} from './b00106-successor-coordinator.mjs';
+
+test('spent #587 stays HOLD across missing journals, concurrent calls and changed approvals',async()=>{
+ let effects=0;
+ const unexpected=()=>{effects++;throw Error('unexpected write or delivery')};
+ for(const found of [true,false]){
+  const store={readEntry:unexpected,write:unexpected,writeState:unexpected};
+  const calls=Array.from({length:6},()=>assert.rejects(reconcileGeneration3TransportLocked({
+   store,originalJournal:{steps:{}},request:unexpected,writeHandoff:unexpected,buildBase:unexpected,
+   review:{approvalHead:randomUUID()},requestId:randomUUID()}),/TRANSPORT_RECOVERY_AUTHENTICATED_REQUIRED/));
+  await Promise.all(calls);
+  {
+   const result=classifySpentRecovery(found?{stateHash:'changed',intentHash:'changed',recoveryHash:'changed'}:{});
+   assert.equal(result.reason,'RECOVERY_EVIDENCE_MISSING_OR_CHANGED');
+   assert.equal(result.remainingAttempts,0);
+   assert.equal(result.decision,'HOLD');
+  }
+ }
+ assert.equal(effects,0);
+});
+
+test('spent producer refuses POST before fetch and preserves read-only transport',async()=>{
+ const calls=[];
+ const request=successorTransport({token:'x'.repeat(40),kind:'producer',enabled:true,generation:3,
+  fetchImpl:async(url,opts)=>{calls.push(opts.method);return {ok:true,text:async()=>'{}'}}});
+ await assert.rejects(request('continue-native-noeffect',{}),/SPENT_CONTINUATION_HOLD/);
+ await request('continuation-readback');
+ assert.deepEqual(calls,['GET']);
+});
+
+test('spent #587 archive cannot confer a new attempt or handoff',()=>{
+ const archive={
+  stateHash:'f8a1f0605e191b83a9776dfeb5f9201583d920c9352d92722c078280b429d836',
+  intentHash:'7fbcb5b6cc6411a5649bde95e2f57021e9a60965f44936ad500ff26260512b17',
+  recoveryHash:'996f942a09652d2f2de41bc8f80e9d5a54f2bb0d43501fcadf6b71b2f25515e0'
+ };
+ const exact=classifySpentRecovery(archive);
+ assert.equal(exact.reason,'UNRESOLVED_PRIOR_INTENT');
+ assert.deepEqual(exact,classifySpentRecovery({...archive,requestId:'different'}));
+ for(const key of Object.keys(archive)){
+  const drift=classifySpentRecovery({...archive,[key]:null});
+  assert.equal(drift.reason,'RECOVERY_EVIDENCE_MISSING_OR_CHANGED');
+  for(const r of [exact,drift]){
+   assert.equal(r.decision,'HOLD');
+   assert.equal(r.remainingAttempts,0);
+   assert.equal(r.commitOutcome,'UNDETERMINED');
+   for(const k of ['Reservation','Claim','Execution','Result','Ack'])assert.equal(r['grants'+k],false);
+  }
+ }
+});
+
+test('locked writer rejects spent identity even on partial substitution',()=>{
+ const original={identity:{bridgeJobId:'dd5bcc43-1613-4a6d-96af-26b0cd7c6f92'},
+  receiptId:'1b0c7f86-eb73-483d-8542-992b9f0f8ea8',
+  reservationSha256:'83354752d0afc769201d1b2427fba738cdd01cbe3474312bef2b1692f2870879'};
+ const unrelated={identity:{bridgeJobId:'another'},receiptId:'other',reservationSha256:'e'.repeat(64)};
+ assert.doesNotThrow(()=>rejectSpentContinuation(unrelated));
+ assert.throws(()=>rejectSpentContinuation({}),/MISSING_IDENTITY/);
+ for(const k of Object.keys(original))
+  assert.throws(()=>rejectSpentContinuation({...unrelated,[k]:original[k]}),/SPENT_CONTINUATION_HOLD/);
+ assert.throws(()=>rejectSpentContinuation(original),/SPENT_CONTINUATION_HOLD/);
+});
