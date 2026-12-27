@@ -97,3 +97,15 @@ test('preview accepts distinct protected modes for inventory and audit inputs', 
   assert.match(source, /st\.st_nlink != 1/);
   assert.match(source, /stat\.S_IMODE\(st\.st_mode\) != expected_mode/);
 });
+
+test('synthetic deletion harness validates permits without touching host resources', () => {
+  const result = spawnSync('python3', ['-I', '-B', 'scripts/vps-storage/synthetic-delete-harness-test.py'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const source = readFileSync('scripts/vps-storage/synthetic-delete-harness.py', 'utf8');
+  assert.match(source, /SyntheticStore/);
+  assert.match(source, /SyntheticPermitExecutor/);
+  assert.match(source, /temporary root|self\.root/);
+  for (const forbidden of ['docker image rm', 'docker rmi', 'docker system prune', 'subprocess.', 'os.system(']) {
+    assert.equal(source.includes(forbidden), false, `unexpected host execution primitive: ${forbidden}`);
+  }
+});
