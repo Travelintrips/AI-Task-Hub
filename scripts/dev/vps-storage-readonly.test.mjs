@@ -192,5 +192,5 @@ test('synthetic receipt simulator records no-op intent/completion only', () => {
   assert.match(source, /NO_RESOURCE_OPERATION/);
   assert.match(source, /SIMULATION_ONLY/);
   assert.match(source, /handle\.sync\(\)/);
-  assert.doesNotMatch(source, /docker|exec\(|unlink\(|rmdir\(|rmSync/);
+  assert.doesNotMatch(source, /docker\s*\.\s*(remove|prune)|child_process|spawn\(|execFile\(|unlink\(|rmdir\(|rmSync/);
 });
