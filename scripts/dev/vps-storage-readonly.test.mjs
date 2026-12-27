@@ -63,3 +63,17 @@ test('inventory rejects stale, future and invalid timestamps; all items protecte
   assert.match(route, /protected: true,/);
   assert.doesNotMatch(route, /protected: value\.protected/);
 });
+
+test('manual deletion remains fail-closed until separate host permit authority exists', () => {
+  const route = readFileSync('artifacts/api-server/src/routes/vps-storage.ts', 'utf8');
+  const page = readFileSync('artifacts/ai-task-center/src/pages/vps-storage.tsx', 'utf8');
+  const guardrails = readFileSync('docs/ops/vps-storage-manual-deletion-guardrails.md', 'utf8');
+  assert.doesNotMatch(route, /router\.(post|put|patch|delete)\(/i);
+  assert.match(page, /<input[^>]*disabled=\{true\}/);
+  assert.match(page, /<button disabled/);
+  assert.match(guardrails, /No item is eligible/);
+  assert.match(guardrails, /host executor/);
+  assert.match(guardrails, /one-use permit/);
+  assert.match(guardrails, /active application image/);
+  assert.match(guardrails, /append-only audit receipt/);
+});
