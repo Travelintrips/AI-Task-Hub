@@ -44,12 +44,14 @@ permit=11111111-1111-4111-8111-111111111111
 "${PSQL[@]}" -Atc "SET ROLE vps_nonce_writer; INSERT INTO vps_storage_private.deletion_permit_nonces
 (nonce,permit_id,environment,preview_digest,resource_fingerprint,requester_subject,approver_subject,issued_at,expires_at)
 VALUES ('$nonce','$permit','CST-DEV',repeat('a',64),repeat('b',64),'requester','approver',now(),now()+interval '2 minutes')
-ON CONFLICT DO NOTHING RETURNING nonce" | grep -qx "$nonce"
+ON CONFLICT DO NOTHING"
 second="$("${PSQL[@]}" -Atc "SET ROLE vps_nonce_writer; INSERT INTO vps_storage_private.deletion_permit_nonces
 (nonce,permit_id,environment,preview_digest,resource_fingerprint,requester_subject,approver_subject,issued_at,expires_at)
 VALUES ('$nonce','$permit','CST-DEV',repeat('a',64),repeat('b',64),'requester','approver',now(),now()+interval '2 minutes')
-ON CONFLICT DO NOTHING RETURNING nonce")"
+ON CONFLICT DO NOTHING")"
 test -z "$second"
+count_after_duplicate="$("${PSQL[@]}" -Atc 'SELECT count(*) FROM vps_storage_private.deletion_permit_nonces')"
+test "$count_after_duplicate" = 1
 # Role cannot read, update or delete; insert is the only granted operation.
 if "${PSQL[@]}" -c "SET ROLE vps_nonce_writer; SELECT * FROM vps_storage_private.deletion_permit_nonces" >/dev/null 2>&1; then
   echo "unexpected SELECT privilege" >&2; exit 1
