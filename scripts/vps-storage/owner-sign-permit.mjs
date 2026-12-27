@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { open, readFile } from "node:fs/promises";
-import { createPrivateKey, sign } from "node:crypto";
+import { createPrivateKey, createPublicKey, createHash, sign } from "node:crypto";
 import { canonicalJson } from "./permit-verifier.mjs";
 
 const REQUIRED = [
@@ -53,3 +53,33 @@ export async function signVpsStoragePermitLocally(payload, privateKeyPath, {
     await handle.close();
   }
 }
+export async function readVpsStorageOwnerPublicKeyLocally(privateKeyPath, {
+  expectedOwnerUid = process.getuid?.(),
+} = {}) {
+  if (typeof privateKeyPath !== "string" || !privateKeyPath.startsWith("/")) {
+    throw new Error("absolute Owner-local key path required");
+  }
+  const handle = await open(privateKeyPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const st = await handle.stat();
+    if (!st.isFile() || st.nlink !== 1 ||
+        (expectedOwnerUid !== undefined && st.uid !== expectedOwnerUid) ||
+        (st.mode & 0o777) !== 0o600) {
+      throw new Error("Owner private key must be a single-link regular file owned by Owner with mode 0600");
+    }
+    const privateKey = createPrivateKey(await handle.readFile());
+    if (privateKey.asymmetricKeyType !== "ed25519") {
+      throw new Error("Owner key must be Ed25519");
+    }
+    const publicKey = createPublicKey(privateKey);
+    const der = publicKey.export({ type: "spki", format: "der" });
+    return Object.freeze({
+      algorithm: "Ed25519",
+      publicKeyPem: publicKey.export({ type: "spki", format: "pem" }),
+      fingerprintSha256: createHash("sha256").update(der).digest("hex"),
+    });
+  } finally {
+    await handle.close();
+  }
+}
+
