@@ -35,7 +35,7 @@ export async function loadVpsStorageTrustConfig(path, {
       st.uid !== expectedUid ||
       (expectedGid !== undefined && st.gid !== expectedGid) ||
       !allowedModes.includes(st.mode & 0o777) || st.size < 1 || st.size > 16384) {
-    throw new Error("trust config must be a root-owned single-link regular file with restrictive mode");
+    throw new Error("trust config must be a root-owned single-link regular file with mode 0400 or 0440");
   }
 
   const raw = JSON.parse(await readFile(path, "utf8"));
