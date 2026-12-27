@@ -129,3 +129,13 @@ test('durable nonce ledger is atomic and rollback-safe', () => {
   assert.match(migration, /FORCE ROW LEVEL SECURITY/);
   assert.match(migration, /REVOKE ALL/);
 });
+
+test('verified permit composition consumes durable nonce only after successful signature checks', () => {
+  const result = spawnSync('node', ['--test', 'scripts/vps-storage/verified-permit-consumption.test.mjs'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const source = readFileSync('scripts/vps-storage/verified-permit-consumption.mjs', 'utf8');
+  assert.match(source, /verifyDeletionPermit/);
+  assert.match(source, /consumeNonce\(claims\)/);
+  assert.match(source, /permit nonce already consumed/);
+  assert.doesNotMatch(source, /docker image rm|docker rmi|unlinkSync|rmdirSync|child_process/);
+});
