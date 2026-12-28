@@ -102,7 +102,7 @@ test("only verified Supabase Google exchange may mint limited application JWT cl
   assert.ok(google.includes("authSupabaseId: authUser.id"));
 });
 
-test("inventory rechecks active matching DEV account and remains GET-only", () => {
+test("inventory rechecks active matching DEV account; only synthetic Owner approval may POST", () => {
   const route = readFileSync("artifacts/api-server/src/routes/vps-storage.ts", "utf8");
   assert.ok(route.includes("hasRecentGoogleVerifiedVpsSession(req.user)"));
   const reader = readFileSync("artifacts/api-server/src/lib/vps-storage-readonly-db.ts", "utf8");
@@ -111,9 +111,13 @@ test("inventory rechecks active matching DEV account and remains GET-only", () =
   assert.ok(reader.includes("lower(btrim(email)) = $2::text"));
   assert.ok(reader.includes("COALESCE(company_id::text, '@NULL@') = $3::text"));
   assert.ok(reader.includes("BEGIN READ ONLY"));
-  for (const method of ["post", "put", "patch", "delete"]) {
-    assert.ok(!route.includes("router."+method+"("));
-  }
+  const mutatingRoutes = [...route.matchAll(/router\.(post|put|patch|delete)\(\s*["']([^"']+)["']/gi)]
+    .map((match) => ({ method: match[1].toLowerCase(), path: match[2] }));
+  assert.deepEqual(mutatingRoutes, [
+    { method: "post", path: "/system/vps-storage/owner-approval" },
+  ], "only the synthetic Owner approval receipt endpoint may POST; inventory and deletion remain non-mutating");
+  assert.ok(route.includes("resourceOperations: 0"));
+  assert.ok(route.includes("deletionEnabled: false"));
 });
 
 

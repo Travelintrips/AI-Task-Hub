@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 spec = importlib.util.spec_from_file_location("inventory", Path(__file__).with_name("inventory.py"))
 mod = importlib.util.module_from_spec(spec)
@@ -24,7 +25,7 @@ class InventoryTest(unittest.TestCase):
     def build(self, snap=None, approval=None, docker=None, measure=lambda path: "1.0 GiB"):
         return mod.build_inventory(audit() if snap is None else snap,
             {"approvedImages": []} if approval is None else approval, NOW, measure,
-            docker or (lambda: self.fail("Unexpected Docker call")))
+            docker or (lambda: self.fail("Unexpected Docker call")), fingerprint=lambda category, ident: "f" * 64)
 
     def test_audit_contract_no_implicit_docker_call(self):
         out = self.build()
@@ -33,6 +34,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(out["categories"][0]["items"], [])
         self.assertEqual(len(out["categories"][1]["items"]), 2)
         self.assertTrue(all(i["protected"] and i["sizeDisplay"] == "1.0 GiB" for i in out["categories"][1]["items"]))
+        self.assertTrue(all(i["resourceFingerprint"] == "f" * 64 for i in out["categories"][1]["items"]))
 
     def test_only_exact_approved_dev_image_and_all_protected(self):
         approval = {"approvedImages": [{"id": A, "reference": "dev/repo:v1"}]}
@@ -46,6 +48,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(images[0]["name"], "dev/repo:v1")
         self.assertTrue(images[0]["protected"])
         self.assertEqual(images[0]["sizeDisplay"], "1GB")
+        self.assertEqual(images[0]["resourceFingerprint"], "f" * 64)
 
     def test_bad_audit_rejected_before_any_measurement(self):
         cases = []
@@ -122,6 +125,39 @@ class InventoryTest(unittest.TestCase):
         items = mod.build_inventory(snap, {"approvedImages": []}, NOW, lambda p: "1 GiB", metadata=self.metadata(snap))["categories"][1]["items"]
         self.assertIn("PR #958", items[0]["reason"])
         self.assertIn("PR unknown", items[1]["reason"])
+
+    def test_resource_fingerprint_tracks_artifact_tree_metadata(self):
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            root = base / "release-a"
+            root.mkdir()
+            child = root / "payload.txt"
+            child.write_text("first")
+            with patch.object(mod, "ROOTS", (base,)):
+                first = mod.resource_fingerprint("dev-artifacts", str(root))
+                second = mod.resource_fingerprint("dev-artifacts", str(root))
+                self.assertEqual(first, second)
+                child.write_text("second-content")
+                third = mod.resource_fingerprint("dev-artifacts", str(root))
+                self.assertNotEqual(first, third)
+
+    def test_resource_fingerprint_records_symlink_without_following_it(self):
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            root = base / "release-a"
+            root.mkdir()
+            target = base / "target"
+            target.write_text("x")
+            link = root / "link"
+            link.symlink_to(target)
+            with patch.object(mod, "ROOTS", (base,)):
+                first = mod.resource_fingerprint("dev-artifacts", str(root))
+                link.unlink()
+                link.symlink_to(base / "other-target")
+                second = mod.resource_fingerprint("dev-artifacts", str(root))
+                self.assertNotEqual(first, second)
+            with self.assertRaises(ValueError):
+                mod.resource_fingerprint("unknown", "x")
 
     def test_producer_exact_sha_unique_pr_and_no_git(self):
         spec = importlib.util.spec_from_file_location("github_metadata", Path(__file__).with_name("github-metadata.py"))

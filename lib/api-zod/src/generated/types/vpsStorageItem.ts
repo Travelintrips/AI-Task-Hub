@@ -13,4 +13,9 @@ export interface VpsStorageItem {
   created: string;
   protected: boolean;
   reason: string;
+  /**
+     * Optional host-generated immutable resource snapshot fingerprint; absence means fingerprint unavailable.
+     * @pattern ^[a-f0-9]{64}$
+     */
+  resourceFingerprint?: string;
 }

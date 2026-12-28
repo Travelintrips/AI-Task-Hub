@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Print a DEV-only, read-only inventory; never authorize or perform cleanup."""
+import hashlib
 import json
 import os
 import re
@@ -116,7 +117,79 @@ def commit_metadata(path, commit, mapping):
     return "Commit: " + row["committedAt"], detail
 
 
-def artifact_items(audit, now, measure=display_size, metadata=None):
+def resource_fingerprint(category, ident):
+    """Bind a preview to an immutable image digest or a stable DEV artifact tree."""
+    if category == "docker-images":
+        if not isinstance(ident, str) or not SHA.fullmatch(ident):
+            raise ValueError("Invalid immutable image identity")
+        material = {"version": 1, "category": category, "resourceId": ident}
+    elif category == "dev-artifacts":
+        if not valid_artifact_path(ident):
+            raise ValueError("Invalid artifact identity")
+        root = Path(ident)
+        try:
+            root_stat = root.lstat()
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISDIR(root_stat.st_mode) or stat.S_ISLNK(root_stat.st_mode):
+            raise ValueError("Untrusted artifact root")
+        device = root_stat.st_dev
+        entries = []
+        pending = [root]
+        while pending:
+            directory = pending.pop()
+            with os.scandir(directory) as scan:
+                children = sorted(scan, key=lambda item: item.name)
+            for child in children:
+                current = Path(child.path)
+                before = child.stat(follow_symlinks=False)
+                if before.st_dev != device:
+                    raise ValueError("Artifact tree crosses filesystem boundary")
+                kind = ("directory" if stat.S_ISDIR(before.st_mode) else
+                        "file" if stat.S_ISREG(before.st_mode) else
+                        "symlink" if stat.S_ISLNK(before.st_mode) else "special")
+                rel = current.relative_to(root).as_posix()
+                entry = {"path": rel, "kind": kind, "device": before.st_dev, "inode": before.st_ino,
+                    "mode": stat.S_IMODE(before.st_mode), "owner": before.st_uid, "group": before.st_gid,
+                    "links": before.st_nlink, "size": before.st_size, "rdev": before.st_rdev,
+                    "mtimeNs": before.st_mtime_ns, "ctimeNs": before.st_ctime_ns}
+                if kind == "symlink":
+                    entry["linkTarget"] = os.readlink(current)
+                entries.append(entry)
+                after = current.lstat()
+                if (before.st_dev, before.st_ino, before.st_mode, before.st_uid, before.st_gid,
+                    before.st_nlink, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                    after.st_dev, after.st_ino, after.st_mode, after.st_uid, after.st_gid,
+                    after.st_nlink, after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                    raise ValueError("Artifact changed during fingerprint")
+                if stat.S_ISDIR(before.st_mode):
+                    pending.append(current)
+                if len(entries) > 50000:
+                    raise ValueError("Artifact tree exceeds fingerprint limit")
+        after_root = root.lstat()
+        if (root_stat.st_dev, root_stat.st_ino, root_stat.st_mode, root_stat.st_mtime_ns, root_stat.st_ctime_ns) != (
+            after_root.st_dev, after_root.st_ino, after_root.st_mode, after_root.st_mtime_ns, after_root.st_ctime_ns):
+            raise ValueError("Artifact root changed during fingerprint")
+        material = {"version": 1, "category": category, "resourceId": ident,
+            "root": {"device": root_stat.st_dev, "inode": root_stat.st_ino,
+                     "owner": root_stat.st_uid, "mode": stat.S_IMODE(root_stat.st_mode),
+                     "mtimeNs": root_stat.st_mtime_ns, "ctimeNs": root_stat.st_ctime_ns},
+            "entries": sorted(entries, key=lambda item: item["path"])}
+    else:
+        raise ValueError("Unsupported resource category")
+    encoded = json.dumps(material, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def safe_resource_fingerprint(category, ident, fingerprint=resource_fingerprint):
+    try:
+        value = fingerprint(category, ident)
+    except (OSError, ValueError, TypeError, UnicodeError):
+        return None
+    return value if isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) else None
+
+
+def artifact_items(audit, now, measure=display_size, metadata=None, fingerprint=resource_fingerprint):
     if not isinstance(audit, dict) or audit.get("mode") != "audit-only":
         raise ValueError("Audit-only input required")
     timestamp = datetime.fromisoformat(audit["time"])
@@ -142,9 +215,13 @@ def artifact_items(audit, now, measure=display_size, metadata=None):
     items = []
     for path, commit in validated:
         created, detail = commit_metadata(path, commit, mapping)
-        items.append({"id": str(path), "name": path.name, "sizeDisplay": measure(path),
-                      "created": created, "protected": True,
-                      "reason": "HOLD: deployment and Final ACK unverified | " + detail})
+        item = {"id": str(path), "name": path.name, "sizeDisplay": measure(path),
+                "created": created, "protected": True,
+                "reason": "HOLD: deployment and Final ACK unverified | " + detail}
+        resource_fp = safe_resource_fingerprint("dev-artifacts", str(path), fingerprint)
+        if isinstance(resource_fp, str) and re.fullmatch(r"[a-f0-9]{64}", resource_fp):
+            item["resourceFingerprint"] = resource_fp
+        items.append(item)
     return timestamp.isoformat(), items
 
 
@@ -203,9 +280,13 @@ def image_items(allowed, list_images=list_docker_images):
     return [found[ident] for ident in sorted(found)]
 
 
-def build_inventory(audit, image_approval, now=None, measure=display_size, list_images=list_docker_images, metadata=None):
-    timestamp, artifacts = artifact_items(audit, now or datetime.now(timezone.utc), measure, metadata)
+def build_inventory(audit, image_approval, now=None, measure=display_size, list_images=list_docker_images, metadata=None, fingerprint=resource_fingerprint):
+    timestamp, artifacts = artifact_items(audit, now or datetime.now(timezone.utc), measure, metadata, fingerprint)
     images = image_items(approved_images(image_approval), list_images)
+    for image in images:
+        resource_fp = safe_resource_fingerprint("docker-images", image["id"], fingerprint)
+        if resource_fp is not None:
+            image["resourceFingerprint"] = resource_fp
     return {"generatedAt": timestamp, "readOnly": True, "categories": [
         {"id": "docker-images", "title": "Docker Images (approved DEV only)", "items": images},
         {"id": "dev-artifacts", "title": "DEV Artifacts", "items": artifacts},

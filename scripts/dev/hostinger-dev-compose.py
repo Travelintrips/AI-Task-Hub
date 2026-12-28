@@ -189,6 +189,27 @@ VPS_MOUNTS = [
     for source,target in [(VPS_PUBLISHED,VPS_DEST),(VPS_CREDS,VPS_CRED_DEST)]
 ]
 VPS_BINDS = {(v["target"],v["source"],"bind",True) for v in VPS_MOUNTS}
+VPS_OWNER_FIELD = "vpsStorageOwnerApproval"
+VPS_OWNER_TRUST_SOURCE = "/etc/ai-task/vps-storage-deletion/runtime/trusted-keys.json"
+VPS_OWNER_TRUST_DIR = "/etc/ai-task/vps-storage-deletion/runtime"
+VPS_OWNER_RECEIPTS = "/var/lib/cst-dev-vps-storage-api-receipts"
+VPS_OWNER_TRUST_DEST = "/run/cst-dev-vps-storage-owner-trust"
+VPS_OWNER_RECEIPT_DEST = "/run/cst-dev-vps-storage-owner-receipts"
+VPS_OWNER_KEY_ID = "owner-vps-storage-dell-20261228"
+VPS_OWNER_FINGERPRINT = "3da1b60de429a6c3ebfccde90004b41dc87a5813505f580437ea26cc79de1233"
+VPS_OWNER_ENV = {
+    "VPS_STORAGE_OWNER_APPROVAL_ENABLED": "true",
+    "VPS_STORAGE_OWNER_TRUST_PATH": VPS_OWNER_TRUST_DEST + "/trusted-keys.json",
+    "VPS_STORAGE_OWNER_KEY_ID": VPS_OWNER_KEY_ID,
+    "VPS_STORAGE_OWNER_RECEIPT_DIR": VPS_OWNER_RECEIPT_DEST,
+}
+# `docker compose config --format json` omits an empty `bind: {}` object.
+# Compare the normalized effective mount shape, not the source YAML spelling.
+VPS_OWNER_MOUNTS = [
+    {"type":"bind","source":VPS_OWNER_TRUST_DIR,"target":VPS_OWNER_TRUST_DEST,"read_only":True},
+    {"type":"bind","source":VPS_OWNER_RECEIPTS,"target":VPS_OWNER_RECEIPT_DEST},
+]
+VPS_OWNER_BINDS = {(v["target"],v["source"],"bind",bool(v.get("read_only",False))) for v in VPS_OWNER_MOUNTS}
 
 
 class Hold(Exception):
@@ -269,7 +290,7 @@ def env(lines):
     return dict(line.split("=", 1) for line in lines)
 
 
-def check_shape(live, cfg, app, add_auth=False, vps_delta=0):
+def check_shape(live, cfg, app, add_auth=False, vps_delta=0, vps_owner_delta=0):
     mounts = {(v["Destination"], v["Source"], v["Type"], not v["RW"]) for v in live["Mounts"]}
     binds = {(v["target"], v["source"], v["type"], bool(v.get("read_only"))) for v in app["volumes"]}
     nets = {cfg["networks"][key]["name"] for key in app["networks"]}
@@ -277,13 +298,20 @@ def check_shape(live, cfg, app, add_auth=False, vps_delta=0):
              for p in items}
     wanted = {(str(p["target"])+"/"+p["protocol"], p["host_ip"], str(p["published"])) for p in app["ports"]}
     allowed = mounts | {AUTH_BIND} if add_auth else mounts
-    require(vps_delta in (-1, 0, 1) and not (vps_delta and add_auth), "VPS_SHAPE_DELTA")
+    require(vps_delta in (-1, 0, 1) and vps_owner_delta in (-1, 0, 1)
+            and not (vps_delta and add_auth) and not (vps_owner_delta and add_auth), "VPS_SHAPE_DELTA")
     if vps_delta == 1:
         require(not (mounts & VPS_BINDS), "VPS_PRIOR_MOUNTS")
         allowed |= VPS_BINDS
     elif vps_delta == -1:
         require(VPS_BINDS <= mounts, "VPS_PRIOR_MOUNTS")
         allowed -= VPS_BINDS
+    if vps_owner_delta == 1:
+        require(not (mounts & VPS_OWNER_BINDS), "VPS_OWNER_PRIOR_MOUNTS")
+        allowed |= VPS_OWNER_BINDS
+    elif vps_owner_delta == -1:
+        require(VPS_OWNER_BINDS <= mounts, "VPS_OWNER_PRIOR_MOUNTS")
+        allowed -= VPS_OWNER_BINDS
     require(binds == allowed and len(binds) == len(app["volumes"]), "MOUNTS")
     require(nets == set(live["NetworkSettings"]["Networks"]), "NETWORKS")
     require(ports == wanted, "PORTS")
@@ -370,12 +398,12 @@ def vps_related_mount(v):
         a,b=Path(a),Path(b)
         return a.is_relative_to(b) or b.is_relative_to(a)
     return any(intersects(v["source"], m["source"]) or intersects(v["target"],m["target"])
-               for m in VPS_MOUNTS)
+               for m in VPS_MOUNTS + VPS_OWNER_MOUNTS)
 
 
 def vps_scope(settings, app, spec):
-    actual = {k:v for k,v in settings.items() if k.startswith("VPS_STORAGE_")}
-    related = [v for v in app["volumes"] if vps_related_mount(v)]
+    actual = {k:v for k,v in settings.items() if k.startswith("VPS_STORAGE_") and not k.startswith("VPS_STORAGE_OWNER_")}
+    related = [v for v in app["volumes"] if any(v == mount for mount in VPS_MOUNTS)]
     if spec is None:
         require(not actual and not related, "VPS_UNAPPROVED_SCOPE")
         return
@@ -452,6 +480,85 @@ def vps_custody(spec):
     # The inventory inode may refresh atomically while the app is being built.
     # Only custody directory identity and exact credential files are pinned.
     return dirs,stamps
+
+
+def vps_owner_directory(path, expected):
+    p=Path(path)
+    for parent in p.parents:
+        st=parent.lstat()
+        require(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode & 0o022, "VPS_OWNER_DIRECTORY_PARENT")
+    st=p.lstat()
+    require(stat.S_ISDIR(st.st_mode) and (st.st_uid,st.st_gid,stat.S_IMODE(st.st_mode))==expected,
+            "VPS_OWNER_DIRECTORY_CUSTODY")
+    return (st.st_dev,st.st_ino,st.st_uid,st.st_gid,st.st_mode)
+
+
+def vps_owner_custody(spec):
+    require(isinstance(spec,dict) and set(spec)=={"kind","keyId","fingerprintSha256","trustConfigSha256","grantsDeletion"}
+            and spec["kind"]=="CST_DEV_VPS_STORAGE_OWNER_APPROVAL_V1"
+            and spec["keyId"]==VPS_OWNER_KEY_ID
+            and spec["fingerprintSha256"]==VPS_OWNER_FINGERPRINT
+            and re.fullmatch(r"[a-f0-9]{64}",spec["trustConfigSha256"] or "")
+            and spec["grantsDeletion"] is False,"VPS_OWNER_MANIFEST")
+    trust_dir=vps_owner_directory(Path(VPS_OWNER_TRUST_DIR),(0,1000,0o750))
+    receipt_dir=vps_owner_directory(Path(VPS_OWNER_RECEIPTS),(1000,1000,0o700))
+    require({p.name for p in Path(VPS_OWNER_TRUST_DIR).iterdir()}=={"trusted-keys.json"},
+            "VPS_OWNER_TRUST_DIRECTORY_CONTENT")
+    receipt_entries=list(Path(VPS_OWNER_RECEIPTS).iterdir())
+    require(len(receipt_entries)<=10000 and all(
+        stat.S_ISREG(p.lstat().st_mode) and p.lstat().st_uid==1000 and p.lstat().st_gid==1000
+        and p.lstat().st_nlink==1 and stat.S_IMODE(p.lstat().st_mode)==0o600
+        and p.lstat().st_size<=65536 for p in receipt_entries),"VPS_OWNER_RECEIPT_DIRECTORY_CONTENT")
+    raw,stamp=vps_read_owner_trust(Path(VPS_OWNER_TRUST_SOURCE))
+    require(digest(raw)==spec["trustConfigSha256"],"VPS_OWNER_TRUST_DIGEST")
+    try:
+        data=json.loads(raw)
+        require(data.get("version")==1 and data.get("environment")=="CST-DEV", "VPS_OWNER_TRUST_SCOPE")
+        keys=data["keys"]
+        entry=next(x for x in keys if x.get("keyId")==VPS_OWNER_KEY_ID)
+        proc=subprocess.run(("openssl","pkey","-pubin","-inform","PEM","-outform","DER"),
+                            input=entry["publicKeyPem"].encode(),stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL,timeout=5,check=True)
+        fingerprint=hashlib.sha256(proc.stdout).hexdigest()
+    except Exception:
+        raise Hold("VPS_OWNER_TRUST_INVALID") from None
+    require(fingerprint==VPS_OWNER_FINGERPRINT and entry.get("fingerprintSha256")==VPS_OWNER_FINGERPRINT,
+            "VPS_OWNER_FINGERPRINT")
+    require(trust_dir==vps_owner_directory(Path(VPS_OWNER_TRUST_DIR),(0,1000,0o750))
+            and receipt_dir==vps_owner_directory(Path(VPS_OWNER_RECEIPTS),(1000,1000,0o700))
+            and stamp==vps_read_owner_trust(Path(VPS_OWNER_TRUST_SOURCE))[1],"VPS_OWNER_CUSTODY_CHANGED")
+    return trust_dir,receipt_dir,stamp
+
+
+def vps_read_owner_trust(path):
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    try:
+        st=os.fstat(fd)
+        require(stat.S_ISREG(st.st_mode) and st.st_nlink==1
+                and (st.st_uid,st.st_gid,stat.S_IMODE(st.st_mode))==(0,1000,0o440)
+                and 0<st.st_size<=65536,"VPS_OWNER_TRUST_FILE_CUSTODY")
+        raw=os.read(fd,65537); end=os.fstat(fd)
+        sig=lambda x:(x.st_dev,x.st_ino,x.st_mode,x.st_uid,x.st_gid,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns)
+        require(len(raw)==st.st_size and sig(st)==sig(end),"VPS_OWNER_TRUST_FILE_CHANGED")
+        return raw,sig(st)
+    finally: os.close(fd)
+
+
+def vps_owner_scope(settings,app,spec):
+    actual={k:v for k,v in settings.items() if k.startswith("VPS_STORAGE_OWNER_")}
+    expected_sources={VPS_OWNER_TRUST_DIR,VPS_OWNER_RECEIPTS}
+    expected_targets={VPS_OWNER_TRUST_DEST,VPS_OWNER_RECEIPT_DEST}
+    related=[v for v in app["volumes"] if v.get("source") in expected_sources
+             or v.get("target") in expected_targets]
+    normalized=[(v.get("type"),v.get("source"),v.get("target"),bool(v.get("read_only",False)))
+                for v in related]
+    expected=[(v["type"],v["source"],v["target"],bool(v.get("read_only",False)))
+              for v in VPS_OWNER_MOUNTS]
+    if spec is None:
+        require(not actual and not related,"VPS_OWNER_UNAPPROVED_SCOPE"); return
+    require(actual==VPS_OWNER_ENV and normalized==expected,"VPS_OWNER_EXACT_ENV_OR_MOUNT")
+    require(settings.get("NODE_ENV")==settings.get("APP_ENV")=="development"
+            and settings.get(HOLD_MARKER)=="true","VPS_OWNER_DEV_ONLY")
 
 
 def digest(raw):
@@ -1224,7 +1331,7 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
                 and re.fullmatch(r"[a-f0-9]{64}", prior[field]),
                 "HOLD_LEGACY_AUTHORITY_TRANSITION")
         transition_stamp = verify_legacy_replacement_exclusion_backup(prior[field])
-    allowed_shapes = (keys, keys | {VPS_FIELD}, keys | {"job08Activation"},
+    allowed_shapes = (keys, keys | {VPS_FIELD}, keys | {VPS_FIELD,VPS_OWNER_FIELD}, keys | {"job08Activation"},
                       keys | {"b00106RefreshActivation"},
                       keys | {"b00106RefreshActivation", "b00106ConsumedContinuation"},
                       keys | {"b00106DisableOnly"},
@@ -1246,6 +1353,14 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
             and (authority_matches or transition_stamp is not None), "HOLD_MANIFEST_BINDING")
     if VPS_FIELD in data:
         validate_vps_manifest(data[VPS_FIELD])
+    require(VPS_OWNER_FIELD not in data or VPS_FIELD in data,"VPS_OWNER_REQUIRES_INVENTORY_LANE")
+    if VPS_OWNER_FIELD in data:
+        spec=data[VPS_OWNER_FIELD]
+        require(isinstance(spec,dict) and set(spec)=={"kind","keyId","fingerprintSha256","trustConfigSha256","grantsDeletion"}
+                and spec.get("kind")=="CST_DEV_VPS_STORAGE_OWNER_APPROVAL_V1"
+                and spec.get("keyId")==VPS_OWNER_KEY_ID and spec.get("fingerprintSha256")==VPS_OWNER_FINGERPRINT
+                and isinstance(spec.get("trustConfigSha256"),str) and re.fullmatch(r"[a-f0-9]{64}",spec["trustConfigSha256"])
+                and spec.get("grantsDeletion") is False,"VPS_OWNER_MANIFEST")
     if "b00106Generation3Runtime" in data:
         validate_g3_runtime_manifest(data["b00106Generation3Runtime"],data)
     if "b00106Generation3Observe" in data:
@@ -1408,7 +1523,9 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     old_manifest = None
     old_vps = None
     new_vps = manifest.get(VPS_FIELD)
+    new_vps_owner = manifest.get(VPS_OWNER_FIELD)
     require(new_vps is None or held, "VPS_PRIOR_HOLD_REQUIRED")
+    require(new_vps_owner is None or (held and new_vps is not None), "VPS_OWNER_PRIOR_HOLD_REQUIRED")
     new_g3_runtime = manifest.get("b00106Generation3Runtime")
     new_g3 = manifest.get("b00106Generation3Observe")
     old_authority_transition_stamp = None
@@ -1447,13 +1564,17 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
         old_g3 = old_manifest.get("b00106Generation3Observe")
         old_g3_runtime = old_manifest.get("b00106Generation3Runtime")
         old_vps = old_manifest.get(VPS_FIELD)
-        if old_vps is not None or new_vps is not None:
+        old_vps_owner = old_manifest.get(VPS_OWNER_FIELD)
+        if old_vps is not None or new_vps is not None or old_vps_owner is not None or new_vps_owner is not None:
             require(all(x is None for x in (old_spec,old_b00106,old_g3,old_g3_runtime,
                     old_manifest.get("b00106DisableOnly"),new_spec,new_b00106,new_g3,new_g3_runtime,new_disable,continuation)),
                     "VPS_EXCLUSIVE_HOLD_LANE")
             require(old_vps is None or new_vps is None or old_vps == new_vps,
                     "VPS_CREDENTIAL_CHANGE_REQUIRES_NEW_LANE")
+            require(old_vps_owner is None or new_vps_owner is None or old_vps_owner == new_vps_owner,
+                    "VPS_OWNER_TRUST_CHANGE_REQUIRES_NEW_LANE")
         vps_scope(before,old,old_vps)
+        vps_owner_scope(before,old,old_vps_owner)
         previous_overlay = old_path.with_name("compose-hold.yml")
         previous_overlay_stamp = protected_hold(previous_overlay)
         if running == expected:
@@ -1466,6 +1587,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
                               expected if before.get(B00106_SOURCE_MERGE) else None, running,
                               disable_only=new_disable is not None, g3_delta=g3_delta)
             vps_stamp=vps_custody(new_vps) if new_vps is not None else None
+            vps_owner_stamp=vps_owner_custody(new_vps_owner) if new_vps_owner is not None else None
             verify_hold_review(manifest, expected)
             if new_g3_runtime is not None:
                 verify_g3_runtime_review(manifest)
@@ -1476,12 +1598,15 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
                     and core == check_core_off() and stamp == protected_hold(path)
                     and previous_overlay_stamp == protected_hold(previous_overlay)
                     and (new_vps is None or vps_stamp==vps_custody(new_vps))
+                    and (new_vps_owner is None or vps_owner_stamp==vps_owner_custody(new_vps_owner))
                     and unchanged_replacement_exclusion_backup(old_authority_transition_stamp),
                     "HOLD_EVIDENCE_CHANGED")
             return ["CURRENT"]
         extra = extra[:-1]
     else:
         vps_scope(before,old,None)
+        vps_owner_scope(before,old,None)
+        old_vps_owner = None
         require(before.get(REVIEW+"MERGE") == running and running != expected,
                 "HOLD_PRIOR_BINDING")
         old_path = None
@@ -1499,11 +1624,12 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     new_extra = extra + [str(nxt)]
     cfg, new = compose(base + new_extra)
     vps_mount_delta=int(new_vps is not None)-int(old_vps is not None)
-    check_shape(live, cfg, new, vps_delta=vps_mount_delta)
-    ignore={"environment","image"}|({"volumes"} if vps_mount_delta else set())
+    vps_owner_mount_delta=int(new_vps_owner is not None)-int(old_vps_owner is not None)
+    check_shape(live, cfg, new, vps_delta=vps_mount_delta, vps_owner_delta=vps_owner_mount_delta)
+    ignore={"environment","image"}|({"volumes"} if (vps_mount_delta or vps_owner_mount_delta) else set())
     require({k:v for k,v in old.items() if k not in ignore} ==
             {k:v for k,v in new.items() if k not in ignore}, "HOLD_SERVICE_DRIFT")
-    if vps_mount_delta:
+    if vps_mount_delta or vps_owner_mount_delta:
         require([v for v in old["volumes"] if not vps_related_mount(v)] ==
                 [v for v in new["volumes"] if not vps_related_mount(v)], "VPS_UNRELATED_MOUNT_DRIFT")
     require(new["image"] == "ai-task-hub:dev-hold-" + expected[:12]
@@ -1519,14 +1645,17 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     target = {**defaults, **new["environment"]}
     require(auth_state(target, new), "HOLD_AUTH_REQUIRED")
     vps_scope(target,new,new_vps)
+    vps_owner_scope(target,new,new_vps_owner)
     vps_stamp=vps_custody(new_vps) if new_vps is not None else None
+    vps_owner_stamp=vps_owner_custody(new_vps_owner) if new_vps_owner is not None else None
     delta = job08_transition(before, target, old_spec, new_spec, running, expected, core)
     b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"], disable_only=new_disable is not None, continuation=continuation)
     disable_delta = b00106_disable_only_transition(before, target, new_disable, manifest, running, expected)
     g3_delta = g3_lane_transition(before, target, old_g3, new_g3, old_g3_runtime, new_g3_runtime, old_manifest, manifest, running, expected)
     validate_hold_env(before, target, delta, b00106_delta, expected, running,
                       disable_only=new_disable is not None, g3_delta=g3_delta,
-                      vps_delta=frozenset(VPS_ENV) if vps_mount_delta else frozenset())
+                      vps_delta=(frozenset(VPS_ENV) if vps_mount_delta else frozenset()) |
+                                (frozenset(VPS_OWNER_ENV) if vps_owner_mount_delta else frozenset()))
     require(authority == hold_authority(target), "HOLD_AUTHORITY_CHANGED")
     verify_hold_review(manifest, expected)
     if new_g3_runtime is not None:
@@ -1541,13 +1670,15 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
             and (old_path is None or old_stamp == protected_hold(old_path))
             and (previous_overlay is None or previous_overlay_stamp == protected_hold(previous_overlay))
             and (new_vps is None or vps_stamp==vps_custody(new_vps))
+            and (new_vps_owner is None or vps_owner_stamp==vps_owner_custody(new_vps_owner))
             and unchanged_replacement_exclusion_backup(old_authority_transition_stamp),
             "HOLD_EVIDENCE_CHANGED")
     ids = [protected(Path(f)) for f in extra]
     fingerprint = digest(json.dumps([ids, stamp, overlay_stamp, old_stamp, previous_overlay_stamp,
                                      old_authority_transition_stamp, keys, authority, core,
                                      sorted(disable_delta), *([sorted(g3_delta)] if g3_delta else []),
-                                     *([vps_stamp] if new_vps is not None else [])]).encode())
+                                     *([vps_stamp] if new_vps is not None else []),
+                                     *([vps_owner_stamp] if new_vps_owner is not None else [])]).encode())
     return ["PRESERVE "+live["Id"]+" "+new["image"]+" "+fingerprint, *new_extra]
 
 

@@ -19,7 +19,7 @@ function summarizeSizes(sizes: string[]): string {
 }
 
 export default function VpsStoragePage() {
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const allowed = isVpsStorageDevHost() && user?.role === "super_admin";
   // The generated client reuses the AuthProvider's trusted token getter.
   const { data, error, isFetching, refetch } = useGetVpsStorageInventory({
@@ -29,6 +29,10 @@ export default function VpsStoragePage() {
 
   // Preview selection is local UI state, never a deletion request or permit.
   const [preview, setPreview] = useState<{ snapshot: typeof data; keys: string[] } | null>(null);
+  const [approvalFile, setApprovalFile] = useState<File | null>(null);
+  const [approvalStatus, setApprovalStatus] = useState<string>("");
+  const [signingCommand, setSigningCommand] = useState<string>("");
+  const [approvalBusy, setApprovalBusy] = useState(false);
   const selected = allowed && data && !error && !isFetching && preview?.snapshot === data
     ? preview.keys : [];
   const previewItems = data?.categories.flatMap(group =>
@@ -36,6 +40,44 @@ export default function VpsStoragePage() {
       selected.includes(JSON.stringify([group.id, index])) ? [{ group, item, index }] : [],
     ),
   ) ?? [];
+
+  async function requestOwnerPayload() {
+    if (!token || previewItems.length !== 1) return;
+    const { group, item } = previewItems[0];
+    setApprovalBusy(true); setApprovalStatus("");
+    try {
+      const query = new URLSearchParams({ category: group.id, resourceId: item.id });
+      const response = await fetch(`/api/system/vps-storage/owner-approval-payload?${query}`, {
+        headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
+      });
+      const body = await response.json();
+      if (!response.ok || !body.payload) throw new Error(body.error || "Payload approval tidak tersedia");
+      const blob = new Blob([JSON.stringify(body.payload, null, 2) + "\n"], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a"); anchor.href = url; anchor.download = "vps-storage-owner-permit.json";
+      anchor.click(); URL.revokeObjectURL(url);
+      setSigningCommand(typeof body.signingCommand === "string" ? body.signingCommand : "");
+      setApprovalStatus("Payload dibuat. Tanda tangani secara lokal di DELL, lalu unggah envelope hasil tanda tangan. Private key tidak diunggah.");
+    } catch (error) { setApprovalStatus(error instanceof Error ? error.message : "Gagal membuat payload"); }
+    finally { setApprovalBusy(false); }
+  }
+
+  async function submitOwnerSignature() {
+    if (!token || !approvalFile) return;
+    setApprovalBusy(true); setApprovalStatus("");
+    try {
+      const envelope = JSON.parse(await approvalFile.text());
+      const response = await fetch("/api/system/vps-storage/owner-approval", {
+        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ envelope }), cache: "no-store",
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || "Persetujuan ditolak");
+      setApprovalStatus(`Approval sintetis PASS · ${body.receiptCount} receipt · operasi resource ${body.resourceOperations}`);
+      setApprovalFile(null);
+    } catch (error) { setApprovalStatus(error instanceof Error ? error.message : "Verifikasi signature gagal"); }
+    finally { setApprovalBusy(false); }
+  }
 
   function togglePreview(key: string) {
     if (!allowed || !data || error || isFetching) return;
@@ -87,6 +129,9 @@ export default function VpsStoragePage() {
               <div className="text-xs text-muted-foreground">
                 {item.reason}{item.created ? " · " + item.created : ""}
               </div>
+              <div className="text-xs text-muted-foreground font-mono break-all">
+                {(item as typeof item & { resourceFingerprint?: string }).resourceFingerprint ? `Fingerprint ${(item as typeof item & { resourceFingerprint?: string }).resourceFingerprint}` : "Fingerprint belum tersedia · tetap HOLD"}
+              </div>
             </div>
             <div className="shrink-0 flex flex-col items-end gap-2">
               <span className="text-sm font-medium">{item.sizeDisplay}</span>
@@ -114,10 +159,31 @@ export default function VpsStoragePage() {
               <div className="break-all font-medium">{group.id === "dev-artifacts" ? item.id.split("/").filter(Boolean).pop() || item.name : item.name}</div>
               <div className="text-xs text-muted-foreground">{group.title} · {item.sizeDisplay} · HOLD</div>
               <div className="text-xs text-muted-foreground">{item.reason}</div>
+              <div className="text-xs text-muted-foreground font-mono break-all">
+                {(item as typeof item & { resourceFingerprint?: string }).resourceFingerprint ? `Fingerprint ${(item as typeof item & { resourceFingerprint?: string }).resourceFingerprint}` : "Fingerprint belum tersedia · tidak dapat diajukan"}
+              </div>
             </li>)}
           </ul>
         </>}
-        <p className="text-xs text-muted-foreground">Preview berdasarkan snapshot inventaris, bukan keputusan kelayakan penghapusan.</p>
+        <div className="rounded border border-border p-3 space-y-2">
+          <strong className="text-sm">Persetujuan Owner (simulasi tanpa penghapusan)</strong>
+          <p className="text-xs text-muted-foreground">Pilih tepat satu item, buat payload, tanda tangani secara lokal di DELL menggunakan kunci Owner, lalu unggah envelope bertanda tangan. Private key tidak diunggah.</p>
+          <button type="button" disabled={previewItems.length !== 1 || approvalBusy || isFetching}
+            onClick={() => void requestOwnerPayload()} className="rounded border border-border px-3 py-2 text-xs disabled:opacity-50">
+            {approvalBusy ? "Memproses..." : "Buat payload tanda tangan Owner"}
+          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <input type="file" accept="application/json,.json" disabled={approvalBusy}
+              onChange={event => setApprovalFile(event.target.files?.[0] ?? null)} aria-label="Pilih envelope tanda tangan Owner" />
+            <button type="button" disabled={!approvalFile || approvalBusy}
+              onClick={() => void submitOwnerSignature()} className="rounded border border-border px-3 py-2 text-xs disabled:opacity-50">
+              Verifikasi approval & catat receipt
+            </button>
+          </div>
+          {approvalStatus && <p role="status" className="text-xs text-muted-foreground">{approvalStatus}</p>}
+          {signingCommand && <code className="block break-all rounded bg-muted p-2 text-xs">{signingCommand}</code>}
+        </div>
+        <p className="text-xs text-muted-foreground">Preview berdasarkan snapshot inventaris. Persetujuan ini hanya mencatat nonce dan receipt simulasi; tidak menghapus resource.</p>
       </section>
       <div className="flex justify-between items-center rounded border border-border p-4">
         <span>Penghapusan belum diotorisasi</span>

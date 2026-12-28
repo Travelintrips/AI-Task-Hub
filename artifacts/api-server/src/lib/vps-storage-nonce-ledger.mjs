@@ -26,6 +26,10 @@ export async function consumeVpsDeletionPermitNonce(
 
   await client.query("BEGIN");
   try {
+    // The API connects with its existing CST-DEV DB principal, then narrows
+    // this transaction to the dedicated INSERT-only nonce role. SET LOCAL
+    // guarantees the role resets automatically at COMMIT/ROLLBACK.
+    await client.query("SET LOCAL ROLE vps_storage_nonce_writer_dev");
     const result = await client.query(
       "INSERT INTO vps_storage_private.deletion_permit_nonces " +
       "(nonce, permit_id, environment, preview_digest, resource_fingerprint, " +

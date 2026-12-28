@@ -21,17 +21,26 @@ test('route is Super Admin and DEV-only, with explicit disabled-by-default flag'
   assert.match(route, /NODE_ENV !== "development"/);
   assert.match(route, /APP_ENV !== "development"/);
   assert.match(route, /VPS_STORAGE_INVENTORY_READONLY_ENABLED !== "true"/);
-  assert.doesNotMatch(route, /router\.(post|put|patch|delete)\(/i);
+  const mutatingRoutes = [...route.matchAll(/router\.(post|put|patch|delete)\(\s*["\x27]([^"\x27]+)["\x27]/gi)].map(match => ({ method: match[1].toLowerCase(), path: match[2] }));
+  assert.deepEqual(mutatingRoutes, [{ method: "post", path: "/system/vps-storage/owner-approval" }]);
+  assert.match(route, /resourceOperations: 0/);
+  assert.match(route, /deletionEnabled: false/);
+  assert.doesNotMatch(route, /docker\s*\.\s*(remove|prune)|child_process|spawn\(|execFile\(/i);
   assert.match(route, /GetVpsStorageInventoryResponse\.parse\(/);
+  assert.match(route, /resourceFingerprint/);
 });
 
 test('frontend uses current auth provider token and disables deletion', () => {
   const page = readFileSync('artifacts/ai-task-center/src/pages/vps-storage.tsx', 'utf8');
   assert.match(page, /useGetVpsStorageInventory\(/);
-  assert.doesNotMatch(page, /\bfetch\(/);
+  const frontendRequests = [...page.matchAll(/fetch\(\s*[`"\x27]([^`"\x27]+)/g)].map(match => match[1]);
+  assert.ok(frontendRequests.length >= 2);
+  assert.ok(frontendRequests.every(path => path.includes("/api/system/vps-storage/owner-approval")));
   assert.doesNotMatch(page, /type Inventory/);
   assert.match(page, /isVpsStorageDevHost\(/);
   assert.match(page, /<button disabled/);
+  assert.match(page, /Fingerprint belum tersedia/);
+  assert.match(page, /resourceFingerprint/);
   const layout = readFileSync('artifacts/ai-task-center/src/components/layout/app-layout.tsx', 'utf8');
   const app = readFileSync('artifacts/ai-task-center/src/App.tsx', 'utf8');
   assert.match(layout, /super_admin" && isVpsStorageDevHost\(/);
@@ -70,9 +79,13 @@ test('manual deletion remains fail-closed until separate host permit authority e
   const route = readFileSync('artifacts/api-server/src/routes/vps-storage.ts', 'utf8');
   const page = readFileSync('artifacts/ai-task-center/src/pages/vps-storage.tsx', 'utf8');
   const guardrails = readFileSync('docs/ops/vps-storage-manual-deletion-guardrails.md', 'utf8');
-  assert.doesNotMatch(route, /router\.(post|put|patch|delete)\(/i);
+  assert.deepEqual([...route.matchAll(/router\.(post|put|patch|delete)\(\s*["\x27]([^"\x27]+)["\x27]/gi)].map(match => ({ method: match[1].toLowerCase(), path: match[2] })), [{ method: "post", path: "/system/vps-storage/owner-approval" }]);
+  assert.match(route, /resourceOperations: 0/);
+  assert.match(route, /deletionEnabled: false/);
   assert.match(page, /<input[^>]*disabled=\{true\}/);
   assert.match(page, /<button disabled/);
+  assert.match(page, /Fingerprint belum tersedia/);
+  assert.match(page, /resourceFingerprint/);
   assert.match(guardrails, /No item is eligible/);
   assert.match(guardrails, /host executor/);
   assert.match(guardrails, /one-use permit/);
