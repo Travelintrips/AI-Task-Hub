@@ -1,0 +1,12 @@
+# CST-DEV only. Add this overlay only after the exact-head review and DEV release approval.
+# The default remains disabled; this file does not enable any deletion executor.
+services:
+  app:
+    environment:
+      VPS_STORAGE_OWNER_APPROVAL_ENABLED: "${VPS_STORAGE_OWNER_APPROVAL_ENABLED:-false}"
+      VPS_STORAGE_OWNER_TRUST_PATH: /run/cst-dev-vps-storage-owner-trust/trusted-keys.json
+      VPS_STORAGE_OWNER_KEY_ID: owner-vps-storage-dell-20261228
+      VPS_STORAGE_OWNER_RECEIPT_DIR: /run/cst-dev-vps-storage-owner-receipts
+    volumes:
+      - /etc/ai-task/vps-storage-deletion/runtime:/run/cst-dev-vps-storage-owner-trust:ro
+      - /var/lib/cst-dev-vps-storage-api-receipts:/run/cst-dev-vps-storage-owner-receipts
