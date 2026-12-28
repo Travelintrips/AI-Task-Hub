@@ -13,6 +13,15 @@ HEX_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 KEY_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
+def reject_duplicate_members(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON member")
+        result[key] = value
+    return result
+
+
 def load_trust_config(path=DEFAULT_TRUST_CONFIG, expected_uid=0):
     path = Path(path)
     if not path.is_absolute():
@@ -45,12 +54,12 @@ def load_trust_config(path=DEFAULT_TRUST_CONFIG, expected_uid=0):
             if total > 16384:
                 raise ValueError("trust config too large")
             chunks.append(chunk)
-        raw = json.loads(b"".join(chunks).decode("utf-8"))
+        raw = json.loads(b"".join(chunks).decode("utf-8"), object_pairs_hook=reject_duplicate_members)
     finally:
         os.close(fd)
 
     if (not isinstance(raw, dict) or set(raw) != {"version", "environment", "keys"}
-            or raw["version"] != 1 or raw["environment"] != "CST-DEV"
+            or type(raw["version"]) is not int or raw["version"] != 1 or raw["environment"] != "CST-DEV"
             or not isinstance(raw["keys"], list) or not 1 <= len(raw["keys"]) <= 8):
         raise ValueError("trust config schema or scope invalid")
     seen = set()
