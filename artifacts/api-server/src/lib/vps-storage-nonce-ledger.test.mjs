@@ -19,9 +19,10 @@ test("nonce consume uses one atomic insert and commits on first use", async () =
   const client={query:async(sql,params)=>{calls.push({sql,params}); if(sql.startsWith("INSERT")) return {rowCount:1,rows:[{nonce:params[0]}]}; return {rowCount:null,rows:[]};}};
   assert.equal(await consumeVpsDeletionPermitNonce(client,claims()),true);
   assert.equal(calls[0].sql,"BEGIN");
-  assert.match(calls[1].sql,/ON CONFLICT DO NOTHING/);
-  assert.doesNotMatch(calls[1].sql,/RETURNING/);
-  assert.equal(calls[2].sql,"COMMIT");
+  assert.equal(calls[1].sql,"SET LOCAL ROLE vps_storage_nonce_writer_dev");
+  assert.match(calls[2].sql,/ON CONFLICT DO NOTHING/);
+  assert.doesNotMatch(calls[2].sql,/RETURNING/);
+  assert.equal(calls[3].sql,"COMMIT");
 });
 
 test("duplicate nonce or permit ID is rejected without replay", async () => {
@@ -45,5 +46,5 @@ test("database failure rolls back transaction", async () => {
   const calls=[];
   const client={query:async(sql)=>{calls.push(sql);if(sql.startsWith("INSERT"))throw new Error("db unavailable");return {rowCount:null,rows:[]};}};
   await assert.rejects(consumeVpsDeletionPermitNonce(client,claims()),/db unavailable/);
-  assert.deepEqual(calls,["BEGIN",calls[1],"ROLLBACK"]);
+  assert.deepEqual(calls,["BEGIN","SET LOCAL ROLE vps_storage_nonce_writer_dev",calls[2],"ROLLBACK"]);
 });
