@@ -12,6 +12,12 @@ _protocol = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_protocol)
 response_for_bytes = _protocol.response_for_bytes
 encode_response = _protocol.encode_response
+_trust_path = Path(__file__).with_name('host-trust-config.py')
+_trust_spec = importlib.util.spec_from_file_location('host_trust_config', _trust_path)
+_trust = importlib.util.module_from_spec(_trust_spec)
+_trust_spec.loader.exec_module(_trust)
+load_trust_config = _trust.load_trust_config
+DEFAULT_TRUST_CONFIG = _trust.DEFAULT_TRUST_CONFIG
 
 MAX_RESPONSE_BYTES = 2048
 
@@ -54,13 +60,20 @@ def main():
     parser.add_argument('--socket-path', required=True)
     parser.add_argument('--allowed-uids', required=True)
     parser.add_argument('--socket-gid', type=int, default=0)
+    parser.add_argument('--trust-config-path', default=DEFAULT_TRUST_CONFIG)
     args = parser.parse_args()
     allowed = {int(x) for x in args.allowed_uids.split(',') if x}
     if not allowed or any(x < 0 for x in allowed):
         raise SystemExit('at least one non-negative allowed UID is required')
     if args.socket_gid < 0:
         raise SystemExit('socket GID must be non-negative')
-    serve(args.socket_path, allowed, socket_gid=args.socket_gid)
+    try:
+        trust = load_trust_config(args.trust_config_path)
+        trust_state = 'valid' if trust['environment'] == 'CST-DEV' else 'missing'
+    except Exception:
+        # Fail closed. Do not expose trust-file contents or parser details.
+        trust_state = 'missing'
+    serve(args.socket_path, allowed, trust_config_state=trust_state, socket_gid=args.socket_gid)
 
 if __name__ == '__main__':
     main()
