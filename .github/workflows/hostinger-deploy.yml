@@ -297,11 +297,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: development
+    permissions:
+      contents: read
+      id-token: write
     steps:
+      - name: Connect to private DEV tailnet
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:ci-deploy-dev
+          ping: 100.83.165.23
+
       - name: Configure SSH
         env:
           SSH_KEY: ${{ secrets.HOSTINGER_SSH_KEY }}
-          HOST: 72.61.210.205
+          HOST: 100.83.165.23
           PORT: '22'
         run: |
           set -euo pipefail
@@ -315,7 +326,7 @@ jobs:
 
       - name: Deploy development
         env:
-          HOST: 72.61.210.205
+          HOST: 100.83.165.23
           PORT: '22'
           USERNAME: root
           APP_ROOT: ${{ vars.HOSTINGER_APP_ROOT }}
