@@ -973,6 +973,68 @@ class Planner(unittest.TestCase):
         self.manifest["job08Activation"]={}
         with self.assertRaisesRegex(m.Hold,"HOLD_MANIFEST_BINDING"): self.run_plan()
 
+    def test_vps_owner_approval_adds_only_trust_ro_and_receipt_rw_mounts(self):
+        self.setup_vps_lane(active=True)
+        owner_spec={"kind":"CST_DEV_VPS_STORAGE_OWNER_APPROVAL_V1",
+            "keyId":m.VPS_OWNER_KEY_ID,"fingerprintSha256":m.VPS_OWNER_FINGERPRINT,
+            "trustConfigSha256":"c"*64,"grantsDeletion":False}
+        self.manifest[m.VPS_OWNER_FIELD]=copy.deepcopy(owner_spec)
+        self.app["environment"].update(m.VPS_OWNER_ENV)
+        self.app["volumes"].extend(copy.deepcopy(m.VPS_OWNER_MOUNTS))
+        self.mock(m,"vps_owner_custody",return_value=(("trust-dir",),("receipt-dir",),("trust-file",)))
+        result=self.run_plan()
+        self.assertEqual(result[1:],EXTRA+[self.hold_final])
+        self.assertEqual(self.app["environment"]["VPS_STORAGE_OWNER_APPROVAL_ENABLED"],"true")
+        self.assertEqual(self.app["environment"]["VPS_STORAGE_OWNER_KEY_ID"],m.VPS_OWNER_KEY_ID)
+        self.assertEqual(self.app["volumes"][-2:],m.VPS_OWNER_MOUNTS)
+        self.assertTrue(self.app["volumes"][-2]["read_only"])
+        self.assertFalse(self.app["volumes"][-1]["read_only"])
+        self.assertTrue(all(self.manifest[k] is False for k in ("grantsClaim","grantsExecution","grantsAck")))
+        self.assertFalse(self.manifest[m.VPS_OWNER_FIELD]["grantsDeletion"])
+
+    def test_vps_owner_custody_pins_public_key_and_api_owned_receipt_directory(self):
+        pem="-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAVHY1fq6RwdYE00KHCCzykAMjvHfmpM3/5ItbdKUy3mE=\n-----END PUBLIC KEY-----\n"
+        raw=json.dumps({"version":1,"environment":"CST-DEV","keys":[{
+            "keyId":m.VPS_OWNER_KEY_ID,"algorithm":"Ed25519","publicKeyPem":pem,
+            "fingerprintSha256":m.VPS_OWNER_FINGERPRINT}]}).encode()
+        spec={"kind":"CST_DEV_VPS_STORAGE_OWNER_APPROVAL_V1","keyId":m.VPS_OWNER_KEY_ID,
+            "fingerprintSha256":m.VPS_OWNER_FINGERPRINT,"trustConfigSha256":m.digest(raw),"grantsDeletion":False}
+        stamps={str(m.Path(m.VPS_OWNER_TRUST_DIR)):("trust-dir",),str(m.Path(m.VPS_OWNER_RECEIPTS)):("receipt-dir",)}
+        def fixture_iterdir(path):
+            if str(path)==m.VPS_OWNER_TRUST_DIR:
+                return iter([m.Path(m.VPS_OWNER_TRUST_SOURCE)])
+            if str(path)==m.VPS_OWNER_RECEIPTS:
+                return iter([])
+            raise AssertionError("unexpected directory enumeration: "+str(path))
+        with patch.object(m,"vps_owner_directory",side_effect=lambda p,expected:stamps[str(p)]), \
+             patch.object(m,"vps_read_owner_trust",return_value=(raw,("trust-file",))), \
+             patch.object(m.Path,"iterdir",autospec=True,side_effect=fixture_iterdir):
+            result=m.vps_owner_custody(spec)
+            self.assertEqual(result,(("trust-dir",),("receipt-dir",),("trust-file",)))
+        spec["trustConfigSha256"]="0"*64
+        with patch.object(m,"vps_owner_directory",side_effect=lambda p,expected:stamps[str(p)]), \
+             patch.object(m,"vps_read_owner_trust",return_value=(raw,("trust-file",))), \
+             patch.object(m.Path,"iterdir",autospec=True,side_effect=fixture_iterdir):
+            with self.assertRaisesRegex(m.Hold,"VPS_OWNER_TRUST_DIGEST"): m.vps_owner_custody(spec)
+
+    def test_vps_owner_scope_rejects_unpinned_flag_mount_or_trust(self):
+        self.setup_vps_lane(active=True)
+        owner_spec={"kind":"CST_DEV_VPS_STORAGE_OWNER_APPROVAL_V1",
+            "keyId":m.VPS_OWNER_KEY_ID,"fingerprintSha256":m.VPS_OWNER_FINGERPRINT,
+            "trustConfigSha256":"c"*64,"grantsDeletion":False}
+        self.manifest[m.VPS_OWNER_FIELD]=copy.deepcopy(owner_spec)
+        self.app["environment"].update(m.VPS_OWNER_ENV)
+        self.app["volumes"].extend(copy.deepcopy(m.VPS_OWNER_MOUNTS))
+        self.mock(m,"vps_owner_custody",return_value=(("trust-dir",),("receipt-dir",),("trust-file",)))
+        self.app["environment"]["VPS_STORAGE_OWNER_APPROVAL_ENABLED"]="false"
+        with self.assertRaisesRegex(m.Hold,"VPS_OWNER_EXACT_ENV_OR_MOUNT"): self.run_plan()
+        self.app["environment"].update(m.VPS_OWNER_ENV)
+        self.app["volumes"][-1]["read_only"]=True
+        with self.assertRaisesRegex(m.Hold,"MOUNTS"): self.run_plan()
+        self.app["volumes"][-1]["read_only"]=False
+        self.manifest[m.VPS_OWNER_FIELD]["grantsDeletion"]=True
+        with self.assertRaisesRegex(m.Hold,"VPS_OWNER_MANIFEST"): self.run_plan()
+
     def test_vps_forward_release_keeps_exact_prior_scope(self):
         self.setup_vps_lane(active=True)
         self.run_plan()
