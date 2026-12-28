@@ -301,13 +301,24 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - name: Connect to private DEV tailnet
-        uses: tailscale/github-action@v4
+      - name: Verify workload identity configuration is present
+        env:
+          CLIENT_ID: ${{ vars.TS_OAUTH_CLIENT_ID }}
+          AUDIENCE: ${{ vars.TS_AUDIENCE }}
+        run: |
+          set -euo pipefail
+          test -n "$CLIENT_ID"
+          test -n "$AUDIENCE"
+          test "$AUDIENCE" = "api.tailscale.com/$CLIENT_ID"
+      - name: Join authorized DEV tailnet using workload identity
+        uses: tailscale/github-action@53acf823325fe9ca47f4cdaa951f90b4b0de5bb9 # v4.1.1
         with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          audience: ${{ secrets.TS_AUDIENCE }}
-          tags: tag:ci-deploy-dev
-          ping: 100.83.165.23
+          oauth-client-id: ${{ vars.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:github-dev
+          timeout: 45s
+          retry: 2
+          use-cache: 'false'
 
       - name: Configure SSH
         env:
@@ -322,7 +333,9 @@ jobs:
           install -m 0700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_hostinger
           chmod 0600 ~/.ssh/id_hostinger
-          touch ~/.ssh/known_hosts
+          printf '%s\n' '100.83.165.23 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIANAucXYqXBNbDA13O5OPPiy2zgGbGb6aV761sqn15Jd' > ~/.ssh/known_hosts
+          chmod 0600 ~/.ssh/known_hosts
+          test "$(ssh-keygen -lf ~/.ssh/known_hosts | awk '{print $2}')" = "SHA256:JwJ2yJtDrk5W3ptIfWGIxPHytDEaoHfPZ8WW/5ikUHc"
 
       - name: Deploy development
         env:
@@ -337,7 +350,7 @@ jobs:
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid expected DEV release SHA"; exit 1; }
           REMOTE_ROOT="${APP_ROOT:-/root/apps/ai-task/development}"
           ssh -i ~/.ssh/id_hostinger -p "$PORT" \
-            -o StrictHostKeyChecking=accept-new \
+            -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile=~/.ssh/known_hosts \
             -o ConnectTimeout=20 \
             -o ConnectionAttempts=3 \
