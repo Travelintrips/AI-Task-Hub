@@ -8,7 +8,7 @@
 export async function consumeVpsDeletionPermitNonce(
   client,
   claims,
-): Promise<boolean> {
+) {
   if (claims.environment !== "CST-DEV" ||
       claims.requesterSubject === claims.approverSubject ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(claims.nonce) ||
