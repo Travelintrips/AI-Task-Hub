@@ -2,8 +2,8 @@
 Description=CST DEV VPS Storage status-only Unix socket (candidate)
 Documentation=https://github.com/Travelintrips/AI-Task-Hub
 After=local-fs.target
-ConditionFileIsExecutable=/usr/bin/python3
-ConditionFileIsExecutable=/usr/local/lib/cst-dev-vps-storage-status/host-status-server.py
+ConditionPathIsExecutable=/usr/bin/python3
+ConditionPathIsExecutable=/usr/local/lib/cst-dev-vps-storage-status/host-status-server.py
 
 [Service]
 Type=simple
