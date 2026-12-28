@@ -1037,6 +1037,20 @@ class Planner(unittest.TestCase):
              patch.object(m.Path,"iterdir",autospec=True,side_effect=fixture_iterdir):
             with self.assertRaisesRegex(m.Hold,"VPS_OWNER_TRUST_DIGEST"): m.vps_owner_custody(spec)
 
+    def test_vps_owner_release_pins_build_context_to_exact_checkout(self):
+        old={"build":{"context":"/root/apps/ai-task/development","dockerfile":"Dockerfile","args":{"AI_TASK_DEV_BUILD_SHA":"old"}}}
+        expected_root=str(m.Path(m.__file__).resolve().parents[2])
+        new={"build":{"context":expected_root,"dockerfile":"Dockerfile","args":{"AI_TASK_DEV_BUILD_SHA":"old"}}}
+        self.assertTrue(m.vps_owner_build_context_transition(old,new,{"grantsDeletion":False}))
+        wrong={"build":{"context":"/tmp/unreviewed-source","dockerfile":"Dockerfile","args":{"AI_TASK_DEV_BUILD_SHA":"old"}}}
+        with self.assertRaisesRegex(m.Hold,"VPS_OWNER_BUILD_CONTEXT"):
+            m.vps_owner_build_context_transition(old,wrong,{"grantsDeletion":False})
+        changed={"build":{"context":expected_root,"dockerfile":"Other.Dockerfile","args":{"AI_TASK_DEV_BUILD_SHA":"old"}}}
+        with self.assertRaisesRegex(m.Hold,"VPS_OWNER_BUILD_CONTEXT"):
+            m.vps_owner_build_context_transition(old,changed,{"grantsDeletion":False})
+        with self.assertRaisesRegex(m.Hold,"VPS_OWNER_BUILD_CONTEXT"):
+            m.vps_owner_build_context_transition(old,new,None)
+
     def test_vps_owner_scope_rejects_unpinned_flag_mount_or_trust(self):
         self.setup_vps_lane(active=True)
         owner_spec={"kind":"CST_DEV_VPS_STORAGE_OWNER_APPROVAL_V1",

@@ -561,6 +561,20 @@ def vps_owner_scope(settings,app,spec):
             and settings.get(HOLD_MARKER)=="true","VPS_OWNER_DEV_ONLY")
 
 
+def vps_owner_build_context_transition(old, new, owner_spec):
+    old_build=old.get("build")
+    new_build=new.get("build")
+    if old_build==new_build:
+        return False
+    expected_root=str(Path(__file__).resolve().parents[2])
+    expected=dict(old_build) if isinstance(old_build,dict) else None
+    if expected is not None:
+        expected["context"]=expected_root
+    require(owner_spec is not None and expected is not None and new_build==expected,
+            "VPS_OWNER_BUILD_CONTEXT")
+    return True
+
+
 def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
@@ -1626,7 +1640,8 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     vps_mount_delta=int(new_vps is not None)-int(old_vps is not None)
     vps_owner_mount_delta=int(new_vps_owner is not None)-int(old_vps_owner is not None)
     check_shape(live, cfg, new, vps_delta=vps_mount_delta, vps_owner_delta=vps_owner_mount_delta)
-    ignore={"environment","image"}|({"volumes"} if (vps_mount_delta or vps_owner_mount_delta) else set())
+    build_context_delta=vps_owner_build_context_transition(old,new,new_vps_owner)
+    ignore={"environment","image"}|({"volumes"} if (vps_mount_delta or vps_owner_mount_delta) else set()) | ({"build"} if build_context_delta else set())
     require({k:v for k,v in old.items() if k not in ignore} ==
             {k:v for k,v in new.items() if k not in ignore}, "HOLD_SERVICE_DRIFT")
     if vps_mount_delta or vps_owner_mount_delta:
