@@ -988,9 +988,21 @@ class Planner(unittest.TestCase):
         self.assertEqual(self.app["environment"]["VPS_STORAGE_OWNER_KEY_ID"],m.VPS_OWNER_KEY_ID)
         self.assertEqual(self.app["volumes"][-2:],m.VPS_OWNER_MOUNTS)
         self.assertTrue(self.app["volumes"][-2]["read_only"])
-        self.assertFalse(self.app["volumes"][-1]["read_only"])
+        self.assertFalse(self.app["volumes"][-1].get("read_only",False))
         self.assertTrue(all(self.manifest[k] is False for k in ("grantsClaim","grantsExecution","grantsAck")))
         self.assertFalse(self.manifest[m.VPS_OWNER_FIELD]["grantsDeletion"])
+
+    def test_vps_owner_scope_accepts_compose_normalized_mounts_exactly(self):
+        settings={**m.VPS_OWNER_ENV,"NODE_ENV":"development","APP_ENV":"development",m.HOLD_MARKER:"true"}
+        # This is the exact shape emitted by `docker compose config --format json`.
+        app={"volumes":[
+            {"type":"bind","source":m.VPS_OWNER_TRUST_DIR,"target":m.VPS_OWNER_TRUST_DEST,"read_only":True},
+            {"type":"bind","source":m.VPS_OWNER_RECEIPTS,"target":m.VPS_OWNER_RECEIPT_DEST},
+        ]}
+        m.vps_owner_scope(settings,app,{"grantsDeletion":False})
+        app["volumes"][1]["read_only"]=True
+        with self.assertRaisesRegex(m.Hold,"VPS_OWNER_EXACT_ENV_OR_MOUNT"):
+            m.vps_owner_scope(settings,app,{"grantsDeletion":False})
 
     def test_vps_owner_custody_pins_public_key_and_api_owned_receipt_directory(self):
         pem="-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAVHY1fq6RwdYE00KHCCzykAMjvHfmpM3/5ItbdKUy3mE=\n-----END PUBLIC KEY-----\n"
