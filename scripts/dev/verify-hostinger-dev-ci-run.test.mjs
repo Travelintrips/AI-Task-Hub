@@ -199,32 +199,54 @@ test('waits for the real full run rather than trusting earlier lightweight green
   assert.equal(slept, 2);
 });
 
-test('Hostinger DEV deployment must preserve exact SHA across both git fetches', async () => {
+// The request-only design intentionally removes the first remote git fetch.
+// Pin the complete request job, not just a few positive keywords: any new
+// command, permission, credential, target, or inherited action must fail.
+const requestOnlyContract = "    name: CST-DEV release request (HOLD, no deployment)\n    needs: [verify, dev-ci-release-gate]\n    if: >-\n      needs.verify.result == 'success' &&\n      needs.dev-ci-release-gate.result == 'success' &&\n      github.ref == 'refs/heads/develop' &&\n      github.repository == 'Travelintrips/AI-Task-Hub' &&\n      ((github.event_name == 'workflow_dispatch' && inputs.target == 'development') ||\n       (github.event_name == 'push' && vars.HOSTINGER_AUTO_DEPLOY == 'true'))\n    runs-on: ubuntu-latest\n    timeout-minutes: 2\n    environment: development\n    permissions: {}\n    steps:\n      - name: Record non-authorizing exact-SHA release request\n        env:\n          EXPECTED_SHA: ${{ github.sha }}\n        run: |\n          set -euo pipefail\n          [[ \"$EXPECTED_SHA\" =~ ^[0-9a-f]{40}$ ]] || { echo \"::error::Invalid expected DEV release SHA\"; exit 1; }\n          printf '%s\\n' \"CST_DEV_RELEASE_REQUEST_ONLY: $EXPECTED_SHA\"\n          printf '%s\\n' \"No deployment, SSH authentication, manifest provisioning, claim, execution or ACK authority.\"\n          printf '%s\\n' \"Independent Owner decision, custodian and official host planner remain required.\"\n          {\n            printf '## CST-DEV release request only (HOLD)\\n\\n'\n            printf 'Exact merge SHA: `%s`\\n\\n' \"$EXPECTED_SHA\"\n            printf '%s\\n' 'CI gate passed. No deployment or authorization was performed.'\n            printf '%s\\n' 'Do not treat this job as runtime health or recovery evidence.'\n          } >> \"$GITHUB_STEP_SUMMARY\"";
+
+function assertRequestOnlyWorkflow(workflow) {
+  const jobs = workflow.split('\njobs:\n')[1];
+  assert.ok(jobs, 'missing jobs');
+  assert.deepEqual([...jobs.matchAll(/^  ([a-z][a-z0-9-]*):$/gm)].map(m=>m[1]),
+    ['verify','deploy-production','dev-ci-release-gate','request-development-release','test-development-connectivity'],
+    'unexpected job or legacy root deployment');
+  const request = jobs.split('  request-development-release:\n')[1]
+    .split('\n  # Manual transport diagnostic')[0].trimEnd();
+  assert.equal(request, requestOnlyContract, 'request-only boundary changed');
+  const gate = jobs.split('  dev-ci-release-gate:\n')[1].split('\n  # CI is an evidence producer')[0];
+  assert.match(gate, /permissions:\n      contents: read\n      actions: read/);
+  assert.match(gate, /node scripts\/dev\/verify-hostinger-dev-ci-run\.mjs/);
+  assert.match(gate, /node --test scripts\/dev\/verify-hostinger-dev-ci-run\.test\.mjs/);
+  assert.match(gate, /bash scripts\/dev\/test-hostinger-dev-sha-pin-isolated\.sh/);
+  const production = jobs.split('  deploy-production:\n')[1].split('\n  dev-ci-release-gate:\n')[0];
+  assert.doesNotMatch(production, /EXPECTED_SHA|AI_TASK_DEV_EXPECTED_SHA|dev-ci-release-gate/);
+}
+
+test('Hostinger DEV request is exact-SHA and inert; old remote root deploy must be absent', async () => {
   const workflow = await readFile(
     new URL('../../.github/workflows/hostinger-deploy.yml', import.meta.url), 'utf8'
   );
+  assertRequestOnlyWorkflow(workflow);
+  // Synthetic mutations prove the contract refuses a regression, not merely
+  // accepts the new name. No remote commands or credentials are used.
+  for (const mutated of [
+    workflow.replace('  request-development-release:', '  deploy-development:'),
+    workflow.replace('permissions: {}', 'permissions: { id-token: write }'),
+    workflow.replace("github.ref == 'refs/heads/develop'", "github.ref == 'refs/heads/main'"),
+    workflow.replace('needs: [verify, dev-ci-release-gate]', 'needs: [verify]'),
+    workflow.replace('EXPECTED_SHA: ${{ github.sha }}', 'EXPECTED_SHA: caller-input'),
+    workflow.replace('          set -euo pipefail\n          [[ "$EXPECTED_SHA"', '          set -euo pipefail\n          ssh root@invalid.example\n          [[ "$EXPECTED_SHA"'),
+    workflow + '\n  unexpected-release:\n    runs-on: ubuntu-latest\n',
+  ]) {
+    assert.notEqual(mutated, workflow, 'fixture did not change the workflow');
+    assert.throws(()=>assertRequestOnlyWorkflow(mutated));
+  }
+});
+
+test('Official custodian DEV deployment must preserve exact SHA and reject dirty checkout', async () => {
   const deploy = await readFile(
     new URL('../../deploy/hostinger/deploy.sh', import.meta.url), 'utf8'
   );
-  const development = workflow.split('\n  deploy-development:\n')[1];
-  const production = workflow.split('\n  deploy-production:\n')[1]
-    .split('\n  dev-ci-release-gate:\n')[0];
-  assert.ok(development, 'missing development deploy job');
-  assert.ok(production, 'missing production deploy job');
-  assert.match(development, /needs: \[verify, dev-ci-release-gate\]/);
-  assert.match(development, /EXPECTED_SHA: \$\{\{ github\.sha \}\}/);
-  assert.match(development, /DEV_RELEASE_SHA_CHANGED/);
-  assert.match(development, /DEV_RELEASE_DIRTY_WORKTREE_BLOCKED/);
-  const statusGuardIndex = development.indexOf('git status --porcelain=v1 --untracked-files=all');
-  const checkoutIndex = development.indexOf('git checkout -B develop origin/develop');
-  const resetIndex = development.indexOf('git reset --hard');
-  assert.ok(
-    statusGuardIndex !== -1 && statusGuardIndex < checkoutIndex && checkoutIndex < resetIndex,
-    'DEV dirty worktree guard must run before destructive checkout/reset'
-  );
-  assert.match(development, /DEV_RELEASE_HEAD_MISMATCH/);
-  assert.match(development, /AI_TASK_DEV_EXPECTED_SHA=/);
-  assert.match(development, /git reset --hard/);
   assert.match(deploy, /DEV_RELEASE_DIRTY_WORKTREE_BLOCKED/);
   const directGuardIndex = deploy.indexOf('git status --porcelain=v1 --untracked-files=all');
   const directCheckoutIndex = deploy.indexOf('git checkout -B "$BRANCH" "origin/$BRANCH"');
@@ -238,5 +260,4 @@ test('Hostinger DEV deployment must preserve exact SHA across both git fetches',
   assert.match(deploy, /AI_TASK_DEV_EXPECTED_SHA:-/);
   assert.match(deploy, /DEV_RELEASE_SHA_CHANGED_DURING_DEPLOY/);
   assert.match(deploy, /DEV_RELEASE_HEAD_MISMATCH_AFTER_CHECKOUT/);
-  assert.doesNotMatch(production, /EXPECTED_SHA|AI_TASK_DEV_EXPECTED_SHA|dev-ci-release-gate/);
 });
