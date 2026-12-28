@@ -124,11 +124,15 @@ test("PROD scope and replay are rejected", async () => {
     const payload = { ...f.payload, environment: "PROD" };
     const { privateKey } = generateKeyPairSync("ed25519");
     const invalid = { payload, signature: sign(null, Buffer.from(canonicalJson(payload)), privateKey).toString("base64url") };
+    let rejectedNonceCalls = 0;
     await assert.rejects(executeVerifiedSyntheticVpsOperation(invalid, {
       trustConfigPath: f.trustConfigPath, receiptDir: f.receiptDir, store: f.store,
       expectedPreviewDigest: f.payload.previewDigest, expectedUid: process.getuid(), nowMs: NOW,
-      consumeNonce: async () => true,
-    }), /scope|environment/);
+      consumeNonce: async () => { rejectedNonceCalls++; return true; },
+    }), /single-operation CST-DEV permit required/);
+    assert.equal(rejectedNonceCalls, 0);
+    assert.equal(await f.store.exists("docker-images", f.payload.resourceId), true);
+    assert.equal((await readdir(f.receiptDir)).length, 0);
     let consumed = 0;
     const opts = {
       trustConfigPath: f.trustConfigPath, receiptDir: f.receiptDir, store: f.store,
@@ -136,6 +140,11 @@ test("PROD scope and replay are rejected", async () => {
       consumeNonce: async () => { consumed++; return consumed === 1; },
     };
     await executeVerifiedSyntheticVpsOperation(f.envelope, opts);
-    await assert.rejects(executeVerifiedSyntheticVpsOperation(f.envelope, opts), /missing|fingerprint|consumed|replay/);
+    // Restore only the in-memory synthetic image so replay reaches the nonce check.
+    f.store.addImage(f.payload.resourceId);
+    await assert.rejects(executeVerifiedSyntheticVpsOperation(f.envelope, opts), /permit nonce already consumed or ledger unavailable/);
+    assert.equal(consumed, 2);
+    assert.equal(await f.store.exists("docker-images", f.payload.resourceId), true);
+    assert.equal((await readdir(f.receiptDir)).length, 2);
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
