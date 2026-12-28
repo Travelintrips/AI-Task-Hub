@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 function canonical(value) {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -28,10 +28,24 @@ export function vpsStorageApprovalPreviewDigest(inventory, categoryId, resourceI
 }
 
 
-export function isVpsStorageApprovalActorBound(payload, { userId, email, expectedKeyId }) {
-  return Boolean(payload && typeof payload === "object" &&
-    payload.requesterSubject === `vps-storage-panel:${userId}` &&
-    payload.approverSubject === email &&
-    payload.keyId === expectedKeyId &&
-    payload.environment === "CST-DEV" && payload.maxOperations === 1);
+/** Creates a short-lived, single-use confirmation claim for an authenticated DEV Owner. */
+export function createVpsStorageOwnerConfirmationClaims({
+  userId, email, category, resourceId, resourceFingerprint, previewDigest, nowMs = Date.now(),
+}) {
+  if ((typeof userId !== "string" && typeof userId !== "number") || !String(userId) ||
+      typeof email !== "string" || !email.includes("@") ||
+      !["docker-images", "dev-artifacts"].includes(category) ||
+      typeof resourceId !== "string" || !resourceId || resourceId.length > 160 ||
+      typeof resourceFingerprint !== "string" || !/^[a-f0-9]{64}$/.test(resourceFingerprint) ||
+      typeof previewDigest !== "string" || !/^[a-f0-9]{64}$/.test(previewDigest) ||
+      !Number.isFinite(nowMs)) throw new Error("invalid Owner confirmation scope");
+  const issuedAt = new Date(nowMs).toISOString();
+  return Object.freeze({
+    version: 1, environment: "CST-DEV", permitId: randomUUID(), nonce: randomUUID(),
+    keyId: "owner-session-confirmation", category, resourceId, resourceFingerprint, previewDigest,
+    requesterSubject: `vps-storage-panel:${userId}`, approverSubject: email,
+    approvalReference: `vps-storage-owner-confirmation:${randomUUID()}`,
+    reason: "Authenticated Owner confirmation; synthetic no-op receipt only.",
+    issuedAt, expiresAt: new Date(nowMs + 4 * 60_000).toISOString(), maxOperations: 1,
+  });
 }

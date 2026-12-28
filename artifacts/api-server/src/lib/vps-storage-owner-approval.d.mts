@@ -2,4 +2,7 @@ export function vpsStorageApprovalPreviewDigest(inventory: Record<string, any>, 
   previewDigest: string; resourceFingerprint: string; category: string; resourceId: string;
 };
 
-export function isVpsStorageApprovalActorBound(payload: Record<string, any>, options: { userId: string | number; email: string; expectedKeyId: string }): boolean;
+export function createVpsStorageOwnerConfirmationClaims(options: {
+  userId: string | number; email: string; category: string; resourceId: string;
+  resourceFingerprint: string; previewDigest: string; nowMs?: number;
+}): Record<string, any>;
