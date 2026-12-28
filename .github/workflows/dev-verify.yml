@@ -144,6 +144,8 @@ jobs:
         run: python3 -B scripts/dev/b00104-boot-admission/test_boot_admission.py
       - name: Verify DEV VPS inventory is read-only and scoped
         run: node --test scripts/dev/vps-storage-readonly.test.mjs
+      - name: Verify VPS Storage synthetic executor PROD denial and nonce replay
+        run: node --test scripts/vps-storage/owner-synthetic-executor.test.mjs
       - name: Verify VPS Storage nonce ledger constraints on disposable PostgreSQL 17
         run: bash scripts/dev/test-vps-storage-nonce-ledger-pg17.sh
       - name: Verify DEV VPS inventory publisher and stale image behavior
