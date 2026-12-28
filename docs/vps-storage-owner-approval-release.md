@@ -44,3 +44,13 @@ fingerprint or file digest changes require a separate reviewed lane. The
 planner rechecks custody before and after the image build and pins the result
 in its release fingerprint. Existing workers, B001-06/B001-07 flags,
 dispatcher, and production workers remain OFF.
+
+## Build source binding
+
+For an Owner-approval forward release, the planner also binds the Docker build
+context to the exact checked-out release tree containing the planner itself.
+If the predecessor overlay retained an absolute build context from an older
+checkout, the new release may change only that `build.context` field to the
+current planner repository root. Dockerfile path and all build args remain
+identical. Any other build configuration drift is rejected. This prevents a
+new image tag from being built from a stale source checkout.
