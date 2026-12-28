@@ -27,6 +27,14 @@ HOLD_ROOT = Path("/etc/ai-task/dev-independent-release")
 # use immutable backups addressed by the prior manifest digest.
 LEGACY_REPLACEMENT_EXCLUSION_BACKUP = ROOT / "replacement-exclusion.json.backup.20261221T183354Z"
 HOLD_LAYER = re.compile(r"release-[a-f0-9]{40}/compose-hold\.yml")
+# Exact pre-existing CST-DEV root overlays mounted before successor/hold layers.
+# Fixed filenames only: no caller-supplied paths or wildcard directories.
+APPROVED_EXTERNAL_LAYERS = {
+    "/etc/ai-task/b00106-owner-otp/compose-otp-disabled-stage.yml": Path("/etc/ai-task/b00106-owner-otp"),
+    "/etc/ai-task/b00106-owner-otp/compose-otp-consent-dev.yml": Path("/etc/ai-task/b00106-owner-otp"),
+    "/etc/ai-task/b00106-owner-otp/compose-review-renewal-dev.yml": Path("/etc/ai-task/b00106-owner-otp"),
+    "/etc/ai-task/issue1947-preconsent/compose-preconsent-disabled-stage.yml": Path("/etc/ai-task/issue1947-preconsent"),
+}
 HOLD_MARKER = "AI_TASK_DEV_B00106_ADMIN_HOLD"
 # Only narrow, explicitly OFF action switches may change. Preserve authentication,
 # all B001-06 version pins, protected custody, mounts, and unrelated settings.
@@ -239,8 +247,11 @@ def layers(labels, base):
         if hold_layer(f):
             require(i == len(extra)-1 and i > 0, "HOLD_LAYER_ORDER")
             protected_hold(Path(f))
+        elif f in APPROVED_EXTERNAL_LAYERS:
+            # Validate against the exact owning root and root-owned immutable file.
+            protected_file(Path(f), APPROVED_EXTERNAL_LAYERS[f])
         else:
-            require(f.startswith(str(ROOT)+"/") and OVERLAY.fullmatch(f[len(str(ROOT))+1:]), "UNRECOGNIZED_LAYER")
+            require(f.startswith(str(ROOT)+"/") and OVERLAY.fullmatch(f[len(str(ROOT)+1):]), "UNRECOGNIZED_LAYER")
             protected(Path(f))
     return extra
 
