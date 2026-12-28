@@ -10,7 +10,7 @@ case "$TARGET" in
     ;;
   development)
     BRANCH="develop"
-    DEFAULT_APP_ROOT="$HOME/apps/ai-task/development"
+    DEFAULT_APP_ROOT="/root/apps/ai-task/development"
     DEFAULT_COMPOSE_ENV="/etc/ai-task/compose.development.env"
     ;;
   *)
