@@ -996,11 +996,19 @@ class Planner(unittest.TestCase):
         settings={**m.VPS_OWNER_ENV,"NODE_ENV":"development","APP_ENV":"development",m.HOLD_MARKER:"true"}
         # This is the exact shape emitted by `docker compose config --format json`.
         app={"volumes":[
-            {"type":"bind","source":m.VPS_OWNER_TRUST_DIR,"target":m.VPS_OWNER_TRUST_DEST,"read_only":True},
-            {"type":"bind","source":m.VPS_OWNER_RECEIPTS,"target":m.VPS_OWNER_RECEIPT_DEST},
+            {"type":"bind","source":m.VPS_OWNER_TRUST_DIR,"target":m.VPS_OWNER_TRUST_DEST,"read_only":True,"bind":{}},
+            {"type":"bind","source":m.VPS_OWNER_RECEIPTS,"target":m.VPS_OWNER_RECEIPT_DEST,"bind":{}},
         ]}
         m.vps_owner_scope(settings,app,{"grantsDeletion":False})
         app["volumes"][1]["read_only"]=True
+        with self.assertRaisesRegex(m.Hold,"VPS_OWNER_EXACT_ENV_OR_MOUNT"):
+            m.vps_owner_scope(settings,app,{"grantsDeletion":False})
+        app["volumes"][1].pop("read_only")
+        app["volumes"][0]["read_only"]=False
+        with self.assertRaisesRegex(m.Hold,"VPS_OWNER_EXACT_ENV_OR_MOUNT"):
+            m.vps_owner_scope(settings,app,{"grantsDeletion":False})
+        app["volumes"][0]["read_only"]=True
+        app["volumes"].append({"type":"bind","source":"/unexpected","target":m.VPS_OWNER_TRUST_DEST,"read_only":True})
         with self.assertRaisesRegex(m.Hold,"VPS_OWNER_EXACT_ENV_OR_MOUNT"):
             m.vps_owner_scope(settings,app,{"grantsDeletion":False})
 
