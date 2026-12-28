@@ -546,10 +546,17 @@ def vps_read_owner_trust(path):
 
 def vps_owner_scope(settings,app,spec):
     actual={k:v for k,v in settings.items() if k.startswith("VPS_STORAGE_OWNER_")}
-    related=[v for v in app["volumes"] if v in VPS_OWNER_MOUNTS]
+    expected_sources={VPS_OWNER_TRUST_DIR,VPS_OWNER_RECEIPTS}
+    expected_targets={VPS_OWNER_TRUST_DEST,VPS_OWNER_RECEIPT_DEST}
+    related=[v for v in app["volumes"] if v.get("source") in expected_sources
+             or v.get("target") in expected_targets]
+    normalized=[(v.get("type"),v.get("source"),v.get("target"),bool(v.get("read_only",False)))
+                for v in related]
+    expected=[(v["type"],v["source"],v["target"],bool(v.get("read_only",False)))
+              for v in VPS_OWNER_MOUNTS]
     if spec is None:
         require(not actual and not related,"VPS_OWNER_UNAPPROVED_SCOPE"); return
-    require(actual==VPS_OWNER_ENV and related==VPS_OWNER_MOUNTS,"VPS_OWNER_EXACT_ENV_OR_MOUNT")
+    require(actual==VPS_OWNER_ENV and normalized==expected,"VPS_OWNER_EXACT_ENV_OR_MOUNT")
     require(settings.get("NODE_ENV")==settings.get("APP_ENV")=="development"
             and settings.get(HOLD_MARKER)=="true","VPS_OWNER_DEV_ONLY")
 
