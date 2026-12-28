@@ -27,6 +27,24 @@ export default function VpsStoragePage() {
   });
   const [expanded, setExpanded] = useState<string[]>(["docker-images"]);
 
+  // Preview selection is local UI state, never a deletion request or permit.
+  const [preview, setPreview] = useState<{ snapshot: typeof data; keys: string[] } | null>(null);
+  const selected = allowed && data && !error && !isFetching && preview?.snapshot === data
+    ? preview.keys : [];
+  const previewItems = data?.categories.flatMap(group =>
+    group.items.flatMap((item, index) =>
+      selected.includes(JSON.stringify([group.id, index])) ? [{ group, item, index }] : [],
+    ),
+  ) ?? [];
+
+  function togglePreview(key: string) {
+    if (!allowed || !data || error || isFetching) return;
+    setPreview(previous => {
+      const keys = previous?.snapshot === data ? previous.keys : [];
+      return { snapshot: data, keys: keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key] };
+    });
+  }
+
   if (!allowed) return <NotFound />;
 
   return <div className="p-6 space-y-5 text-foreground">
@@ -35,14 +53,13 @@ export default function VpsStoragePage() {
         <h1 className="text-2xl font-semibold flex items-center gap-2"><HardDrive /> Penyimpanan VPS</h1>
         <p className="text-sm text-muted-foreground">Inventaris detail, dengan proteksi image aktif dan rollback</p>
       </div>
-      <button onClick={() => { void refetch(); }} disabled={isFetching}
+      <button onClick={() => { setPreview(null); void refetch(); }} disabled={isFetching}
         className="rounded bg-blue-600 px-3 py-2 text-sm text-white flex items-center gap-2">
         <RefreshCw size={16} />{isFetching ? "Memuat" : "Perbarui"}
       </button>
     </div>
     <div className="rounded border border-amber-800 bg-amber-950/30 p-3 text-sm flex gap-2">
-      <ShieldAlert size={18} /> Mode aman: semua item terkunci.
-      Eksekusi penghapusan dinonaktifkan sampai verifikasi backend dan audit tersedia.
+      <ShieldAlert size={18} /> Semua item terkunci. Anda dapat menandai item untuk preview inventaris saja. Tidak ada penghapusan atau persetujuan yang diproses.
     </div>
     {error && <div role="alert" className="rounded border border-red-700 p-3">
       Inventaris read-only DEV belum dapat diakses. Periksa kesiapan file host dan feature flag.
@@ -60,10 +77,10 @@ export default function VpsStoragePage() {
           {expanded.includes(group.id) ? <ChevronDown /> : <ChevronRight />}
         </button>
         {expanded.includes(group.id) && <div className="divide-y divide-border">
-          {group.items.map(item => <label key={item.id + item.name}
+          {group.items.map((item, index) => <div key={JSON.stringify([group.id, index])}
             className="flex items-start gap-3 p-3 hover:bg-muted/40">
             <input type="checkbox" className="mt-1" disabled={true}
-              checked={false} aria-label="Item terkunci" />
+              checked={false} aria-label="Penghapusan terkunci" />
             <div className="flex-1 min-w-0">
               <div className="break-all text-sm font-medium">{group.id === "dev-artifacts" ? item.id.split("/").filter(Boolean).pop() || item.name : item.name}</div>
               <span className="text-xs font-medium">{item.protected ? "HOLD · Dilindungi" : "Menunggu audit"}</span>
@@ -71,10 +88,37 @@ export default function VpsStoragePage() {
                 {item.reason}{item.created ? " · " + item.created : ""}
               </div>
             </div>
-            <div className="shrink-0 text-sm font-medium">{item.sizeDisplay}</div>
-          </label>)}
+            <div className="shrink-0 flex flex-col items-end gap-2">
+              <span className="text-sm font-medium">{item.sizeDisplay}</span>
+              <button type="button"
+                aria-pressed={selected.includes(JSON.stringify([group.id, index]))}
+                disabled={isFetching || !!error}
+                onClick={() => togglePreview(JSON.stringify([group.id, index]))}
+                className="rounded border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50">
+                {selected.includes(JSON.stringify([group.id, index])) ? "Batalkan preview" : "Tandai preview"}
+              </button>
+            </div>
+          </div>)}
         </div>}
       </section>)}
+      <section aria-label="Preview pemilihan storage" className="rounded border border-border p-4 space-y-3">
+        <div className="flex justify-between items-center gap-2">
+          <h2 className="font-semibold">Preview terpilih ({previewItems.length})</h2>
+          <button type="button" disabled={!previewItems.length} onClick={() => setPreview(null)}
+            className="rounded border border-border px-2 py-1 text-xs disabled:opacity-50">Bersihkan pilihan</button>
+        </div>
+        {previewItems.length === 0 ? <p className="text-sm text-muted-foreground">Tandai item untuk melihat ukuran dan alasan HOLD.</p> : <>
+          <p className="text-sm">{summarizeSizes(previewItems.map(({ item }) => item.sizeDisplay))}</p>
+          <ul className="divide-y divide-border">
+            {previewItems.map(({ group, item, index }) => <li key={JSON.stringify([group.id, index])} className="py-2 text-sm">
+              <div className="break-all font-medium">{group.id === "dev-artifacts" ? item.id.split("/").filter(Boolean).pop() || item.name : item.name}</div>
+              <div className="text-xs text-muted-foreground">{group.title} · {item.sizeDisplay} · HOLD</div>
+              <div className="text-xs text-muted-foreground">{item.reason}</div>
+            </li>)}
+          </ul>
+        </>}
+        <p className="text-xs text-muted-foreground">Preview berdasarkan snapshot inventaris, bukan keputusan kelayakan penghapusan.</p>
+      </section>
       <div className="flex justify-between items-center rounded border border-border p-4">
         <span>Penghapusan belum diotorisasi</span>
         <button disabled className="rounded bg-muted px-4 py-2 text-sm cursor-not-allowed">
