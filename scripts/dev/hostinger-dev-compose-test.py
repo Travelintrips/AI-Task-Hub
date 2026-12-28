@@ -208,6 +208,27 @@ class Planner(unittest.TestCase):
             self.labels[m.CONFIG+"project.config_files"]=",".join(LOCAL+tail)
             with self.assertRaises(m.Hold): self.run_plan()
 
+    def test_exact_preexisting_owner_and_issue1947_layers_are_admitted(self):
+        external = list(m.APPROVED_EXTERNAL_LAYERS)
+        checker = self.mock(m, "protected_file", return_value=("root-owned",))
+        paths = LOCAL + external + EXTRA
+        labels = dict(self.labels)
+        labels[m.CONFIG+"project.config_files"] = ",".join(paths)
+        self.assertEqual(m.layers(labels, BASE), external + EXTRA)
+        self.assertEqual(checker.call_count, len(external))
+        self.assertEqual([call.args[1] for call in checker.call_args_list],
+                         [m.APPROVED_EXTERNAL_LAYERS[p] for p in external])
+
+    def test_external_layer_allowlist_rejects_unknown_and_near_match_paths(self):
+        for path in ("/etc/ai-task/issue1947-preconsent/compose-extra.yml",
+                     "/etc/ai-task/b00106-owner-otp/compose-otp-disabled-stage.yml.bak",
+                     "/etc/ai-task/other/compose-preconsent-disabled-stage.yml"):
+            with self.subTest(path=path):
+                labels = dict(self.labels)
+                labels[m.CONFIG+"project.config_files"] = ",".join(LOCAL + [path] + EXTRA)
+                with self.assertRaisesRegex(m.Hold, "UNRECOGNIZED_LAYER"):
+                    m.layers(labels, BASE)
+
     def test_partial_baseline(self):
         with self.assertRaisesRegex(m.Hold,"LAYER"): m.plan(TARGET,m.ENV,BASE[:-1])
 
