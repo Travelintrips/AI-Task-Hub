@@ -23,6 +23,7 @@ test('route is Super Admin and DEV-only, with explicit disabled-by-default flag'
   assert.match(route, /VPS_STORAGE_INVENTORY_READONLY_ENABLED !== "true"/);
   assert.doesNotMatch(route, /router\.(post|put|patch|delete)\(/i);
   assert.match(route, /GetVpsStorageInventoryResponse\.parse\(/);
+  assert.match(route, /resourceFingerprint/);
 });
 
 test('frontend uses current auth provider token and disables deletion', () => {
@@ -32,6 +33,8 @@ test('frontend uses current auth provider token and disables deletion', () => {
   assert.doesNotMatch(page, /type Inventory/);
   assert.match(page, /isVpsStorageDevHost\(/);
   assert.match(page, /<button disabled/);
+  assert.match(page, /Fingerprint belum tersedia/);
+  assert.match(page, /resourceFingerprint/);
   const layout = readFileSync('artifacts/ai-task-center/src/components/layout/app-layout.tsx', 'utf8');
   const app = readFileSync('artifacts/ai-task-center/src/App.tsx', 'utf8');
   assert.match(layout, /super_admin" && isVpsStorageDevHost\(/);
@@ -73,6 +76,8 @@ test('manual deletion remains fail-closed until separate host permit authority e
   assert.doesNotMatch(route, /router\.(post|put|patch|delete)\(/i);
   assert.match(page, /<input[^>]*disabled=\{true\}/);
   assert.match(page, /<button disabled/);
+  assert.match(page, /Fingerprint belum tersedia/);
+  assert.match(page, /resourceFingerprint/);
   assert.match(guardrails, /No item is eligible/);
   assert.match(guardrails, /host executor/);
   assert.match(guardrails, /one-use permit/);

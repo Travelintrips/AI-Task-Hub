@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """CST-DEV VPS Storage eligibility preview. Strictly read-only; never deletes."""
 import argparse
+import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -13,6 +15,9 @@ AUDIT = Path("/var/lib/cst-dev-artifact-audit/latest.json")
 INVENTORY = Path("/var/lib/cst-dev-vps-storage-published/inventory.json")
 ROOTS = (Path("/opt/sc-sixflow-dev-releases"), Path("/opt/sc-corporate-ops-dev-releases"))
 SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
+_inventory_spec = importlib.util.spec_from_file_location("vps_inventory", Path(__file__).with_name("inventory.py"))
+inventory_module = importlib.util.module_from_spec(_inventory_spec)
+_inventory_spec.loader.exec_module(inventory_module)
 
 
 def run_readonly(argv, timeout=30):
@@ -67,7 +72,7 @@ def safe_artifact_identity(raw):
     }
 
 
-def build_preview(inventory, audit, container_refs, now=None):
+def build_preview(inventory, audit, container_refs, now=None, fingerprint=None):
     now = now or datetime.now(timezone.utc)
     if not isinstance(inventory, dict) or inventory.get("readOnly") is not True:
         raise ValueError("Trusted read-only inventory required")
@@ -81,12 +86,22 @@ def build_preview(inventory, audit, container_refs, now=None):
         raise ValueError("Audit snapshot is stale or future-dated")
 
     audit_by_path = {r.get("path"): r for r in audit["rows"] if isinstance(r, dict)}
+    fingerprint = fingerprint or inventory_module.safe_resource_fingerprint
     items = []
     for category in inventory.get("categories", []):
         for item in category.get("items", []):
             ident = item.get("id")
             blockers = ["independent one-use deletion permit not provisioned"]
+            stored_fingerprint = item.get("resourceFingerprint")
+            current_fingerprint = fingerprint(category.get("id"), ident)
+            if not isinstance(stored_fingerprint, str) or not re.fullmatch(r"[a-f0-9]{64}", stored_fingerprint):
+                blockers.append("resource fingerprint unavailable; refresh trusted inventory")
+            elif not isinstance(current_fingerprint, str) or not re.fullmatch(r"[a-f0-9]{64}", current_fingerprint):
+                blockers.append("current resource identity unavailable; retain HOLD")
+            elif current_fingerprint != stored_fingerprint:
+                blockers.append("resource changed since inventory snapshot; refresh preview")
             row = {"category": category.get("id"), "id": ident, "name": item.get("name"),
+                   "resourceFingerprint": stored_fingerprint if isinstance(stored_fingerprint, str) and re.fullmatch(r"[a-f0-9]{64}", stored_fingerprint) else None,
                    "eligibleForDeletion": False, "protected": True, "blockers": blockers}
             if category.get("id") == "docker-images":
                 if not isinstance(ident, str) or not SHA256.fullmatch(ident):
@@ -109,9 +124,12 @@ def build_preview(inventory, audit, container_refs, now=None):
             else:
                 blockers.append("unsupported resource category")
             items.append(row)
+    snapshot = {"sourceGeneratedAt": generated.isoformat(), "items": items}
+    preview_digest = hashlib.sha256(json.dumps(snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf8")).hexdigest()
     return {
         "generatedAt": now.isoformat(),
         "sourceGeneratedAt": generated.isoformat(),
+        "previewDigest": preview_digest,
         "readOnly": True,
         "destructiveOperations": 0,
         "eligibleCount": 0,

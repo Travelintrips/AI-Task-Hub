@@ -70,6 +70,8 @@ router.get("/system/vps-storage", requireAuth, requireRole("super_admin"), async
             created: safeText(value.created, 100),
             protected: true,
             reason: safeText(value.reason, 240),
+            ...(typeof value.resourceFingerprint === "string" && /^[a-f0-9]{64}$/.test(value.resourceFingerprint)
+              ? { resourceFingerprint: value.resourceFingerprint } : {}),
           };
         }),
       };
