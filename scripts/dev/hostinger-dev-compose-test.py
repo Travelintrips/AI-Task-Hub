@@ -1000,13 +1000,21 @@ class Planner(unittest.TestCase):
         spec={"kind":"CST_DEV_VPS_STORAGE_OWNER_APPROVAL_V1","keyId":m.VPS_OWNER_KEY_ID,
             "fingerprintSha256":m.VPS_OWNER_FINGERPRINT,"trustConfigSha256":m.digest(raw),"grantsDeletion":False}
         stamps={str(m.Path(m.VPS_OWNER_TRUST_DIR)):("trust-dir",),str(m.Path(m.VPS_OWNER_RECEIPTS)):("receipt-dir",)}
+        def fixture_iterdir(path):
+            if str(path)==m.VPS_OWNER_TRUST_DIR:
+                return iter([m.Path(m.VPS_OWNER_TRUST_SOURCE)])
+            if str(path)==m.VPS_OWNER_RECEIPTS:
+                return iter([])
+            raise AssertionError("unexpected directory enumeration: "+str(path))
         with patch.object(m,"vps_owner_directory",side_effect=lambda p,expected:stamps[str(p)]), \
-             patch.object(m,"vps_read_owner_trust",return_value=(raw,("trust-file",))):
+             patch.object(m,"vps_read_owner_trust",return_value=(raw,("trust-file",))), \
+             patch.object(m.Path,"iterdir",autospec=True,side_effect=fixture_iterdir):
             result=m.vps_owner_custody(spec)
             self.assertEqual(result,(("trust-dir",),("receipt-dir",),("trust-file",)))
         spec["trustConfigSha256"]="0"*64
         with patch.object(m,"vps_owner_directory",side_effect=lambda p,expected:stamps[str(p)]), \
-             patch.object(m,"vps_read_owner_trust",return_value=(raw,("trust-file",))):
+             patch.object(m,"vps_read_owner_trust",return_value=(raw,("trust-file",))), \
+             patch.object(m.Path,"iterdir",autospec=True,side_effect=fixture_iterdir):
             with self.assertRaisesRegex(m.Hold,"VPS_OWNER_TRUST_DIGEST"): m.vps_owner_custody(spec)
 
     def test_vps_owner_scope_rejects_unpinned_flag_mount_or_trust(self):
