@@ -39,6 +39,9 @@ class HostTrustConfigTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def write(self, payload=None, mode=0o400):
+        # Test setup must temporarily make an existing 0400 fixture writable.
+        if self.path.exists() or self.path.is_symlink():
+            os.chmod(self.path, 0o600)
         self.path.write_text(json.dumps(payload if payload is not None else self.payload))
         os.chmod(self.path, mode)
 
