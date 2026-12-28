@@ -150,6 +150,8 @@ jobs:
         run: bash scripts/dev/test-vps-storage-nonce-ledger-pg17.sh
       - name: Verify DEV VPS inventory publisher and stale image behavior
         run: python3 -I -B scripts/vps-storage/inventory-test.py
+      - name: VPS Storage host trust config and status socket regressions
+        run: python3 -I -B -m unittest scripts/vps-storage/host-trust-config-test.py scripts/vps-storage/host-status-server-test.py
       - name: Verify VPS Storage requires recent Google identity and active Super Admin
         run: node --experimental-strip-types --test scripts/dev/vps-storage-google-session-contract.test.mjs
       - name: Verify DEV Google login remains and email-only UI fails closed
