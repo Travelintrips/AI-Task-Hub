@@ -251,7 +251,7 @@ def layers(labels, base):
             # Validate against the exact owning root and root-owned immutable file.
             protected_file(Path(f), APPROVED_EXTERNAL_LAYERS[f])
         else:
-            require(f.startswith(str(ROOT)+"/") and OVERLAY.fullmatch(f[len(str(ROOT)+1):]), "UNRECOGNIZED_LAYER")
+            require(f.startswith(str(ROOT)+"/") and OVERLAY.fullmatch(f[len(str(ROOT))+1:]), "UNRECOGNIZED_LAYER")
             protected(Path(f))
     return extra
 
