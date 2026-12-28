@@ -203,11 +203,13 @@ VPS_OWNER_ENV = {
     "VPS_STORAGE_OWNER_KEY_ID": VPS_OWNER_KEY_ID,
     "VPS_STORAGE_OWNER_RECEIPT_DIR": VPS_OWNER_RECEIPT_DEST,
 }
+# `docker compose config --format json` omits an empty `bind: {}` object.
+# Compare the normalized effective mount shape, not the source YAML spelling.
 VPS_OWNER_MOUNTS = [
-    {"type":"bind","source":VPS_OWNER_TRUST_DIR,"target":VPS_OWNER_TRUST_DEST,"read_only":True,"bind":{}},
-    {"type":"bind","source":VPS_OWNER_RECEIPTS,"target":VPS_OWNER_RECEIPT_DEST,"read_only":False,"bind":{}},
+    {"type":"bind","source":VPS_OWNER_TRUST_DIR,"target":VPS_OWNER_TRUST_DEST,"read_only":True},
+    {"type":"bind","source":VPS_OWNER_RECEIPTS,"target":VPS_OWNER_RECEIPT_DEST},
 ]
-VPS_OWNER_BINDS = {(v["target"],v["source"],"bind",bool(v["read_only"])) for v in VPS_OWNER_MOUNTS}
+VPS_OWNER_BINDS = {(v["target"],v["source"],"bind",bool(v.get("read_only",False))) for v in VPS_OWNER_MOUNTS}
 
 
 class Hold(Exception):
