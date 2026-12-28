@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'wouter';
 import { getStoredToken, getStoredUser } from '@/lib/auth-api';
+import { canRenderBatchMonitorReadback } from '@/lib/batch-monitor-readback';
 import { linkAutonomousBatchJobBridge, useLinkAutonomousBatchJobBridge, type AutonomousBatchBridgeLinkRequest } from '@workspace/api-client-react';
 import { B00104_BATCH_ID, B00104_JOB_KEY, canLinkB00104Bridge, resolveB00104BridgeLink, isB00104BridgeLinkConfirmed } from '@/lib/b00104-owner-bridge-link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -50,15 +51,18 @@ async function acceptVerifiedBridge(batchId:string,jobKey:string):Promise<Accept
 }
 export default function AutonomousBatchesPage(){
  const batches=useQuery({queryKey:['autonomous-batches'],queryFn:()=>read<Batch[]>('/api/autonomous-batches'),refetchInterval:15000});
+ const displayBatches=canRenderBatchMonitorReadback(batches);
  return <div className="space-y-4 p-6"><h1 className="text-2xl font-semibold">Autonomous Batches</h1><p className="text-sm text-muted-foreground">Progres berdasarkan catatan server; PASS memerlukan bukti.</p>
- {batches.isLoading&&<p>Memuat batch...</p>}{batches.isError&&<p role="alert">Gagal membaca batch. Periksa login atau kesiapan registri.</p>}
- {batches.data?.length===0&&<p>Belum ada batch terdaftar.</p>}
- {batches.data?.map(b=><Card key={b.id}><CardHeader><CardTitle><Link href={`/autonomous-batches/${b.id}`}>{b.label}</Link></CardTitle></CardHeader><CardContent><p>{b.pass_count} / {b.job_count} job PASS</p><p className="text-xs text-muted-foreground">{b.id}</p></CardContent></Card>)}
+ {batches.isLoading&&<p>Memuat batch...</p>}{batches.isError&&<p role="alert">Gagal membaca batch. Data lama tidak ditampilkan. Periksa login atau kesiapan registri.</p>}
+ {displayBatches&&batches.isFetching&&<p role="status">Menampilkan snapshot terakhir; pembaruan sedang berlangsung.</p>}
+ {displayBatches&&batches.data?.length===0&&<p>Belum ada batch terdaftar.</p>}
+ {displayBatches&&batches.data?.map(b=><Card key={b.id}><CardHeader><CardTitle><Link href={`/autonomous-batches/${b.id}`}>{b.label}</Link></CardTitle></CardHeader><CardContent><p>{b.pass_count} / {b.job_count} job PASS</p><p className="text-xs text-muted-foreground">{b.id}</p></CardContent></Card>)}
  </div>;
 }
 export function AutonomousBatchDetailPage({params}:{params:{id:string}}){
  const client=useQueryClient();
  const detail=useQuery({queryKey:['autonomous-batch',params.id],queryFn:()=>read<Detail>(`/api/autonomous-batches/${encodeURIComponent(params.id)}?companyId=default`),retry:false,refetchInterval:15000});
+ const displayDetail=canRenderBatchMonitorReadback(detail);
  const owner=getStoredUser()?.role==='super_admin';
  const b00104Job=detail.data?.jobs.find(j=>j.job_key===B00104_JOB_KEY);
  const b00104Eligible=!detail.isError&&canLinkB00104Bridge(window.location.hostname,owner,params.id,b00104Job);
@@ -107,19 +111,20 @@ export function AutonomousBatchDetailPage({params}:{params:{id:string}}){
    }
   }
  });
- return <div className="space-y-4 p-6"><Link href="/autonomous-batches">Kembali ke daftar batch</Link><h1 className="text-2xl font-semibold">{detail.data?.batch.label??'Detail Batch'}</h1>
+ return <div className="space-y-4 p-6"><Link href="/autonomous-batches">Kembali ke daftar batch</Link><h1 className="text-2xl font-semibold">{displayDetail?(detail.data?.batch.label??'Detail Batch'):'Detail Batch'}</h1>
  {detail.isLoading&&<p>Memuat job...</p>}
  {detail.isError&&<div role="alert" className="space-y-2">
-  <p>Detail batch belum dapat dimuat. Periksa kesiapan layanan atau sesi login, lalu coba lagi.</p>
+  <p>Detail batch belum dapat dimuat. Data lama tidak ditampilkan. Periksa kesiapan layanan atau sesi login, lalu coba lagi.</p>
   <p className="text-sm text-muted-foreground">{detail.error.message}</p>
   <Button size="sm" variant="outline" disabled={detail.isFetching} onClick={()=>{void detail.refetch();}}>{detail.isFetching?'Memuat ulang…':'Coba lagi'}</Button>
  </div>}
+ {displayDetail&&detail.isFetching&&<p role="status">Menampilkan snapshot terakhir; pembaruan sedang berlangsung.</p>}
  {accept.isError&&<p role="alert" className="text-sm text-red-600">Persetujuan ditolak: {accept.error instanceof Error?accept.error.message:'Bukti belum terverifikasi'}.</p>}
  {bridgeLink.isError&&<p role="alert" className="text-sm text-red-600">Bridge-link ditolak: {bridgeLink.error instanceof Error?bridgeLink.error.message:'Identitas bridge belum terverifikasi'}.</p>}
- {bridgeLink.isSuccess&&<p role="status" className="text-sm text-green-700">Bridge asli B001-03 berhasil dihubungkan. Worker dan ACK belum dijalankan.</p>}
- {accept.isSuccess&&(accept.data.acceptanceKind!=='FUNCTIONAL'||(owner&&isB00104FunctionalTarget(window.location.hostname,params.id,accept.data.jobKey)))&&<p role="status" className="text-sm text-green-700">{accept.data.acceptanceKind==='FUNCTIONAL'?'Hasil auto-resume B001-04 terverifikasi dan diterima sebagai PASS.':'Hasil bridge terverifikasi dan diterima oleh Owner.'}</p>}
- {b00104Link.isSuccess&&<p role="status" className="text-sm text-green-700">Bridge terdaftar B001-04 berhasil dihubungkan.</p>}
- {detail.data?.jobs.map(j=>{const functional=isB00104FunctionalTarget(window.location.hostname,params.id,j.job_key);return <Card key={j.job_key}><CardHeader><CardTitle>{j.job_key} — {j.title}</CardTitle></CardHeader>
+ {displayDetail&&bridgeLink.isSuccess&&<p role="status" className="text-sm text-green-700">Bridge asli B001-03 berhasil dihubungkan. Worker dan ACK belum dijalankan.</p>}
+ {displayDetail&&accept.isSuccess&&(accept.data.acceptanceKind!=='FUNCTIONAL'||(owner&&isB00104FunctionalTarget(window.location.hostname,params.id,accept.data.jobKey)))&&<p role="status" className="text-sm text-green-700">{accept.data.acceptanceKind==='FUNCTIONAL'?'Hasil auto-resume B001-04 terverifikasi dan diterima sebagai PASS.':'Hasil bridge terverifikasi dan diterima oleh Owner.'}</p>}
+ {displayDetail&&b00104Link.isSuccess&&<p role="status" className="text-sm text-green-700">Bridge terdaftar B001-04 berhasil dihubungkan.</p>}
+ {displayDetail&&detail.data?.jobs.map(j=>{const functional=isB00104FunctionalTarget(window.location.hostname,params.id,j.job_key);return <Card key={j.job_key}><CardHeader><CardTitle>{j.job_key} — {j.title}</CardTitle></CardHeader>
   <CardContent className="space-y-1"><p>Status: <strong>{j.status}</strong></p><p>PIC: {j.assigned_worker??'Belum ditugaskan'}</p><p>Checkpoint: {j.checkpoint??'Belum ada'}</p><p>Bukti: {j.evidence.length} catatan</p>
   {owner&&params.id===B00103_BATCH_ID&&j.job_key==='B001-03'&&j.bridge_job_id===null&&<div className="pt-2 space-y-1">
    <Button size="sm" disabled={bridgeLink.isPending} onClick={()=>{

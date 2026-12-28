@@ -43,3 +43,6 @@ test('link action does not claim lease or create result/ACK',()=>{
  assert.match(page,/Tidak mengambil lease, menjalankan worker, atau membuat ACK/);
  assert.doesNotMatch(page,/dispatch-claim|RESULT_RECORDED|CALLBACK_ACK/);
 });
+
+// Run the independent monitoring regression within the existing UI CI lane.
+import './autonomous-batch-monitor-readback.test.mjs';
