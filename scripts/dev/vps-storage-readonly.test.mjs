@@ -34,8 +34,11 @@ test('frontend uses current auth provider token and disables deletion', () => {
   const page = readFileSync('artifacts/ai-task-center/src/pages/vps-storage.tsx', 'utf8');
   assert.match(page, /useGetVpsStorageInventory\(/);
   const frontendRequests = [...page.matchAll(/fetch\(\s*[`"\x27]([^`"\x27]+)/g)].map(match => match[1]);
-  assert.ok(frontendRequests.length >= 2);
-  assert.ok(frontendRequests.every(path => path.includes("/api/system/vps-storage/owner-approval")));
+  assert.deepEqual(frontendRequests, ["/api/system/vps-storage/owner-approval"]);
+  assert.match(page, /Konfirmasi Owner/);
+  assert.doesNotMatch(page, /owner-approval-payload|sign-permit|signed-envelope|approvalFile|signingCommand/);
+  assert.match(page, /resourceFingerprint/);
+  assert.match(page, /inventoryGeneratedAt/);
   assert.doesNotMatch(page, /type Inventory/);
   assert.match(page, /isVpsStorageDevHost\(/);
   assert.match(page, /<button disabled/);

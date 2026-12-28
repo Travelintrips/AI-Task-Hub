@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { vpsStorageApprovalPreviewDigest, isVpsStorageApprovalActorBound } from "./vps-storage-owner-approval.mjs";
+import { vpsStorageApprovalPreviewDigest, createVpsStorageOwnerConfirmationClaims } from "./vps-storage-owner-approval.mjs";
 
 const inventory = () => ({
   generatedAt: "2026-12-28T15:00:00.000Z",
@@ -35,10 +35,26 @@ test("approval preview rejects missing, unprotected, or malformed fingerprint", 
 });
 
 
-test("Owner permit must bind requester, authenticated approver, key ID and DEV one-op scope", () => {
-  const payload = { requesterSubject: "vps-storage-panel:42", approverSubject: "owner@example.test", keyId: "owner-dell", environment: "CST-DEV", maxOperations: 1 };
-  assert.equal(isVpsStorageApprovalActorBound(payload, { userId: 42, email: "owner@example.test", expectedKeyId: "owner-dell" }), true);
-  assert.equal(isVpsStorageApprovalActorBound({ ...payload, approverSubject: "other@example.test" }, { userId: 42, email: "owner@example.test", expectedKeyId: "owner-dell" }), false);
-  assert.equal(isVpsStorageApprovalActorBound({ ...payload, requesterSubject: "other" }, { userId: 42, email: "owner@example.test", expectedKeyId: "owner-dell" }), false);
-  assert.equal(isVpsStorageApprovalActorBound({ ...payload, keyId: "old-key" }, { userId: 42, email: "owner@example.test", expectedKeyId: "owner-dell" }), false);
+test("Owner confirmation claims bind the authenticated Owner and one selected DEV resource", () => {
+  const claims = createVpsStorageOwnerConfirmationClaims({
+    userId: 42, email: "owner@example.test", category: "docker-images",
+    resourceId: "sha256:" + "1".repeat(64), resourceFingerprint: "b".repeat(64),
+    previewDigest: "c".repeat(64), nowMs: Date.parse("2026-12-29T00:00:00.000Z"),
+  });
+  assert.equal(claims.environment, "CST-DEV");
+  assert.equal(claims.requesterSubject, "vps-storage-panel:42");
+  assert.equal(claims.approverSubject, "owner@example.test");
+  assert.equal(claims.maxOperations, 1);
+  assert.equal(claims.expiresAt, "2026-12-29T00:04:00.000Z");
+  assert.match(claims.nonce, /^[0-9a-f-]{36}$/);
+  assert.match(claims.permitId, /^[0-9a-f-]{36}$/);
+});
+
+test("Owner confirmation rejects malformed or multi-resource scope", () => {
+  const base = { userId: 42, email: "owner@example.test", category: "docker-images",
+    resourceId: "image-1", resourceFingerprint: "b".repeat(64), previewDigest: "c".repeat(64) };
+  assert.throws(() => createVpsStorageOwnerConfirmationClaims({ ...base, category: "volumes" }));
+  assert.throws(() => createVpsStorageOwnerConfirmationClaims({ ...base, email: "" }));
+  assert.throws(() => createVpsStorageOwnerConfirmationClaims({ ...base, resourceFingerprint: "bad" }));
+  assert.throws(() => createVpsStorageOwnerConfirmationClaims({ ...base, previewDigest: "bad" }));
 });
