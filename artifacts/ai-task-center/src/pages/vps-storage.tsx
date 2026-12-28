@@ -87,6 +87,9 @@ export default function VpsStoragePage() {
               <div className="text-xs text-muted-foreground">
                 {item.reason}{item.created ? " · " + item.created : ""}
               </div>
+              <div className="text-xs text-muted-foreground font-mono break-all">
+                {(item as typeof item & { resourceFingerprint?: string }).resourceFingerprint ? `Fingerprint ${(item as typeof item & { resourceFingerprint?: string }).resourceFingerprint}` : "Fingerprint belum tersedia · tetap HOLD"}
+              </div>
             </div>
             <div className="shrink-0 flex flex-col items-end gap-2">
               <span className="text-sm font-medium">{item.sizeDisplay}</span>
@@ -114,6 +117,9 @@ export default function VpsStoragePage() {
               <div className="break-all font-medium">{group.id === "dev-artifacts" ? item.id.split("/").filter(Boolean).pop() || item.name : item.name}</div>
               <div className="text-xs text-muted-foreground">{group.title} · {item.sizeDisplay} · HOLD</div>
               <div className="text-xs text-muted-foreground">{item.reason}</div>
+              <div className="text-xs text-muted-foreground font-mono break-all">
+                {(item as typeof item & { resourceFingerprint?: string }).resourceFingerprint ? `Fingerprint ${(item as typeof item & { resourceFingerprint?: string }).resourceFingerprint}` : "Fingerprint belum tersedia · tidak dapat diajukan"}
+              </div>
             </li>)}
           </ul>
         </>}

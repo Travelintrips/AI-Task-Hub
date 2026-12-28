@@ -288,6 +288,9 @@ export const ConfirmB00106OwnerOtpResponse = zod.object({
 /**
  * @summary DEV-only Super Admin read-only VPS image inventory
  */
+export const getVpsStorageInventoryResponseCategoriesItemItemsItemResourceFingerprintRegExp = new RegExp('^[a-f0-9]{64}$');
+
+
 export const GetVpsStorageInventoryResponse = zod.object({
   "generatedAt": zod.string(),
   "readOnly": zod.boolean(),
@@ -300,7 +303,8 @@ export const GetVpsStorageInventoryResponse = zod.object({
   "sizeDisplay": zod.string(),
   "created": zod.string(),
   "protected": zod.boolean(),
-  "reason": zod.string()
+  "reason": zod.string(),
+  "resourceFingerprint": zod.string().regex(getVpsStorageInventoryResponseCategoriesItemItemsItemResourceFingerprintRegExp).optional().describe('Optional host-generated immutable resource snapshot fingerprint; absence means fingerprint unavailable.')
 }))
 }))
 })

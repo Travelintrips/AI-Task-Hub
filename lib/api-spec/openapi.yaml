@@ -2178,6 +2178,10 @@ components:
           type: boolean
         reason:
           type: string
+        resourceFingerprint:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+          description: Optional host-generated immutable resource snapshot fingerprint; absence means fingerprint unavailable.
 
     VpsStorageCategory:
       type: object
