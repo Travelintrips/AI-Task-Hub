@@ -14,7 +14,7 @@ SPEC.loader.exec_module(MODULE)
 
 PREFIX = bytes.fromhex("302a300506032b6570032100")
 DER = PREFIX + bytes(range(32))
-PEM = "-----BEGIN PUBLIC KEY-----\\n" + base64.b64encode(DER).decode() + "\\n-----END PUBLIC KEY-----\\n"
+PEM = "-----BEGIN PUBLIC KEY-----\n" + base64.b64encode(DER).decode() + "\n-----END PUBLIC KEY-----\n"
 
 
 class HostTrustConfigTests(unittest.TestCase):
