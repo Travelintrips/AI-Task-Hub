@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import "./ai-job-wa-delivery-status.test.mjs";
 import { build } from "esbuild";
 import { readFile, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
