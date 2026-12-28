@@ -91,5 +91,21 @@ class HostTrustConfigTests(unittest.TestCase):
             MODULE.load_trust_config(str(self.path), expected_uid=os.getuid())
 
 
+    def test_noninteger_version_rejected(self):
+        for version in (True, 1.0):
+            with self.subTest(version=version):
+                self.write(dict(self.payload, version=version))
+                with self.assertRaisesRegex(ValueError, "schema or scope"):
+                    MODULE.load_trust_config(str(self.path), expected_uid=os.getuid())
+
+    def test_duplicate_json_member_rejected(self):
+        raw = json.dumps(self.payload).replace('"version": 1', '"version": 1, "version": 1')
+        os.chmod(self.path, 0o600)
+        self.path.write_text(raw)
+        os.chmod(self.path, 0o400)
+        with self.assertRaisesRegex(ValueError, "duplicate JSON member"):
+            MODULE.load_trust_config(str(self.path), expected_uid=os.getuid())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
