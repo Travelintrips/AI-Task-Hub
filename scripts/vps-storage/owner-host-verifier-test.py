@@ -79,6 +79,7 @@ class OwnerHostVerifierTests(unittest.TestCase):
             ),
             "permitId": self.permit_id,
             "nonce": self.nonce,
+            "identityCompany": "@NULL@",
         }
         self.row = (
             self.permit_id, self.nonce, "CST-DEV", self.request["previewDigest"],
@@ -121,6 +122,8 @@ class OwnerHostVerifierTests(unittest.TestCase):
         sql = " ".join(statement for statement, _ in self.connection.cur.statements)
         self.assertIn("BEGIN READ ONLY", sql)
         self.assertIn("vps_storage_private.deletion_permit_nonces", sql)
+        self.assertIn("ai_task_vps.identity_company", sql)
+        self.assertIn("public.users", sql)
         self.assertTrue(self.connection.closed)
 
     def test_wrong_resource_or_environment_is_rejected_before_database(self):
