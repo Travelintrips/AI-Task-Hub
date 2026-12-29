@@ -229,7 +229,7 @@ VPS_OWNER_VERIFIER_BIND = (
 VPS_OWNER_VERIFIER_FILES = {
     "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py": "e6a424f6723a5f50d01aefe99792a659027cf93c00640143b43d4c7df6d48030",
     "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py": "329834464cce577fc8e85a7f6b1138a40ddfb6f6f7a4c63cf0d0448522ee525b",
-    "/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py": "480b722bbba29c4eae7cab7c6ef8477609b9d69a2c99057b9dead4d2103f8c25",
+    "/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py": "c6685a2bd84bbc7913947ba32f5ab46849f069623b16ac6ffb6de8ab22d58b1a",
     "/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service": "d5e991e9782511be6d6a967daa6e4f30dc7b4a1ba1b83cdae7ffb1c2b7b79304",
 }
 VPS_OWNER_VERIFIER_LEGACY_FILES = {
