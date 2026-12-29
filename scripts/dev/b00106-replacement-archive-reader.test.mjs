@@ -166,6 +166,7 @@ test('one-shot CLI default OFF, cannot enter through an arbitrary host/source or
   assert.equal(r.status,2);assert.equal(r.stdout,'');
   assert.equal(r.stderr.trim(),'B00106_REPLACEMENT_ONESHOT_NO_GO');
  }
+});
 test('BLOCKED reservation uses historical custody, never fresh execution exclusion',async()=>{
  const id='6e65c1b6-1881-4d1d-9804-ad9a188bfe0a',old='279452c5-0ba9-4ddc-8666-b4bd6aa58819',h=x=>x.repeat(64);
  const rootPlan={successorId:id,candidateSha:'a'.repeat(40),mergeSha:'b'.repeat(40),configSha256:h('c'),exclusionSha256:h('d')};
