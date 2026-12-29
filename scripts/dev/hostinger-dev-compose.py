@@ -581,6 +581,7 @@ def validate_vps_owner_verifier_manifest(spec):
             and spec["sourceSha256"]=={
                 "owner-host-verifier.py":VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py"],
                 "owner-host-verifier-server.py":VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py"],
+                "owner-host-executor.py":VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py"],
                 "systemd-service":VPS_OWNER_VERIFIER_FILES["/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service"]},
             "VPS_OWNER_VERIFIER_MANIFEST")
 
