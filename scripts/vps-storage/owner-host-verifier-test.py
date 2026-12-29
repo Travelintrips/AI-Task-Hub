@@ -150,10 +150,19 @@ class OwnerHostVerifierTests(unittest.TestCase):
         self.assertEqual(self.connect_calls, [])
 
     def test_missing_or_inactive_owner_row_is_rejected(self):
-        for row in (None, self.row[:13] + (False, "inactive")):
+        cases = ((None, "no matching consumed active Google Owner confirmation"),
+                 (self.row[:13] + (False, "inactive"), "Owner identity or consumed permit mismatch"))
+        for row, expected in cases:
             with self.subTest(row_present=row is not None):
-                with self.assertRaisesRegex(ValueError, "confirmation"):
-                    self.verify(row=row)
+                self.connection = FakeConnection(row)
+                with self.assertRaisesRegex(ValueError, expected):
+                    MODULE.verify_owner_confirmation(
+                        self.request, self.connect, now=self.now,
+                        dsn_file=self.dsn_file, ca_file=self.ca_file,
+                        inventory_file=self.inventory_file,
+                        fingerprint_fn=lambda category, resource_id: self.fingerprint,
+                        expected_uid=os.getuid(),
+                    )
         self.assertTrue(self.connection.closed)
 
     def test_reader_credentials_reject_symlink_and_permissive_mode(self):
