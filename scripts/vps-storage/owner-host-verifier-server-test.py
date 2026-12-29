@@ -52,20 +52,9 @@ class OwnerHostVerifierServerTests(unittest.TestCase):
             parent = Path(root) / "socket-dir"
             parent.mkdir(mode=0o750)
             os.chmod(parent, 0o750)
-            os.chown(parent, 0, os.getgid())
             path = parent / "verifier.sock"
-            original = MODULE.Path
-            class FakePath(original):
-                def __new__(cls, value):
-                    if value == MODULE.SOCKET_PATH:
-                        return original(path)
-                    return original(value)
-            MODULE.Path = FakePath
-            try:
-                with self.assertRaises(RuntimeError):
-                    MODULE.serve(verify=self.verify)
-            finally:
-                MODULE.Path = original
+            with self.assertRaisesRegex(RuntimeError, "socket parent custody"):
+                MODULE.serve(socket_path=str(path), verify=self.verify)
 
 
 if __name__ == "__main__":
