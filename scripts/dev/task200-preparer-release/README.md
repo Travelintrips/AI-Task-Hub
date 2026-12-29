@@ -1,0 +1,17 @@
+# Task #200 prepare-only proposal — Issue #604
+
+**Source-only, NOT authorized for hosted execution.** This directory is intentionally outside automatic migrations. Neither SQL candidate activates a role, changes RLS, creates a credential, writes task data, grants execution, signs approval, deploys, or dispatches. Task 190 historical records and B001-06 HOLD must remain unchanged.
+
+Observed DEV baseline (25 Dec 2026): wrapper SHA-256 `176e285dcbe9357731b54f2beb692d6254ef0c2c0d05dd4aa18a0098d9ea91fc`, catalog comment `GPT02 DEV prepare-only task 190`, dedicated login NOLOGIN/connlimit 0/expired, no members or sessions. Correction audit 2672 for company default/task 200, action gpt02_task200_instruction_format_normalized, super_admin, three approval/dispatch flags false, normalized description SHA-256 `e8196024656bac13c4a680bb7bcd5b7804b7398c373f0b9643ea88fe64e97218`. The preparer owner RLS only sees PIC assignment audits: correction audit is independently read back, NOT made visible by weakening RLS.
+
+Candidate wrapper SHA-256 `e6ebb0f018759e34c3ba8bdc8ba62e26392e0ec16574dbc3b4d855f6b7a3bc80`. Applies only to task 200, same dedicated login/tenant/project/repo/branch, exact corrected description fingerprint and current manual new_inquiry task, existing per-task advisory lock and internal atomic PIC/tenant/idempotency checks. The lease remains at most 180 seconds, one connection, no privileged roles or memberships. No SQL changes to internal function or ACL. Both directions guard exact function definition, comment, owner, ACL and locked login before and after. Reapplication or drift fails closed. Rollback only restores wrapper and comment, never deletes task records.
+
+## Release hold (separate decision, not supplied by this PR)
+- Independently review exact candidate and rollback hashes; verify current CST-DEV project, correction audit 2672 (exact description digest/three false flags), PIC audit, zero Task 200 preparations and execution rows, owner/ACL/internal/RLS state, locked login and absence of sessions.
+- Independently review relock and metadata-guard units and their actual task/function pins; do not disable them. Stop if they don't recognize Task 200 (no blind role enable).
+- Use approved migration authority as existing function owner; this package does not grant owner membership or run against hosted DB. No source-only merge confers permission for live SQL.
+- Separately review exact task-scoped, readonly credential mount and dedicated DEV TLS transport; fresh Google Super Admin, independently supervised lease <=180 seconds and one connection. No reusable credential, no dispatch permission. Prepare via canonical UI only; verify atomic Core/Hub candidate and all dispatch flags false; relock with no live sessions, remove temporary mount, independently read back, and record evidence.
+- If drift/error, stop and keep role locked; reviewed rollback restores exact Task 190 wrapper without deleting evidence. No PROD/default model/DELL/B001-06 changes.
+- Separate future signed per-command authorization, attempt binding, nonce and independent issuer lease are required before any dispatch. E2E and Final ACK remain unverified.
+
+Fixture test: `python3 scripts/dev/task200-preparer-release/test_isolated.py` uses only a pre-existing postgres:17-alpine image, isolated network, ephemeral database and synthetic data. The internal preparer is a stub to test the wrapper boundary; it is not proof of real Core/Hub atomic preparation or E2E.
