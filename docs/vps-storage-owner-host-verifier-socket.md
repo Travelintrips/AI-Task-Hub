@@ -25,7 +25,8 @@ resource.
 - compose overlay: `deploy/hostinger/docker-compose.development.vps-storage-owner-verifier.yml`
 
 The app container runs as UID/GID 1000. The socket is root-owned, group 1000,
-mode 0660. The socket directory is root-owned mode 0750. The app receives the
+mode 0660. The socket directory is root-owned group `githubrunner` mode 0750 (the host's
+existing GID 1000 group). The app receives the
 directory read-only. The host service has no filesystem write path except its
 runtime socket directory and only CAP_CHOWN to set the socket group.
 
