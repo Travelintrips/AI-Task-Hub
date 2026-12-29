@@ -38,7 +38,9 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=CAP_CHOWN
 AmbientCapabilities=
 ReadOnlyPaths=/etc/ai-task/dev-storage/runtime/reader.dsn /etc/ai-task/dev-storage/runtime/reader-ca.pem /var/lib/cst-dev-vps-storage-published/inventory.json /usr/local/lib/cst-dev-vps-storage
-ReadWritePaths=/run/cst-dev-vps-storage-owner-verifier /var/lib/cst-dev-vps-storage-execution /opt/sc-sixflow-dev-releases/audit-pr912-635fc985 /opt/sc-pr905-dev-sparse-20261208/.git/worktrees
+# The parent must be writable so Git can unlink the one exact child worktree.
+# The executor accepts only the pinned target path; it has no arbitrary path input.
+ReadWritePaths=/run/cst-dev-vps-storage-owner-verifier /var/lib/cst-dev-vps-storage-execution /opt/sc-sixflow-dev-releases /opt/sc-pr905-dev-sparse-20261208/.git/worktrees
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=cst-dev-vps-storage-owner-verifier
