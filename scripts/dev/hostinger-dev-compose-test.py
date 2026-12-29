@@ -1410,6 +1410,64 @@ class B00106RefreshActivation(unittest.TestCase):
 
 
 
+class VpsOwnerVerifierPlanner(unittest.TestCase):
+    def setUp(self):
+        self.owner_spec = {
+            "kind": "CST_DEV_VPS_STORAGE_OWNER_APPROVAL_V1",
+            "keyId": m.VPS_OWNER_KEY_ID,
+            "fingerprintSha256": m.VPS_OWNER_FINGERPRINT,
+            "trustConfigSha256": "a" * 64,
+            "grantsDeletion": False,
+        }
+        self.verifier_spec = {
+            "kind": "CST_DEV_VPS_STORAGE_OWNER_HOST_VERIFIER_V1",
+            "sourceSha256": {
+                "owner-host-verifier.py": m.VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py"],
+                "owner-host-verifier-server.py": m.VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py"],
+                "systemd-service": m.VPS_OWNER_VERIFIER_FILES["/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service"],
+            },
+            "grantsDeletion": False,
+        }
+        self.settings = {"NODE_ENV":"development","APP_ENV":"development",m.HOLD_MARKER:"true",**m.VPS_OWNER_ENV}
+        self.app = {"volumes":[*copy.deepcopy(m.VPS_OWNER_MOUNTS),copy.deepcopy(m.VPS_OWNER_VERIFIER_MOUNT)]}
+
+    def test_verifier_manifest_is_exact_and_no_deletion_grant(self):
+        m.validate_vps_owner_verifier_manifest(self.verifier_spec)
+        for bad in (
+            {**self.verifier_spec,"grantsDeletion":True},
+            {**self.verifier_spec,"extra":True},
+            {**self.verifier_spec,"sourceSha256":{**self.verifier_spec["sourceSha256"],"owner-host-verifier.py":"0"*64}},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(m.Hold):
+                m.validate_vps_owner_verifier_manifest(bad)
+
+    def test_owner_scope_accepts_only_exact_readonly_verifier_mount(self):
+        m.vps_owner_scope(self.settings,self.app,self.owner_spec,self.verifier_spec)
+        missing=copy.deepcopy(self.app)
+        missing["volumes"].pop()
+        with self.assertRaises(m.Hold):
+            m.vps_owner_scope(self.settings,missing,self.owner_spec,self.verifier_spec)
+        writable=copy.deepcopy(self.app)
+        writable["volumes"][-1]["read_only"]=False
+        with self.assertRaises(m.Hold):
+            m.vps_owner_scope(self.settings,writable,self.owner_spec,self.verifier_spec)
+
+    def test_host_verifier_mount_is_only_allowed_planner_delta(self):
+        base={"type":"bind","source":"/qa","target":"/inside","read_only":True}
+        app={"volumes":[base,copy.deepcopy(m.VPS_OWNER_VERIFIER_MOUNT)],
+             "networks":["default"],"ports":[{"target":8080,"protocol":"tcp","host_ip":"127.0.0.1","published":"8021"}],
+             "restart":"unless-stopped","healthcheck":{"test":["CMD","test"]}}
+        live={"Mounts":[{"Type":"bind","Source":"/qa","Destination":"/inside","RW":False}],
+              "NetworkSettings":{"Networks":{"private":{}}},
+              "HostConfig":{"PortBindings":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"8021"}]},
+                            "RestartPolicy":{"Name":"unless-stopped"}},
+              "Config":{"Healthcheck":{"Test":["CMD","test"]}}}
+        cfg={"networks":{"default":{"name":"private"}}}
+        m.check_shape(live,cfg,app,vps_owner_verifier_delta=1)
+        with self.assertRaises(m.Hold):
+            m.check_shape(live,cfg,app,vps_owner_verifier_delta=0)
+
+
 class DeployScript(unittest.TestCase):
     """Exercise the real DEV shell with a simulated planner, Git and Docker."""
     def deploy(self, result):
