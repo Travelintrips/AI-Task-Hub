@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only Unix socket bridge to independently verify Owner confirmations."""
+"""Bounded Unix socket bridge to the fixed Owner-confirmed DEV worktree executor."""
 import importlib.util
 import json
 import os
@@ -56,7 +56,7 @@ def response_for_request(raw, uid, execute):
         return {"ok": False, "code": "OWNER_VERIFICATION_FAILED", "resourceOperations": 0}
 
 
-def serve(socket_path=SOCKET_PATH, verify=None):
+def serve(socket_path=SOCKET_PATH, execute=None):
     path = Path(socket_path)
     parent = path.parent
     pst = parent.lstat()
