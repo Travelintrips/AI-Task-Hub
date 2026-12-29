@@ -114,6 +114,98 @@ test('new G3 actual isolated lifecycle and atomic independent ACK',async t=>{
 
 // New recovery branch only: expired claim without QA effect. All evidence is
 // synthetic, database is disposable, live gate is deliberately unavailable.
+// Only called after seed() has verified the disposable database marker.
+// Synchronize on PostgreSQL's actual wait graph, not on an assumed sleep.
+async function waitForBlock(admin,blocked,holder){
+ const deadline=performance.now()+5000;
+ do{
+  const {waiting}=await one(admin,'SELECT $1::int = ANY(pg_blocking_pids($2::int)) AS waiting',
+   [holder.processID,blocked.processID]);
+  if(waiting)return;
+  await new Promise(resolve=>setTimeout(resolve,10));
+ }while(performance.now()<deadline);
+ assert.fail('fixture never reached the required lock wait');
+}
+
+async function checkDelayedDelivery({admin,writer,life,receipt,snapshot}){
+ // Both lease deadlines are already in the past. Only an exact comparison
+ // under the job lock can detect the change after the request was queued.
+ await admin.query('BEGIN');
+ let pending,committed=false;
+ try{
+  const next=await one(admin,`UPDATE ai_task_bridge.jobs
+   SET lease_until=lease_until+interval '1 millisecond'
+   WHERE id=$1 AND lease_until+interval '1 millisecond'<clock_timestamp()
+   RETURNING lease_until`,[i.bridgeJobId]);
+  const locked=await snapshot();
+  pending=Promise.allSettled([life.continueInitialNoEffect({...receipt})]);
+  await waitForBlock(admin,writer,admin);
+  await admin.query('COMMIT');
+  committed=true;
+  const [result]=await pending;
+  assert.equal(result.status,'rejected');
+  assert.match(result.reason.message,/G3_NOEFFECT_OLD_FENCE/);
+  assert.deepEqual(await snapshot(),locked);
+  return next.lease_until.toISOString();
+ }finally{
+  if(!committed)await admin.query('ROLLBACK');
+  await pending;
+ }
+}
+
+// Record attempted mutations as well as durable state. A rollback alone would
+// hide a contender that reached the first insert before being rejected.
+function traceContender(connection){
+ const writes=[];
+ return {writes,client:{query(sql,...args){
+  const statement=typeof sql==='string'?sql:sql.text;
+  const op=statement.match(/^\s*(INSERT|UPDATE|DELETE|MERGE|CALL|COPY|TRUNCATE)\b/i);
+  if(op)writes.push(op[1]);
+  return connection.query(sql,...args);
+ }}};
+}
+
+async function checkPendingCommit({admin,writer,racer,opts,receipt,snapshot,before}){
+ // Pause the real fixture transaction after both inserts and the lease
+ // update. A different session can still see exactly the original two rows.
+ const staged=Promise.withResolvers(),release=Promise.withResolvers();
+ const client={async query(sql,...args){
+  if(sql==='COMMIT'){
+   staged.resolve();
+   await release.promise;
+  }
+  return writer.query(sql,...args);
+ }};
+ const trace=traceContender(racer);
+ const other=createSuccessorLifecycleFixture({client:trace.client,...opts});
+ const first=createSuccessorLifecycleFixture({client,...opts});
+ const winner=first.continueInitialNoEffect(receipt);
+ let loser;
+ try{
+  await Promise.race([staged.promise,winner.then(()=>assert.fail('missing commit barrier'))]);
+  const own=await one(writer,'SELECT count(*)::int AS n FROM ai_task_bridge.job_events WHERE job_id=$1',[i.bridgeJobId]);
+  assert.equal(own.n,4);
+  await admin.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  try{
+   assert.deepEqual(await snapshot(),before);
+   loser=Promise.allSettled([other.continueInitialNoEffect({...receipt,nativeRunId:randomUUID()})]);
+   await waitForBlock(admin,racer,writer);
+   release.resolve();
+   const continued=await winner;
+   const [outcome]=await loser;
+   assert.equal(outcome.status,'rejected');
+   assert.match(outcome.reason.message,/G3_NOEFFECT_ALREADY_CONTINUED_OR_EFFECT/);
+   assert.deepEqual(trace.writes,[]);
+   // Even after commit this pre-existing snapshot still sees two events.
+   assert.deepEqual(await snapshot(),before);
+   return continued;
+  }finally{await admin.query('ROLLBACK')}
+ }finally{
+  release.resolve();
+  await Promise.allSettled([winner,loser]);
+ }
+}
+
 test('G3 no-effect continuation is atomic, single-use and reaches isolated final ACK',async t=>{
  const admin=await open(),writer=await open(),racer=await open(),root=await mkdtemp(join(tmpdir(),'g3-noeffect-fixture-'));let observer;
  t.after(async()=>{await Promise.allSettled([admin.end(),writer.end(),racer.end(),observer?.end()]);await rm(root,{recursive:true,force:true})});
@@ -121,7 +213,7 @@ test('G3 no-effect continuation is atomic, single-use and reaches isolated final
  await admin.query("ALTER ROLE ai_task_b00106_observer_dev VALID UNTIL '"+new Date(Date.now()+3600000).toISOString()+"'");
  observer=await open('ai_task_b00106_observer_dev');
  const opts={config:CONFIG,replacementPlan:plan,allowNoEffectFixture:true};
- const life=createSuccessorLifecycleFixture({client:writer,...opts}),other=createSuccessorLifecycleFixture({client:racer,...opts});
+ const life=createSuccessorLifecycleFixture({client:writer,...opts});
  const normal=(await life.claimInitial()).task;
  const row=()=>one(admin,"SELECT id::text,kind,payload,received_at FROM ai_task_bridge.job_events WHERE job_id=$1 AND kind='JOB_CLAIMED' ORDER BY received_at LIMIT 1",[i.bridgeJobId]);
  const old=await row();
@@ -134,6 +226,7 @@ test('G3 no-effect continuation is atomic, single-use and reaches isolated final
  // Simulate expired original lease in fixture only, preserving its claim event.
  const expired=await one(admin,"UPDATE ai_task_bridge.jobs SET lease_until=GREATEST($2::timestamptz,clock_timestamp()-interval '1 millisecond') WHERE id=$1 RETURNING lease_until",[i.bridgeJobId,old.received_at]);receipt.oldLeaseExpiresAt=expired.lease_until.toISOString();
  await new Promise(r=>setTimeout(r,30));
+ receipt.oldLeaseExpiresAt=await checkDelayedDelivery({admin,writer,life,receipt,snapshot});
  const before=await snapshot();
  for(const bad of [{commandExecuted:true},{qaArtifactAbsent:false},{oldLeaseFenceHash:'b'.repeat(64)},{reservationSha256:'b'.repeat(64)},{sourceCommit:'b'.repeat(40)},{fixtureOnly:false},{grantsClaim:true}]){
   await assert.rejects(life.continueInitialNoEffect({...receipt,...bad}),/G3_NOEFFECT_/);assert.deepEqual(await snapshot(),before);
@@ -142,15 +235,27 @@ test('G3 no-effect continuation is atomic, single-use and reaches isolated final
  await admin.query("ALTER TABLE ai_task_bridge.job_events ADD CONSTRAINT g3_noeffect_reject_second CHECK(event_id NOT LIKE 'b00106-g3-noeffect-claimed:%')");
  try{await assert.rejects(life.continueInitialNoEffect(receipt),e=>e.code==='23514')}finally{await admin.query('ALTER TABLE ai_task_bridge.job_events DROP CONSTRAINT g3_noeffect_reject_second')}
  assert.deepEqual(await snapshot(),before);
- const replies=await Promise.allSettled([life.continueInitialNoEffect(receipt),other.continueInitialNoEffect(receipt)]);
- assert.equal(replies.filter(r=>r.status==='fulfilled').length,1);
- assert.match(replies.find(r=>r.status==='rejected').reason.message,/G3_NOEFFECT_ALREADY_CONTINUED_OR_EFFECT/);
- const continued=replies.find(r=>r.status==='fulfilled').value,task=continued.task;
+ const continued=await checkPendingCommit({admin,writer,racer,opts,receipt,snapshot,before});
+ const task=continued.task;
  assert.equal(continued.reservationSha256,plan.reservationSha256);assert.notEqual(task.lease_token,normal.lease_token);
  const after=await snapshot();assert.equal(after.events.length,4);assert.deepEqual(after.events.slice(0,2),before.events);
  assert.deepEqual(await row(),old);
  await assert.rejects(life.claimInitial(),/PHASE_ORDER/);
  await assert.rejects(life.continueInitialNoEffect(receipt),/G3_NOEFFECT_ALREADY_CONTINUED_OR_EFFECT/);
+ // A late delivery with a different native run ID cannot create another
+ // pair. Reconnect to discard all writer-local state before retrying in QA.
+ const late=await open();
+ try{
+  const trace=traceContender(late);
+  const replay=createSuccessorLifecycleFixture({client:trace.client,...opts});
+  await assert.rejects(replay.continueInitialNoEffect({...receipt,nativeRunId:randomUUID()}),
+   /G3_NOEFFECT_ALREADY_CONTINUED_OR_EFFECT/);
+  assert.deepEqual(trace.writes,[]);
+  assert.deepEqual(await snapshot(),after);
+  assert.equal(after.events[2].event_id,'b00106-g3-noeffect:'+old.id);
+  assert.equal(after.events[3].event_id,'b00106-g3-noeffect-claimed:'+old.id);
+ }finally{await late.end()}
+ console.log('PASS isolated queued stale lease, pending commit visibility, contender and delayed redelivery');
  // Default (non-continuation) reader MUST fail closed on the additional history.
  const ordinary=createSuccessorLifecycleFixture({client:racer,config:CONFIG,replacementPlan:plan});
  await assert.rejects(ordinary.preflight(),/EXACT_HISTORY_REQUIRED/);
