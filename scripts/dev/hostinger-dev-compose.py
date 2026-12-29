@@ -591,6 +591,11 @@ def vps_owner_verifier_custody(spec):
     require(stat.S_ISSOCK(socket_stat.st_mode)
             and (socket_stat.st_uid,socket_stat.st_gid,stat.S_IMODE(socket_stat.st_mode))==(0,1000,0o660),
             "VPS_OWNER_VERIFIER_SOCKET")
+    state_dir=Path("/var/lib/cst-dev-vps-storage-execution")
+    state_stat=state_dir.lstat()
+    require(stat.S_ISDIR(state_stat.st_mode) and not stat.S_ISLNK(state_stat.st_mode)
+            and (state_stat.st_uid,state_stat.st_gid,stat.S_IMODE(state_stat.st_mode))==(0,0,0o700),
+            "VPS_OWNER_EXECUTION_STATE_DIRECTORY")
     modes={
         "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py":0o644,
         "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py":0o755,
@@ -618,7 +623,7 @@ def vps_owner_verifier_custody(spec):
                        timeout=5,check=True)
     except (OSError,subprocess.SubprocessError):
         raise Hold("VPS_OWNER_VERIFIER_SERVICE_INACTIVE") from None
-    return (directory_stat.st_dev,directory_stat.st_ino,socket_stat.st_dev,socket_stat.st_ino,file_stamps)
+    return (directory_stat.st_dev,directory_stat.st_ino,socket_stat.st_dev,socket_stat.st_ino,state_stat.st_dev,state_stat.st_ino,file_stamps)
 
 
 def vps_owner_scope(settings,app,spec,verifier_spec=None):
