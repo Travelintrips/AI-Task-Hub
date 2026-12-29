@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { verifyVpsStorageOwnerOnHost } from "./vps-storage-host-verifier.mjs";
 
 const claims = {
@@ -12,6 +15,8 @@ const claims = {
 };
 
 async function fixture(response, inspectRequest) {
+  const directory = mkdtempSync(join(tmpdir(), "vps-storage-verifier-test-"));
+  const path = join(directory, "verifier.sock");
   const unix = createServer(socket => {
     let data = "";
     socket.on("data", chunk => {
@@ -23,7 +28,7 @@ async function fixture(response, inspectRequest) {
     });
   });
   await new Promise((resolve, reject) => unix.listen(path, error => error ? reject(error) : resolve()));
-  return { path, close: () => new Promise(resolve => unix.close(resolve)) };
+  return { path, close: () => new Promise(resolve => unix.close(() => { rmSync(directory, { recursive: true, force: true }); resolve(); })) };
 }
 
 test("sends exact CST-DEV Owner claims and accepts verified no-op only", async () => {
