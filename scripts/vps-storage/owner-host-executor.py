@@ -99,6 +99,19 @@ def _assert_no_process_references(target):
                     raise ExecutionRejected("open file descriptor references target")
 
 
+def _assert_no_nested_mounts(target):
+    needle = str(target)
+    with open("/proc/self/mountinfo", "r", encoding="utf-8") as stream:
+        for line in stream:
+            fields = line.split()
+            if len(fields) < 5:
+                raise ExecutionRejected("malformed mount table")
+            mountpoint = (fields[4].replace("\\040", " ").replace("\\011", "\\t")
+                          .replace("\\012", "\\n").replace("\\134", "\\\\"))
+            if mountpoint == needle or mountpoint.startswith(needle + "/"):
+                raise ExecutionRejected("target or nested path is a mount point")
+
+
 def _assert_tree_mounts_and_links(target):
     symlinks = {}
     root_device = target.lstat().st_dev
@@ -125,6 +138,7 @@ def _preflight(*, target=TARGET, common_repo=COMMON_REPO, runner=subprocess.run)
         raise ExecutionRejected("exact target directory missing or is a symlink")
     target_stat = target.lstat()
     parent_stat = target.parent.lstat()
+    _assert_root_dir(target.parent, 0o755)
     if (not stat.S_ISDIR(target_stat.st_mode) or target_stat.st_uid != 0
             or target_stat.st_gid != 0 or target_stat.st_dev != parent_stat.st_dev
             or stat.S_IMODE(target_stat.st_mode) != 0o755):
@@ -134,7 +148,12 @@ def _preflight(*, target=TARGET, common_repo=COMMON_REPO, runner=subprocess.run)
     worktrees = COMMON_GIT / "worktrees"
     _assert_root_dir(worktrees, 0o755)
 
-    git_pointer = (target / ".git").read_text(encoding="utf-8").strip()
+    git_pointer_path = target / ".git"
+    pointer_stat = git_pointer_path.lstat()
+    if (not stat.S_ISREG(pointer_stat.st_mode) or pointer_stat.st_uid != 0
+            or pointer_stat.st_nlink != 1 or stat.S_IMODE(pointer_stat.st_mode) not in (0o644, 0o444)):
+        raise ExecutionRejected("worktree gitdir pointer custody mismatch")
+    git_pointer = git_pointer_path.read_text(encoding="utf-8").strip()
     expected_pointer = "gitdir: " + str(worktrees / target.name)
     if git_pointer != expected_pointer:
         raise ExecutionRejected("worktree gitdir pointer mismatch")
@@ -155,6 +174,7 @@ def _preflight(*, target=TARGET, common_repo=COMMON_REPO, runner=subprocess.run)
     if branch_sha != HEAD:
         raise ExecutionRejected("merged source branch ref changed")
 
+    _assert_no_nested_mounts(target)
     _assert_tree_mounts_and_links(target)
     _assert_no_process_references(target)
     if os.path.ismount(target):
