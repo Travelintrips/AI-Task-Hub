@@ -150,7 +150,7 @@ class OwnerHostVerifierTests(unittest.TestCase):
         self.assertEqual(self.connect_calls, [])
 
     def test_missing_or_inactive_owner_row_is_rejected(self):
-        for row in (None, self.row[:12] + (False, "inactive")):
+        for row in (None, self.row[:13] + (False, "inactive")):
             with self.subTest(row_present=row is not None):
                 with self.assertRaisesRegex(ValueError, "confirmation"):
                     self.verify(row=row)
