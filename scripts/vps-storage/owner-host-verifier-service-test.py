@@ -7,7 +7,7 @@ COMPOSE = ROOT / "deploy/hostinger/docker-compose.development.vps-storage-owner-
 
 
 class OwnerVerifierServiceCandidateTests(unittest.TestCase):
-    def test_unit_is_root_owned_and_write_scope_is_exactly_one_worktree_and_receipts(self):
+    def test_unit_is_root_owned_and_write_scope_is_fixed_git_parent_and_receipts(self):
         text = UNIT.read_text()
         self.assertIn("User=root", text)
         self.assertNotIn("RuntimeDirectoryGroup=", text)
