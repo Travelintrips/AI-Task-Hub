@@ -20,7 +20,7 @@ def load_verifier(path=VERIFIER_PATH):
         raise RuntimeError("verifier module unavailable")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.verify_owner_confirmation
+    return lambda request: module.verify_owner_confirmation(request, module.connect_db)
 
 
 def peer_uid(conn):
