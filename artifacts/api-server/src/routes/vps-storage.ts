@@ -9,6 +9,8 @@ import { GetVpsStorageInventoryResponse } from "@workspace/api-zod";
 import { consumeVpsDeletionPermitNonce } from "../lib/vps-storage-nonce-ledger.mjs";
 import { recordSyntheticPermitSimulation } from "../../../../scripts/vps-storage/synthetic-receipts.mjs";
 import { createVpsStorageOwnerConfirmationClaims, vpsStorageApprovalPreviewDigest } from "../lib/vps-storage-owner-approval.mjs";
+import { verifyVpsStorageOwnerOnHost } from "../lib/vps-storage-host-verifier.mjs";
+import type { VpsStorageOwnerHostClaims } from "../lib/vps-storage-host-verifier.mjs";
 import { requireAuth, requireRole } from "../middleware/auth";
 
 const router: IRouter = Router();
@@ -137,12 +139,23 @@ router.post("/system/vps-storage/owner-approval", requireAuth, requireRole("supe
     await client.connect();
     const nonceConsumed = await consumeVpsDeletionPermitNonce(client, claims);
     if (!nonceConsumed) { res.status(409).json({ error: "Konfirmasi sudah digunakan; perbarui preview" }); return; }
-    const receipt = await recordSyntheticPermitSimulation({ ...claims, verified: true, nonceConsumed: true }, {
+    // A consumed nonce alone is insufficient: the VPS host independently
+    // verifies the live inventory fingerprint and Google Owner identity.
+    // The host verifier is read-only and explicitly cannot perform deletion.
+    const hostVerification = await verifyVpsStorageOwnerOnHost({
+      // Runtime claims are validated by createVpsStorageOwnerConfirmationClaims;
+      // its legacy JS declaration is broader than the verifier's exact contract.
+      claims: claims as unknown as VpsStorageOwnerHostClaims,
+      inventoryGeneratedAt: inventory.generatedAt,
+    });
+    const receipt = await recordSyntheticPermitSimulation({ ...claims, verified: true, nonceConsumed: true,
+      hostVerified: true }, {
       receiptDir, expectedUid: process.getuid?.(),
     });
     res.status(200).json({
-      status: "owner-confirmed-simulation-only", permitId: claims.permitId,
-      nonceConsumed: true, receiptCount: receipt.receipts.length,
+      status: "owner-confirmed-host-verified-simulation-only", permitId: claims.permitId,
+      nonceConsumed: true, hostVerified: true, hostOwner: hostVerification.owner,
+      receiptCount: receipt.receipts.length,
       receiptIds: receipt.receipts.map((x: { receiptId: string }) => x.receiptId),
       resourceOperations: 0, deletionEnabled: false,
     });

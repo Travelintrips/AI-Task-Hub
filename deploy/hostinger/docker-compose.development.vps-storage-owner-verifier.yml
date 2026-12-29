@@ -1,0 +1,7 @@
+services:
+  app:
+    volumes:
+      - type: bind
+        source: ${VPS_STORAGE_OWNER_VERIFIER_SOCKET_DIR_HOST:-/run/cst-dev-vps-storage-owner-verifier}
+        target: /run/cst-dev-vps-storage-owner-verifier
+        read_only: true
