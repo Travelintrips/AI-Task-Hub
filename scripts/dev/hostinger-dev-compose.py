@@ -222,8 +222,9 @@ VPS_OWNER_VERIFIER_BIND = (
 )
 VPS_OWNER_VERIFIER_FILES = {
     "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py": "e6a424f6723a5f50d01aefe99792a659027cf93c00640143b43d4c7df6d48030",
-    "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py": "65604ce825ebc117f297cfae4aa6241f872f9246a868e35228e8479e8cfc6b66",
-    "/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service": "19f8fbe28e10a580fd6b9cda5a18a3266d566e3d24c7fae5311e5d3481f3d27f",
+    "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py": "329834464cce577fc8e85a7f6b1138a40ddfb6f6f7a4c63cf0d0448522ee525b",
+    "/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py": "867c1256d1acc3235da70e726f56df435d7a563dcacb0426bf1ea430bc815a5e",
+    "/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service": "e3805203e3da5a0e77c253527e4482d3d02100642f59c92eb2afa09e69599a89",
 }
 
 
@@ -593,6 +594,7 @@ def vps_owner_verifier_custody(spec):
     modes={
         "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py":0o644,
         "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py":0o755,
+        "/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py":0o644,
         "/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service":0o644,
     }
     file_stamps=[]
