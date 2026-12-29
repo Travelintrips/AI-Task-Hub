@@ -1,0 +1,32 @@
+[Unit]
+Description=CST-DEV B001-06 replacement observer one-shot (review candidate)
+After=network-online.target
+ConditionPathExists=/etc/ai-task/b00106-successor-activation/replacement-observer/window.json
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/ai-task/review-tools/b00106-replacement/source
+Environment=PATH=/opt/ai-task/review-tools/b00106-replacement/bin:/usr/bin:/bin
+Environment=APP_ENV=development NODE_ENV=development PUBLIC_APP_BASE_URL=https://dev-ai-task.cstlogistic.co.id
+Environment=B00106_LINUX_FIXED_DB_ADAPTER_ENABLED=true B00106_REPLACEMENT_ARCHIVE_READ_ENABLED=true
+Environment=B00106_REPLACEMENT_SCOPE_READ_ENABLED=true B00106_REPLACEMENT_ONESHOT_ENABLED=false
+Environment=AI_TASK_DEV_B00106_WORKER_EXECUTE=false AI_TASK_DEV_B00106_EXECUTE=false
+Environment=AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED=false AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED=false
+Environment=B00106_SUCCESSOR_COORDINATOR_ENABLED=false B00106_SUCCESSOR_RECEIVER_EXECUTE=false
+LoadCredentialEncrypted=ai-task-b00106-observer-dev-dsn:/etc/credstore.encrypted/ai-task-b00106-observer-dev-dsn
+ExecStart=/usr/bin/env node scripts/dev/b00106-replacement-observer-once.mjs
+Restart=no
+TimeoutStartSec=90s
+TimeoutStopSec=5s
+StateDirectory=ai-task-b00106-replacement-observer
+StateDirectoryMode=0700
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+UMask=0077
