@@ -94,7 +94,8 @@ router.get("/system/vps-storage", requireAuth, requireRole("super_admin"), async
 router.post("/system/vps-storage/owner-approval", requireAuth, requireRole("super_admin"), async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   if (process.env.NODE_ENV !== "development" || process.env.APP_ENV !== "development" ||
-      process.env.VPS_STORAGE_OWNER_APPROVAL_ENABLED !== "true") { res.sendStatus(404); return; }
+      process.env.VPS_STORAGE_OWNER_APPROVAL_ENABLED !== "true" ||
+      process.env.VPS_STORAGE_OWNER_WORKTREE_EXECUTOR_ENABLED !== "true") { res.sendStatus(404); return; }
   if (!hasRecentGoogleVerifiedVpsSession(req.user)) {
     res.status(403).json({ error: "Recent Google-verified Super Admin identity required" }); return;
   }
