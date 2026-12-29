@@ -1,63 +1,76 @@
-# VPS Storage manual deletion — guarded implementation plan
+# VPS Storage Owner-confirmed deletion guardrails
 
-## Current deployed state
+## Fixed first pilot
 
-- DEV inventory API is GET-only.
-- The host publisher emits 19 inventory rows (2 Docker image approvals and 17 DEV artifact rows).
-- Every published row is `protected: true`; no row carries a deletion grant.
-- The active AI Task Hub DEV image and the previous rollback image are protected.
-- The legacy allowlisted image that is absent from Docker is displayed as STALE and is not a deletion candidate.
-- No DELETE route, host executor, deletion permit, or deletion receipt exists today.
+This implementation is deliberately limited to one clean DEV Git worktree:
 
-## Required design before destructive code is enabled
+- Path: `/opt/sc-sixflow-dev-releases/audit-pr912-635fc985`
+- Repository: `Travelintrips/Sport-Center-Admin`
+- PR: #929, merged
+- Worktree HEAD: `4147c09e42c02527524deb272fe9d937b1f32dc3`
+- Merge commit: `b7b2a4ecbbf27f7dd6c7e32105c2874bb056b9aa`
+- Branch preserved: `fix/audit-pr912-definition-parity-20261213`
 
-### 1. Eligibility is host-derived, never client-selected
+The action is `git worktree remove` without `--force`. It removes only the
+worktree directory and its Git worktree registration. It does not delete the
+branch, shared repository, Git object database, other worktrees, or Docker
+resources. A dirty worktree is rejected by Git and is never force-removed.
 
-The browser may submit only opaque inventory item IDs. The host must independently resolve each ID against a fresh root-owned inventory and a separately provisioned, short-lived deletion permit. The permit must bind:
-- exact environment `CST-DEV`;
-- category and canonical resource identity (Docker image digest or artifact canonical path);
-- exact resource fingerprint and inventory generation;
-- reason, requester identity, independent approver identity and review reference;
-- one-time nonce, issued/expiry timestamps and a strict maximum batch size.
+## Owner flow
 
-A GitHub PR approval, UI checkbox, inventory row, tag, or stale audit row is not a deletion permit.
+The panel allows exactly one selected item and one Google Super Admin
+confirmation. The API checks the current inventory timestamp and fingerprint,
+consumes a one-use CST-DEV nonce, then calls the fixed host socket operation.
+The host independently verifies the consumed nonce, current Google Super Admin
+identity and live resource fingerprint before running the fixed Git command.
 
-### 2. Docker image safety
+No payload signing, private key, uploaded envelope, or repeated signature
+ceremony is required. The browser cannot submit arbitrary paths, shell
+commands, Docker arguments, batch sizes, or branch names.
 
-The host executor must fail closed when an image:
-- is referenced by any running, stopped, created, or restarting container;
-- is the active application image, previous rollback image, any approved rollback, or any image pinned by a release manifest;
-- is part of an OpenClaw, database, worker, WhatsApp, Customer Portal, or production service;
-- has a mutable/ambiguous reference, missing digest, or changed fingerprint since preview.
+## Host-side safety checks
 
-Use the immutable image ID/digest for the final compare-and-delete. Never delete containers, volumes, networks, or build cache as a side effect. Never use broad `docker image prune`, `docker system prune`, wildcards, or tag-only deletion.
+Before execution, the host checks:
 
-### 3. Artifact safety
+- exact target path, root ownership, mode, device and inode;
+- exact `.git` worktree pointer, branch, HEAD and clean status;
+- the exact merged commit ancestry and unchanged local branch ref;
+- exact worktree registration in the shared repository;
+- no active process working directory, executable or open descriptor under
+  the target;
+- no target/nested mount points or device crossings;
+- only the two previously observed `node_modules` symlinks, each pointing to
+  its exact sibling dependency directory;
+- no hard-linked regular files;
+- root-owned executor state directory and one-use permit marker.
 
-The host executor must restrict paths to the two approved DEV release roots, reject symlinks and mount points, and verify root-owned custody, inode/device identity, exact path, manifest binding and absence of active references. It must reject:
-- active release and rollback directories;
-- paths referenced by any current/retained manifest, container mount, service, or deployment record;
-- production or non-DEV paths;
-- any path whose ownership, mode, inode, or digest changed after preview.
+The service is sandboxed with `ProtectSystem=strict` and
+`NoNewPrivileges=true`. Writable paths are restricted to the exact worktree,
+the shared repository's `.git/worktrees` metadata directory, its private
+StateDirectory, and the Unix socket runtime directory. The API container only
+receives the socket directory read-only; it has no Git repository, target
+directory, host root, or Docker socket mount.
 
-No recursive deletion based on client-supplied path. Resolve and compare canonical path and file identity again immediately before action.
+## Replay, receipts and failure
 
-### 4. Separate host authority
+An atomic root-owned `O_EXCL` marker consumes each permit locally before
+mutation. The host writes and fsyncs intent and completion/failure receipts.
+A consumed marker is never removed or reused. Any ambiguous partial failure
+requires manual reconciliation and cannot be retried with the same Owner
+confirmation.
 
-Do not give the API container the Docker socket, host root, or write access to release roots. A dedicated root-owned host executor should expose a narrow local Unix-socket protocol with fixed request schema, bounded payload, peer-credential verification, no shell, and a dedicated systemd sandbox. The executor must validate the permit itself and append a root-owned audit receipt before and after the action. The application can request a preview but cannot mint permits.
+## Explicit non-goals
 
-### 5. Two-stage workflow
+- No Docker image, container, volume, build cache or network deletion.
+- No branch deletion, shared Git object pruning or generic filesystem cleanup.
+- No other DEV artifact or worktree is eligible in this first pilot.
+- No OpenClaw, database, worker, active release, rollback or PROD changes.
+- No automatic retry or force deletion.
 
-1. Preview: fresh inventory, independently computed eligible set, exact identities, size and dependency checks; no mutation.
-2. Approval: separate approver signs a one-use permit bound to the exact preview digest and a short expiry.
-3. Confirm: fresh identity/Google step-up, CSRF, exact confirmation phrase, re-read permit, re-run every safety check, atomically consume nonce, append intent receipt.
-4. Execute: exact compare-and-delete of one resource at a time; stop on any mismatch.
-5. Verify: confirm only the exact resource is absent, no protected resource changed, publish fresh inventory and append completion/failure receipt.
+## Activation gate
 
-### 6. Rollback and audit
-
-Deletion is not generally reversible. Therefore rollback means stopping the batch on any error, retaining all unrelated resources, and recording the exact pre/post identities. Do not promise recovery of deleted bytes. The executor must write an append-only audit receipt before and after every action. Receipts include actor, approver, resource fingerprint, permit ID, preview digest, timestamps, result and error class, without secrets.
-
-## Explicit current gate
-
-**No item is eligible. No deletion endpoint or host execution is authorized by this PR.** The deployed UI must keep all checkboxes and delete controls disabled until the host permit authority and executor have been independently reviewed and tested using disposable synthetic resources. Production, OpenClaw, databases, active workers, current DEV application image and rollback images are never candidates.
+The executor source is not itself an activation. It must pass independent
+review, full DEV CI, exact root-only planner custody checks and systemd
+validation. Host service installation and API deployment are separate DEV
+release actions. The actual worktree is removed only after the Owner presses
+the single Google-confirmed action in the deployed panel.
