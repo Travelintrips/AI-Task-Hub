@@ -603,6 +603,8 @@ jobs:
           scripts/dev/b00106-archival-admin-authority.test.mjs
           scripts/dev/b00106-reader-bridge.test.mjs
           artifacts/api-server/src/lib/b00106-recovery-github-review.test.mjs
+      - name: Verify B001-06 replacement observer one-shot window, bounded role and passive report contracts
+        run: node --test scripts/dev/b00106-replacement-archive-reader.test.mjs
       - name: Verify B001-06 replacement archive reader and rollback boundaries (no live DB)
         run: |
           node --test artifacts/api-server/src/lib/b00106-replacement-generation.test.mjs \
