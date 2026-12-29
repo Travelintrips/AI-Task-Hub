@@ -1424,6 +1424,7 @@ class VpsOwnerVerifierPlanner(unittest.TestCase):
             "sourceSha256": {
                 "owner-host-verifier.py": m.VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py"],
                 "owner-host-verifier-server.py": m.VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py"],
+                "owner-host-executor.py": m.VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py"],
                 "systemd-service": m.VPS_OWNER_VERIFIER_FILES["/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service"],
             },
             "grantsDeletion": False,
