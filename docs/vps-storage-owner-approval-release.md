@@ -14,13 +14,19 @@ verifier scope now pins the exact SHA-256 of:
 - `owner-host-executor.py`;
 - the systemd service unit.
 
-The manifest explicitly states `grantsDeletion=false` at the generic planner
-layer. The executor itself is a separately pinned fixed-purpose operation;
-it cannot accept arbitrary paths or commands.
+The host verifier manifest explicitly states `grantsDeletion=false` at the generic planner
+layer. The separate `vpsStorageOwnerWorktreeExecutor` manifest must additionally
+pin the exact target, branch, HEAD, merge commit, `git-worktree-remove-no-force`
+operation, `maxOperations=1`, `requiresGoogleOwnerConfirmation=true`, and
+`grantsBatchDeletion=false`. The separate environment flag
+`VPS_STORAGE_OWNER_WORKTREE_EXECUTOR_ENABLED=true` is admitted only when that
+exact manifest is present. The executor cannot accept arbitrary paths or commands.
 
 ## Runtime scope
 
-The API container receives only the Unix socket directory read-only. It does
+The API container receives only the Unix socket directory read-only. The
+existing approval/simulation release without the executor manifest keeps the
+worktree executor flag absent and the destructive route returns 404. It does
 not receive the Git repository, target worktree, host root, or Docker socket.
 
 The root service uses `ProtectSystem=strict` and
