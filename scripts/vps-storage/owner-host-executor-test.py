@@ -137,6 +137,22 @@ class OwnerHostExecutorTests(unittest.TestCase):
         self.assertEqual(failure["result"], "EXECUTION_FAILED_REQUIRES_MANUAL_RECONCILIATION")
         self.assertFalse((self.state / (self.permit + ".complete.json")).exists())
 
+    def test_external_worktree_symlink_reference_blocks_removal(self):
+        root = self.root / "artifacts"
+        root.mkdir()
+        sibling = root / "sibling"
+        sibling.mkdir()
+        (sibling / "linked-target").symlink_to(self.target / "child")
+        with self.assertRaisesRegex(MODULE.ExecutionRejected, "another worktree references target"):
+            MODULE._assert_no_external_symlink_references(self.target, roots=(root,))
+
+    def test_external_symlink_scan_passes_when_no_other_worktree_references_target(self):
+        root = self.root / "artifacts"
+        root.mkdir()
+        sibling = root / "sibling"
+        sibling.mkdir()
+        MODULE._assert_no_external_symlink_references(self.target, roots=(root,))
+
     def test_owner_verifier_must_not_claim_prior_mutation_or_delete_authority(self):
         unsafe = dict(self.verified, resourceOperations=1, deletionEnabled=True)
         with self.assertRaises(MODULE.ExecutionRejected):
