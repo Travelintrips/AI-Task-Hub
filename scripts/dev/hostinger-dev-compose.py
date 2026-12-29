@@ -210,6 +210,21 @@ VPS_OWNER_MOUNTS = [
     {"type":"bind","source":VPS_OWNER_RECEIPTS,"target":VPS_OWNER_RECEIPT_DEST},
 ]
 VPS_OWNER_BINDS = {(v["target"],v["source"],"bind",bool(v.get("read_only",False))) for v in VPS_OWNER_MOUNTS}
+VPS_OWNER_VERIFIER_FIELD = "vpsStorageOwnerHostVerifier"
+VPS_OWNER_VERIFIER_DIR = "/run/cst-dev-vps-storage-owner-verifier"
+VPS_OWNER_VERIFIER_DEST = VPS_OWNER_VERIFIER_DIR
+VPS_OWNER_VERIFIER_MOUNT = {
+    "type": "bind", "source": VPS_OWNER_VERIFIER_DIR,
+    "target": VPS_OWNER_VERIFIER_DEST, "read_only": True, "bind": {}
+}
+VPS_OWNER_VERIFIER_BIND = (
+    VPS_OWNER_VERIFIER_DEST, VPS_OWNER_VERIFIER_DIR, "bind", True
+)
+VPS_OWNER_VERIFIER_FILES = {
+    "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py": "e6a424f6723a5f50d01aefe99792a659027cf93c00640143b43d4c7df6d48030",
+    "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py": "65604ce825ebc117f297cfae4aa6241f872f9246a868e35228e8479e8cfc6b66",
+    "/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service": "19f8fbe28e10a580fd6b9cda5a18a3266d566e3d24c7fae5311e5d3481f3d27f",
+}
 
 
 class Hold(Exception):
@@ -290,7 +305,7 @@ def env(lines):
     return dict(line.split("=", 1) for line in lines)
 
 
-def check_shape(live, cfg, app, add_auth=False, vps_delta=0, vps_owner_delta=0):
+def check_shape(live, cfg, app, add_auth=False, vps_delta=0, vps_owner_delta=0, vps_owner_verifier_delta=0):
     mounts = {(v["Destination"], v["Source"], v["Type"], not v["RW"]) for v in live["Mounts"]}
     binds = {(v["target"], v["source"], v["type"], bool(v.get("read_only"))) for v in app["volumes"]}
     nets = {cfg["networks"][key]["name"] for key in app["networks"]}
@@ -299,7 +314,9 @@ def check_shape(live, cfg, app, add_auth=False, vps_delta=0, vps_owner_delta=0):
     wanted = {(str(p["target"])+"/"+p["protocol"], p["host_ip"], str(p["published"])) for p in app["ports"]}
     allowed = mounts | {AUTH_BIND} if add_auth else mounts
     require(vps_delta in (-1, 0, 1) and vps_owner_delta in (-1, 0, 1)
-            and not (vps_delta and add_auth) and not (vps_owner_delta and add_auth), "VPS_SHAPE_DELTA")
+            and vps_owner_verifier_delta in (-1, 0, 1)
+            and not (vps_delta and add_auth) and not (vps_owner_delta and add_auth)
+            and not (vps_owner_verifier_delta and add_auth), "VPS_SHAPE_DELTA")
     if vps_delta == 1:
         require(not (mounts & VPS_BINDS), "VPS_PRIOR_MOUNTS")
         allowed |= VPS_BINDS
@@ -312,6 +329,12 @@ def check_shape(live, cfg, app, add_auth=False, vps_delta=0, vps_owner_delta=0):
     elif vps_owner_delta == -1:
         require(VPS_OWNER_BINDS <= mounts, "VPS_OWNER_PRIOR_MOUNTS")
         allowed -= VPS_OWNER_BINDS
+    if vps_owner_verifier_delta == 1:
+        require(VPS_OWNER_VERIFIER_BIND not in mounts, "VPS_OWNER_VERIFIER_PRIOR_MOUNT")
+        allowed |= {VPS_OWNER_VERIFIER_BIND}
+    elif vps_owner_verifier_delta == -1:
+        require(VPS_OWNER_VERIFIER_BIND in mounts, "VPS_OWNER_VERIFIER_PRIOR_MOUNT")
+        allowed -= {VPS_OWNER_VERIFIER_BIND}
     require(binds == allowed and len(binds) == len(app["volumes"]), "MOUNTS")
     require(nets == set(live["NetworkSettings"]["Networks"]), "NETWORKS")
     require(ports == wanted, "PORTS")
@@ -398,7 +421,7 @@ def vps_related_mount(v):
         a,b=Path(a),Path(b)
         return a.is_relative_to(b) or b.is_relative_to(a)
     return any(intersects(v["source"], m["source"]) or intersects(v["target"],m["target"])
-               for m in VPS_MOUNTS + VPS_OWNER_MOUNTS)
+               for m in VPS_MOUNTS + VPS_OWNER_MOUNTS + [VPS_OWNER_VERIFIER_MOUNT])
 
 
 def vps_scope(settings, app, spec):
@@ -544,16 +567,59 @@ def vps_read_owner_trust(path):
     finally: os.close(fd)
 
 
-def vps_owner_scope(settings,app,spec):
+def validate_vps_owner_verifier_manifest(spec):
+    require(isinstance(spec,dict) and set(spec)=={"kind","sourceSha256","grantsDeletion"}
+            and spec["kind"]=="CST_DEV_VPS_STORAGE_OWNER_HOST_VERIFIER_V1"
+            and spec["grantsDeletion"] is False
+            and spec["sourceSha256"]=={
+                "owner-host-verifier.py":VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py"],
+                "owner-host-verifier-server.py":VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py"],
+                "systemd-service":VPS_OWNER_VERIFIER_FILES["/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service"]},
+            "VPS_OWNER_VERIFIER_MANIFEST")
+
+
+def vps_owner_verifier_custody(spec):
+    validate_vps_owner_verifier_manifest(spec)
+    directory=Path(VPS_OWNER_VERIFIER_DIR)
+    st=directory.lstat()
+    require(stat.S_ISDIR(st.st_mode) and not stat.S_ISLNK(st.st_mode)
+            and (st.st_uid,st.st_gid,stat.S_IMODE(st.st_mode))==(0,1000,0o750),
+            "VPS_OWNER_VERIFIER_DIRECTORY")
+    sock=directory/"verifier.sock"
+    ss=sock.lstat()
+    require(stat.S_ISSOCK(ss.st_mode) and (ss.st_uid,ss.st_gid,stat.S_IMODE(ss.st_mode))==(0,1000,0o660),
+            "VPS_OWNER_VERIFIER_SOCKET")
+    for path,expected in VPS_OWNER_VERIFIER_FILES.items():
+        st=Path(path).lstat()
+        require(stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode)
+                and st.st_uid==0 and st.st_nlink==1
+                and digest(Path(path).read_bytes())==expected,"VPS_OWNER_VERIFIER_SOURCE")
+    try:
+        subprocess.run(("systemctl","is-active","--quiet","cst-dev-vps-storage-owner-verifier.service"),
+                       stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                       timeout=5,check=True)
+    except (OSError,subprocess.SubprocessError):
+        raise Hold("VPS_OWNER_VERIFIER_SERVICE_INACTIVE") from None
+    return (st.st_dev,st.st_ino,ss.st_dev,ss.st_ino)
+
+
+def vps_owner_scope(settings,app,spec,verifier_spec=None):
     actual={k:v for k,v in settings.items() if k.startswith("VPS_STORAGE_OWNER_")}
     expected_sources={VPS_OWNER_TRUST_DIR,VPS_OWNER_RECEIPTS}
     expected_targets={VPS_OWNER_TRUST_DEST,VPS_OWNER_RECEIPT_DEST}
+    if verifier_spec is not None:
+        validate_vps_owner_verifier_manifest(verifier_spec)
+        expected_sources.add(VPS_OWNER_VERIFIER_DIR)
+        expected_targets.add(VPS_OWNER_VERIFIER_DEST)
     related=[v for v in app["volumes"] if v.get("source") in expected_sources
              or v.get("target") in expected_targets]
     normalized=[(v.get("type"),v.get("source"),v.get("target"),bool(v.get("read_only",False)))
                 for v in related]
     expected=[(v["type"],v["source"],v["target"],bool(v.get("read_only",False)))
               for v in VPS_OWNER_MOUNTS]
+    if verifier_spec is not None:
+        expected.append((VPS_OWNER_VERIFIER_MOUNT["type"],VPS_OWNER_VERIFIER_MOUNT["source"],
+                         VPS_OWNER_VERIFIER_MOUNT["target"],True))
     if spec is None:
         require(not actual and not related,"VPS_OWNER_UNAPPROVED_SCOPE"); return
     require(actual==VPS_OWNER_ENV and normalized==expected,"VPS_OWNER_EXACT_ENV_OR_MOUNT")
