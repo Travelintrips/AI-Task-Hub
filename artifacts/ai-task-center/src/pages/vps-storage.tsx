@@ -39,8 +39,11 @@ export default function VpsStoragePage() {
     ),
   ) ?? [];
 
+  const pilotSelected = previewItems.length === 1 && previewItems[0].group.id === "dev-artifacts" &&
+    previewItems[0].item.id === "/opt/sc-sixflow-dev-releases/audit-pr912-635fc985";
+
   async function confirmOwner() {
-    if (!token || previewItems.length !== 1 || !data) return;
+    if (!token || !pilotSelected || !data) return;
     const { group, item } = previewItems[0];
     const resourceFingerprint = (item as typeof item & { resourceFingerprint?: string }).resourceFingerprint;
     if (!resourceFingerprint) { setApprovalStatus("Fingerprint belum tersedia. Item tetap HOLD."); return; }
@@ -53,7 +56,7 @@ export default function VpsStoragePage() {
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "Konfirmasi Owner ditolak");
-      setApprovalStatus(`Konfirmasi Owner PASS · ${body.receiptCount} receipt · operasi resource ${body.resourceOperations}`);
+      setApprovalStatus(`Penghapusan worktree PASS · ${body.resourceOperations} operasi · branch ${body.branchPreserved} dipertahankan · receipt tercatat.`);
     } catch (error) { setApprovalStatus(error instanceof Error ? error.message : "Konfirmasi Owner gagal"); }
     finally { setApprovalBusy(false); }
   }
@@ -80,7 +83,7 @@ export default function VpsStoragePage() {
       </button>
     </div>
     <div className="rounded border border-amber-800 bg-amber-950/30 p-3 text-sm flex gap-2">
-      <ShieldAlert size={18} /> Semua item terkunci. Anda dapat menandai item untuk preview inventaris saja. Tidak ada penghapusan atau persetujuan yang diproses.
+      <ShieldAlert size={18} /> Semua item terkunci kecuali pilot DEV yang ditetapkan. Tandai satu item untuk melihat fingerprint dan alasan sebelum konfirmasi Owner.
     </div>
     {error && <div role="alert" className="rounded border border-red-700 p-3">
       Inventaris read-only DEV belum dapat diakses. Periksa kesiapan file host dan feature flag.
@@ -145,20 +148,20 @@ export default function VpsStoragePage() {
           </ul>
         </>}
         <div className="rounded border border-border p-3 space-y-2">
-          <strong className="text-sm">Persetujuan Owner (simulasi tanpa penghapusan)</strong>
-          <p className="text-xs text-muted-foreground">Pilih tepat satu item lalu konfirmasi dengan sesi Google Super Admin yang aktif. Tidak perlu payload, tanda tangan, atau unggah file.</p>
-          <button type="button" disabled={previewItems.length !== 1 || approvalBusy || isFetching}
+          <strong className="text-sm">Konfirmasi Owner dan hapus worktree DEV</strong>
+          <p className="text-xs text-muted-foreground">Pilih tepat worktree audit-pr912-635fc985 (PR #929). Satu konfirmasi Google Super Admin akan menghapus folder worktree bersih yang sudah merged, mempertahankan branch, dan mencatat receipt. Tidak perlu tanda tangan atau unggah file.</p>
+          <button type="button" disabled={!pilotSelected || approvalBusy || isFetching}
             onClick={() => void confirmOwner()} className="rounded border border-border px-3 py-2 text-xs disabled:opacity-50">
-            {approvalBusy ? "Memproses..." : "Konfirmasi Owner"}
+            {approvalBusy ? "Memproses..." : "Konfirmasi Owner & Hapus"}
           </button>
           {approvalStatus && <p role="status" className="text-xs text-muted-foreground">{approvalStatus}</p>}
         </div>
-        <p className="text-xs text-muted-foreground">Preview berdasarkan snapshot inventaris. Persetujuan ini hanya mencatat nonce dan receipt simulasi; tidak menghapus resource.</p>
+        <p className="text-xs text-muted-foreground">Penghapusan hanya mencakup satu Git worktree DEV yang telah ditetapkan. Image, volume, branch, repository utama, rollback, OpenClaw, dan PROD tidak disentuh.</p>
       </section>
       <div className="flex justify-between items-center rounded border border-border p-4">
-        <span>Penghapusan belum diotorisasi</span>
+        <span>Penghapusan massal tidak tersedia</span>
         <button disabled className="rounded bg-muted px-4 py-2 text-sm cursor-not-allowed">
-          Hapus terpilih (menunggu verifikasi)
+          Penghapusan batch dinonaktifkan
         </button>
       </div>
     </>}
