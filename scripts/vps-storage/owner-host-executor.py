@@ -94,9 +94,7 @@ def _assert_no_external_symlink_references(target, roots=(
                     raise ExecutionRejected("artifact tree changed during reference scan") from None
                 if not stat.S_ISLNK(st.st_mode):
                     continue
-                link = os.readlink(path)
-                resolved = os.path.normpath(link if os.path.isabs(link)
-                                            else os.path.join(str(path.parent), link))
+                resolved = os.path.realpath(path)
                 if resolved == needle or resolved.startswith(needle + "/"):
                     raise ExecutionRejected("another worktree references target through a symlink")
 
