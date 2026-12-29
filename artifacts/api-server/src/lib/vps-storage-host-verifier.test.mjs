@@ -12,20 +12,6 @@ const claims = {
 };
 
 async function fixture(response, inspectRequest) {
-  const server = createServer(socket => {
-    let data = "";
-    socket.on("data", chunk => {
-      data += chunk.toString("utf8");
-      if (data.includes("\n")) {
-        inspectRequest?.(JSON.parse(data.trim()));
-        socket.end(JSON.stringify(response) + "\n");
-      }
-    });
-  });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  const path = `/tmp/vps-storage-verifier-test-${process.pid}-${address.port}.sock`;
-  server.close();
   const unix = createServer(socket => {
     let data = "";
     socket.on("data", chunk => {
