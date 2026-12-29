@@ -20,7 +20,7 @@ class OwnerVerifierServiceCandidateTests(unittest.TestCase):
         self.assertIn("StateDirectoryMode=0700", text)
         self.assertIn("ReadWritePaths=/run/cst-dev-vps-storage-owner-verifier /var/lib/cst-dev-vps-storage-execution /opt/sc-sixflow-dev-releases /opt/sc-pr905-dev-sparse-20261208/.git/worktrees", text)
         self.assertIn("executor accepts only the pinned target path", text)
-        self.assertIn("ReadWritePaths=/opt/sc-sixflow-dev-releases", text)
+        self.assertIn("/opt/sc-sixflow-dev-releases", text)
         self.assertIn("owner-host-executor.py", text)
         self.assertNotIn("Docker", text)
         self.assertIn("ProtectSystem=strict", text)
