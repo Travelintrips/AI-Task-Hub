@@ -56,7 +56,7 @@ test("rejects host denial, deletion claims, and malformed request scope", async 
   const f = await fixture({ ok: false, code: "OWNER_VERIFICATION_FAILED", resourceOperations: 0 });
   try {
     await assert.rejects(() => verifyVpsStorageOwnerOnHost({
-      claims, inventoryGeneratedAt: "2026-12-29T06:00:00.000Z", socketPath: f.path,
+      claims, inventoryGeneratedAt: "2026-12-29T06:00:00.000Z", identityCompany: "@NULL@", socketPath: f.path,
     }), /rejected/);
   } finally { await f.close(); }
   await assert.rejects(() => verifyVpsStorageOwnerOnHost({
