@@ -92,7 +92,7 @@ class OwnerHostVerifierTests(unittest.TestCase):
             self.fingerprint, "vps-storage-panel:" + self.user_id, self.email,
             self.now - timedelta(seconds=30), self.now + timedelta(seconds=90),
             self.now - timedelta(seconds=29), self.user_id, self.email,
-            "super_admin", True, "active",
+            "super_admin", True, "active", "@NULL@",
         )
         self.connection = FakeConnection(self.row)
         self.connect_calls = []
@@ -160,7 +160,7 @@ class OwnerHostVerifierTests(unittest.TestCase):
 
     def test_missing_or_inactive_owner_row_is_rejected(self):
         cases = ((None, "no matching consumed active Google Owner confirmation"),
-                 (self.row[:13] + (False, "inactive"), "Owner identity or consumed permit mismatch"))
+                 (self.row[:13] + (False, "inactive", "@NULL@"), "Owner identity or consumed permit mismatch"))
         for row, expected in cases:
             with self.subTest(row_present=row is not None):
                 self.connection = FakeConnection(row)
