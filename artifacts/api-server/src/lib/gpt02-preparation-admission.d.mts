@@ -19,3 +19,5 @@ export declare function assessGpt02HistoricalInstructionRepair(args:{
   audit:PreparationAudit|null;actor:PreparationActor|null;companyId:string;
   existingExecutionCount?:number
 }):PreparationResult & {title?:string;description?:string};
+
+export declare function assessGpt02Task200FormatRepair(args:Parameters<typeof assessGpt02PreparationAdmission>[0]):PreparationResult & {title?:string;description?:string};

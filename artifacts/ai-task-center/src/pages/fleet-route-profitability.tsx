@@ -81,13 +81,13 @@ export default function FleetRouteProfitabilityPage() {
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <Navigation className="h-6 w-6 text-indigo-600" />
-            Route Profitability
+            Keuntungan Rute
           </h1>
           <p className="text-muted-foreground text-sm">Profitabilitas per rute berdasarkan biaya & pendapatan</p>
         </div>
         <div className="flex gap-2 items-center">
           <Link href="/fleet/dashboard">
-            <Button variant="outline" size="sm">← Dashboard</Button>
+            <Button variant="outline" size="sm">← Ringkasan Armada</Button>
           </Link>
           <input
             type="month"

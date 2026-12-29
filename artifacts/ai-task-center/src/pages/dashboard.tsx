@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerEvents } from "@/hooks/use-server-events";
 import { formatDistanceToNow } from "date-fns";
+import { id as localeId } from "date-fns/locale";
 import { Link } from "wouter";
 import { getStoredToken } from "@/lib/auth-api";
 import {
@@ -74,6 +75,36 @@ const ALL_STATUSES = [
 
 type DashboardStatus = typeof ALL_STATUSES[number];
 
+const STATUS_LABELS: Record<string, string> = {
+  "New Inquiry": "Baru masuk",
+  "Waiting Documents": "Menunggu dokumen",
+  "Ready for Review": "Siap diperiksa",
+  "Assigned": "Sudah ditugaskan",
+  "In Progress": "Sedang dikerjakan",
+  "Waiting Customer": "Menunggu pelanggan",
+  "Completed": "Selesai",
+  "Cancelled": "Dibatalkan",
+};
+const CATEGORY_LABELS: Record<string, string> = {
+  Import: "Impor", Export: "Ekspor", Trucking: "Angkutan truk",
+  Customs: "Kepabeanan", Warehouse: "Gudang", Freight: "Pengiriman",
+  "Product Sales": "Penjualan produk", Complaint: "Keluhan",
+  Finance: "Keuangan", "General Inquiry": "Pertanyaan umum",
+};
+const DIVISION_LABELS: Record<string, string> = {
+  Import: "Impor", Export: "Ekspor", Trucking: "Angkutan truk",
+  "Customs Clearance": "Bea cukai", Warehouse: "Gudang",
+  Finance: "Keuangan", "Customer Service": "Layanan pelanggan",
+  Operations: "Operasional",
+};
+function statusLabel(value: string): string { return STATUS_LABELS[value] ?? value; }
+function categoryLabel(value: string | null | undefined): string {
+  return value ? CATEGORY_LABELS[value] ?? value : "—";
+}
+function divisionLabel(value: string | null | undefined): string {
+  return value ? DIVISION_LABELS[value] ?? value : "—";
+}
+
 const STATUS_CONFIG: Record<string, { dot: string; badge: string; card: string; cardText: string }> = {
   "New Inquiry":       { dot: "bg-blue-500",   badge: "bg-blue-100 text-blue-700 border-blue-200",    card: "bg-blue-50 border-blue-200",    cardText: "text-blue-700" },
   "Waiting Documents": { dot: "bg-amber-500",  badge: "bg-amber-100 text-amber-700 border-amber-200", card: "bg-amber-50 border-amber-200",  cardText: "text-amber-700" },
@@ -100,16 +131,17 @@ function normalizeStatus(status: string): DashboardStatus {
 }
 
 const PRIORITY_CONFIG: Record<string, { label: string; dot: string; badge: string }> = {
-  high:   { label: "High",   dot: "bg-red-500",   badge: "bg-red-100 text-red-700 border-red-200" },
-  medium: { label: "Medium", dot: "bg-amber-400", badge: "bg-amber-100 text-amber-700 border-amber-200" },
-  low:    { label: "Low",    dot: "bg-green-500", badge: "bg-green-100 text-green-700 border-green-200" },
+  high:   { label: "Tinggi",   dot: "bg-red-500",   badge: "bg-red-100 text-red-700 border-red-200" },
+  medium: { label: "Sedang", dot: "bg-amber-400", badge: "bg-amber-100 text-amber-700 border-amber-200" },
+  low:    { label: "Rendah",    dot: "bg-green-500", badge: "bg-green-100 text-green-700 border-green-200" },
+  urgent: { label: "Mendesak",  dot: "bg-red-600",   badge: "bg-red-100 text-red-800 border-red-200" },
 };
 
 const AUDIT_CONFIG: Record<string, { label: string; badge: string }> = {
-  passed:     { label: "Passed",     badge: "bg-green-100 text-green-700 border-green-200" },
-  incomplete: { label: "Incomplete", badge: "bg-amber-100 text-amber-700 border-amber-200" },
-  failed:     { label: "Failed",     badge: "bg-red-100 text-red-700 border-red-200" },
-  pending:    { label: "Pending",    badge: "bg-gray-100 text-gray-600 border-gray-200" },
+  passed:     { label: "Lulus",     badge: "bg-green-100 text-green-700 border-green-200" },
+  incomplete: { label: "Belum lengkap", badge: "bg-amber-100 text-amber-700 border-amber-200" },
+  failed:     { label: "Gagal",     badge: "bg-red-100 text-red-700 border-red-200" },
+  pending:    { label: "Menunggu pemeriksaan",    badge: "bg-gray-100 text-gray-600 border-gray-200" },
 };
 
 const CATEGORIES = [
@@ -290,7 +322,7 @@ export default function Dashboard() {
       queryClient.setQueryData<AiTask[]>(queryKey, (prev = []) =>
         prev.map((t) => (t.id === updated.id ? { ...t, status: updated.status } : t)),
       );
-      toast({ title: `Status diubah ke "${normalizeStatus(updated.status)}"` });
+      toast({ title: `Status diubah menjadi "${statusLabel(normalizeStatus(updated.status))}"` });
     },
     onError: () => toast({ title: "Gagal memperbarui status", variant: "destructive" }),
   });
@@ -359,7 +391,7 @@ export default function Dashboard() {
           </div>
           <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching} className="gap-1.5 flex-shrink-0">
             <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin" : ""}`} />
-            <span className="hidden sm:inline">Refresh</span>
+            <span className="hidden sm:inline">Muat Ulang</span>
           </Button>
         </div>
 
@@ -427,7 +459,7 @@ export default function Dashboard() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Semua Status</SelectItem>
-                {ALL_STATUSES.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+                {ALL_STATUSES.map((s) => <SelectItem key={s} value={s}>{statusLabel(s)}</SelectItem>)}
               </SelectContent>
             </Select>
 
@@ -439,7 +471,7 @@ export default function Dashboard() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Semua Kategori</SelectItem>
-                {CATEGORIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                {CATEGORIES.map((c) => <SelectItem key={c} value={c}>{categoryLabel(c)}</SelectItem>)}
               </SelectContent>
             </Select>
 
@@ -451,7 +483,7 @@ export default function Dashboard() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Semua Divisi</SelectItem>
-                {DIVISIONS.map((d) => <SelectItem key={d} value={d}>{d}</SelectItem>)}
+                {DIVISIONS.map((d) => <SelectItem key={d} value={d}>{divisionLabel(d)}</SelectItem>)}
               </SelectContent>
             </Select>
 
@@ -463,9 +495,9 @@ export default function Dashboard() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Semua Prioritas</SelectItem>
-                <SelectItem value="high">🔴 High</SelectItem>
-                <SelectItem value="medium">🟡 Medium</SelectItem>
-                <SelectItem value="low">🟢 Low</SelectItem>
+                <SelectItem value="high">🔴 Tinggi</SelectItem>
+                <SelectItem value="medium">🟡 Sedang</SelectItem>
+                <SelectItem value="low">🟢 Rendah</SelectItem>
               </SelectContent>
             </Select>
 
@@ -485,7 +517,7 @@ export default function Dashboard() {
             <Select value={assignedFilter} onValueChange={setAssignedFilter}>
               <SelectTrigger className="h-8 text-xs gap-1">
                 <Users className="w-3 h-3 text-gray-400 flex-shrink-0" />
-                <SelectValue placeholder="Assignee" />
+                <SelectValue placeholder="Penanggung Jawab" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Semua Tim</SelectItem>
@@ -515,9 +547,9 @@ export default function Dashboard() {
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 text-gray-400 gap-3">
             <Search className="w-10 h-10 opacity-30" />
-            <p className="text-sm font-medium">Tidak ada task yang cocok</p>
+            <p className="text-sm font-medium">Tidak ada pekerjaan yang cocok</p>
             {(search || activeFilters.length > 0) && (
-              <Button variant="ghost" size="sm" onClick={clearAll}>Hapus filter</Button>
+              <Button variant="ghost" size="sm" onClick={clearAll}>Hapus saringan</Button>
             )}
           </div>
         ) : (
@@ -527,17 +559,17 @@ export default function Dashboard() {
               <Table>
                 <TableHeader>
                   <TableRow className="bg-gray-50 hover:bg-gray-50">
-                    <TableHead className="text-xs font-semibold text-gray-500 w-28">No. Task</TableHead>
+                    <TableHead className="text-xs font-semibold text-gray-500 w-28">Nomor Pekerjaan</TableHead>
                     <TableHead className="text-xs font-semibold text-gray-500">Pelanggan</TableHead>
                     <TableHead className="text-xs font-semibold text-gray-500">Judul</TableHead>
                     <TableHead className="text-xs font-semibold text-gray-500 w-32">Status</TableHead>
                     <TableHead className="text-xs font-semibold text-gray-500 w-24">Prioritas</TableHead>
                     <TableHead className="text-xs font-semibold text-gray-500 w-24">Kategori</TableHead>
                     <TableHead className="text-xs font-semibold text-gray-500 w-24">Divisi</TableHead>
-                    <TableHead className="text-xs font-semibold text-gray-500 w-32">AI Intent</TableHead>
-                    <TableHead className="text-xs font-semibold text-gray-500 w-24">Audit</TableHead>
+                    <TableHead className="text-xs font-semibold text-gray-500 w-32">Kategori Otomatis</TableHead>
+                    <TableHead className="text-xs font-semibold text-gray-500 w-24">Pemeriksaan</TableHead>
                     <TableHead className="text-xs font-semibold text-gray-500">Pesan Terakhir</TableHead>
-                    <TableHead className="text-xs font-semibold text-gray-500 w-28">Assignee</TableHead>
+                    <TableHead className="text-xs font-semibold text-gray-500 w-28">Penanggung Jawab</TableHead>
                     <TableHead className="text-xs font-semibold text-gray-500 w-8" />
                   </TableRow>
                 </TableHeader>
@@ -565,7 +597,7 @@ export default function Dashboard() {
 // ─── Desktop Table Row ────────────────────────────────────────────────────────
 
 function TaskRow({ task, onStatusChange }: { task: AiTask; onStatusChange: (s: string) => void }) {
-  const age = formatDistanceToNow(new Date(task.createdAt), { addSuffix: true });
+  const age = formatDistanceToNow(new Date(task.createdAt), { addSuffix: true, locale: localeId });
 
   return (
     <TableRow className="hover:bg-gray-50 group">
@@ -627,7 +659,7 @@ function TaskRow({ task, onStatusChange }: { task: AiTask; onStatusChange: (s: s
       {/* Division */}
       <TableCell className="py-2.5">
         {task.division ? (
-          <span className="text-xs text-gray-600">{task.division}</span>
+          <span className="text-xs text-gray-600">{divisionLabel(task.division)}</span>
         ) : (
           <span className="text-xs text-gray-300">—</span>
         )}
@@ -638,7 +670,7 @@ function TaskRow({ task, onStatusChange }: { task: AiTask; onStatusChange: (s: s
         {task.aiIntent ? (
           <div className="flex items-start gap-1">
             <Brain className="w-3 h-3 text-purple-500 flex-shrink-0 mt-0.5" />
-            <span className="text-xs text-purple-700 line-clamp-2 leading-snug">{task.aiIntent}</span>
+            <span className="text-xs text-purple-700 line-clamp-2 leading-snug">{categoryLabel(task.aiIntent)}</span>
           </div>
         ) : (
           <span className="text-xs text-gray-300">—</span>
@@ -702,7 +734,7 @@ function TaskRow({ task, onStatusChange }: { task: AiTask; onStatusChange: (s: s
 // ─── Mobile Card ──────────────────────────────────────────────────────────────
 
 function MobileTaskCard({ task, onStatusChange }: { task: AiTask; onStatusChange: (s: string) => void }) {
-  const age = formatDistanceToNow(new Date(task.createdAt), { addSuffix: true });
+  const age = formatDistanceToNow(new Date(task.createdAt), { addSuffix: true, locale: localeId });
 
   return (
     <Card className="border border-gray-200 shadow-sm">
@@ -756,8 +788,8 @@ function MobileTaskCard({ task, onStatusChange }: { task: AiTask; onStatusChange
 
         {/* Meta row */}
         <div className="flex flex-wrap gap-2 text-[11px] text-gray-500 mb-2">
-          {task.category && <span className="bg-gray-100 px-1.5 py-0.5 rounded">{task.category}</span>}
-          {task.division && <span className="bg-gray-100 px-1.5 py-0.5 rounded">{task.division}</span>}
+          {task.category && <span className="bg-gray-100 px-1.5 py-0.5 rounded">{categoryLabel(task.category)}</span>}
+          {task.division && <span className="bg-gray-100 px-1.5 py-0.5 rounded">{divisionLabel(task.division)}</span>}
           {task.assignedTo && (
             <span className="flex items-center gap-1">
               <Users className="w-3 h-3" />{task.assignedTo}
@@ -772,7 +804,7 @@ function MobileTaskCard({ task, onStatusChange }: { task: AiTask; onStatusChange
         {task.aiIntent && (
           <div className="flex items-start gap-1 bg-purple-50 rounded px-2 py-1 mb-2">
             <Brain className="w-3 h-3 text-purple-500 flex-shrink-0 mt-0.5" />
-            <span className="text-xs text-purple-700 line-clamp-2">{task.aiIntent}</span>
+            <span className="text-xs text-purple-700 line-clamp-2">{categoryLabel(task.aiIntent)}</span>
           </div>
         )}
 

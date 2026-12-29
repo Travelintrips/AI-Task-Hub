@@ -870,7 +870,7 @@ export default function OnboardingPage() {
       {/* Sidebar */}
       <div className="w-64 shrink-0 border-r bg-muted/20 flex flex-col">
         <div className="px-4 py-5 border-b">
-          <h1 className="font-semibold text-sm">Guided Onboarding</h1>
+          <h1 className="font-semibold text-sm">Panduan Awal</h1>
           <div className="mt-2">
             <div className="flex items-center justify-between text-xs text-muted-foreground mb-1">
               <span>Progres</span>

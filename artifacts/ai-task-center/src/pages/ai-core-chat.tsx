@@ -49,6 +49,21 @@ type Execution = {
   errorMessage: string | null;
 };
 
+function executionStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    completed: "Selesai",
+    failed: "Gagal",
+    blocked: "Terblokir",
+    cancelled: "Dibatalkan",
+    canceled: "Dibatalkan",
+    queued: "Dalam antrean",
+    pending: "Menunggu",
+    running: "Berjalan",
+    in_progress: "Sedang dikerjakan",
+  };
+  return labels[status.toLowerCase()] ?? status;
+}
+
 type ExecutionPayload = {
   execution: Execution | null;
   events: ExecutionEvent[];
@@ -339,7 +354,7 @@ export default function AiCoreChatPage() {
                           : ["failed", "blocked", "cancelled"].includes(execution.status)
                             ? <span className="text-red-400" aria-label="Job terhenti">●</span>
                             : <Loader2 className="h-4 w-4 animate-spin text-blue-400" />}
-                        Job: {execution.status}
+                        Pekerjaan: {executionStatusLabel(execution.status)}
                       </span>
                       <span className="tabular-nums text-blue-300">{Math.max(0, Math.min(100, execution.progress))}%</span>
                     </div>
@@ -347,13 +362,13 @@ export default function AiCoreChatPage() {
                       <div className="h-full rounded-full bg-blue-500 transition-all duration-500" style={{ width: `${Math.max(0, Math.min(100, execution.progress))}%` }} />
                     </div>
                     <div className="mt-3 flex flex-wrap gap-3 text-xs text-slate-400">
-                      <span>Worker: {execution.workerId ?? execution.assignedClientId ?? "menunggu assignment"}</span>
+                      <span>Pekerja: {execution.workerId ?? execution.assignedClientId ?? "menunggu assignment"}</span>
                       <span>{executionData?.events?.length ?? 0} aktivitas</span>
                     </div>
                     {executionData?.events?.length ? (
                       <p className="mt-2 text-xs text-slate-300">Terakhir: {executionData.events[executionData.events.length - 1]?.message ?? executionData.events[executionData.events.length - 1]?.eventType}</p>
                     ) : null}
-                    {verified && execution.status === "completed" && <p className="mt-2 flex items-center gap-1 text-xs text-emerald-400"><ShieldCheck className="h-3.5 w-3.5" /> Callback, attestation, dan final ACK terverifikasi</p>}
+                    {verified && execution.status === "completed" && <p className="mt-2 flex items-center gap-1 text-xs text-emerald-400"><ShieldCheck className="h-3.5 w-3.5" /> Panggilan balik, pengesahan, dan tanda terima akhir terverifikasi</p>}
                     {executionRefreshing && <span className="mt-2 block text-xs text-slate-500">Memperbarui status…</span>}
                   </div>
                 </div>
@@ -403,7 +418,7 @@ export default function AiCoreChatPage() {
           <div className="mx-auto max-w-4xl">
             {execution && (
               <div className="mb-3 flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-                <span className="flex items-center gap-1"><Clock3 className="h-3 w-3" /> {execution.status}</span>
+                <span className="flex items-center gap-1"><Clock3 className="h-3 w-3" /> {executionStatusLabel(execution.status)}</span>
                 <span>{execution.progress}%</span>
                 {executionData?.events?.length ? <span className="tabular-nums">Durasi {duration(executionData.events[0].createdAt, ["completed", "failed", "blocked", "cancelled"].includes(execution.status.toLowerCase()) ? executionData.events[executionData.events.length - 1].createdAt : new Date(clockNow).toISOString())}</span> : null}
                 <span>{execution.workerId ?? execution.assignedClientId ?? "worker belum dipilih"}</span>

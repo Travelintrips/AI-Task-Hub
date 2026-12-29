@@ -102,7 +102,7 @@ test("only verified Supabase Google exchange may mint limited application JWT cl
   assert.ok(google.includes("authSupabaseId: authUser.id"));
 });
 
-test("inventory rechecks active matching DEV account and remains GET-only", () => {
+test("inventory rechecks active matching DEV account; only synthetic Owner approval may POST", () => {
   const route = readFileSync("artifacts/api-server/src/routes/vps-storage.ts", "utf8");
   assert.ok(route.includes("hasRecentGoogleVerifiedVpsSession(req.user)"));
   const reader = readFileSync("artifacts/api-server/src/lib/vps-storage-readonly-db.ts", "utf8");
@@ -111,9 +111,13 @@ test("inventory rechecks active matching DEV account and remains GET-only", () =
   assert.ok(reader.includes("lower(btrim(email)) = $2::text"));
   assert.ok(reader.includes("COALESCE(company_id::text, '@NULL@') = $3::text"));
   assert.ok(reader.includes("BEGIN READ ONLY"));
-  for (const method of ["post", "put", "patch", "delete"]) {
-    assert.ok(!route.includes("router."+method+"("));
-  }
+  const mutatingRoutes = [...route.matchAll(/router\.(post|put|patch|delete)\(\s*["']([^"']+)["']/gi)]
+    .map((match) => ({ method: match[1].toLowerCase(), path: match[2] }));
+  assert.deepEqual(mutatingRoutes, [
+    { method: "post", path: "/system/vps-storage/owner-approval" },
+  ], "only the synthetic Owner approval receipt endpoint may POST; inventory and deletion remain non-mutating");
+  assert.ok(route.includes("resourceOperations: 0"));
+  assert.ok(route.includes("deletionEnabled: false"));
 });
 
 
@@ -170,4 +174,24 @@ test("Google login route passes trusted getUser.last_sign_in_at as a separate pr
   assert.match(google,/authMethods, authUser\.identities, linkedProviders, Date\.now\(\),\s*authUser\.last_sign_in_at/);
   assert.match(google,/registeredUser\.role === "super_admin" && verifiedGoogleOAuthAt !== null/);
   assert.doesNotMatch(google,/authUser\.user_metadata\?\.last_sign_in_at/);
+});
+
+test("permanent Google UUID custody requires exactly fixed allowlist file and no env fallback", () => {
+  const config = {...env, VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS: undefined,
+    VPS_STORAGE_CREDENTIAL_MODE: "files",
+    VPS_STORAGE_EXPECTED_PROJECT_ID: "xssrfshdrtdfupgqwfdw",
+    SUPABASE_URL_DEV: "https://xssrfshdrtdfupgqwfdw.supabase.co",
+    VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS_FILE: "/run/cst-dev-vps-storage-credentials/google-uids"};
+  const calls = [];
+  const read = p => { calls.push(p); return trustedId; };
+  assert.equal(verified(admin, config, now, read), true);
+  assert.deepEqual(calls, [config.VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS_FILE]);
+  assert.equal(verified(admin, {...config,VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS:trustedId}, now, read), false);
+  assert.equal(verified(admin, {...config,VPS_STORAGE_TRUSTED_GOOGLE_AUTH_USER_IDS_FILE:"/etc/passwd"}, now, read), false);
+  assert.equal(verified(admin, {...config,VPS_STORAGE_CREDENTIAL_MODE:undefined}, now, read), false);
+  assert.equal(verified(admin, {...config,SUPABASE_URL_DEV:"https://wrong.invalid"}, now, read), false);
+  assert.equal(verified(admin, config, now, () => null), false);
+  assert.equal(verified(admin, config, now, () => outsiderId), false);
+  assert.equal(verified({...admin,authSource:"email"}, config, now, read), false);
+  assert.equal(calls.length, 1);
 });

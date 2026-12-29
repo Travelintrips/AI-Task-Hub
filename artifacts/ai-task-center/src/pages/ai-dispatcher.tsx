@@ -258,7 +258,7 @@ function SuggestionDialog({
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Brain className="h-5 w-5 text-primary" /> Smart AI Dispatcher
+            <Brain className="h-5 w-5 text-primary" /> Pembagian Pekerjaan AI
           </DialogTitle>
         </DialogHeader>
 
@@ -385,7 +385,7 @@ function SuggestionDialog({
 
         <DialogFooter>
           <Button variant="ghost" onClick={() => refetch()} disabled={suggestLoading} className="mr-auto">
-            <RefreshCw className={`h-4 w-4 mr-1 ${suggestLoading ? "animate-spin" : ""}`} />Re-analyze
+            <RefreshCw className={`h-4 w-4 mr-1 ${suggestLoading ? "animate-spin" : ""}`} />Analisis ulang
           </Button>
           <Button variant="outline" onClick={onClose}>Tutup</Button>
         </DialogFooter>
@@ -434,14 +434,14 @@ export default function AiDispatcherPage() {
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <Brain className="h-6 w-6 text-primary" />
-            Smart AI Dispatcher
+            Pembagian Pekerjaan AI
           </h1>
           <p className="text-muted-foreground text-sm mt-1">
             Rule Engine + GPT · Workload Balancing · Skill Matching · Explainable Assignment
           </p>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={() => refetchQueue()}><RefreshCw className="h-4 w-4 mr-2" />Refresh</Button>
+          <Button variant="outline" onClick={() => refetchQueue()}><RefreshCw className="h-4 w-4 mr-2" />Muat ulang</Button>
           {queue.length > 0 && (
             <Button onClick={() => autoDispatch.mutate()} disabled={autoDispatch.isPending} className="bg-gradient-to-r from-primary to-violet-600 text-white">
               {autoDispatch.isPending

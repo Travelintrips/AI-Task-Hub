@@ -9,6 +9,7 @@ import {B00106_PREDECESSOR_BRIDGE as PREDECESSOR,B00106_PREDECESSOR_SQL,
  inspectB00106SuccessorPredecessor} from './b00106-successor-predecessor.mjs';
 import {requireSuccessorObserverScope} from './b00106-successor-observer-scope.mjs';
 import {requireParentDatabaseFence} from './b00106-parent-database-fence.mjs';
+import {REPLACEMENT_ACTION,REPLACEMENT_ID,REPLACEMENT_ARCHIVED_ID,REPLACEMENT_KEY,REPLACEMENT_EVENT_ID,replacementIdentity} from './b00106-replacement-generation.mjs';
 import {requireSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
 export const SUCCESSOR_ACTION='APPROVE_EXACT_CST_DEV_B00106_SUCCESSOR_RESERVATION_V4';
 export const SUCCESSOR_KEY='b00106-successor:'+PARENT;
@@ -26,7 +27,7 @@ const iso=v=>new Date(clock(v)).toISOString();
 const equal=(a,b)=>canonicalJson(a)===canonicalJson(b);
 
 export function successorIdentity(child){
- if(!uuid(child)||[PARENT,PREDECESSOR,B006_BATCH].includes(child))deny('DISTINCT_IDENTITY_REQUIRED');
+ if(!uuid(child)||[PARENT,PREDECESSOR,B006_BATCH,REPLACEMENT_ID].includes(child))deny('DISTINCT_IDENTITY_REQUIRED');
  // Logical parent stays in its original batch; operation and callback are
  // NEW. This does not re-link the parent batch row or admit a new worker.
  return Object.freeze({...scopeFor(child),parentBridgeId:PARENT,
@@ -180,11 +181,11 @@ function fixtureContext(){
 // Recheck the durable, exact-action consent ledger inside the same locked
 // registry transaction, not just a hash received from a caller. The
 // independent consent reader supplies the confirmation-record digest.
-async function verifyConfirmedLedger(c,plan,expected){
+async function verifyConfirmedLedger(c,plan,expected,replacement=false){
  const p=plan.payload;
- if(!expected||expected.kind!=='B00106_SUCCESSOR_CONSENT_READBACK_SOURCE_ONLY'||
+ if(!expected||expected.kind!==(replacement?'B00106_REPLACEMENT_CONSENT_READBACK_SOURCE_ONLY':'B00106_SUCCESSOR_CONSENT_READBACK_SOURCE_ONLY')||
   expected.manifestSha256!==p.authorizationManifestSha256||
-  expected.successorId!==plan.identity.bridgeJobId||expected.exactLedgerBinding!==true||
+  (replacement?expected.operationId:expected.successorId)!==plan.identity.bridgeJobId||expected.exactLedgerBinding!==true||
   !sha(expected.confirmationRecordSha256))deny('EXACT_LEDGER_READBACK_REQUIRED');
  const q=await c.query(`SELECT to_jsonb(k) AS confirmation,i.issued_at,i.expires_at
   FROM ai_task_bridge.b00106_recovery_otp_issues i
@@ -201,7 +202,7 @@ async function verifyConfirmedLedger(c,plan,expected){
    AND i.created_at>=i.issued_at AND i.created_at<i.expires_at
    AND a.attempted_at>=i.created_at AND a.attempted_at<=k.confirmed_at
    AND k.confirmed_at<i.expires_at AND k.confirmed_at<=clock_timestamp()`,
-  [PARENT,SUCCESSOR_ACTION,p.authorizationManifestSha256,p.candidateSha,p.reviewEvidenceSha256,p.issueNonceSha256,p.consentSha256]);
+  [PARENT,replacement?REPLACEMENT_ACTION:SUCCESSOR_ACTION,p.authorizationManifestSha256,p.candidateSha,p.reviewEvidenceSha256,p.issueNonceSha256,p.consentSha256]);
  const result=row(q,'confirmation'),record={...result,confirmed_at:iso(result.confirmed_at)};
  if(evidenceHash(record)!==expected.confirmationRecordSha256||
   record.confirmed_at!==p.confirmedAt||iso(q.rows[0].issued_at)!==p.issuedAt||
@@ -210,6 +211,15 @@ async function verifyConfirmedLedger(c,plan,expected){
 export async function requireConfirmedSuccessorLedgerFixture(client,plan,readback){
  fixtureContext();
  await verifyConfirmedLedger(client,plan,readback);
+}
+export async function requireConfirmedReplacementLedgerFixture(client,plan,readback){
+ fixtureContext();
+ if(process.env.B00106_REPLACEMENT_E2E_FIXTURE!=='true'||plan?.identity?.bridgeJobId!==REPLACEMENT_ID||
+  plan?.payload?.action!==REPLACEMENT_ACTION||plan.payload.confirmationRecordSha256!==readback?.confirmationRecordSha256)
+  deny('REPLACEMENT_FIXTURE_ONLY');
+ const admitted=row(await client.query("SELECT current_database()='b00106_successor_registry_qa' AND current_user='postgres' AND session_user='postgres' AND current_setting('cst.b00106_successor_fixture',true)='DISPOSABLE_REGISTRY_ONLY' AS admitted"),'admitted');
+ if(admitted!==true)deny('REPLACEMENT_FIXTURE_ONLY');
+ await verifyConfirmedLedger(client,plan,readback,true);
 }
 async function reserveWithAdmission({client,intent}={},confirmedLedger=null,live=false){
  if(live){requireSuccessorRuntimeWriter(client);(await import('./b00106-recovery-consent-readback.mjs')).requireAuthenticatedSuccessorConsent(confirmedLedger)}
@@ -263,14 +273,31 @@ export async function requireConfirmedSuccessorLedgerLive(client,plan,readback){
 // reservation. Bind it to the actual persisted reservation event, not an
 // expiring code. V1/V2/V3 actions never enter the V4 parser.
 export function inspectSuccessorInitialClaimBinding(plan,reservation,initialClaim){
+ return inspectInitialClaimBinding(plan,reservation,initialClaim,false);
+}
+// Pure binding only; actual read and write adapters authenticate their own provenance.
+export function inspectReplacementInitialClaimBinding(plan,reservation,initialClaim){
+ if(!equal(plan?.identity,replacementIdentity())||plan?.payload?.action!==REPLACEMENT_ACTION||
+  plan.reservationSha256!==evidenceHash(plan.payload))deny('REPLACEMENT_EXACT_PLAN_REQUIRED');
+ return inspectInitialClaimBinding(plan,reservation,initialClaim,true);
+}
+export function inspectReplacementInitialClaimBindingFixture(plan,reservation,initialClaim){
+ fixtureContext();
+ if(process.env.B00106_REPLACEMENT_E2E_FIXTURE!=='true'||plan?.identity?.bridgeJobId!==REPLACEMENT_ID)
+  deny('REPLACEMENT_FIXTURE_ONLY');
+ return inspectInitialClaimBinding(plan,reservation,initialClaim,true);
+}
+function inspectInitialClaimBinding(plan,reservation,initialClaim,replacement){
  const p=plan.payload,at=clock(initialClaim?.received_at),reservedAt=clock(reservation?.received_at);
- if(p.action!==SUCCESSOR_ACTION||reservation?.kind!==SUCCESSOR_EVENT_KIND||
- reservation.event_id!==SUCCESSOR_EVENT_ID||reservation.sender!==PRODUCER||!uuid(reservation.id)||
- !equal(reservation.payload,p)||reservedAt<clock(p.confirmedAt)||
+ const authorizedAt=replacement&&p.version===2?clock(p.refreshReviewedAt):clock(p.confirmedAt);
+ const confirmationSha=replacement&&p.version===2?p.priorConfirmationRecordSha256:p.confirmationRecordSha256;
+ if(p.action!==(replacement?REPLACEMENT_ACTION:SUCCESSOR_ACTION)||reservation?.kind!==SUCCESSOR_EVENT_KIND||
+ reservation.event_id!==(replacement?REPLACEMENT_EVENT_ID:SUCCESSOR_EVENT_ID)||reservation.sender!==PRODUCER||!uuid(reservation.id)||
+ !equal(reservation.payload,p)||reservedAt<authorizedAt||
  initialClaim?.kind!=='JOB_CLAIMED'||initialClaim.sender!=='gpt02-dev'||initialClaim.payload?.initial!==true||
  initialClaim.payload?.reservationSha256!==plan.reservationSha256||
  initialClaim.payload?.reservationReceiptId!==reservation.id||!sha(initialClaim.payload?.confirmationRecordSha256)||
- at<reservedAt)deny('ORIGINAL_CONSENT_CLAIM_MISMATCH');
+ (replacement&&initialClaim.payload.confirmationRecordSha256!==confirmationSha)||at<reservedAt)deny('ORIGINAL_CONSENT_CLAIM_MISMATCH');
  return true;
 }
 export async function requireDurableSuccessorConsentLive(client,plan,reservation,initialClaim){
@@ -357,4 +384,156 @@ export async function readSuccessorObserverSnapshot({client}={}){
    guardSourceSha256:fence?.guardSourceSha256??null,oldWorkerExclusionVerified:false,
    independentDbAuthenticated:false,grantsClaim:false,grantsExecution:false,grantsAck:false,releaseDecision:'NO_GO'});
  }finally{if(begun)await client.query('ROLLBACK').catch(()=>{})}
+}
+
+
+// Fixed replacement producer. Existing authenticated DEV writer, exact
+// read-only root checkpoint and three committed OTP rows are prerequisites.
+// This entrypoint is not mounted; the same locked transaction rechecks the
+// immutable archive, predecessor, parent fence and collision domain.
+export async function reserveReplacementFromAuthenticatedConsent({client,readback}={}){
+ requireSuccessorRuntimeWriter(client);
+ const {requireAuthenticatedReplacementConsent}=await import('./b00106-recovery-consent-readback.mjs');
+ const current=requireAuthenticatedReplacementConsent(readback),m=current.manifest;
+ const identity=replacementIdentity();
+ const payload=Object.freeze({...m,...identity,kind:SUCCESSOR_EVENT_KIND,version:1,scope:'CST-DEV-B00106-REPLACEMENT',
+  authorizationManifestSha256:current.manifestSha256,confirmationRecordSha256:readback.confirmationRecordSha256,
+  consentSha256:readback.consentSha256,issueNonceSha256:readback.issueNonceSha256,
+  issuedAt:readback.issuedAt,confirmedAt:readback.confirmedAt,expiresAt:readback.expiresAt,
+  parentRowSha256:m.parentRowSha256,historySha256:m.parentHistorySha256,oldFenceSha256:m.parentFenceSha256,
+  grantsClaim:false,grantsExecution:false,grantsAck:false});
+ const plan=Object.freeze({identity,payload,reservationSha256:evidenceHash(payload)});
+ return writeLockedReplacement({client,plan,beforeInsert:async()=>{await verifyConfirmedLedger(client,plan,readback,true);requireAuthenticatedReplacementConsent(readback)}});
+}
+
+// New distinct consent domain: never relabel historical OTP fields. Unmounted
+// until the reviewed checkpoint, lifecycle and independent receiver accept
+// this exact new persisted event and the authenticated consumption readback.
+export async function reserveReplacementFromAuthenticatedRefresh({client,proof,authority}={}){
+ requireSuccessorRuntimeWriter(client);
+ const {readRuntimeRefreshReview,requireRuntimeRefreshReview}=await import('./b00106-refresh-review-dispatch.mjs');
+ const {requireCurrentBlockedReservationAuthorization,refreshAbsentBlockedReservationAuthorization}=await import('./b00106-successor-checkpoint-client.mjs');
+ const {inspectRefreshManifestBinding,appendRefreshConsumptionInReservation,insertV2ReservationAndConsumption}=await import('./b00106-refresh-consumption.mjs');
+ const {REFRESH_V2}=await import('./b00106-refresh-domain.mjs');
+ const supplied=requireRuntimeRefreshReview(proof);
+ const fresh=await readRuntimeRefreshReview({expected:supplied.statement,prNumber:supplied.prNumber,approvalHead:supplied.approvalHead});
+ if(fresh.proofSha256!==supplied.proofSha256||fresh.reviewId!==supplied.reviewId||
+  fresh.approvalHead!==supplied.approvalHead||fresh.reviewedAt!==supplied.reviewedAt)
+  deny('OWNER_REVIEW_CHANGED_BEFORE_RESERVATION');
+ const p=requireRuntimeRefreshReview(fresh),current=await refreshAbsentBlockedReservationAuthorization(authority);
+ const binding=inspectRefreshManifestBinding(p.statement,current),identity=replacementIdentity();
+ const payload=Object.freeze({...current.manifest,...identity,...binding,kind:SUCCESSOR_EVENT_KIND,version:2,scope:'CST-DEV-B00106-REPLACEMENT-REFRESH',
+  mergeSha:p.statement.mergeSha,refreshProofDomain:p.statement.kind,refreshProofSha256:p.proofSha256,
+  refreshReviewedAt:p.reviewedAt,refreshDeadline:p.statement.deadline,refreshDeployedSha:p.statement.deployedSha,
+  refreshConsentBaseSha:p.statement.consentBaseSha,refreshApprovalHead:p.approvalHead,
+  refreshApprovalPr:p.prNumber,refreshReviewId:Number(p.reviewId),refreshOwnerId:p.ownerId,
+  parentRowSha256:current.manifest.parentRowSha256,historySha256:current.manifest.parentHistorySha256,oldFenceSha256:current.manifest.parentFenceSha256});
+ const plan=Object.freeze({identity,payload,reservationSha256:evidenceHash(payload)});
+ // Locked writer remains the only writer; the separate root observer sees
+ // committed state only. If the fresh read fails or any immutable pin changes,
+ // the transaction rolls back, including the reservation event.
+ const refresh=async()=>{
+  const next=await refreshAbsentBlockedReservationAuthorization(current);
+  requireRuntimeRefreshReview(p);
+  inspectRefreshManifestBinding(p.statement,next);
+  requireCurrentBlockedReservationAuthorization(next);
+  return next;
+ };
+ // For V2 the full authenticated checks occur before the paired statement.
+ // V1 retains its historical transaction path unchanged.
+ if(p.statement.kind===REFRESH_V2)return writeLockedReplacement({client,plan,
+  atomicInsert:async()=>insertV2ReservationAndConsumption({client,proof:p,authority:await refresh(),plan})});
+ return writeLockedReplacement({client,plan,beforeInsert:async()=>{await refresh()},
+  afterInsert:async receiptId=>appendRefreshConsumptionInReservation({client,proof:p,authority:await refresh(),receiptId})});
+}
+
+async function writeLockedReplacement({client,plan,beforeInsert,afterInsert,atomicInsert}){
+ const {identity,payload}=plan,m=payload;
+ let begun=false,committing=false;
+ try{
+  await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');begun=true;
+  await client.query("SET LOCAL TIME ZONE 'UTC'");
+  await client.query("SET LOCAL lock_timeout='2s'");
+  // Serialize the exact same collision domain as the reviewed disposable
+  // producer; bounded NOWAIT-equivalent timeout, never retry automatically.
+  await client.query(`LOCK TABLE ai_task_bridge.jobs,ai_task_bridge.job_events,ai_task_bridge.sessions,
+   ai_task_bridge.b00106_recovery_otp_issues,ai_task_bridge.b00106_recovery_otp_attempts,
+   ai_task_bridge.b00106_recovery_otp_confirmations IN SHARE ROW EXCLUSIVE MODE`);
+  if(row(await client.query(predecessorLockSql,predecessorArgs),'id')!==PREDECESSOR||
+   row(await client.query(SUCCESSOR_PARENT_LOCK_SQL,parentArgs),'id')!==PARENT)deny('PARENT_LOCK_REQUIRED');
+  const facts=row(await client.query(SUCCESSOR_PARENT_FACTS_SQL,parentArgs),'facts');
+  inspectSuccessorParentFacts(facts,plan);await requireParentDatabaseFence(client);await verifyPredecessor(client,plan);
+  const archived=await client.query(`SELECT status,callback_id IS NULL AND callback_received_at IS NULL AND result_verified_at IS NULL AS no_result,
+    encode(sha256(convert_to(to_jsonb(j)::text,'UTF8')),'hex') AS digest FROM ai_task_bridge.jobs j
+    WHERE id=$1::uuid AND source='OPENCLAW' AND idempotency_key=$2 AND external_id=$3 FOR UPDATE`,
+    [REPLACEMENT_ARCHIVED_ID,SUCCESSOR_KEY,SUCCESSOR_KEY+':'+REPLACEMENT_ARCHIVED_ID]);
+  const a=archived.rows?.[0];
+  if(archived.rowCount!==1||a.status!=='FAILED'||a.no_result!==true||a.digest!==m.archivedJobSha256)deny('REPLACEMENT_ARCHIVE_CHANGED');
+  const history=await client.query(`SELECT count(*)::int AS n,
+   encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(e) ORDER BY received_at,id)::text,'[]'),'UTF8')),'hex') AS digest
+   FROM ai_task_bridge.job_events e WHERE job_id=$1::uuid`,[REPLACEMENT_ARCHIVED_ID]);
+  const h=history.rows?.[0];
+  if(history.rowCount!==1||h.n!==3||h.digest!==m.archivedHistorySha256)deny('REPLACEMENT_HISTORY_CHANGED');
+  const collisions=await client.query(`SELECT
+   (SELECT count(*)::int FROM ai_task_bridge.sessions WHERE job_id IN ($1::uuid,$2::uuid)) AS sessions,
+   (SELECT count(*)::int FROM ai_task_bridge.jobs WHERE id=$2::uuid OR (source='OPENCLAW' AND idempotency_key=$3) OR external_id=$4) AS jobs,
+   (SELECT count(*)::int FROM ai_task_bridge.job_events WHERE event_id=$5 OR job_id=$2::uuid) AS events`,
+   [REPLACEMENT_ARCHIVED_ID,REPLACEMENT_ID,REPLACEMENT_KEY,identity.externalId,REPLACEMENT_EVENT_ID]);
+  if(collisions.rowCount!==1||Object.values(collisions.rows[0]).some(n=>n!==0))deny('REPLACEMENT_COLLISION_OR_SESSION');
+  let r;
+  if(atomicInsert){
+   if(beforeInsert||afterInsert)deny('MIXED_INSERT_PATH');
+   r=await atomicInsert();
+  }else{
+   await beforeInsert();
+   r=await client.query(SUCCESSOR_INSERT_SQL,[identity.bridgeJobId,identity.externalId,identity.idempotencyKey,
+    identity.reservationEventId,JSON.stringify(payload)]);
+  }
+  const receiptId=row(r,'receiptId');
+  if(!uuid(receiptId)||r.rows[0].successorId!==REPLACEMENT_ID||clock(r.rows[0].receivedAt)<clock(payload.refreshReviewedAt??payload.confirmedAt))
+   deny('REPLACEMENT_INSERT_RECEIPT_INVALID');
+  if(afterInsert)await afterInsert(receiptId);
+  committing=true;await client.query('COMMIT');begun=false;
+  // This local write receipt is NOT an independently verified reservation.
+  return Object.freeze({kind:'B00106_REPLACEMENT_RESERVATION_COMMITTED',successorId:REPLACEMENT_ID,receiptId,
+   reservationSha256:plan.reservationSha256,independentReservationVerified:false,
+   ...((afterInsert||atomicInsert)?{proofSha256:payload.refreshProofSha256}:{}),
+   grantsClaim:false,grantsExecution:false,grantsAck:false});
+ }catch(e){
+  if(committing)deny('REPLACEMENT_COMMIT_OUTCOME_UNCERTAIN_NO_RETRY');
+  throw e;
+ }finally{if(begun)await client.query('ROLLBACK').catch(()=>{})}
+}
+
+export async function requireConfirmedReplacementLedgerLive(client,plan,readback){
+ requireSuccessorRuntimeWriter(client);
+ const current=(await import('./b00106-recovery-consent-readback.mjs')).requireAuthenticatedReplacementConsent(readback,{forClaim:true});
+ if(current.reservation.reservationSha256!==plan.reservationSha256||
+  plan.payload.confirmationRecordSha256!==readback.confirmationRecordSha256)deny('REPLACEMENT_RESERVED_LEDGER_CHANGED');
+ await verifyConfirmedLedger(client,plan,readback,true);
+}
+export async function requireDurableReplacementRefreshConsentLive(client,plan,reservation,initialClaim,authority,refreshConsentReadback){
+ requireSuccessorRuntimeWriter(client);
+ const current=(await import('./b00106-successor-checkpoint-client.mjs')).requireCurrentReplacementStateAuthorization(authority);
+ const consent=(await import('./b00106-recovery-consent-readback.mjs')).requireAuthenticatedReplacementRefreshConsent(refreshConsentReadback);
+ if(current.reservation?.reservationSha256!==plan.reservationSha256||current.reservation?.receiptId!==reservation.id||
+  consent.reservationSha256!==plan.reservationSha256||consent.reservationReceiptId!==reservation.id||
+  consent.refreshProofSha256!==plan.payload.refreshProofSha256||
+  consent.deployedSha!==plan.payload.refreshDeployedSha||
+  consent.consentBaseSha!==plan.payload.refreshConsentBaseSha||
+  consent.priorConfirmationRecordSha256!==plan.payload.priorConfirmationRecordSha256||
+  consent.refreshConsumption?.independentReadback!==true)
+  deny('REPLACEMENT_REFRESH_LEDGER_OR_STATE_CHANGED');
+ if(initialClaim)inspectReplacementInitialClaimBinding(plan,reservation,initialClaim);
+ return true;
+}
+export async function requireDurableReplacementConsentLive(client,plan,reservation,initialClaim,authority){
+ requireSuccessorRuntimeWriter(client);
+ const current=(await import('./b00106-successor-checkpoint-client.mjs')).requireCurrentReplacementStateAuthorization(authority);
+ if(current.reservation.reservationSha256!==plan.reservationSha256||current.reservation.receiptId!==reservation.id)
+  deny('REPLACEMENT_RESERVED_LEDGER_CHANGED');
+ inspectReplacementInitialClaimBinding(plan,reservation,initialClaim);
+ await verifyConfirmedLedger(client,plan,{kind:'B00106_REPLACEMENT_CONSENT_READBACK_SOURCE_ONLY',
+  manifestSha256:plan.payload.authorizationManifestSha256,operationId:REPLACEMENT_ID,exactLedgerBinding:true,
+  confirmationRecordSha256:initialClaim.payload.confirmationRecordSha256},true);
 }

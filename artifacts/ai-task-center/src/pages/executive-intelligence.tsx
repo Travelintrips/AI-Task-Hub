@@ -199,7 +199,7 @@ export default function ExecutiveIntelligencePage() {
       <div className="flex-1 flex items-center justify-center">
         <div className="flex flex-col items-center gap-3 text-muted-foreground">
           <RefreshCw className="h-8 w-8 animate-spin" />
-          <p className="text-sm">Memuat Executive Intelligence…</p>
+          <p className="text-sm">Memuat analisis manajemen…</p>
         </div>
       </div>
     );
@@ -235,7 +235,7 @@ export default function ExecutiveIntelligencePage() {
               <Brain className="h-5 w-5 text-primary" />
             </div>
             <div>
-              <h1 className="text-lg font-bold">Executive Intelligence Dashboard</h1>
+              <h1 className="text-lg font-bold">Analisis Manajemen</h1>
               <p className="text-xs text-muted-foreground">Sprint 6D — Intelligence Validation & Fleet Intelligence GO/NO-GO</p>
             </div>
           </div>

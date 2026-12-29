@@ -11,6 +11,7 @@ import {B006_SOURCE_FILES,sourceManifest} from './b00106-openai-solution-orchest
 import {canonicalJson,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {inspectSuccessorReceiverSocketProof} from '../../artifacts/api-server/src/lib/b00106-successor-checkpoint-client.mjs';
 import {loadSuccessorRootPlan,readSuccessorRootProtectedFile,SUCCESSOR_ACTIVATION_ROOT} from './b00106-successor-host-checkpoint.mjs';
+import {REPLACEMENT_ID} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
 import {createSuccessorCoordinator,successorTransport} from './b00106-successor-coordinator.mjs';
 const ROOT=SUCCESSOR_ACTIVATION_ROOT,ENV='/etc/ai-task/development.env';
 const checkout=fileURLToPath(new URL('../../',import.meta.url));
@@ -37,10 +38,10 @@ export function selectExistingSuccessorTokens(text){
  if(!keys.every(k=>typeof result[k]==='string')||result[keys[0]]===result[keys[1]])deny('DISTINCT_EXISTING_PRINCIPALS_REQUIRED');
  return Object.freeze({producer:result[keys[0]],receiver:result[keys[1]]});
 }
-export async function assertSuccessorCheckout(plan){
+export async function assertSuccessorCheckout(plan,{repairCandidateSha=null}={}){
  const options={cwd:checkout,timeout:10000,stdio:['ignore','pipe','ignore']};
  const git=(args)=>execFileSync('git',args,options);
- if(git(['rev-parse','HEAD']).toString().trim()!==plan.candidateSha||
+ if(git(['rev-parse','HEAD']).toString().trim()!==(repairCandidateSha??plan.candidateSha)||
   git(['status','--porcelain=v1','--untracked-files=no']).toString().trim())deny('EXACT_CLEAN_REVIEWED_SOURCE_REQUIRED');
  const owned=[...B006_SOURCE_FILES,'scripts/dev/b00106-successor-coordinator.mjs',
   'scripts/dev/b00106-successor-cli.mjs','scripts/dev/b00106-successor-native-readback.mjs',
@@ -50,9 +51,13 @@ export async function assertSuccessorCheckout(plan){
   'artifacts/api-server/src/lib/b00106-successor-reservation.mjs'];
  const files={};
  for(const path of owned){
-  const expected=git(['show',plan.candidateSha+':'+path]),actual=await readFile(join(checkout,path));
+  const expected=git(['show',(repairCandidateSha??plan.candidateSha)+':'+path]),actual=await readFile(join(checkout,path));
   if(!expected.equals(actual))deny('SOURCE_BYTES_CHANGED');
-  if(B006_SOURCE_FILES.includes(path))files[path]=actual;
+  if(B006_SOURCE_FILES.includes(path)){
+   // Repair code may change, but the reserved native source is immutable.
+   if(repairCandidateSha&&!git(['show',plan.candidateSha+':'+path]).equals(actual))deny('REPAIR_NATIVE_SOURCE_CHANGED');
+   files[path]=actual;
+  }
  }
  return sourceManifest(plan.candidateSha,files);
 }
@@ -68,7 +73,7 @@ async function preserve(store,name,value){
  await store.write(name,value);
 }
 function validateFinal(raw,plan){
- const p=inspectSuccessorReceiverSocketProof(raw,{terminal:true});
+ const p=inspectSuccessorReceiverSocketProof(raw,{terminal:true,replacement:plan.successorId===REPLACEMENT_ID});
  if(p.successorId!==plan.successorId||p.candidateSha!==plan.candidateSha||
   p.mergeSha!==plan.mergeSha||p.configSha256!==plan.configSha256||p.exclusionSha256!==plan.exclusionSha256)
   deny('FINAL_READBACK_SCOPE_CHANGED');
@@ -101,14 +106,24 @@ export async function runSuccessorCli(args){
   process.env.NODE_ENV!=='development'||process.env.APP_ENV!=='development'||
   process.env.B00106_SUCCESSOR_COORDINATOR_ENABLED!=='true'||
   process.env.AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED!=='false')deny('ROOT_DEV_DEFAULT_OFF');
- const plan=await loadSuccessorRootPlan(),manifest=await assertSuccessorCheckout(plan);
+ let plan=await loadSuccessorRootPlan();const manifest=await assertSuccessorCheckout(plan);
+ const replacement=plan.successorId===REPLACEMENT_ID;
+ if(replacement!==(process.env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true'))deny('REPLACEMENT_MODE_MISMATCH');
+ if(replacement&&receiver.includes(stage)){
+  const {readReplacementOperationalState}=await import('./b00106-replacement-archive-reader.mjs');
+  const state=await readReplacementOperationalState();
+  if(state.rootPlan.candidateSha!==plan.candidateSha||state.rootPlan.mergeSha!==plan.mergeSha||
+   state.rootPlan.configSha256!==plan.configSha256||state.rootPlan.exclusionSha256!==plan.exclusionSha256)
+   deny('REPLACEMENT_ROOT_STATE_CHANGED');
+  plan=Object.freeze({...plan,exclusionSha256:state.proposalManifest.exclusionSha256});
+ }
  const tokens=selectExistingSuccessorTokens(await readProtectedFile(ENV));
  if(receiver.includes(stage)){
   const request=successorTransport({token:tokens.receiver,kind:'receiver',enabled:process.env.B00106_SUCCESSOR_RECEIVER_EXECUTE==='true'});
   if(stage==='final-readback')return validateFinal(await request('final-readback'),plan);
-  return completeSuccessorOnce({store:await openPrivateStore(ROOT+'/receiver-journal'),request,plan});
+  return completeSuccessorOnce({store:await openPrivateStore(ROOT+'/receiver-journal'+(replacement?'/'+REPLACEMENT_ID:'')),request,plan});
  }
- const store=await openPrivateStore(ROOT+'/coordinator');
+ const store=await openPrivateStore(ROOT+'/coordinator'+(replacement?'/'+REPLACEMENT_ID:''));
  const request=stage==='inspect'?()=>deny('INSPECT_READ_ONLY'):successorTransport({token:tokens.producer,kind:'producer',enabled:process.env.AI_TASK_DEV_B00106_EXECUTE==='true'});
  const dir=ROOT+'/receiver/'+plan.successorId;
  const coordinator=createSuccessorCoordinator({config:plan.config,manifest,successorId:plan.successorId,store,request,
@@ -142,3 +157,4 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{console.log(JSON.stringify(await runSuccessorCli(process.argv.slice(2))))}
  catch(e){console.error(JSON.stringify({stage:'B00106_SUCCESSOR_RECONCILIATION_REQUIRED',error:/^B00106_[A-Z0-9_]+$/.test(e?.message??'')?e.message:'B00106_SUCCESSOR_UNCERTAIN'}));process.exitCode=2}
 }
+

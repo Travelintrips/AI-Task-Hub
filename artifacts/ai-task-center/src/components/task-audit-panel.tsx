@@ -270,7 +270,7 @@ export function TaskAuditPanel({ taskId }: { taskId: number }) {
       >
         <div className="flex items-center gap-2 flex-wrap">
           <ClipboardCheck className="h-4 w-4 text-slate-600 shrink-0" />
-          <span className="text-sm font-semibold text-slate-700">Document Audit</span>
+          <span className="text-sm font-semibold text-slate-700">Audit Dokumen</span>
           {audit && (
             <Badge
               variant="outline"
@@ -315,7 +315,7 @@ export function TaskAuditPanel({ taskId }: { taskId: number }) {
           {!isLoading && !audit && (
             <div className="text-center py-6 space-y-3">
               <ClipboardCheck className="h-10 w-10 text-slate-300 mx-auto" />
-              <p className="text-sm text-slate-500">No audit has been run yet for this task.</p>
+              <p className="text-sm text-slate-500">Belum ada audit untuk pekerjaan ini.</p>
               <Button
                 size="sm"
                 onClick={() => runAuditMutation.mutate()}
@@ -323,7 +323,7 @@ export function TaskAuditPanel({ taskId }: { taskId: number }) {
               >
                 {runAuditMutation.isPending
                   ? <><Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> Running…</>
-                  : <><ClipboardCheck className="h-3.5 w-3.5 mr-1.5" /> Run Audit</>}
+                  : <><ClipboardCheck className="h-3.5 w-3.5 mr-1.5" /> Jalankan Audit</>}
               </Button>
             </div>
           )}
@@ -403,7 +403,7 @@ export function TaskAuditPanel({ taskId }: { taskId: number }) {
                     <div className="flex gap-2 bg-blue-50 border border-blue-100 rounded-lg p-3">
                       <Lightbulb className="h-4 w-4 text-blue-500 shrink-0 mt-0.5" />
                       <div>
-                        <p className="text-[10px] font-semibold text-blue-600 uppercase tracking-wide mb-0.5">Recommendation</p>
+                        <p className="text-[10px] font-semibold text-blue-600 uppercase tracking-wide mb-0.5">Rekomendasi</p>
                         <p className="text-sm text-blue-900">{audit.recommendation}</p>
                       </div>
                     </div>
@@ -412,7 +412,7 @@ export function TaskAuditPanel({ taskId }: { taskId: number }) {
                     <div className="flex gap-2 bg-amber-50 border border-amber-100 rounded-lg p-3">
                       <ArrowRight className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
                       <div>
-                        <p className="text-[10px] font-semibold text-amber-700 uppercase tracking-wide mb-0.5">Next Action</p>
+                        <p className="text-[10px] font-semibold text-amber-700 uppercase tracking-wide mb-0.5">Tindakan Selanjutnya</p>
                         <p className="text-sm text-amber-900">{audit.nextAction}</p>
                       </div>
                     </div>
@@ -480,7 +480,7 @@ export function TaskAuditPanel({ taskId }: { taskId: number }) {
                   {runAuditMutation.isPending ? (
                     <><Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> Running audit…</>
                   ) : (
-                    <><RefreshCw className="h-3.5 w-3.5 mr-1.5" /> Re-run Audit</>
+                    <><RefreshCw className="h-3.5 w-3.5 mr-1.5" /> Ulangi Audit</>
                   )}
                 </Button>
               </div>

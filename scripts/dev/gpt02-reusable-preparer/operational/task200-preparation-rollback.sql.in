@@ -1,0 +1,13 @@
+-- Fixture-only rollback. Preserve all decision/grant/preparation history.
+BEGIN;
+DO $fixture$ BEGIN
+ IF current_database()<>'gpt02_core_preparation_isolated' OR current_user<>'postgres'
+ THEN RAISE EXCEPTION 'TASK200_PREPARER_FIXTURE_ONLY'; END IF;
+ IF EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename='gpt02_core_prep_login')
+ OR EXISTS(SELECT 1 FROM gpt02_stage.preparation_grants WHERE task_id=200)
+ OR EXISTS(SELECT 1 FROM gpt02_stage.core_preparations WHERE company_id='default' AND hub_task_id=200)
+ OR EXISTS(SELECT 1 FROM public.ai_execution_jobs WHERE company_id='default' AND task_id=200)
+ THEN RAISE EXCEPTION 'TASK200_ROLLBACK_REQUIRES_NO_SESSION_OR_EVIDENCE'; END IF;
+END $fixture$;
+DROP FUNCTION gpt02_stage.prepare_core_task200(text,text,text,text,text);
+COMMIT;

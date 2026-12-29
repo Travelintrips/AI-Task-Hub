@@ -67,25 +67,25 @@ export default function DriverAdminPage() {
   );
 
   const TABS = [
-    { key: "drivers" as const, label: `Driver (${data?.summary.total_drivers ?? 0})` },
-    { key: "documents" as const, label: `Review Dok (${data?.summary.pending_doc_review ?? 0})`, badge: (data?.summary.pending_doc_review ?? 0) > 0 },
-    { key: "expiring" as const, label: `SIM Exp. (${data?.summary.expiring_soon ?? 0})`, badge: (data?.summary.expiring_soon ?? 0) > 0 },
+    { key: "drivers" as const, label: `Pengemudi (${data?.summary.total_drivers ?? 0})` },
+    { key: "documents" as const, label: `Periksa Dokumen (${data?.summary.pending_doc_review ?? 0})`, badge: (data?.summary.pending_doc_review ?? 0) > 0 },
+    { key: "expiring" as const, label: `SIM Hampir Habis (${data?.summary.expiring_soon ?? 0})`, badge: (data?.summary.expiring_soon ?? 0) > 0 },
     { key: "performance" as const, label: "Performa" },
   ];
 
   return (
     <div className="p-6 max-w-5xl mx-auto">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-gray-900">🚛 Driver Admin</h1>
+        <h1 className="text-2xl font-bold text-gray-900">🚛 Administrasi Pengemudi</h1>
         <p className="text-sm text-gray-500">Kelola driver, dokumen, dan performa</p>
       </div>
 
       {/* Summary Cards */}
       <div className="grid grid-cols-3 gap-4 mb-6">
         {[
-          { label: "Total Driver", value: data?.summary.total_drivers ?? 0, color: "bg-blue-50 text-blue-700" },
+          { label: "Total Pengemudi", value: data?.summary.total_drivers ?? 0, color: "bg-blue-50 text-blue-700" },
           { label: "SIM Kadaluarsa", value: data?.summary.expiring_soon ?? 0, color: "bg-orange-50 text-orange-700" },
-          { label: "Dokumen Pending", value: data?.summary.pending_doc_review ?? 0, color: "bg-yellow-50 text-yellow-700" },
+          { label: "Dokumen Menunggu", value: data?.summary.pending_doc_review ?? 0, color: "bg-yellow-50 text-yellow-700" },
         ].map(card => (
           <div key={card.label} className={`rounded-2xl p-4 ${card.color}`}>
             <div className="text-2xl font-bold">{card.value}</div>
@@ -136,7 +136,7 @@ export default function DriverAdminPage() {
             </div>
           ))}
           {(data?.drivers ?? []).length === 0 && (
-            <div className="text-center py-12 text-gray-400">Belum ada driver terdaftar</div>
+            <div className="text-center py-12 text-gray-400">Belum ada pengemudi terdaftar</div>
           )}
         </div>
       )}

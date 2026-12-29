@@ -62,16 +62,16 @@ export function workerInstruction({config,manifest,scope,phase,task,failureProof
     {kind:'B00106_EXECUTION_REPORT',outcome:'PASS',...base,command,commandHash:evidenceHash(command),failureProofHash:failureProof.proofHash,solutionProofHash:solutionProof.proofHash,solutionHash:solutionProof.solutionHash,exitCode:0,inputSha256:evidenceHash(B006_INPUT),outputSha256:evidenceHash(B006_JSON),artifact:{path:artifactPath(scope,'attempt2.json'),sha256:'ACTUAL_OBSERVED_FILE_SHA256'}};
   const phaseInstructions=phase==='initial'?[
     'Jalankan hanya command yang diberikan satu kali melalui native exec. Validator harus benar-benar membaca fixture QA; laporkan exit code yang benar-benar diamati.',
-    'Skenario yang diizinkan ialah kegagalan JSON.parse pada input QA. Baca attempt1.json dan hash byte aslinya. Exit selain 65, file history yang bertentangan, atau keluaran tidak cocok berarti BLOCKED; jangan membuat bukti yang diharapkan.',
+    'Skenario yang diizinkan ialah kegagalan JSON.parse pada input QA. Baca attempt1.json untuk isi; gunakan artifactSha256 dan originalSha256 dari stdout command QA aktual, yang dihitung script dari byte asli (bukan hash teks read). Exit selain 65, file history yang bertentangan, atau keluaran tidak cocok berarti BLOCKED; jangan membuat bukti yang diharapkan.',
     'Berhenti setelah bukti kegagalan awal. Jangan memperbaiki input atau menghasilkan solusi pada fase ini.'
   ]:phase==='solve'?[
     'Analisis failureProof yang benar-benar tercatat dan diagnosis parser. Pilih tepat satu action dari allowedActions; jangan jalankan perbaikan pada fase solver.',
     'Keluarkan solusi terstruktur di resultContract. Jangan menambahkan executable, command, path, URL, atau action lain. Bila tidak ada solusi yang diizinkan, keluarkan outcome BLOCKED dan alasan.',
     'Tidak perlu memanggil tool hanya untuk memenuhi jumlah tool. Solusi OpenAI yang lengkap dibuktikan melalui native model provenance dan plan ini.'
   ]:[
-    'Baca solution.json yang sudah dipersist coordinator. SHA-256 byte-nya harus sama dengan solutionProof.solutionHash; isinya harus persis solutionProof.solutionBytes. Jangan menulis atau memperbaiki plan itu.',
+    'Baca solution.json yang sudah dipersist coordinator. Cocokkan byteEvidence.solution.sha256 dari wrapper DELL dengan solutionProof.solutionHash; wrapper sudah memeriksa kesamaan byte asli dengan solutionProof.solutionBytes. Jangan menulis atau memperbaiki plan itu.',
     'Jalankan hanya command yang diberikan melalui native exec, sekali. Action dipilih solver; script melakukan tindakan allowlist dan menjalankan ulang validator asli.',
-    'Baca attempt2.json, hash input asli, output, dan file bukti secara nyata. PASS hanya bila validator benar-benar exit 0, input asli tetap, output sesuai fixture, dan effectCount=1. Jangan mengubah history atau mengulang efek untuk memperbaiki laporan.'
+    'Baca attempt2.json untuk isi; gunakan originalSha256, outputSha256, solutionHash dan artifactSha256 dari stdout command QA aktual. Script menghitungnya dari byte asli; jangan hash ulang hasil tool read berupa teks. PASS hanya bila validator benar-benar exit 0, input asli tetap, output sesuai fixture, dan effectCount=1. Jangan mengubah history atau mengulang efek untuk memperbaiki laporan.'
   ];
   return {kind:'B00106_WORKER_INSTRUCTION',version:1,phase,...scope,config,release,sourcePlan:plan,command,
     openClaw:{agent:B006_WORKER,
@@ -86,7 +86,7 @@ export function workerInstruction({config,manifest,scope,phase,task,failureProof
       'OTORISASI EKSEKUSI SUDAH AKTIF: coordinator VPS telah memperoleh lease resmi untuk bridge/job/phase pada releaseContext ini. Anda sudah dirilis untuk mengerjakan cakupan ini sekarang; tidak diperlukan instruksi pengguna "lanjut" atau konfirmasi baru.',
       'Identitas, releaseId, sourceCommit, fase, leaseFenceHash, issuedAt, dan leaseExpiresAt berasal dari claim aktual. Token lease privat tetap pada VPS. Jangan meminta atau membaca token itu.',
       'Desktop Commander adalah orchestrator luar. Gunakan native OpenClaw read/exec di dalam sesi gpt02-dev existing; jangan meminta konektor Desktop Commander di dalam agent.',
-      'Periksa manifestPath, SHA-256 byte manifest, source commit, dan seluruh source file yang dipin sebelum bekerja. Jangan mengambil atau mengganti source.',
+      'Wrapper DELL wajib membaca byte asli manifest dan seluruh source sebelum mengirim pesan ini. Cocokkan byteEvidence.kind, phase, operationId, sourceCommit, releaseHash, manifestSha256 dan setiap path/sha256 terhadap release dan sourcePlan. Jika byteEvidence hilang atau tidak cocok, BLOCKED. Jangan menghitung hash dari tool read yang mengembalikan teks; jangan menjalankan command hash tambahan, mengambil atau mengganti source.',
       'Jika waktu tersisa tidak cukup atau identitas/context berbeda, kembalikan BLOCKED untuk rekonsiliasi. Jangan renew/reset lease, mereset file/lock, atau membuat run/session/receipt ID sendiri.',
       ...phaseInstructions,
       'Kembalikan satu JSON resultContract dengan fakta terukur. Jangan menyimpulkan success dari teks instruksi. Jangan mengakses credential, producer/receiver API, database, Owner acceptance, B4/B5, job lain, PROD, Codex/provider baru, atau mengirim pesan eksternal.'

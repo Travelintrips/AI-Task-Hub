@@ -1,0 +1,3 @@
+# Candidate only. Creates the socket parent with the API's verified host GID.
+# Install only after exact-host identity and independent review.
+d /run/gpt02-prepare 0750 root githubrunner -

@@ -187,13 +187,13 @@ interface TabDef {
 }
 
 const TABS: TabDef[] = [
-  { id: "overview",     label: "Overview" },
-  { id: "registry",    label: "Registry" },
-  { id: "analytics",   label: "Analytics" },
-  { id: "quality",     label: "Quality" },
-  { id: "failures",    label: "Failures" },
-  { id: "leaderboard", label: "Leaderboard" },
-  { id: "holding",     label: "Holding", superAdminOnly: true },
+  { id: "overview",     label: "Ringkasan" },
+  { id: "registry",    label: "Daftar Asisten" },
+  { id: "analytics",   label: "Analisis" },
+  { id: "quality",     label: "Kualitas" },
+  { id: "failures",    label: "Kegagalan" },
+  { id: "leaderboard", label: "Peringkat" },
+  { id: "holding",     label: "Grup", superAdminOnly: true },
 ];
 
 type TabId = "overview" | "registry" | "analytics" | "quality" | "failures" | "leaderboard" | "holding";
@@ -224,7 +224,7 @@ function OverviewTab({ health, registry }: { health: HealthData | null; registry
 
       <div className="grid md:grid-cols-2 gap-4">
         <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm">AI Health Breakdown</CardTitle></CardHeader>
+          <CardHeader className="pb-2"><CardTitle className="text-sm">Rincian Kondisi AI</CardTitle></CardHeader>
           <CardContent className="space-y-3">
             {[
               { label: "Success Rate", value: breakdown.successRate, color: "bg-green-500" },
@@ -518,7 +518,7 @@ function FailuresTab({ failures }: { failures: FailureData | null }) {
         </Card>
       ) : (
         <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm">AI Failure Center</CardTitle></CardHeader>
+          <CardHeader className="pb-2"><CardTitle className="text-sm">Pusat Kegagalan AI</CardTitle></CardHeader>
           <CardContent>
             <table className="w-full text-sm">
               <thead>
@@ -737,7 +737,7 @@ export default function AiOperationsPage() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-xl font-bold flex items-center gap-2">
-              🤖 AI Operations Center
+              🤖 Pusat Pengelolaan Asisten AI
               <Badge variant="outline" className="text-xs">Sprint 10B-4</Badge>
             </h1>
             <p className="text-sm text-muted-foreground mt-0.5">
@@ -783,7 +783,7 @@ export default function AiOperationsPage() {
       <div className="flex-1 overflow-auto p-6">
         {loadError && (
           <div role="alert" className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 p-4 text-sm">
-            <p className="font-semibold">Gagal memuat AI Operations Center</p>
+            <p className="font-semibold">Gagal memuat Pusat Pengelolaan Asisten AI</p>
             <p className="mt-1 break-words">{loadError}</p>
             <Button variant="outline" size="sm" className="mt-3" onClick={() => void loadTab(activeTab)} disabled={loading}>Coba lagi</Button>
           </div>

@@ -78,7 +78,10 @@ import sportCenterRouter from "./sport-center";
 import publicSportCenterRouter from "./public-sport-center";
 import freightRouter from "./freight";
 import executionsRouter from "./executions";
+import uji10Task195ReconciliationRouter from "./uji10-task195-reconciliation";
+import job08DevOneJobRouter from "./job08-dev-onejob";
 import gpt02PreparationRouter from "./gpt02-preparation";
+import gpt02OperationalDecisionRouter from "./gpt02-operational-decision";
 import unifiedExecutionTimelineRouter from "./unified-execution-timeline";
 import eventsRouter from "./events";
 import { extractUser } from "../middleware/auth";
@@ -108,8 +111,11 @@ router.use(whatsappRouter);
 router.use(taskStorageRouter);
 router.use(aiTasksRouter);
 router.use(autonomousBatchesRouter);
+router.use(uji10Task195ReconciliationRouter);
+router.use(job08DevOneJobRouter);
 router.use(executionsRouter);
 router.use(gpt02PreparationRouter);
+router.use(gpt02OperationalDecisionRouter);
 router.use(unifiedExecutionTimelineRouter);
 router.use(eventsRouter);
 router.use(storageRouter);
@@ -198,3 +204,4 @@ router.use(freightRouter);
 router.use(chatgptRegistrationRouter);
 
 export default router;
+

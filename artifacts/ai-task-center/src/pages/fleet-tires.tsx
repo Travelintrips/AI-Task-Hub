@@ -264,7 +264,7 @@ export default function FleetTiresPage() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold flex items-center gap-2">
-              <Package className="h-6 w-6 text-gray-600" />Tire Lifecycle
+              <Package className="h-6 w-6 text-gray-600" />Siklus Pemakaian Ban
             </h1>
             <p className="text-muted-foreground text-sm mt-1">Inventaris ban, lifecycle monitoring, rotasi</p>
           </div>
@@ -304,17 +304,17 @@ export default function FleetTiresPage() {
 
         {/* Tabs */}
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList>
+          <TabsList className="flex-wrap h-auto gap-1">
             <TabsTrigger value="inventory">Inventaris ({tires.length})</TabsTrigger>
             <TabsTrigger value="lifecycle" className={criticalCount > 0 ? "text-red-600" : ""}>
-              Lifecycle {criticalCount > 0 && <Badge variant="destructive" className="ml-1">{criticalCount}</Badge>}
+              Siklus Pemakaian {criticalCount > 0 && <Badge variant="destructive" className="ml-1">{criticalCount}</Badge>}
             </TabsTrigger>
           </TabsList>
 
           <TabsContent value="inventory">
             <div className="flex gap-2 mb-3">
               <Select value={unitFilter || "all"} onValueChange={v => setUnitFilter(v === "all" ? "" : v)}>
-                <SelectTrigger className="w-52"><SelectValue placeholder="Filter unit..." /></SelectTrigger>
+                <SelectTrigger className="w-52"><SelectValue placeholder="Filter kendaraan..." /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">Semua unit</SelectItem>
                   {units.map(u => <SelectItem key={u.id} value={String(u.id)}>{u.plateNumber}</SelectItem>)}

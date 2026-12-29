@@ -167,7 +167,7 @@ function AddTripDialog({ units, drivers }: { units: FleetUnit[]; drivers: FleetD
             </Select>
           </div>
           <Button onClick={handleSubmit} disabled={mutation.isPending} className="w-full">
-            {mutation.isPending ? "Menyimpan..." : "Buat Trip"}
+            {mutation.isPending ? "Menyimpan..." : "Buat Perjalanan"}
           </Button>
         </div>
       </DialogContent>
@@ -232,7 +232,7 @@ function UpdateTripDialog({ trip }: { trip: UtilizationTrip }) {
             <div><Label>Alasan Batal</Label><Input value={form.cancelReason} onChange={e => setForm(f => ({ ...f, cancelReason: e.target.value }))} /></div>
           )}
           <Button onClick={handleSubmit} disabled={mutation.isPending} className="w-full">
-            {mutation.isPending ? "Menyimpan..." : "Update Trip"}
+            {mutation.isPending ? "Menyimpan..." : "Perbarui Perjalanan"}
           </Button>
         </div>
       </DialogContent>
@@ -278,7 +278,7 @@ export default function FleetUtilizationPage() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold flex items-center gap-2">
-              <Navigation className="h-6 w-6 text-blue-600" />Utilization & Availability
+              <Navigation className="h-6 w-6 text-blue-600" />Pemakaian dan Ketersediaan Armada
             </h1>
             <p className="text-muted-foreground text-sm mt-1">Trip log, utilisasi kendaraan, deteksi idle & over-utilized</p>
           </div>
@@ -327,8 +327,8 @@ export default function FleetUtilizationPage() {
 
         {/* Tabs */}
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList>
-            <TabsTrigger value="trips">Trip Log ({tripsData?.total ?? 0})</TabsTrigger>
+          <TabsList className="flex-wrap h-auto gap-1">
+            <TabsTrigger value="trips">Riwayat Perjalanan ({tripsData?.total ?? 0})</TabsTrigger>
             <TabsTrigger value="availability">Ketersediaan Unit</TabsTrigger>
           </TabsList>
 
@@ -351,7 +351,7 @@ export default function FleetUtilizationPage() {
               <Card><CardContent className="py-12 text-center">
                 <Navigation className="h-10 w-10 mx-auto text-muted-foreground mb-3" />
                 <p className="text-muted-foreground">Belum ada trip log</p>
-                <p className="text-sm text-muted-foreground mt-1">Klik "Buat Trip" untuk memulai</p>
+                <p className="text-sm text-muted-foreground mt-1">Klik "Buat Perjalanan" untuk memulai</p>
               </CardContent></Card>
             ) : (
               <div className="space-y-2">

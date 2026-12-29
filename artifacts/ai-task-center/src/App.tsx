@@ -9,6 +9,7 @@ import { AuthProvider, useAuth } from "@/contexts/auth-context";
 
 import LegacyDashboard from "@/pages/dashboard";
 import UnifiedDashboard from "@/pages/unified-dashboard";
+import OwnerDashboard from "@/pages/owner-dashboard";
 import Tasks from "@/pages/tasks";
 import TaskDetail from "@/pages/task-detail";
 import AiTaskBoard from "@/pages/ai-task-board";
@@ -16,6 +17,8 @@ import VpsStoragePage from "@/pages/vps-storage";
 import { isVpsStorageDevHost } from "@/lib/vps-storage-dev-host";
 import AiTaskDetail from "@/pages/ai-task-detail";
 import Gpt02OwnerApprovalPage from "@/pages/gpt02-owner-approval";
+import Gpt02Task200OwnerPreviewPage from "@/pages/gpt02-task200-owner-preview";
+import Job08OwnerRegistration from "@/pages/job08-owner-registration";
 import B00106OwnerOtpPage from "@/pages/b00106-owner-otp";
 import Issue1947Phase0PreconsentPage from "@/pages/issue1947-phase0-preconsent";
 import Messages from "@/pages/messages";
@@ -125,7 +128,8 @@ function AppRouter() {
   return (
     <AppLayout>
       <Switch>
-        <Route path="/" component={UnifiedDashboard} />
+        <Route path="/" component={OwnerDashboard} />
+        <Route path="/dashboard/teknis" component={UnifiedDashboard} />
         <Route path="/dashboard/legacy" component={LegacyDashboard} />
         <Route path="/tasks">{() => { window.location.replace("/ai-tasks"); return null; }}</Route>
         <Route path="/tasks/:id">{(params) => { window.location.replace(`/ai-tasks/${params.id}`); return null; }}</Route>
@@ -133,6 +137,8 @@ function AppRouter() {
         <Route path="/vps-storage">{() => isVpsStorageDevHost() ? <VpsStoragePage /> : <NotFound />}</Route>
         <Route path="/ai-tasks/:id" component={AiTaskDetail} />
         <Route path="/gpt02-owner-approval" component={Gpt02OwnerApprovalPage} />
+        <Route path="/gpt02-task200-owner-decision" component={Gpt02Task200OwnerPreviewPage} />
+        <Route path="/job08-owner-registration" component={Job08OwnerRegistration} />
         <Route path="/gpt02/b00106-owner-otp" component={B00106OwnerOtpPage} />
         <Route path="/issue1947/phase0-preconsent" component={Issue1947Phase0PreconsentPage} />
         <Route path="/ai-core-chat" component={AiCoreChatPage} />

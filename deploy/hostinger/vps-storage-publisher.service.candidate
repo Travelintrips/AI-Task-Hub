@@ -1,0 +1,22 @@
+[Unit]
+Description=CST-DEV protected VPS inventory publisher (read-only)
+ConditionPathIsDirectory=/var/lib/cst-dev-vps-storage-published
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/cst-dev-vps-storage/host-publisher.py publish
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+Environment=PATH=/usr/bin:/bin HOME=/ DOCKER_HOST=unix:///var/run/docker.sock
+UnsetEnvironment=DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_CONFIG
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/lib/cst-dev-vps-storage-published
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=5min

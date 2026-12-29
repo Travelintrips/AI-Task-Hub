@@ -11,9 +11,9 @@ interface SlaBadgeProps {
 }
 
 const SLA_CONFIG: Record<string, { label: string; color: string; bg: string; border: string; icon: React.ElementType }> = {
-  on_track:  { label: "On Track",  color: "text-green-700",  bg: "bg-green-50",   border: "border-green-200", icon: CheckCircle },
-  due_soon:  { label: "Due Soon",  color: "text-amber-700",  bg: "bg-amber-50",   border: "border-amber-200", icon: Clock },
-  overdue:   { label: "Overdue",   color: "text-red-700",    bg: "bg-red-50",     border: "border-red-200",   icon: AlertTriangle },
+  on_track:  { label: "Sesuai target",  color: "text-green-700",  bg: "bg-green-50",   border: "border-green-200", icon: CheckCircle },
+  due_soon:  { label: "Segera jatuh tempo",  color: "text-amber-700",  bg: "bg-amber-50",   border: "border-amber-200", icon: Clock },
+  overdue:   { label: "Terlambat",   color: "text-red-700",    bg: "bg-red-50",     border: "border-red-200",   icon: AlertTriangle },
   completed: { label: "Selesai",   color: "text-blue-700",   bg: "bg-blue-50",    border: "border-blue-200",  icon: CheckCircle },
 };
 

@@ -16,6 +16,7 @@ import {requireParentDatabaseFence} from '../../artifacts/api-server/src/lib/b00
 import {inspectB00106ExpiredV2RecoveryCheckpoint} from '../../artifacts/api-server/src/lib/b00106-v2-recorded-custodian-otp-window.mjs';
 import {inspectSuccessorHostCheckpoint} from '../../artifacts/api-server/src/lib/b00106-successor-checkpoint-client.mjs';
 import {connectAuthenticatedB00106ObserverClient} from './b00106-postnative-direct-reader.mjs';
+import {REPLACEMENT_ID} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
 import {HISTORICAL_ARCHIVE_FILES,inspectDellManagedRetirement} from './b00106-dell-managed-retirement.mjs';
 export const SUCCESSOR_ACTIVATION_ROOT='/etc/ai-task/b00106-successor-activation';
 const ROOT=SUCCESSOR_ACTIVATION_ROOT;
@@ -39,7 +40,9 @@ export function inspectAdministrativeExclusion({plan,receipt,archiveHashes,archi
   plan.kind!=='B00106_SUCCESSOR_ACTIVATION_PLAN'||plan.version!==1||plan.environment!=='CST-DEV'||
   !commit(plan.candidateSha)||!commit(plan.mergeSha)||!hex(plan.exclusionReceiptSha256))
   deny('EXACT_PLAN_REQUIRED');
- successorIdentity(plan.successorId);
+ // The protected root loader recognizes the fixed replacement identity,
+ // but the legacy V4 action/identity parser must never reinterpret it.
+ if(plan.successorId!==REPLACEMENT_ID)successorIdentity(plan.successorId);
  const cfg=plan.config;
  if(!exact(cfg,['releaseId','sourceCommit','provider','model','node'])||cfg.sourceCommit!==plan.candidateSha||cfg.provider!=='openai'||
  !/^[a-zA-Z0-9._:-]{1,120}$/.test(cfg.releaseId??'')||!/^[a-zA-Z0-9._:-]{1,100}$/.test(cfg.model??'')||/codex/i.test(cfg.model)||
@@ -110,7 +113,8 @@ export async function loadSuccessorRootPlan(){
  // Before OTP readiness, require both durable journals and the exact new
  // receiver directory to have been provisioned by the existing root operator.
  for(const p of [ROOT,join(ROOT,'archive'),join(ROOT,'coordinator'),join(ROOT,'receiver-journal'),
-  join(ROOT,'receiver'),join(ROOT,'receiver',result.successorId)]){
+  join(ROOT,'receiver'),join(ROOT,'receiver',result.successorId),
+  ...(result.successorId===REPLACEMENT_ID?[join(ROOT,'coordinator',REPLACEMENT_ID),join(ROOT,'receiver-journal',REPLACEMENT_ID)]:[])]){
   const stat=await lstat(p);
   if(!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==0||(stat.mode&0o777)!==0o700||await realpath(p)!==p)
    deny('PROTECTED_RUNTIME_DIRECTORY_REQUIRED');
@@ -172,6 +176,7 @@ export async function collectFreshObserverFactsFixture({readHistorical,readSnaps
 }
 export async function readSuccessorHostCheckpoint(){
  const plan=await loadSuccessorRootPlan();
+ if(plan.successorId===REPLACEMENT_ID)deny('REPLACEMENT_REQUIRES_DISTINCT_CHECKPOINT');
  const client=await connectAuthenticatedB00106ObserverClient();
  try{
  const {snapshot:s,historicalReceiptSha256}=await collectFreshObserverFacts(client);

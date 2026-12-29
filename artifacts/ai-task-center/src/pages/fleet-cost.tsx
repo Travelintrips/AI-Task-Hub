@@ -102,13 +102,13 @@ export default function FleetCostPage() {
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <BarChart2 className="h-6 w-6 text-purple-600" />
-            Cost per KM
+            Biaya per Kilometer
           </h1>
           <p className="text-muted-foreground text-sm">Biaya operasional per kilometer per unit</p>
         </div>
         <div className="flex gap-2 items-center">
           <Link href="/fleet/dashboard">
-            <Button variant="outline" size="sm">← Dashboard</Button>
+            <Button variant="outline" size="sm">← Ringkasan Armada</Button>
           </Link>
           <input
             type="month"

@@ -302,7 +302,7 @@ export default function FleetFuelPage() {
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold flex items-center gap-2"><Fuel className="h-6 w-6 text-orange-500" />Fuel Intelligence</h1>
+            <h1 className="text-2xl font-bold flex items-center gap-2"><Fuel className="h-6 w-6 text-orange-500" />Analisis Bahan Bakar</h1>
             <p className="text-muted-foreground text-sm mt-1">Monitoring konsumsi BBM, deteksi anomali, benchmark KM/L</p>
           </div>
           <div className="flex gap-2">
@@ -354,12 +354,12 @@ export default function FleetFuelPage() {
 
         {/* Tabs */}
         <Tabs value={tab} onValueChange={setTab}>
-          <TabsList>
+          <TabsList className="flex-wrap h-auto gap-1">
             <TabsTrigger value="logs">Log BBM ({logsData?.total ?? 0})</TabsTrigger>
             <TabsTrigger value="anomalies" className={(anomalies.length > 0) ? "text-red-600" : ""}>
               Anomali {anomalies.length > 0 && <Badge variant="destructive" className="ml-1">{anomalies.length}</Badge>}
             </TabsTrigger>
-            <TabsTrigger value="benchmarks">Benchmark</TabsTrigger>
+            <TabsTrigger value="benchmarks">Tolok Ukur</TabsTrigger>
           </TabsList>
 
           {/* Log BBM Tab */}
@@ -367,7 +367,7 @@ export default function FleetFuelPage() {
             <div className="flex gap-2">
               <Select value={unitFilter || "all"} onValueChange={v => setUnitFilter(v === "all" ? "" : v)}>
                 <SelectTrigger className="w-52">
-                  <SelectValue placeholder="Filter unit..." />
+                  <SelectValue placeholder="Filter kendaraan..." />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">Semua unit</SelectItem>

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import pg from "pg";
 import type { AuthUser } from "../middleware/auth";
+import { readVpsCredential, VPS_DSN_FILE, VPS_CA_FILE } from "./vps-storage-credentials.ts";
 
 const { Pool } = pg;
 const EXPECTED_DEV_PROJECT = "xssrfshdrtdfupgqwfdw";
@@ -17,20 +18,33 @@ export type ReaderConfig = {
 /** Never fall back to the shared application DB or the broad postgres role. */
 export function getVpsIdentityReaderConfig(
   env: NodeJS.ProcessEnv = process.env,
+  readCredential: (path: string) => string | null = readVpsCredential,
 ): ReaderConfig | null {
   if (env.NODE_ENV !== "development" || env.APP_ENV !== "development" ||
-      env.VPS_STORAGE_INVENTORY_READONLY_ENABLED !== "true" ||
-      env.AI_TASK_DEV_EXPECTED_PROJECT_ID !== EXPECTED_DEV_PROJECT) return null;
+      env.VPS_STORAGE_INVENTORY_READONLY_ENABLED !== "true") return null;
 
-  const raw = env.VPS_STORAGE_IDENTITY_READER_URL_DEV?.trim();
+  const fileMode = env.VPS_STORAGE_CREDENTIAL_MODE === "files";
+  if (env.VPS_STORAGE_CREDENTIAL_MODE !== undefined && !fileMode) return null;
+  if (fileMode ? (env.VPS_STORAGE_EXPECTED_PROJECT_ID !== EXPECTED_DEV_PROJECT ||
+      env.SUPABASE_URL_DEV?.replace(/\/+$/, "") !== "https://" + EXPECTED_DEV_PROJECT + ".supabase.co" ||
+      (env.AI_TASK_DEV_EXPECTED_PROJECT_ID !== undefined &&
+       env.AI_TASK_DEV_EXPECTED_PROJECT_ID !== EXPECTED_DEV_PROJECT) ||
+      env.VPS_STORAGE_IDENTITY_READER_URL_DEV !== undefined ||
+      env.VPS_STORAGE_IDENTITY_READER_URL_DEV_FILE !== VPS_DSN_FILE ||
+      env.VPS_STORAGE_IDENTITY_READER_CA_FILE !== VPS_CA_FILE)
+    : (env.AI_TASK_DEV_EXPECTED_PROJECT_ID !== EXPECTED_DEV_PROJECT ||
+      env.VPS_STORAGE_IDENTITY_READER_URL_DEV_FILE !== undefined)) return null;
+  const raw = (fileMode ? readCredential(VPS_DSN_FILE) : env.VPS_STORAGE_IDENTITY_READER_URL_DEV)?.trim();
   const caFile = env.VPS_STORAGE_IDENTITY_READER_CA_FILE?.trim();
   if (!raw || !caFile || !isAbsolute(caFile)) return null;
   try {
     const url = new URL(raw);
+    // URL.password is percent-encoded; require 24 actual decoded characters.
     if (!["postgres:", "postgresql:"].includes(url.protocol) ||
         url.hostname !== EXPECTED_POOLER_HOST || url.port !== "5432" ||
         url.username !== READER_ROLE + "." + EXPECTED_DEV_PROJECT ||
-        url.password.length < 24 || url.pathname !== "/postgres" ||
+        Array.from(decodeURIComponent(url.password)).length < 24 ||
+        url.pathname !== "/postgres" ||
         url.search !== "" || url.hash !== "") return null;
     return { connectionString: url.toString(), caFile };
   } catch {
@@ -58,7 +72,22 @@ export function normalizedVpsIdentityScope(
  * DEV pool (which currently connects as postgres with BYPASSRLS).
  * Missing role/credential/CA -> unavailable, with no legacy fallback.
  */
+let readerBusy = false;
+
 export async function readActiveVpsSuperAdmin(
+  user: AuthUser | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<"match" | "denied" | "unavailable"> {
+  if (readerBusy) return "unavailable";
+  readerBusy = true;
+  try {
+    return await readActiveVpsSuperAdminOnce(user, env);
+  } finally {
+    readerBusy = false;
+  }
+}
+
+async function readActiveVpsSuperAdminOnce(
   user: AuthUser | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<"match" | "denied" | "unavailable"> {
@@ -68,7 +97,7 @@ export async function readActiveVpsSuperAdmin(
 
   let ca: string;
   try {
-    ca = readFileSync(cfg.caFile, "utf8");
+    ca = env.VPS_STORAGE_CREDENTIAL_MODE === "files" ? (readVpsCredential(VPS_CA_FILE) ?? "") : readFileSync(cfg.caFile, "utf8");
     if (ca.length > 65536 || !ca.includes("BEGIN CERTIFICATE")) return "unavailable";
   } catch {
     return "unavailable";
@@ -89,6 +118,26 @@ export async function readActiveVpsSuperAdmin(
   try {
     client = await pool.connect();
     await client.query("BEGIN READ ONLY");
+    if (env.VPS_STORAGE_CREDENTIAL_MODE === "files") {
+      // Owner-approved permanent credentials may have no password expiration.
+      // Catalog read only; expired credentials or broad grants still fail closed,
+      // even with valid OAuth. All least-privilege checks remain mandatory.
+      const profile = await client.query<{ allowed: boolean }>(
+        "SELECT (current_user::text = $1 AND rolcanlogin AND NOT rolsuper " +
+        "AND NOT rolbypassrls AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolinherit " +
+        "AND rolconnlimit = 1 AND (rolvaliduntil IS NULL OR rolvaliduntil > statement_timestamp()) " +
+        "AND NOT has_table_privilege(current_user, 'public.users', 'SELECT') " +
+        "AND NOT has_table_privilege(current_user, 'public.users', 'INSERT,UPDATE,DELETE,TRUNCATE') " +
+        "AND NOT has_column_privilege(current_user, 'public.users', 'password_hash', 'SELECT') " +
+        "AND row_security_active('public.users') " +
+        "AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = pg_roles.oid) " +
+        "AND (SELECT bool_and(has_column_privilege(current_user, 'public.users', c, 'SELECT')) " +
+        "FROM unnest(ARRAY['id','email','company_id','role','is_active','status']) AS c)) AS allowed " +
+        "FROM pg_roles WHERE rolname = current_user",
+        [READER_ROLE],
+      );
+      if (profile.rows.length !== 1 || profile.rows[0].allowed !== true) return "unavailable";
+    }
     await client.query(
       "SELECT set_config('ai_task_vps.identity_id', $1::text, true), " +
       "set_config('ai_task_vps.identity_email', $2::text, true), " +

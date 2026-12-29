@@ -9,13 +9,20 @@ const ui = file("pages/unified-dashboard.tsx");
 const app = file("App.tsx");
 const sidebar = file("components/layout/app-layout.tsx");
 
-test("Dashboard is the one navigation entry; old detail routes remain intact", () => {
-  assert.match(app, /<Route path="\/" component=\{UnifiedDashboard\}/);
+test("Owner home is the default route; technical dashboard and existing detail routes remain available", () => {
+  assert.match(app, /<Route path="\/" component=\{OwnerDashboard\}/);
+  assert.match(app, /<Route path="\/dashboard\/teknis" component=\{UnifiedDashboard\}/);
+  assert.match(app, /<Route path="\/dashboard\/legacy" component=\{LegacyDashboard\}/);
   assert.match(app, /<Route path="\/ai-tasks" component=\{AiTaskBoard\}/);
   assert.match(app, /<Route path="\/bridge-jobs" component=\{BridgeJobsPage\}/);
+  assert.match(sidebar, /\{ name: "Beranda",\s*href: "\/"/);
+  assert.match(sidebar, /\{ name: "Pekerjaan",\s*href: "\/ai-tasks"/);
+  assert.match(sidebar, /\{ name: "Pesan Masuk",\s*href: "\/messages"/);
+  assert.match(sidebar, /\{ name: "Dokumen",\s*href: "\/documents"/);
+  assert.match(sidebar, /\{ name: "Tim",\s*href: "\/team"/);
+  assert.match(sidebar, /name: "Pusat Pemantauan", href: "\/dashboard\/teknis"/);
   assert.doesNotMatch(sidebar, /\{ name: "AI Tasks",\s*href:/);
   assert.doesNotMatch(sidebar, /\{ name: "Job Registry",\s*href:/);
-  assert.match(sidebar, /\{ name: "Dashboard",\s*href:/);
 });
 test("Unified list uses native AI Tasks and the read-only registry with source labels", () => {
   assert.match(ui, /getJson<AiTask\[]>\("\/api\/ai-tasks"\)/);
@@ -37,7 +44,7 @@ test("Results are expanded on demand; only bridge UUIDs request event history", 
   assert.match(ui, /openedJob\?\.startsWith\("bridge:"\)/);
   assert.match(ui, /enabled: canSeeBridge && activeBridgeId !== null/);
   assert.match(ui, /\/api\/bridge\/admin\/jobs\//);
-  assert.match(ui, /ACK Terverifikasi/);
+  assert.match(ui, /Tanda Terima \(ACK\) Terverifikasi/);
   assert.match(ui, /href=\{"\/ai-tasks\/" \+ row\.rawId\}/);
   assert.match(ui, /\/bridge-jobs\?job=/);
 });

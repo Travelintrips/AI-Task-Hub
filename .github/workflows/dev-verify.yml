@@ -18,24 +18,9 @@ jobs:
     name: AI Task DEV test, typecheck, build
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    services:
-      issue1968-postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: issue1968-disposable-qa-only
-          POSTGRES_DB: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
     env:
       NODE_ENV: test
       APP_ENV: development
-      ISSUE1968_PG17_QA_URL: postgres://postgres:issue1968-disposable-qa-only@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -47,6 +32,47 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Verify pinned OpenClaw Windows exit forwarding source patch
+        run: node --test scripts/dev/b00106-openclaw-exit-forwarding-source.test.mjs
+      - name: Verify Hostinger Job Bridge and custodian release contract (no deploy)
+        run: pnpm --filter @workspace/api-server test:job-bridge
+      - name: Verify local Generation 3 diagnostic with synthetic fixtures only
+        run: node --test scripts/dev/b00106-generation3-local-diagnostic.test.mjs
+      - name: Verify offline human technical report preview
+        run: node --test scripts/dev/openclaw-technical-report-preview.test.mjs
+      - name: Verify JOB-04 canonical DEV authentication routing and TLS
+        run: node --experimental-strip-types --test scripts/dev/job04-auth-nginx-cutover.test.mjs
+      - name: Verify UJI-10 task195 recovered source and receiver proof gates
+        run: node --test scripts/dev/uji10-task195-reconciliation.test.mjs scripts/dev/uji10-task195-source-attester.test.mjs
+      - name: Start disposable Issue1968 PostgreSQL with per-run credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+          printf '::add-mask::%s\n' "$POSTGRES_PASSWORD"
+          db_url="postgres://postgres:${POSTGRES_PASSWORD}@127.0.0.1:5432/postgres"
+          printf '::add-mask::%s\n' "$db_url"
+          cidfile="$RUNNER_TEMP/issue1968-pg-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.cid"
+          docker run --rm -d --cidfile "$cidfile" \
+            --publish 127.0.0.1:5432:5432 \
+            --tmpfs /var/lib/postgresql/data:rw \
+            --env POSTGRES_PASSWORD --env POSTGRES_USER=postgres --env POSTGRES_DB=postgres \
+            postgres:17 >/dev/null
+          container="$(cat "$cidfile")"
+          export PGPASSWORD="$POSTGRES_PASSWORD"
+          ready=false
+          for attempt in {1..40}; do
+            if docker exec --env PGPASSWORD "$container" psql -XAtq -v ON_ERROR_STOP=1 \
+              -h 127.0.0.1 -U postgres -d postgres -c 'SELECT 1' >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = true
+          printf 'ISSUE1968_PG17_QA_URL=%s\n' "$db_url" >> "$GITHUB_ENV"
+          unset POSTGRES_PASSWORD PGPASSWORD db_url
       - name: Prepare Issue1968 Python security test environment
         timeout-minutes: 6
         run: |
@@ -116,10 +142,22 @@ jobs:
           bash -n scripts/dev/test-hostinger-dev-sha-pin-isolated.sh
           bash scripts/dev/test-hostinger-dev-sha-pin-isolated.sh
           python3 -I -B scripts/dev/hostinger-dev-compose-test.py
+          python3 -I -B scripts/dev/b00106-r11-continuation-planner-test.py
+          node --test scripts/dev/b00106-r11-consumed-continuation.test.mjs
       - name: Verify exact B00104 closed boot snapshot and snippet admission (isolated, no activation)
         run: python3 -B scripts/dev/b00104-boot-admission/test_boot_admission.py
       - name: Verify DEV VPS inventory is read-only and scoped
         run: node --test scripts/dev/vps-storage-readonly.test.mjs
+      - name: Verify VPS Storage synthetic executor PROD denial and nonce replay
+        run: node --test scripts/vps-storage/owner-synthetic-executor.test.mjs
+      - name: Verify VPS Storage nonce ledger constraints on disposable PostgreSQL 17
+        run: bash scripts/dev/test-vps-storage-nonce-ledger-pg17.sh
+      - name: Verify DEV VPS inventory publisher and stale image behavior
+        run: python3 -I -B scripts/vps-storage/inventory-test.py
+      - name: VPS Storage host trust config and status socket regressions
+        run: python3 -I -B scripts/vps-storage/host-trust-config-test.py && python3 -I -B scripts/vps-storage/host-status-server-test.py && python3 -I -B scripts/vps-storage/owner-host-verifier-test.py && python3 -I -B scripts/vps-storage/owner-host-verifier-server-test.py && python3 -I -B scripts/vps-storage/owner-host-verifier-service-test.py
+      - name: Verify VPS Storage host verifier socket client
+        run: node --test artifacts/api-server/src/lib/vps-storage-host-verifier.test.mjs
       - name: Verify VPS Storage requires recent Google identity and active Super Admin
         run: node --experimental-strip-types --test scripts/dev/vps-storage-google-session-contract.test.mjs
       - name: Verify DEV Google login remains and email-only UI fails closed
@@ -265,7 +303,19 @@ jobs:
         run: node --test artifacts/api-server/src/lib/b00106-owner-identity-only-otp.test.mjs artifacts/api-server/src/lib/b00106-owner-identity-mail.test.mjs artifacts/api-server/src/lib/b00106-owner-identity-runtime-ports.test.mjs artifacts/api-server/src/lib/b00106-owner-identity-http-loopback.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-http-rate-db.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-rate-readiness.test.mjs artifacts/api-server/src/lib/b00106-owner-rate-tls-client.test.mjs
       - name: Verify B001-06 correct OTP requires independent durable reader and never grants approval
         run: |
-          node --test artifacts/api-server/src/lib/b00106-single-owner-otp.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-http-router.test.mjs artifacts/api-server/src/lib/b00106-owner-runtime-ports.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-reader-tls-client.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-writer-tls-client.test.mjs
+          node --test artifacts/api-server/src/lib/b00106-owner-smtp-mail.test.mjs artifacts/api-server/src/lib/b00106-single-owner-otp.test.mjs artifacts/api-server/src/lib/b00106-owner-otp-http-router.test.mjs artifacts/api-server/src/lib/b00106-owner-runtime-ports.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-reader-tls-client.test.mjs artifacts/api-server/src/lib/b00106-owner-approval-writer-tls-client.test.mjs
+      - name: Verify JOB-08 exact isolated Core-to-Hub contract
+        run: node --test artifacts/api-server/tests/job08-isolated-contract.test.mjs
+      - name: Verify JOB-08 GitHub Owner consent evidence remains inert
+        run: node --test artifacts/api-server/tests/job08-github-owner-review.test.mjs
+      - name: Verify exact expired JOB-08 renewal Owner consent
+        run: node --test artifacts/api-server/tests/job08-github-renewal-review.test.mjs
+      - name: Verify JOB-08 proof-bound GitHub registrar contract
+        run: node --test artifacts/api-server/tests/job08-github-register.test.mjs
+      - name: Verify JOB-08 GitHub activation manifest exact scope
+        run: python3 scripts/dev/job08-github-activation-test.py
+      - name: Verify explicit JOB-08 Owner UI source contract
+        run: node --test artifacts/ai-task-center/src/lib/job08-owner-ui.test.mjs
       - name: Verify Owner-approved B001-06 pg exception and unsigned event13 handoff stay inert
         run: node --test scripts/dev/b00106-owner-pg-exception-contract.test.mjs artifacts/api-server/src/lib/b00106-v2-event13-source-prep.test.mjs artifacts/api-server/src/lib/b00106-v2-event13-insert-plan.test.mjs
       - name: Verify B001-06 host-key-pinned SSH signed source review and nonce fail closed
@@ -344,7 +394,7 @@ jobs:
       - name: Verify B001-06 bounded OpenAI solution, durable orchestration and native capture
         run: node --test artifacts/api-server/tests/b00106-openai-solution.test.mjs scripts/dev/b00106-qa-operation.test.mjs scripts/dev/b00106-openai-solution-orchestration.test.mjs scripts/dev/b00106-openai-solution-worker.test.mjs scripts/dev/b00106-openai-solution-cli.test.mjs scripts/dev/b00106-local-qa-plan.test.mjs scripts/dev/b00106-local-qa-executor.test.mjs
       - name: Verify B001-06 sealed generation session is accepted by DELL worker and actual solve-execute files can be independently read
-        run: node --test scripts/dev/b00106-openai-solution-worker.test.mjs scripts/dev/b00106-postnative-dell-receiver-readback.test.mjs
+        run: node --test scripts/dev/b00106-openai-solution-worker.test.mjs scripts/dev/b00106-postnative-dell-receiver-readback.test.mjs scripts/dev/b00106-native-byte-evidence.test.mjs
       - name: Verify B001-06 delivered dispatch reconciliation remains read-only and once-only
         run: node --test scripts/dev/b00106-dispatch-delivery-reconcile.test.mjs
       - name: Verify PostgreSQL fixture readiness rejects the temporary initdb server
@@ -523,6 +573,19 @@ jobs:
           bash -n scripts/dev/test-gpt02-preparer-guarded-migration-isolated.sh
           bash scripts/dev/test-gpt02-preparer-guarded-migration-isolated.sh
           node --test scripts/dev/gpt02-preparer-dedicated-login-readonly.test.mjs
+          node --test scripts/dev/gpt02-reusable-preparer/contract.test.mjs scripts/dev/gpt02-reusable-preparer/supervisor-render.test.mjs
+          docker image inspect postgres:17-alpine >/dev/null 2>&1 || docker pull postgres:17-alpine
+          python3 scripts/dev/gpt02-reusable-preparer/test_ledger_isolated.py
+          node --test scripts/dev/gpt02-reusable-preparer/issuer/issuer-transaction.test.mjs
+          python3 scripts/dev/gpt02-reusable-preparer/issuer/test_issuer_isolated.py
+          node --test scripts/dev/gpt02-reusable-preparer/release/*.test.mjs
+          python3 scripts/dev/gpt02-reusable-preparer/release/test_relock_only_isolated.py
+          node --test scripts/dev/gpt02-reusable-preparer/decision/decision-adapter.test.mjs
+          python3 scripts/dev/gpt02-reusable-preparer/decision/test_decision_isolated.py
+          node --test scripts/dev/gpt02-reusable-preparer/operational/operational-flow.test.mjs
+          node scripts/dev/gpt02-reusable-preparer/operational/verify-release-plan.mjs
+          node --test scripts/dev/gpt02-reusable-preparer/operational/rpc-client.test.mjs
+          python3 -B scripts/dev/gpt02-reusable-preparer/operational/rpc-server.test.py
       - name: Reject mismatched future Core preparation and signed Hub/Core proof
         run: |
           node --test artifacts/api-server/tests/gpt02-prepared-link.test.mjs artifacts/api-server/tests/gpt02-issuer-lease-evidence.test.mjs artifacts/api-server/tests/gpt02-prepared-nonce-consumer.test.mjs artifacts/api-server/tests/gpt02-dev-trust-store.test.mjs artifacts/api-server/tests/gpt02-dev-trust-manifest.test.mjs
@@ -579,6 +642,18 @@ jobs:
         run: node --test scripts/dev/ai-task-pr196-synthetic-runtime-smoke.test.mjs
       - name: Verify Pino worker image portability
         run: pnpm --filter @workspace/api-server run test:build-portability
+      - name: Destroy disposable Issue1968 PostgreSQL
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cidfile="$RUNNER_TEMP/issue1968-pg-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.cid"
+          if [[ -f "$cidfile" ]]; then
+            container="$(cat "$cidfile")"
+            [[ "$container" =~ ^[0-9a-f]{64}$ ]]
+            docker rm -f "$container" >/dev/null 2>&1 || true
+            rm -f "$cidfile"
+          fi
 
       - name: Verify B001-06 replacement observer on disposable PostgreSQL 17
         env:
@@ -613,13 +688,65 @@ jobs:
         run: |
           node --test artifacts/api-server/src/lib/b00106-replacement-generation.test.mjs \
             scripts/dev/b00106-replacement-archive-reader.test.mjs \
+            artifacts/api-server/src/lib/b00106-blocked-reservation-flow.test.mjs \
             scripts/dev/b00106-replacement-archive-integration.test.mjs
+      - name: Verify incident-bound rejected B001-06 journal disposition (synthetic only)
+        run: |
+          python3 -B scripts/dev/b00106-rejected-intent-disposition-test.py
+          node --test scripts/dev/b00106-v2-receiver-cli.test.mjs
+      - name: Verify R8 uncertain-intent disposition and bounded forward initial transport (synthetic only)
+        run: |
+          python3 -B scripts/dev/b00106-r8-uncertain-intent-disposition-test.py
+          python3 -B scripts/dev/b00106-r9-rejected-intent-disposition-test.py
+          python3 -B scripts/dev/b00106-r10-rejected-intent-disposition-test.py
+          node --test scripts/dev/b00106-v2-producer-initial-cli.test.mjs
+          node scripts/dev/test-b00106-v2-initial-transport-budget.mjs
+      - name: Verify exact B001-06 one-time replacement refresh Owner evidence
+        run: node --test artifacts/api-server/src/lib/b00106-replacement-refresh-review.test.mjs
+      - name: Verify V2 B001-06 consent, reservation and runtime readback gates
+        run: |
+          node --test artifacts/api-server/src/lib/b00106-successor-reservation.test.mjs artifacts/api-server/src/lib/b00106-recovery-consent-readback.test.mjs artifacts/api-server/src/lib/b00106-successor-runtime.test.mjs artifacts/api-server/src/lib/b00106-refresh-runtime-ports.test.mjs
+      - name: Verify B001-06 refresh observation immutability and authority isolation
+        run: node --test artifacts/api-server/src/lib/b00106-refresh-freshness.test.mjs
+      - name: Verify new one-shot B001-06 refresh consumption on disposable PG17
+        run: |
+          docker pull --quiet postgres:17-alpine
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-refresh-consumption-pg17.sh
+          node --test artifacts/api-server/src/lib/b00106-refresh-consumption.test.mjs artifacts/api-server/src/lib/b00106-blocked-reservation-flow.test.mjs
+      - name: Verify dedicated one-click V2 domain and versioned ledger on disposable PG17
+        run: |
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-refresh-consumption-v2-pg17.sh
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-refresh-consumption-v2-pg17.sh --legacy-trigger
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-r10-atomic-pair-pg17.sh
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-freshness-observer-pg17.sh
+          node --test artifacts/api-server/src/lib/b00106-refresh-domain.test.mjs artifacts/api-server/src/lib/b00106-replacement-click-review.test.mjs artifacts/api-server/src/lib/b00106-successor-checkpoint-refresh-pins.test.mjs
+      - name: Verify draft generation 3 exact V2 ledger compatibility on disposable PG17
+        run: |
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-generation3-ledger-pg17.sh
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-generation3-observer-pg17.sh
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-r11-registry-disposition-pg17.sh
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-generation3-atomic-source-pg17.sh
+          timeout --kill-after=10s 120s bash scripts/dev/test-b00106-r11-admin-source-pg17.sh
+          timeout --kill-after=10s 150s bash scripts/dev/test-b00106-generation3-lifecycle-pg17.sh
+          node --test scripts/dev/b00106-generation3-disposition-db-reader.test.mjs artifacts/api-server/src/lib/b00106-generation3-atomic-reservation.test.mjs artifacts/api-server/src/lib/b00106-generation3-receiver-candidate.test.mjs
+          node --test artifacts/api-server/src/lib/b00106-generation3-click-review.test.mjs artifacts/api-server/src/lib/b00106-generation3-disposition-binding.test.mjs
+          node --test scripts/dev/b00106-r11-generation3-candidate.test.mjs scripts/dev/b00106-r11-historical-readback-candidate.test.mjs
+          node --test scripts/dev/b00106-r11-admin-authority.test.mjs artifacts/api-server/src/lib/b00106-generation3-consumed-ledger.test.mjs
+          node --test artifacts/api-server/src/lib/b00106-generation3-observer-checkpoint.test.mjs
+          python3 -I -B scripts/dev/b00106-generation3-observer-planner-test.py
+          python3 -I -B scripts/dev/b00106-generation3-runtime-planner-test.py
+          node --test scripts/dev/b00106-generation3-coordinator.test.mjs scripts/dev/b00106-generation3-preconsent-reader.test.mjs scripts/dev/b00106-generation3-noeffect.test.mjs scripts/dev/b00106-generation3-forward-source.test.mjs scripts/dev/b00106-generation3-continuation-receiver.test.mjs
+          NODE_ENV=test node --test artifacts/api-server/src/lib/b00106-generation3-continuation-history.test.mjs artifacts/api-server/src/lib/b00106-generation3-continuation-review.test.mjs artifacts/api-server/src/lib/b00106-generation3-continuation-admission.test.mjs
+          NODE_ENV=test node --test scripts/dev/b00106-generation3-continuation-worker.test.mjs scripts/dev/b00106-generation3-continuation-coordinator.test.mjs scripts/dev/b00106-generation3-prior-claim.test.mjs
+          node --test artifacts/api-server/src/lib/b00106-generation3-runtime-gate.test.mjs artifacts/api-server/src/lib/b00106-generation3-runtime-db.test.mjs scripts/dev/b00106-generation3-consumed-state-reader.test.mjs scripts/dev/b00106-generation3-recovery-custody.test.mjs artifacts/api-server/src/lib/b00106-generation3-operational-checkpoint.test.mjs artifacts/api-server/src/lib/b00106-generation3-continuation-checkpoint.test.mjs artifacts/api-server/src/lib/b00106-generation3-runtime-boundaries.test.mjs artifacts/api-server/src/lib/b00106-generation3-runtime.test.mjs artifacts/api-server/src/lib/b00106-generation3-reservation-manifest.test.mjs
       - name: Verify expired B001-06 initial reconciliation candidate on disposable PG17
         run: |
           docker pull --quiet postgres:17-alpine
           timeout --kill-after=10s 180s bash scripts/dev/test-b00106-expired-initial-pg17.sh
       - name: Verify archival-only B001-06 administrative disposition without execution authority
         run: timeout --kill-after=10s 180s bash scripts/dev/test-b00106-expired-initial-pg17.sh --archival-only
+      - name: Verify fixed B001-06 replacement OTP through atomic ACK on disposable PG17
+        run: timeout --kill-after=10s 180s bash scripts/dev/test-b00106-expired-initial-pg17.sh --replacement-ack
       - name: Verify automated archival review candidate with synthetic keys (no authority)
         run: node --test scripts/dev/b00106-archival-openclaw-review-candidate.test.mjs
       - name: Verify provider-neutral archival evidence V3 candidate (synthetic only)
@@ -662,3 +789,5 @@ jobs:
               str(source / "scripts/dev/b00106-linux-nonce-preparation-pg17-local.py")],
               env=migration_env, check=True)
           PY
+
+

@@ -1,0 +1,94 @@
+-- SOURCE-ONLY fixture candidate. Cannot run against hosted CST-DEV postgres.
+BEGIN;
+DO $fixture$
+BEGIN
+ IF current_database()<>'gpt02_core_preparation_isolated' OR current_user<>'postgres' THEN
+  RAISE EXCEPTION 'REUSABLE_PREPARER_FIXTURE_ONLY';
+ END IF;
+END
+$fixture$;
+CREATE TABLE gpt02_stage.preparation_grants(
+ grant_id uuid PRIMARY KEY,
+ request_id uuid NOT NULL UNIQUE CHECK(request_id<>grant_id),
+ nonce_digest text NOT NULL UNIQUE CHECK(nonce_digest ~ '^[a-f0-9]{64}$'),
+ claims_sha256 text NOT NULL UNIQUE CHECK(claims_sha256 ~ '^[a-f0-9]{64}$'),
+ owner_signature_sha256 text NOT NULL CHECK(owner_signature_sha256 ~ '^[a-f0-9]{64}$'),
+ issuer_signature_sha256 text NOT NULL CHECK(issuer_signature_sha256 ~ '^[a-f0-9]{64}$' AND issuer_signature_sha256<>owner_signature_sha256),
+ project_ref text NOT NULL CHECK(project_ref='xssrfshdrtdfupgqwfdw'),
+ purpose text NOT NULL CHECK(purpose='prepare-only'),
+ company_id text NOT NULL CHECK(company_id='default'),
+ task_id integer NOT NULL CHECK(task_id>139),
+ pic_id integer NOT NULL CHECK(pic_id>0),
+ pic_audit_id integer NOT NULL CHECK(pic_audit_id>0),
+ instruction_sha256 text NOT NULL CHECK(instruction_sha256 ~ '^[a-f0-9]{64}$'),
+ owner_subject text NOT NULL CHECK(length(owner_subject) BETWEEN 1 AND 180),
+ issued_at timestamptz NOT NULL,
+ expires_at timestamptz NOT NULL CHECK(expires_at>issued_at AND expires_at<=issued_at+interval '180 seconds'),
+ state text NOT NULL DEFAULT 'issued' CHECK(state IN ('issued','consumed','revoked')),
+ closed_at timestamptz,
+ core_task_id uuid UNIQUE,
+ hub_execution_id uuid UNIQUE,
+ command_candidate_id uuid UNIQUE,
+ attempt_id uuid UNIQUE,
+ CHECK (
+  (state='issued' AND closed_at IS NULL AND core_task_id IS NULL AND hub_execution_id IS NULL AND command_candidate_id IS NULL AND attempt_id IS NULL) OR
+  (state='revoked' AND closed_at IS NOT NULL AND closed_at>=issued_at AND core_task_id IS NULL AND hub_execution_id IS NULL AND command_candidate_id IS NULL AND attempt_id IS NULL) OR
+  (state='consumed' AND closed_at IS NOT NULL AND closed_at>=issued_at AND closed_at<=expires_at AND
+   core_task_id IS NOT NULL AND hub_execution_id IS NOT NULL AND command_candidate_id IS NOT NULL AND attempt_id IS NOT NULL AND
+   core_task_id<>hub_execution_id AND core_task_id<>command_candidate_id AND core_task_id<>attempt_id AND
+   hub_execution_id<>command_candidate_id AND hub_execution_id<>attempt_id AND command_candidate_id<>attempt_id)
+ )
+);
+-- A shared preparation login permits one outstanding grant, even if expired.
+-- Expired rows must be independently revoked/reconciled before a replacement.
+CREATE UNIQUE INDEX gpt02_one_issued_preparation_grant ON gpt02_stage.preparation_grants ((true)) WHERE state='issued';
+CREATE UNIQUE INDEX gpt02_one_nonrevoked_preparation_per_task ON gpt02_stage.preparation_grants(company_id,task_id) WHERE state IN ('issued','consumed');
+
+ALTER TABLE gpt02_stage.preparation_grants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gpt02_stage.preparation_grants FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE gpt02_stage.preparation_grants FROM PUBLIC,anon,authenticated,service_role,gpt02_core_prep_login,gpt02_core_prep_owner;
+-- Existing NOLOGIN function owner may read the scoped grant and consume ONLY
+-- outcome columns; no INSERT, DELETE, TRUNCATE, scope/evidence update or grant.
+GRANT SELECT ON TABLE gpt02_stage.preparation_grants TO gpt02_core_prep_owner;
+GRANT UPDATE(state,closed_at,core_task_id,hub_execution_id,command_candidate_id,attempt_id)
+ ON gpt02_stage.preparation_grants TO gpt02_core_prep_owner;
+CREATE POLICY prep_grant_owner_read ON gpt02_stage.preparation_grants FOR SELECT TO gpt02_core_prep_owner
+ USING(company_id='default' AND task_id>139 AND session_user='gpt02_core_prep_login');
+CREATE POLICY prep_grant_owner_consume ON gpt02_stage.preparation_grants FOR UPDATE TO gpt02_core_prep_owner
+ USING(company_id='default' AND state='issued' AND issued_at<=clock_timestamp() AND expires_at>clock_timestamp()
+  AND session_user='gpt02_core_prep_login')
+ WITH CHECK(company_id='default' AND state='consumed' AND closed_at<=expires_at AND session_user='gpt02_core_prep_login');
+-- No issuer role/grant is added. The future authenticated issuer is separately
+-- reviewed. The local fixture's postgres inserts SYNTHETIC verified evidence.
+CREATE FUNCTION gpt02_stage.preparation_grant_lifecycle_guard() RETURNS trigger
+ LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $guard$
+BEGIN
+ IF TG_OP IN ('DELETE','TRUNCATE') THEN
+  RAISE EXCEPTION 'PREP_GRANT_HISTORY_APPEND_ONLY' USING ERRCODE='55000';
+ ELSIF TG_OP='INSERT' THEN
+  IF NEW.state<>'issued' OR NEW.issued_at>clock_timestamp() OR NEW.expires_at<=clock_timestamp() OR
+     NOT EXISTS(SELECT 1 FROM pg_roles r WHERE rolname='gpt02_core_prep_login'
+       AND NOT r.rolcanlogin AND r.rolconnlimit=0 AND r.rolvaliduntil<clock_timestamp()
+       AND NOT(r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolinherit)
+       AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid))
+     OR EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename='gpt02_core_prep_login') THEN
+    RAISE EXCEPTION 'PREP_GRANT_REQUIRES_CLOSED_PREPARER' USING ERRCODE='42501';
+  END IF;
+  RETURN NEW;
+ END IF;
+ IF OLD.state<>'issued' OR NEW.state NOT IN ('consumed','revoked') OR
+    (to_jsonb(OLD)-ARRAY['state','closed_at','core_task_id','hub_execution_id','command_candidate_id','attempt_id'])
+      IS DISTINCT FROM
+    (to_jsonb(NEW)-ARRAY['state','closed_at','core_task_id','hub_execution_id','command_candidate_id','attempt_id'])
+    OR NEW.closed_at IS NULL OR NEW.closed_at>clock_timestamp()
+    OR (NEW.state='consumed' AND (session_user<>'gpt02_core_prep_login' OR clock_timestamp()>=OLD.expires_at))
+ THEN RAISE EXCEPTION 'PREP_GRANT_TRANSITION_DENIED' USING ERRCODE='42501'; END IF;
+ RETURN NEW;
+END
+$guard$;
+REVOKE ALL ON FUNCTION gpt02_stage.preparation_grant_lifecycle_guard() FROM PUBLIC,anon,authenticated,service_role,gpt02_core_prep_login;
+CREATE TRIGGER prep_grant_insert_transition BEFORE INSERT OR UPDATE ON gpt02_stage.preparation_grants
+ FOR EACH ROW EXECUTE FUNCTION gpt02_stage.preparation_grant_lifecycle_guard();
+CREATE TRIGGER prep_grant_no_erase BEFORE DELETE OR TRUNCATE ON gpt02_stage.preparation_grants
+ FOR EACH STATEMENT EXECUTE FUNCTION gpt02_stage.preparation_grant_lifecycle_guard();
+COMMIT;

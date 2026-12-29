@@ -4,9 +4,9 @@
 import {isB00106SuccessorLifecycleEnabled,isB00106SuccessorExecutionEnabled} from './b00106-successor-runtime-gate.mjs';
 import {b006Admission} from './b00106-openai-solution.mjs';
 import {connectSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
-import {deriveSuccessorManifest,requireCurrentSuccessorAuthorization,readB00106SuccessorReceiverProof} from './b00106-successor-checkpoint-client.mjs';
-import {readB00106AuthenticatedSuccessorConsent} from './b00106-recovery-consent-readback.mjs';
-import {createSuccessorLifecycleRuntime} from './b00106-successor-lifecycle.mjs';
+import {deriveSuccessorManifest,requireCurrentSuccessorAuthorization,readB00106SuccessorReceiverProof,readB00106ReplacementReceiverProof,readB00106ReplacementStateHostCheckpoint,requireCurrentReplacementStateAuthorization} from './b00106-successor-checkpoint-client.mjs';
+import {readB00106AuthenticatedSuccessorConsent,readB00106AuthenticatedReplacementRefreshConsent} from './b00106-recovery-consent-readback.mjs';
+import {createSuccessorLifecycleRuntime,createReplacementLifecycleRuntime} from './b00106-successor-lifecycle.mjs';
 
 const dataOperations=Object.freeze({failure:'recordFailure',plan:'recordSolution',result:'recordResult'});
 const noInputOperations=Object.freeze({'claim-initial':'claimInitial','claim-remedial':'claimRemedial',preflight:'preflight'});
@@ -32,9 +32,15 @@ export function validateSuccessorRuntimeInput(action,input){
 async function execute(action,input){
  const {createB00106SuccessorRuntimePorts}=await import('./b00106-recovery-runtime-ports.mjs');
  const p=createB00106SuccessorRuntimePorts();
+ const replacement=process.env.B00106_REPLACEMENT_RUNTIME_ENABLED==='true';
  if(!p.readCurrentReview||!p.readCurrentSnapshot||!p.withReader)deny('PORTS_NOT_READY');
- if(action==='final-readback')return readB00106SuccessorReceiverProof({terminal:true});
- if(action==='reserve')return p.reserveConfirmedSuccessor();
+ if(action==='final-readback')return (replacement?readB00106ReplacementReceiverProof:readB00106SuccessorReceiverProof)({terminal:true});
+ if(action==='reserve'){
+  if(replacement&&process.env.B00106_REPLACEMENT_CLICK_REVIEW_ENABLED==='true'&&
+   process.env.B00106_SUCCESSOR_SOURCE_MERGE!==process.env.B00106_REPLACEMENT_REFRESH_CONSENT_BASE_SHA)
+   deny('CONSUMED_CONTINUATION_RESERVE_FORBIDDEN');
+  return p.reserveConfirmedSuccessor();
+ }
  const config=b006Admission(process.env);
  if(!config||config.sourceCommit!==p.candidateSha)deny('CONFIGURATION_CHANGED');
  // Establish connections first; obtain the short-lived independent snapshot
@@ -42,17 +48,28 @@ async function execute(action,input){
  let writer,reader;
  try{
   writer=await connectSuccessorRuntimeWriter();
-  if(action==='claim-initial')reader=await p.withReader();
+  if(action==='claim-initial'||replacement)reader=await p.withReader();
   const reviewEvidence=await p.readCurrentReview();
-  const receiverProof=action==='complete'?await readB00106SuccessorReceiverProof():null;
-  const checkpoint=await p.readCurrentSnapshot();
-  const authorizationManifest=deriveSuccessorManifest(checkpoint,reviewEvidence);
+  const receiverProof=action==='complete'?await (replacement?readB00106ReplacementReceiverProof:readB00106SuccessorReceiverProof)():null;
+  const checkpoint=await (replacement?readB00106ReplacementStateHostCheckpoint():p.readCurrentSnapshot());
+  const authorizationManifest=replacement?checkpoint.manifest:deriveSuccessorManifest(checkpoint,reviewEvidence);
   const authority={checkpoint,reviewEvidence,authorizationManifest};
-  requireCurrentSuccessorAuthorization(authority);
-  let consentReadback;
-  if(reader)consentReadback=await readB00106AuthenticatedSuccessorConsent({client:reader,...authority});
-  if(!checkpoint.successor)deny('RESERVATION_REQUIRED');
-  const runtime=createSuccessorLifecycleRuntime({client:writer,config,consentReadback,authority});
+  if(replacement)requireCurrentReplacementStateAuthorization(authority);else requireCurrentSuccessorAuthorization(authority);
+  let consentReadback,refreshConsentReadback;
+  if(reader&&!replacement)consentReadback=await readB00106AuthenticatedSuccessorConsent({client:reader,...authority});
+  if(replacement?!checkpoint.reservation:!checkpoint.successor)deny('RESERVATION_REQUIRED');
+  // The initial checkpoint pins the immutable reservation. The DB lock/load
+  // can consume its five-second window, so reacquire from the independent
+  // root socket AFTER lock/load, then authenticate the same ledger via the
+  // separate read-only connection. No extension of the five-second threshold.
+  const refreshAuthority=replacement?async()=>{
+   const fresh=await readB00106ReplacementStateHostCheckpoint();
+   const next={checkpoint:fresh,reviewEvidence,authorizationManifest:fresh.manifest};
+   requireCurrentReplacementStateAuthorization(next);
+   const proof=await readB00106AuthenticatedReplacementRefreshConsent({client:reader,checkpoint:fresh,reviewEvidence});
+   return {authority:next,refreshConsentReadback:proof};
+  }:undefined;
+  const runtime=(replacement?createReplacementLifecycleRuntime:createSuccessorLifecycleRuntime)({client:writer,config,consentReadback,refreshConsentReadback,authority,refreshAuthority});
   if(action==='complete')return await runtime.complete(receiverProof);
   if(Object.hasOwn(dataOperations,action))return await runtime[dataOperations[action]](input);
   return await runtime[noInputOperations[action]]();

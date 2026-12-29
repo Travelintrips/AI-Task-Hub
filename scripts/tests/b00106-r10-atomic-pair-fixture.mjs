@@ -1,0 +1,17 @@
+import {V2_ATOMIC_RESERVATION_SQL,v2AtomicReservationParameters} from '../../artifacts/api-server/src/lib/b00106-refresh-consumption.mjs';
+import {evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
+import {replacementIdentity} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
+const mode=process.argv[2];
+if(!['mismatch','expired','valid','duplicate'].includes(mode))throw Error('fixture argument');
+const i=replacementIdentity(),domain='CST_DEV_B00106_REPLACEMENT_AUTHORIZATION_REFRESH_V2';
+const reviewedAt=new Date(Date.now()-60000).toISOString(),deadline=new Date(Date.now()+(mode==='expired'?-1000:1200000)).toISOString();
+const scope='ONE_RESERVATION_ONE_INITIAL_CLAIM_ONE_FAILURE_ONE_RECOVERY_CLAIM_ONE_SOLUTION_ONE_RESULT_ONE_FINAL_ACK_ONE_ACCEPTANCE';
+const p={refreshProofDomain:domain,refreshProofSha256:'a'.repeat(64),authorizationManifestSha256:'b'.repeat(64),priorConfirmationRecordSha256:'ad102d86005f14ce28e681caa903d4bfd4d7160cbd0912afa1f69272c84028db',candidateSha:'c'.repeat(40),mergeSha:'d'.repeat(40),refreshDeployedSha:'f'.repeat(40),refreshConsentBaseSha:'0'.repeat(40),refreshApprovalHead:'e'.repeat(40),refreshApprovalPr:999,refreshReviewId:1234,refreshOwnerId:343134351,refreshReviewedAt:reviewedAt,refreshDeadline:deadline,authorizationScope:scope,maxReservations:1,maxInitialClaims:1,maxFailures:1,maxRecoveryClaims:1,maxSolutions:1,maxResults:1,maxFinalAcks:1,maxAcceptances:1,globalWorkers:false,productionChanges:false,grantsClaim:false,grantsExecution:false,grantsAck:false};
+const statement={kind:domain,manifestSha256:p.authorizationManifestSha256,priorConfirmationRecordSha256:p.priorConfirmationRecordSha256,candidateSha:p.candidateSha,mergeSha:p.mergeSha,deployedSha:p.refreshDeployedSha,consentBaseSha:p.refreshConsentBaseSha,deadline,authorizationScope:scope,maxReservations:1,maxInitialClaims:1,maxFailures:1,maxRecoveryClaims:1,maxSolutions:1,maxResults:1,maxFinalAcks:1,maxAcceptances:1,globalWorkers:false,productionChanges:false};
+const proof={proofSha256:p.refreshProofSha256,approvalHead:p.refreshApprovalHead,prNumber:p.refreshApprovalPr,reviewId:p.refreshReviewId,ownerId:p.refreshOwnerId,reviewedAt};
+const a=v2AtomicReservationParameters({statement,proof,plan:{identity:i,payload:p,reservationSha256:evidenceHash(p)}});
+if(mode==='mismatch')a[5]='9'.repeat(64);
+const literal=x=>typeof x==='string'?"'"+x.replaceAll("'","''")+"'":String(x);
+console.log('PREPARE pair AS '+V2_ATOMIC_RESERVATION_SQL+';\nBEGIN;');
+if(mode==='valid')console.log('SELECT pg_sleep(6);');
+console.log('EXECUTE pair('+a.map(literal).join(',')+');\nCOMMIT;');

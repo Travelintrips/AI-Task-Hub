@@ -1,0 +1,107 @@
+-- Disposable PG17 prototype only. No hosted migration or LOGIN credentials.
+BEGIN;
+DO $fixture$ BEGIN
+ IF current_database()<>'gpt02_core_preparation_isolated' OR current_user<>'postgres'
+ THEN RAISE EXCEPTION 'PREP_ISSUER_FIXTURE_ONLY'; END IF;
+END $fixture$;
+CREATE ROLE dev_gpt02_prepare_issuer NOLOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 0;
+CREATE ROLE gpt02_prepare_issuer_owner NOLOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 0;
+GRANT USAGE ON SCHEMA gpt02_stage TO dev_gpt02_prepare_issuer,gpt02_prepare_issuer_owner;
+-- Only the new NOLOGIN function owner reads facts and inserts evidence.
+-- Do not add any ACL/policy to an existing principal.
+GRANT SELECT (id,company_id,status,source,title,description,assigned_to_id,assigned_to) ON public.ai_tasks TO gpt02_prepare_issuer_owner;
+GRANT SELECT (id,company_id,is_active,name) ON public.team_members TO gpt02_prepare_issuer_owner;
+GRANT SELECT (id,company_id,entity_id,action,after,user_email) ON public.audit_logs TO gpt02_prepare_issuer_owner;
+GRANT SELECT (id,company_id,is_active,role,email) ON public.users TO gpt02_prepare_issuer_owner;
+GRANT SELECT (company_id,task_id) ON public.ai_execution_jobs TO gpt02_prepare_issuer_owner;
+GRANT SELECT (company_id,hub_task_id) ON gpt02_stage.core_preparations TO gpt02_prepare_issuer_owner;
+GRANT INSERT (grant_id,request_id,nonce_digest,claims_sha256,owner_signature_sha256,issuer_signature_sha256,
+ project_ref,purpose,company_id,task_id,pic_id,pic_audit_id,instruction_sha256,owner_subject,issued_at,expires_at)
+ ON gpt02_stage.preparation_grants TO gpt02_prepare_issuer_owner;
+CREATE POLICY prep_issue_task_read ON public.ai_tasks FOR SELECT TO gpt02_prepare_issuer_owner
+ USING(session_user='dev_gpt02_prepare_issuer' AND company_id='default' AND id>139);
+CREATE POLICY prep_issue_pic_read ON public.team_members FOR SELECT TO gpt02_prepare_issuer_owner
+ USING(session_user='dev_gpt02_prepare_issuer' AND company_id='default');
+CREATE POLICY prep_issue_audit_read ON public.audit_logs FOR SELECT TO gpt02_prepare_issuer_owner
+ USING(session_user='dev_gpt02_prepare_issuer' AND company_id='default' AND action='gpt02_pic_assigned');
+CREATE POLICY prep_issue_user_read ON public.users FOR SELECT TO gpt02_prepare_issuer_owner
+ USING(session_user='dev_gpt02_prepare_issuer' AND company_id IS NULL AND is_active AND role='super_admin');
+CREATE POLICY prep_issue_execution_read ON public.ai_execution_jobs FOR SELECT TO gpt02_prepare_issuer_owner
+ USING(session_user='dev_gpt02_prepare_issuer' AND company_id='default' AND task_id>139);
+CREATE POLICY prep_issue_preparation_read ON gpt02_stage.core_preparations FOR SELECT TO gpt02_prepare_issuer_owner
+ USING(session_user='dev_gpt02_prepare_issuer' AND company_id='default' AND hub_task_id>139);
+CREATE POLICY prep_issue_grant_insert ON gpt02_stage.preparation_grants FOR INSERT TO gpt02_prepare_issuer_owner
+ WITH CHECK(session_user='dev_gpt02_prepare_issuer' AND company_id='default' AND task_id>139 AND purpose='prepare-only'
+  AND project_ref='xssrfshdrtdfupgqwfdw' AND state='issued');
+
+CREATE FUNCTION gpt02_stage.prepare_issuer_facts(p_task integer,p_subject text) RETURNS jsonb
+ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $facts$
+DECLARE f jsonb;
+BEGIN
+ IF session_user<>'dev_gpt02_prepare_issuer' OR p_task IS NULL OR p_task<=139
+ OR p_subject IS NULL OR p_subject !~ '^[-A-Za-z0-9_.:@]{1,180}$'
+ OR current_setting('transaction_isolation')<>'serializable'
+ THEN RAISE EXCEPTION 'PREP_ISSUER_SCOPE_DENIED' USING ERRCODE='42501'; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('default:'||p_task::text,0));
+ SELECT jsonb_build_object('companyId',t.company_id,'taskId',t.id,'status',t.status,'source',t.source,
+  'title',t.title,'instruction',t.description,'picId',m.id,'picAuditId',a.id,'ownerSubject',u.id,'picActive',m.is_active,
+  'existingExecutionCount',(SELECT count(*) FROM public.ai_execution_jobs e WHERE e.company_id=t.company_id AND e.task_id=t.id),
+  'existingPreparationCount',(SELECT count(*) FROM gpt02_stage.core_preparations e WHERE e.company_id=t.company_id AND e.hub_task_id=t.id))
+ INTO f FROM public.ai_tasks t
+ JOIN public.team_members m ON m.id=t.assigned_to_id AND m.company_id=t.company_id AND m.is_active AND m.name=t.assigned_to
+ JOIN LATERAL (SELECT x.id,x.after,x.user_email FROM public.audit_logs x
+  WHERE x.company_id=t.company_id AND x.entity_id=t.id::text AND x.action='gpt02_pic_assigned'
+  ORDER BY x.id DESC LIMIT 1) a ON true
+ JOIN public.users u ON u.id=p_subject AND u.id=a.after::jsonb->'actorIdentity'->>'id'
+  AND u.company_id IS NULL AND u.is_active AND u.role='super_admin'
+  AND lower(trim(u.email))=lower(trim(a.user_email))
+ WHERE t.id=p_task AND t.company_id='default'
+  AND a.after::jsonb->>'taskId'=t.id::text AND a.after::jsonb->>'companyId'=t.company_id
+  AND a.after::jsonb->>'memberId'=m.id::text AND a.after::jsonb->>'memberName'=m.name
+  AND a.after::jsonb->'actorIdentity'->>'version'='1' AND a.after::jsonb->'actorIdentity'->>'role'='super_admin'
+  AND a.after::jsonb->'actorIdentity'->>'email'=lower(trim(a.user_email))
+  AND a.after::jsonb->'operatorApprovalGranted'='false'::jsonb AND a.after::jsonb->'commandDispatched'='false'::jsonb;
+ IF f IS NULL THEN RAISE EXCEPTION 'PREP_ISSUER_FACTS_DENIED' USING ERRCODE='42501'; END IF;
+ RETURN f; -- Fresh Google proof is supplied only by independent verified session, never DB or request.
+END $facts$;
+
+CREATE FUNCTION gpt02_stage.issue_prepare_evidence(p jsonb) RETURNS uuid
+ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $issue$
+DECLARE f jsonb; gid uuid; task integer;
+BEGIN
+ IF session_user<>'dev_gpt02_prepare_issuer' OR current_setting('transaction_isolation')<>'serializable'
+ OR p IS NULL OR jsonb_typeof(p)<>'object' THEN
+  RAISE EXCEPTION 'PREP_ISSUER_SCOPE_DENIED' USING ERRCODE='42501'; END IF;
+ IF (SELECT count(*) FROM jsonb_object_keys(p))<>16 OR NOT p ?& ARRAY[
+  'grant_id','request_id','nonce_digest','claims_sha256','owner_signature_sha256','issuer_signature_sha256',
+  'project_ref','purpose','company_id','task_id','pic_id','pic_audit_id','instruction_sha256','owner_subject','issued_at','expires_at']
+ OR p->>'project_ref' IS DISTINCT FROM 'xssrfshdrtdfupgqwfdw' OR p->>'purpose' IS DISTINCT FROM 'prepare-only'
+ OR p->>'company_id' IS DISTINCT FROM 'default' THEN RAISE EXCEPTION 'PREP_ISSUER_EVIDENCE_SHAPE'; END IF;
+ task:=(p->>'task_id')::integer; gid:=(p->>'grant_id')::uuid;
+ f:=gpt02_stage.prepare_issuer_facts(task,p->>'owner_subject');
+ IF f->>'picId' IS DISTINCT FROM p->>'pic_id' OR f->>'picAuditId' IS DISTINCT FROM p->>'pic_audit_id'
+ OR f->>'status' IS DISTINCT FROM 'new_inquiry' OR f->>'source' IS DISTINCT FROM 'manual'
+ OR f->>'existingExecutionCount' IS DISTINCT FROM '0' OR f->>'existingPreparationCount' IS DISTINCT FROM '0'
+ OR length(btrim(f->>'title'))=0 OR f->>'title' ~* '^\s*AI Core bridge command'
+ OR length(f->>'instruction') NOT BETWEEN 12 AND 2000 OR f->>'instruction' ~ '[[:cntrl:]]'
+ OR f->>'instruction' ~* '^\s*(AI Core bridge command|bridge-command:)'
+ OR f->>'instruction' ~* '\m(057d9f3[cd]|TASK167_LOCALCACHE_FINAL)\M'
+ OR encode(sha256(convert_to(f->>'instruction','UTF8')),'hex') IS DISTINCT FROM p->>'instruction_sha256'
+ THEN RAISE EXCEPTION 'PREP_ISSUER_PERSISTED_FACTS_MISMATCH' USING ERRCODE='42501'; END IF;
+ -- No raw signature verification in SQL; only a dedicated authenticated issuer
+ -- that verified both Ed25519 signatures may call this function. Ledger trigger
+ -- enforces closed preparer, TTL; unique indexes reject nonce/task concurrency.
+ INSERT INTO gpt02_stage.preparation_grants(grant_id,request_id,nonce_digest,claims_sha256,
+  owner_signature_sha256,issuer_signature_sha256,project_ref,purpose,company_id,task_id,pic_id,pic_audit_id,
+  instruction_sha256,owner_subject,issued_at,expires_at)
+ VALUES(gid,(p->>'request_id')::uuid,p->>'nonce_digest',p->>'claims_sha256',p->>'owner_signature_sha256',
+ p->>'issuer_signature_sha256',p->>'project_ref',p->>'purpose',p->>'company_id',task,(p->>'pic_id')::integer,
+ (p->>'pic_audit_id')::integer,p->>'instruction_sha256',p->>'owner_subject',
+ (p->>'issued_at')::timestamptz,(p->>'expires_at')::timestamptz);
+ RETURN gid;
+END $issue$;
+ALTER FUNCTION gpt02_stage.prepare_issuer_facts(integer,text) OWNER TO gpt02_prepare_issuer_owner;
+ALTER FUNCTION gpt02_stage.issue_prepare_evidence(jsonb) OWNER TO gpt02_prepare_issuer_owner;
+REVOKE ALL ON FUNCTION gpt02_stage.prepare_issuer_facts(integer,text),gpt02_stage.issue_prepare_evidence(jsonb) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION gpt02_stage.prepare_issuer_facts(integer,text),gpt02_stage.issue_prepare_evidence(jsonb) TO dev_gpt02_prepare_issuer;
+COMMIT;

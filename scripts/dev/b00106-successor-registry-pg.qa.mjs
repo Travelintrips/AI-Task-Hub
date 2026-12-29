@@ -21,6 +21,7 @@ import {readSuccessorDellPhase,inspectSuccessorNativePhase} from './b00106-succe
 import {inspectSuccessorReceiverArchive} from './b00106-successor-root-receiver.mjs';
 import {createSuccessorCoordinator} from './b00106-successor-coordinator.mjs';
 import {runB006Qa,stageB006Solution} from './b00106-qa-operation.mjs';
+import {runReplacementEndToEndFixture} from './b00106-replacement-e2e.fixture.mjs';
 import {prepareSuccessorOtpRegistryFixture} from './b00106-successor-otp-pg.fixture.mjs';
 import {B006_BATCH,B006_JOB,scopeFor,evidenceHash,canonicalJson,projectB006Native} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {B006_RECLAIM_BRIDGE as PARENT,B006_RECLAIM_CALLBACK} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
@@ -46,7 +47,7 @@ const requireApi=createRequire(new URL('../../artifacts/api-server/package.json'
 const {Client}=requireApi('pg');
 const fresh=async()=>{const c=new Client({connectionString:raw,connectionTimeoutMillis:5000,query_timeout:15000});await c.connect();return c};
 const migration=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
-const oldLease=randomUUID(),b5Lease=randomUUID(),child=randomUUID(),h=x=>x.repeat(64);
+const oldLease=randomUUID(),b5Lease=randomUUID(),child=process.env.B00106_REPLACEMENT_E2E_FIXTURE==='true'?REPLACEMENT_ARCHIVED_ID:randomUUID(),h=x=>x.repeat(64);
 const facts=async c=>(await c.query(SUCCESSOR_PARENT_FACTS_SQL,[B006_BATCH,B006_JOB,PARENT])).rows[0].facts;
 const one=async(c,sql,params=[])=>Object.values((await c.query(sql,params)).rows[0])[0];
 async function seed(c){
@@ -342,6 +343,12 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  };
  await windowMinutes(4);
  await rejectShortWindow(life.claimInitial,'BLOCKED');
+ // Reservation already exists; a known short role must not spend initial claim.
+ assert.deepEqual(await coordinator.initial(),{waiting:true,reason:'B00106_WAIT_FOR_OBSERVER_WINDOW'});
+ const reservedJournal=await journal();
+ assert.ok(reservedJournal.steps.reserve.result);
+ assert.equal(reservedJournal.steps['claim-initial'],undefined);
+ assert.equal(calls.filter(x=>x==='claim-initial').length,0);
  await windowMinutes(12);
  await admin.query('ALTER ROLE ai_task_b00106_observer_dev NOLOGIN');
  await rejectShortWindow(life.claimInitial,'BLOCKED');
@@ -603,6 +610,10 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
     }finally{await observer.query('ROLLBACK')}
    };
    assert.deepEqual(await visible(),{archived_sessions:0,replacement_sessions:0,replacement_jobs:0,replacement_reservations:0});
+   if(process.env.B00106_REPLACEMENT_E2E_FIXTURE==='true'){
+    await runReplacementEndToEndFixture({admin,writer:a,concurrent:b,observer,Client,dsn:raw});
+    return;
+   }
    // Malformed collisions must be visible by each exact unique identifier;
    // a foreign unrelated session stays hidden.
    await admin.query("INSERT INTO ai_task_bridge.jobs(id,source,external_id,idempotency_key,title) VALUES($1,'OPENCLAW','fixture-archive-x','fixture-archive-x','archive identity probe'),($2,'OPENCLAW','fixture-replacement-id','fixture-replacement-id','id collision'),($3,'OPENCLAW','fixture-replacement-key',$4,'key collision'),($5,'OPENCLAW',$6,'fixture-replacement-external','external collision')",
@@ -662,7 +673,31 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
   await admin.query("UPDATE ai_task_bridge.jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",[child]);
  }
  await rejectShortWindow(life.claimRemedial,'FAILED');
+ const beforeSolve=await journal();
+ const expectWindowWait=async runner=>{
+  assert.deepEqual(await runner.solve(),{waiting:true,reason:'B00106_WAIT_FOR_OBSERVER_WINDOW'});
+  assert.deepEqual(await journal(),beforeSolve);
+  assert.equal(remedialDeliveryCount,0);
+  assert.equal(handoffs.solve,undefined);
+ };
+ await windowMinutes(12);
+ await expectWindowWait(coordinator);
  await windowMinutes(30);
+ await admin.query('ALTER ROLE ai_task_b00106_observer_dev NOLOGIN');
+ await expectWindowWait(coordinator);
+ await rejectShortWindow(life.claimRemedial,'FAILED');
+ await windowMinutes(30);
+ for(const value of [undefined,'true']){
+  const oldApi=createSuccessorCoordinator({...options,async request(action){
+   assert.equal(action,'preflight');
+   const p=await life.preflight();
+   if(value===undefined)delete p.remedialObserverWindowReady;
+   else p.remedialObserverWindowReady=value;
+   return p;
+  }});
+  await expectWindowWait(oldApi);
+ }
+ console.log('MINIMAL_OBSERVER_WAIT_FIXTURE_PASS; no initial or remedial claim intent spent during inadequate observer window; no retry of uncertain calls');
  const solveHandoff=await coordinator.solve();assert.equal(solveHandoff.pending,true);
  const remedy=(await journal()).steps['claim-remedial'].result;
  assert.notEqual(remedy.task.lease_token,normal.lease_token);
@@ -754,3 +789,4 @@ test('actual registry schema: atomic reserve, exclusive identity, immutable pare
  }
  console.log('SUCCESSOR_FULL_LOCAL_LIFECYCLE=PASS; real QA exit65->exit0, one repair, atomic claims and separate receiver/ACK, parent preserved; SYNTHETIC_NATIVE_AND_CONSENT_ONLY');
 });
+

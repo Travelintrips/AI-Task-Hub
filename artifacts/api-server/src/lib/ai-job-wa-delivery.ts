@@ -12,6 +12,7 @@ import {
   sendJobViaDevWaGateway,
 } from "./ai-job-wa-gateway";
 import { logger } from "./logger";
+import { canAdvanceJobWaDeliveryStatus } from "./ai-job-wa-delivery-status";
 
 function metadata(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -86,15 +87,20 @@ export async function reconcileAiJobWhatsAppDeliveryOnce(): Promise<{
     for (const notification of outbox) {
       if (!notification.externalMessageId || notification.recipientPhone !== expectedRecipient) continue;
       const receipt = await fetchJobWaDevDeliveryReceipt(notification.externalMessageId);
-      if (!receipt || ["queued", "processing"].includes(receipt.status)) continue;
-      if (receipt.status === notification.status) continue;
+      if (!receipt || !canAdvanceJobWaDeliveryStatus(notification.status, receipt.status)) continue;
       const sentAt = receipt.sentAt ? new Date(receipt.sentAt) : null;
-      await db.update(whatsappNotificationsTable).set({
+      const updated = await db.update(whatsappNotificationsTable).set({
         status: receipt.status,
         sentAt: sentAt && !Number.isNaN(sentAt.getTime()) ? sentAt : notification.sentAt,
         errorMessage: receipt.status === "failed" ? "Gateway reported delivery failed" : null,
-      }).where(eq(whatsappNotificationsTable.id, notification.id));
-      confirmed++;
+      }).where(and(
+        eq(whatsappNotificationsTable.id, notification.id),
+        eq(whatsappNotificationsTable.status, notification.status),
+        eq(whatsappNotificationsTable.externalMessageId, notification.externalMessageId),
+        eq(whatsappNotificationsTable.recipientPhone, expectedRecipient),
+        eq(whatsappNotificationsTable.templateName, "ai_core_job_digest"),
+      )).returning({ id: whatsappNotificationsTable.id });
+      confirmed += updated.length;
     }
     return { retried, confirmed, operational: true };
   } finally {

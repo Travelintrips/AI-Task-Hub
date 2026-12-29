@@ -26,11 +26,11 @@ export default function Setup() {
     e.preventDefault();
 
     if (password.length < 8) {
-      toast({ title: "Password minimal 8 karakter", variant: "destructive" });
+      toast({ title: "Kata sandi minimal 8 karakter", variant: "destructive" });
       return;
     }
     if (password !== confirm) {
-      toast({ title: "Konfirmasi password tidak cocok", variant: "destructive" });
+      toast({ title: "Konfirmasi kata sandi tidak cocok", variant: "destructive" });
       return;
     }
 
@@ -48,8 +48,8 @@ export default function Setup() {
         // 409 = setup already done
         if (res.status === 409) {
           toast({
-            title: "Setup sudah selesai",
-            description: "Silakan login dengan akun yang sudah ada.",
+            title: "Pengaturan awal sudah selesai",
+            description: "Silakan masuk dengan akun yang sudah ada.",
           });
           navigate("/");
           return;
@@ -58,13 +58,13 @@ export default function Setup() {
       }
 
       setDone(true);
-      toast({ title: "Akun admin berhasil dibuat! Mengalihkan ke login…" });
+      toast({ title: "Akun administrator berhasil dibuat! Mengalihkan ke halaman masuk…" });
 
       // Auto-login with the new credentials
       await login(email, password);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Setup gagal";
-      toast({ title: "Setup gagal", description: msg, variant: "destructive" });
+      const msg = err instanceof Error ? err.message : "Pengaturan awal gagal";
+      toast({ title: "Pengaturan awal gagal", description: msg, variant: "destructive" });
     } finally {
       setLoading(false);
     }
@@ -76,9 +76,9 @@ export default function Setup() {
         <div className="flex flex-col items-center gap-2 text-center">
           <div className="flex items-center gap-2 font-bold text-primary text-xl">
             <Activity className="h-6 w-6" />
-            <span>AI Task Center</span>
+            <span>AI Task — Pusat Pekerjaan</span>
           </div>
-          <p className="text-sm text-muted-foreground">Setup awal — buat akun Super Admin</p>
+          <p className="text-sm text-muted-foreground">Pengaturan awal — buat akun Super Admin</p>
         </div>
 
         <Card>
@@ -125,7 +125,7 @@ export default function Setup() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="password">Password</Label>
+                  <Label htmlFor="password">Kata sandi</Label>
                   <Input
                     id="password"
                     type="password"
@@ -137,11 +137,11 @@ export default function Setup() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="confirm">Konfirmasi Password</Label>
+                  <Label htmlFor="confirm">Konfirmasi Kata Sandi</Label>
                   <Input
                     id="confirm"
                     type="password"
-                    placeholder="Ulangi password"
+                    placeholder="Ulangi kata sandi"
                     value={confirm}
                     onChange={(e) => setConfirm(e.target.value)}
                     required
@@ -158,7 +158,7 @@ export default function Setup() {
 
         <p className="text-center text-xs text-muted-foreground">
           Sudah punya akun?{" "}
-          <a href="/" className="underline hover:text-foreground">Kembali ke login</a>
+          <a href="/" className="underline hover:text-foreground">Kembali ke halaman masuk</a>
         </p>
       </div>
     </div>

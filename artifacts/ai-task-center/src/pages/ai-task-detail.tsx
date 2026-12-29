@@ -6,6 +6,7 @@ import { SlaBadge } from "@/components/sla-badge";
 import { OperationalChecklist } from "@/components/operational-checklist";
 import { ShipmentTrackingPanel } from "@/components/shipment-tracking";
 import { formatDistanceToNow, format } from "date-fns";
+import { id as idLocale } from "date-fns/locale";
 import {
   ArrowLeft,
   Upload,
@@ -79,25 +80,25 @@ const WA_TEMPLATES = [
     id: "konfirmasi_penerimaan",
     label: "✅ Konfirmasi Penerimaan Pesanan",
     build: (task: { taskNumber?: string | null; title: string; customerName?: string | null }) =>
-      `Halo${task.customerName ? ` *${task.customerName}*` : ""},\n\nKami telah menerima permintaan Anda.\n\n📋 No. Task: *${task.taskNumber ?? "-"}*\n📝 ${task.title}\n\nTim kami sedang memprosesnya. Kami akan segera menghubungi Anda kembali.\n\n_AI Task Center_`,
+      `Halo${task.customerName ? ` *${task.customerName}*` : ""},\n\nKami telah menerima permintaan Anda.\n\n📋 No. Pekerjaan: *${task.taskNumber ?? "-"}*\n📝 ${task.title}\n\nTim kami sedang memprosesnya. Kami akan segera menghubungi Anda kembali.\n\n_AI Task_`,
   },
   {
     id: "minta_dokumen",
     label: "📄 Permintaan Dokumen",
     build: (task: { taskNumber?: string | null; customerName?: string | null }) =>
-      `Halo${task.customerName ? ` *${task.customerName}*` : ""},\n\nUntuk melanjutkan proses task *${task.taskNumber ?? "-"}*, kami memerlukan kelengkapan dokumen berikut:\n\n• [ Sebutkan dokumen yang dibutuhkan ]\n\nMohon kirimkan dokumen tersebut sesegera mungkin.\n\nTerima kasih 🙏\n_AI Task Center_`,
+      `Halo${task.customerName ? ` *${task.customerName}*` : ""},\n\nUntuk melanjutkan proses pekerjaan *${task.taskNumber ?? "-"}*, kami memerlukan kelengkapan dokumen berikut:\n\n• [ Sebutkan dokumen yang dibutuhkan ]\n\nMohon kirimkan dokumen tersebut sesegera mungkin.\n\nTerima kasih 🙏\n_AI Task_`,
   },
   {
     id: "update_progress",
-    label: "⚙️ Update Progress",
+    label: "⚙️ Pembaruan Kemajuan",
     build: (task: { taskNumber?: string | null; status: string; customerName?: string | null }) =>
-      `Halo${task.customerName ? ` *${task.customerName}*` : ""},\n\nBerikut update terbaru untuk task Anda:\n\n📋 No: *${task.taskNumber ?? "-"}*\n🔄 Status: *${task.status}*\n\nJika ada pertanyaan, jangan ragu untuk menghubungi kami.\n\nTerima kasih 🙏\n_AI Task Center_`,
+      `Halo${task.customerName ? ` *${task.customerName}*` : ""},\n\nBerikut pembaruan terbaru untuk pekerjaan Anda:\n\n📋 No. Pekerjaan: *${task.taskNumber ?? "-"}*\n🔄 Status: *${AI_TASK_STATUSES[task.status] ?? task.status}*\n\nJika ada pertanyaan, jangan ragu untuk menghubungi kami.\n\nTerima kasih 🙏\n_AI Task_`,
   },
   {
     id: "selesai",
-    label: "🎉 Task Selesai",
+    label: "🎉 Pekerjaan Selesai",
     build: (task: { taskNumber?: string | null; title: string; customerName?: string | null }) =>
-      `Halo${task.customerName ? ` *${task.customerName}*` : ""},\n\nKami senang memberitahu bahwa task Anda telah *selesai* ✅\n\n📋 No: *${task.taskNumber ?? "-"}*\n📝 ${task.title}\n\nTerima kasih telah mempercayakan kepada kami. Sampai jumpa di kesempatan berikutnya! 🙏\n_AI Task Center_`,
+      `Halo${task.customerName ? ` *${task.customerName}*` : ""},\n\nKami senang memberitahu bahwa pekerjaan Anda telah *selesai* ✅\n\n📋 No. Pekerjaan: *${task.taskNumber ?? "-"}*\n📝 ${task.title}\n\nTerima kasih telah mempercayakan kepada kami. Sampai jumpa di kesempatan berikutnya! 🙏\n_AI Task_`,
   },
   {
     id: "custom",
@@ -200,21 +201,34 @@ interface ExecutionPayload {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 const AI_TASK_STATUSES: Record<string, string> = {
-  new_inquiry: "Inquiry Baru",
+  new: "Baru Masuk",
+  draft: "Baru Masuk",
+  pending: "Baru Masuk",
+  new_inquiry: "Permintaan Baru",
   waiting_documents: "Menunggu Dokumen",
   documents_received: "Dokumen Diterima",
-  audit_in_progress: "Audit Berjalan",
-  missing_data: "Data Kurang",
-  ready_for_review: "Siap Direview",
+  audit_in_progress: "Sedang Diperiksa",
+  missing_data: "Perlu Dilengkapi",
+  ready_for_review: "Siap Diperiksa",
   assigned: "Ditugaskan",
   in_progress: "Sedang Dikerjakan",
-  waiting_customer: "Menunggu Customer",
-  waiting_vendor: "Menunggu Vendor",
-  quotation_ready: "Quotation Siap",
-  approved_by_customer: "Disetujui Customer",
+  waiting_customer: "Menunggu Pelanggan",
+  waiting_vendor: "Menunggu Pemasok",
+  quotation_ready: "Penawaran Siap",
+  approved_by_customer: "Disetujui Pelanggan",
   completed: "Selesai",
+  done: "Selesai",
+  paid: "Selesai",
+  failed: "Gagal",
+  blocked: "Terhambat",
   cancelled: "Dibatalkan",
+  canceled: "Dibatalkan",
 };
+
+function displayTaskStatus(status: string): string {
+  const key = status.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return AI_TASK_STATUSES[key] ?? status;
+}
 
 const STATUS_COLORS: Record<string, string> = {
   new_inquiry: "bg-blue-100 text-blue-800",
@@ -251,6 +265,26 @@ const TIMELINE_ICONS: Record<string, string> = {
   quotation_submitted: "💰",
   trucking_info_added: "🚛",
   token_created: "🔗",
+};
+
+const PRIORITY_LABELS: Record<string, string> = {
+  low: "Rendah",
+  medium: "Sedang",
+  high: "Tinggi",
+  urgent: "Mendesak",
+};
+
+const CATEGORY_LABELS: Record<string, string> = {
+  Import: "Impor",
+  Export: "Ekspor",
+  Trucking: "Angkutan truk",
+  Customs: "Kepabeanan",
+  Warehouse: "Gudang",
+  Freight: "Pengiriman",
+  "Product Sales": "Penjualan produk",
+  Complaint: "Keluhan",
+  Finance: "Keuangan",
+  "General Inquiry": "Pertanyaan umum",
 };
 
 const PRIORITY_COLORS: Record<string, string> = {
@@ -322,14 +356,14 @@ function DocumentValidationPanel({ taskId }: { taskId: number }) {
         body: JSON.stringify(payload),
       }),
     onSuccess: () => {
-      toast({ title: "Validasi dokumen selesai" });
+      toast({ title: "Pemeriksaan dokumen selesai" });
       void queryClient.invalidateQueries({ queryKey: ["task-doc-audits", taskId] });
       setShowForm(false);
       setFileName("");
       setFileUrl("");
     },
     onError: (e: Error) =>
-      toast({ title: "Gagal validasi", description: e.message, variant: "destructive" }),
+      toast({ title: "Gagal melakukan pemeriksaan", description: e.message, variant: "destructive" }),
   });
 
   const audits = data?.data ?? [];
@@ -376,7 +410,7 @@ function DocumentValidationPanel({ taskId }: { taskId: number }) {
             </Select>
           </div>
           <div>
-            <Label className="text-xs">Nama File</Label>
+            <Label className="text-xs">Nama Berkas</Label>
             <Input
               className="h-8 text-xs mt-1"
               placeholder="contoh: invoice_001.pdf"
@@ -385,7 +419,7 @@ function DocumentValidationPanel({ taskId }: { taskId: number }) {
             />
           </div>
           <div>
-            <Label className="text-xs">URL Dokumen</Label>
+            <Label className="text-xs">Tautan Dokumen</Label>
             <Input
               className="h-8 text-xs mt-1"
               placeholder="https://..."
@@ -402,7 +436,7 @@ function DocumentValidationPanel({ taskId }: { taskId: number }) {
             >
               {validateMutation.isPending
                 ? <><RefreshCw className="h-3 w-3 mr-1 animate-spin" />Memvalidasi...</>
-                : <><FileCheck className="h-3 w-3 mr-1" />Jalankan Validasi</>}
+                : <><FileCheck className="h-3 w-3 mr-1" />Jalankan Pemeriksaan</>}
             </Button>
             <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setShowForm(false)}>Batal</Button>
           </div>
@@ -464,7 +498,7 @@ function CustomerMemoryPanel({ customerId, companyId }: { customerId: number; co
     <div className="bg-purple-50 border border-purple-200 rounded-lg p-4 space-y-2.5">
       <div className="flex items-center justify-between">
         <p className="text-xs font-semibold text-purple-700 uppercase tracking-wide flex items-center gap-1.5">
-          <Brain className="h-3.5 w-3.5" /> Memori Customer
+          <Brain className="h-3.5 w-3.5" /> Memori Pelanggan
         </p>
         <Link href={`/crm/customers/${customerId}/memory`}>
           <Button variant="ghost" size="sm" className="h-6 px-2 text-purple-600 text-xs hover:bg-purple-100">
@@ -552,6 +586,59 @@ export default function AiTaskDetail() {
     },
   });
 
+  // JOB-04 is administrative coordination on one existing DEV task.
+  // Reuse the ordinary app-authenticated API; never request an execution.
+  const showJob04 = id === "194" && task?.companyId === "default" &&
+    currentUser?.role === "super_admin" && typeof window !== "undefined" &&
+    window.location.hostname === "dev-ai-task.cstlogistic.co.id";
+  const job04Observation = useQuery<{
+    task: {taskId:number; companyId:string}; readOnly:boolean; observationOnly:boolean;
+    authorizationGranted:boolean; dispatchPermitted:boolean; resumeAuthorized:boolean; leaseGranted:boolean;
+    execution: {status:string} | null;
+  }>({
+    queryKey:["job04-observation",id],enabled:showJob04,retry:false,
+    queryFn:()=>apiFetch("/ai-tasks/194/execution?observeOnly=1&companyId=default"),
+  });
+  const job04AssignmentPath = "/ai-tasks/194/job04-coordination-assignment?companyId=default";
+  const job04Assignment = useQuery<{
+    role:string|null;assignmentPersisted:boolean;receiptId:number|null;assignedAt:string|null;
+    coordinationOnly:boolean;authorizationGranted:boolean;dispatchPermitted:boolean;
+    resumeAuthorized:boolean;leaseGranted:boolean;commandDispatched:boolean;
+  }>({
+    queryKey:["job04-assignment",id],enabled:showJob04,retry:false,
+    queryFn:()=>apiFetch(job04AssignmentPath),
+  });
+  const job04Assign = useMutation({
+    mutationFn:()=>apiFetch(job04AssignmentPath,{method:"POST",
+      body:JSON.stringify({role:"openclaw_coordinator",masterIssue:483})}),
+    onSuccess:()=>{void queryClient.invalidateQueries({queryKey:["job04-assignment",id]});},
+  });
+  const job04Observed = job04Observation.data?.task.taskId === 194 &&
+    job04Observation.data.task.companyId === "default" &&
+    job04Observation.data.readOnly === true && job04Observation.data.observationOnly === true &&
+    job04Observation.data.authorizationGranted === false && job04Observation.data.dispatchPermitted === false &&
+    job04Observation.data.resumeAuthorized === false && job04Observation.data.leaseGranted === false;
+  const job04Persisted = job04Assignment.data?.assignmentPersisted === true &&
+    job04Assignment.data.role === "openclaw_coordinator" && job04Assignment.data.receiptId != null &&
+    job04Assignment.data.coordinationOnly === true && job04Assignment.data.authorizationGranted === false &&
+    job04Assignment.data.dispatchPermitted === false && job04Assignment.data.resumeAuthorized === false &&
+    job04Assignment.data.leaseGranted === false && job04Assignment.data.commandDispatched === false;
+
+  // Exact DEV-only recovered result. It does not create an execution.
+  const showUji10 = id === "195" && currentUser?.role === "super_admin" &&
+    typeof window !== "undefined" && window.location.hostname === "dev-ai-task.cstlogistic.co.id";
+  const uji10Query = useQuery<{ reconciliation: null | { status: string; result: string | null;
+    resultReceiptId: string | null; ackReceiptId: string | null; finalAckVerified: boolean;
+    dispatched: boolean; challengeExpiresAt: string } }>({
+    queryKey: ["uji10-task195-reconciliation"], enabled: showUji10, retry: false,
+    queryFn: () => apiFetch("/ai-tasks/195/openclaw-reconciliation"),
+    refetchInterval: 10_000,
+  });
+  const uji10Reserve = useMutation<{ledger: Record<string, unknown>}, Error>({
+    mutationFn: () => apiFetch("/ai-tasks/195/openclaw-reconciliation/reserve", {method:"POST",body:"{}"}),
+    onSuccess: () => {void queryClient.invalidateQueries({queryKey:["uji10-task195-reconciliation"]});},
+  });
+
   // DEV-only assignment view for Super Admin. A team-member record is not
   // approval to dispatch GPT02 or proof of native worker completion.
   const gpt02PicPath = `/ai-tasks/${id}/gpt02-pic-options?companyId=${encodeURIComponent(task?.companyId ?? "")}`;
@@ -618,6 +705,7 @@ export default function AiTaskDetail() {
   const { data: gpt02PreparationReadiness, error: gpt02PreparationReadinessError,
     isFetching: gpt02PreparationReadinessFetching } = useQuery<{
       taskId:number;preparationEligible:boolean;historicalRepairAvailable:boolean;
+      task200FormatRepairAvailable?:boolean;
       featureEnabled:boolean;canRequestPreparation:boolean;reason:string;
       preparerRoleReady:boolean;dedicatedConnectionVerified:boolean;
       readOnly:true;commandDispatched:false;operatorApprovalGranted:false;
@@ -756,7 +844,7 @@ export default function AiTaskDetail() {
       if(result.signedEvidenceVerified===true &&
          result.ownerDecisionStored===true &&
          result.issuerAuthorized===false && result.dispatchPermitted===false){
-        toast({title:"Bukti tanda tangan pemulihan Task #183 terverifikasi",
+        toast({title:"Bukti tanda tangan pemulihan Pekerjaan #183 terverifikasi",
           description:"Receipt telah disimpan. Issuer dan dispatch tetap OFF."});
       }else{
         toast({title:"Keputusan Owner tercatat, tanda tangan perlu diperiksa",
@@ -796,7 +884,7 @@ export default function AiTaskDetail() {
     },
     onSuccess:()=>{
       toast({title:"Niat pemulihan Super Admin dicatat",
-        description:"Menunggu verifikasi issuer independen. Tidak ada job, command, atau dispatch baru."});
+        description:"Menunggu verifikasi pihak independen. Tidak ada job, command, atau dispatch baru."});
       void queryClient.invalidateQueries({queryKey:["task183-recovery-consent-status",id]});
     },
     onError:(err:Error)=>toast({title:"Niat pemulihan ditolak",
@@ -823,7 +911,7 @@ export default function AiTaskDetail() {
         body:JSON.stringify({prepareOnly:true}),
       }),
     onSuccess:()=>{
-      toast({title:"Core Task disiapkan — tanpa dispatch",
+      toast({title:"Pekerjaan Inti disiapkan — tanpa dispatch",
         description:"Reservasi persiapan tercatat; belum ada persetujuan issuer, worker atau ACK."});
       void queryClient.invalidateQueries({queryKey:["ai-task-execution",id]});
       void queryClient.invalidateQueries({queryKey:["gpt02-lineage",id]});
@@ -851,6 +939,22 @@ export default function AiTaskDetail() {
     onError: (err: Error) => toast({
       title:"Koreksi instruksi GPT02 ditolak",description:err.message,variant:"destructive",
     }),
+  });
+
+  // Format-only correction of the exact, persisted Task #200 instruction.
+  const gpt02Task200FormatRepairMutation = useMutation({
+    mutationFn: () => apiFetch(
+      `/ai-tasks/${id}/gpt02-normalize-task200-format?companyId=${encodeURIComponent(task?.companyId ?? "")}`,
+      { method:"POST",headers:{"X-GPT02-Intent":"normalize-task200-format"},
+        body:JSON.stringify({normalizeTask200Format:true}) }),
+    onSuccess: () => {
+      toast({title:"Format instruksi Task #200 diperbaiki",
+        description:"Hanya baris baru diubah menjadi spasi dan dicatat dengan audit. Tidak ada persetujuan atau dispatch."});
+      void queryClient.invalidateQueries({queryKey:["ai-task",id]});
+      void queryClient.invalidateQueries({queryKey:["gpt02-lineage",id]});
+      void queryClient.invalidateQueries({queryKey:["gpt02-preparation-readiness",id]});
+    },
+    onError:(err:Error)=>toast({title:"Koreksi format ditolak",description:err.message,variant:"destructive"}),
   });
 
   // Existing app session verification is read-only: no OAuth token exchange,
@@ -948,7 +1052,7 @@ export default function AiTaskDetail() {
   const humanReviewMutation = useMutation({
     mutationFn: () => apiFetch(`/ai-tasks/${id}/human-review`, {method:"POST",body:JSON.stringify({})}),
     onSuccess: () => {
-      toast({title:"Review Human dicatat",description:"Menunggu administrator menetapkan Human yang memiliki akun terverifikasi. Resume GPT02 masih dikunci."});
+      toast({title:"Pemeriksaan manual dicatat",description:"Menunggu administrator menetapkan penanggung jawab yang memiliki akun terverifikasi. Resume GPT02 masih dikunci."});
       void queryClient.invalidateQueries({queryKey:["ai-task-recovery-review",id]});
     },
     onError: (err:Error) => toast({title:"Gagal membuat review Human",description:err.message,variant:"destructive"}),
@@ -963,11 +1067,11 @@ export default function AiTaskDetail() {
           : { mode: "worker" }),
       }),
     onSuccess: (_data, mode) => {
-      toast({ title: mode === "chatgpt" ? "Permintaan lifecycle GPT02 dicatat di AI Core DEV" : "Execution dikirim ke worker AI Core DEV", description: "Pantau ACK dan checkpoint; status bisnis tidak otomatis menjadi RUNNING." });
+      toast({ title: mode === "chatgpt" ? "Permintaan tahapan proses GPT02 dicatat di AI Core DEV" : "Permintaan eksekusi dikirim ke pelaksana AI Core DEV", description: "Pantau tanda terima akhir dan titik simpan; status bisnis tidak otomatis berarti SEDANG DIKERJAKAN." });
       void queryClient.invalidateQueries({ queryKey: ["ai-task-execution", id] });
     },
     onError: (err: Error) => {
-      toast({ title: "Execution gagal dimulai", description: err.message, variant: "destructive" });
+      toast({ title: "Eksekusi gagal dimulai", description: err.message, variant: "destructive" });
     },
   });
 
@@ -1007,7 +1111,7 @@ export default function AiTaskDetail() {
       setComment("");
       queryClient.invalidateQueries({ queryKey: ["ai-task", id] });
     },
-    onError: () => toast({ title: "Failed to add note", variant: "destructive" }),
+    onError: () => toast({ title: "Gagal menambahkan catatan", variant: "destructive" }),
   });
 
   // ── Team members query ─────────────────────────────────────────────────────
@@ -1026,7 +1130,7 @@ export default function AiTaskDetail() {
         body: JSON.stringify({ status }),
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["ai-task", id] }),
-    onError: () => toast({ title: "Failed to update status", variant: "destructive" }),
+    onError: () => toast({ title: "Gagal memperbarui status", variant: "destructive" }),
   });
 
   // ── Update assignee ────────────────────────────────────────────────────────
@@ -1043,15 +1147,15 @@ export default function AiTaskDetail() {
       const member = teamMembers.find((m) => m.name === assignedTo);
       if (assignedTo && member && !member.phone) {
         toast({
-          title: "Assignee diubah — WA tidak dikirim",
+          title: "Penanggung Jawab diubah — WA tidak dikirim",
           description: `${assignedTo} belum memiliki nomor HP. Tambahkan di halaman Tim agar notifikasi WA bisa dikirim.`,
           variant: "destructive",
         });
       } else {
-        toast({ title: "Assignee berhasil diubah", description: assignedTo ? `Notifikasi WA dikirim ke ${assignedTo}` : undefined });
+        toast({ title: "Penanggung Jawab berhasil diubah", description: assignedTo ? `Notifikasi WA dikirim ke ${assignedTo}` : undefined });
       }
     },
-    onError: () => toast({ title: "Gagal mengubah assignee", variant: "destructive" }),
+    onError: () => toast({ title: "Gagal mengubah penanggung jawab", variant: "destructive" }),
   });
 
   // ── Timeline query ─────────────────────────────────────────────────────────
@@ -1088,12 +1192,12 @@ export default function AiTaskDetail() {
       }));
       queryClient.invalidateQueries({ queryKey: ["ai-task-timeline", id] });
     },
-    onError: () => toast({ title: "Gagal membuat link", variant: "destructive" }),
+    onError: () => toast({ title: "Gagal membuat tautan", variant: "destructive" }),
   });
 
   function copyToClipboard(text: string) {
     navigator.clipboard.writeText(text);
-    toast({ title: "Link disalin!" });
+    toast({ title: "Tautan disalin!" });
   }
 
   // ── Kirim WA mutation ─────────────────────────────────────────────────────
@@ -1173,7 +1277,7 @@ export default function AiTaskDetail() {
     mutationFn: (attachmentId: number) =>
       apiFetch(`/ai-tasks/${id}/attachments/${attachmentId}`, { method: "DELETE" }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["ai-task-attachments", id] }),
-    onError: () => toast({ title: "Failed to delete attachment", variant: "destructive" }),
+    onError: () => toast({ title: "Gagal menghapus lampiran", variant: "destructive" }),
   });
 
   // ── File upload ────────────────────────────────────────────────────────────
@@ -1203,9 +1307,9 @@ export default function AiTaskDetail() {
       });
 
       queryClient.invalidateQueries({ queryKey: ["ai-task-attachments", id] });
-      toast({ title: "File uploaded successfully" });
+      toast({ title: "Berkas berhasil diunggah" });
     } catch (err) {
-      toast({ title: "Upload failed", description: String(err), variant: "destructive" });
+      toast({ title: "Gagal mengunggah berkas", description: String(err), variant: "destructive" });
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -1226,13 +1330,13 @@ export default function AiTaskDetail() {
     return (
       <div className="p-6 text-center">
         <AlertCircle className="h-12 w-12 text-red-400 mx-auto mb-3" />
-        <p className="text-gray-600 mb-4">Task tidak ditemukan. Task mungkin sudah dihapus atau belum tersedia untuk akun ini.</p>
+        <p className="text-gray-600 mb-4">Pekerjaan tidak ditemukan. Mungkin sudah dihapus atau Anda tidak memiliki akses.</p>
         <div className="flex gap-2 justify-center">
           <Link href="/ai-tasks">
-            <Button variant="outline">Kembali ke Board</Button>
+            <Button variant="outline">Kembali ke Daftar Pekerjaan</Button>
           </Link>
           <Link href="/messages">
-            <Button variant="outline">Kembali ke Pesan</Button>
+            <Button variant="outline">Kembali ke Pesan Masuk</Button>
           </Link>
         </div>
       </div>
@@ -1268,7 +1372,7 @@ export default function AiTaskDetail() {
       <div className="flex items-start gap-4">
         <Link href="/ai-tasks">
           <Button variant="outline" size="sm" className="shrink-0">
-            <ArrowLeft className="h-4 w-4 mr-1" /> Board
+            <ArrowLeft className="h-4 w-4 mr-1" /> Kembali ke Daftar
           </Button>
         </Link>
         <div className="flex-1 min-w-0">
@@ -1277,10 +1381,10 @@ export default function AiTaskDetail() {
               <span className="text-xs font-mono text-gray-400">{task.taskNumber}</span>
             )}
             <Badge className={PRIORITY_COLORS[task.priority] ?? "bg-gray-100"}>
-              {task.priority}
+              {PRIORITY_LABELS[task.priority] ?? "Biasa"}
             </Badge>
             {task.category && (
-              <Badge variant="outline" className="text-xs">{task.category}</Badge>
+              <Badge variant="outline" className="text-xs">{CATEGORY_LABELS[task.category] ?? task.category}</Badge>
             )}
             {task.slaStatus && (
               <SlaBadge
@@ -1305,7 +1409,7 @@ export default function AiTaskDetail() {
                   task183OwnerSigningReadiness?.signingReady!==true ||
                   task183Postprep?.status!=="NO_GO_RESERVATION_EXPIRED"}
                 onClick={()=>{
-                  if(window.confirm("Setujui satu keputusan Owner untuk recovery attempt #2 Task #183? Keputusan akan dicatat ke database DEV melalui sesi Super Admin Anda. Layanan DEV akan mencoba menandatangani keputusan ini satu kali."))
+                  if(window.confirm("Setujui satu keputusan Owner untuk recovery attempt #2 Pekerjaan #183? Keputusan akan dicatat ke database DEV melalui sesi Super Admin Anda. Layanan DEV akan mencoba menandatangani keputusan ini satu kali."))
                     task183OwnerDecisionMutation.mutate(task183OwnerSigningReadiness?.successorRequestId ?? null);
                 }}>
                 {task183OwnerDecisionMutation.isPending
@@ -1334,7 +1438,7 @@ export default function AiTaskDetail() {
             onClick={() => setCorrectionOpen(true)}
           >
             <FlaskConical className="h-3.5 w-3.5 mr-1" />
-            Koreksi AI
+            Perbaiki Informasi
           </Button>
 
           {/* Status picker */}
@@ -1355,13 +1459,56 @@ export default function AiTaskDetail() {
         </div>
       </div>
 
+      {showJob04 && (
+        <section className="border border-blue-200 rounded-xl bg-white p-4 shadow-sm">
+          <h2 className="text-base font-semibold text-gray-900">JOB-04 · Koordinasi OpenClaw</h2>
+          <p className="mt-1 text-xs text-gray-500">Master #483 · Pekerjaan #194 DEV. Hanya penugasan administratif; tidak memberi izin eksekusi, lease, atau dispatch.</p>
+          <p className="mt-2 text-sm">Observasi terautentikasi: {job04Observed ? "PASS · baca-saja" : job04Observation.isFetching ? "Memuat..." : "Belum terverifikasi"}</p>
+          {job04Observed && <p className="text-sm">Riwayat eksekusi: {job04Observation.data?.execution?.status ?? "Tidak ada"}</p>}
+          <p className="mt-2 text-sm">Koordinator: {job04Persisted ? "OpenClaw · tersimpan" : job04Assignment.isFetching ? "Memuat..." : "Belum ditetapkan"}</p>
+          {job04Persisted && <p className="text-xs text-gray-500">Receipt audit: {job04Assignment.data?.receiptId}</p>}
+          {job04Assignment.data?.assignmentPersisted === false && job04Observed && (
+            <Button variant="outline" size="sm" className="mt-3" disabled={job04Assign.isPending}
+              onClick={()=>job04Assign.mutate()}>Tetapkan Koordinator OpenClaw</Button>
+          )}
+          {job04Assign.isError && <p className="mt-2 text-xs text-amber-700">Penugasan belum tersimpan. Pastikan sesi Google Super Admin DEV baru dan tidak ada konflik audit.</p>}
+          {job04Assignment.isError && <p className="mt-2 text-xs text-amber-700">Readback penugasan belum tersedia.</p>}
+          <Button variant="outline" size="sm" className="mt-3 ml-2" disabled={job04Observation.isFetching || job04Assignment.isFetching}
+            onClick={()=>{void job04Observation.refetch();void job04Assignment.refetch();}}>Periksa ulang</Button>
+        </section>
+      )}
+
+      {showUji10 && (
+        <section className="border border-blue-200 rounded-xl bg-white p-4 shadow-sm">
+          <h2 className="text-base font-semibold text-gray-900">UJI-10 · Rekonsiliasi hasil OpenClaw</h2>
+          <p className="mt-1 text-xs text-gray-500">Hasil run yang sudah selesai; bukan dispatch baru atau perubahan status bisnis.</p>
+          {uji10Query.isError ? <p className="mt-2 text-sm text-amber-700">Jalur rekonsiliasi DEV belum tersedia atau autentikasi belum terverifikasi.</p> :
+            uji10Query.isLoading ? <p className="mt-2 text-sm">Memuat ledger...</p> : (
+            <>
+              <p className="mt-2 text-sm">Ledger: {uji10Query.data?.reconciliation?.status ?? "Belum direservasi"}</p>
+              <p className="text-sm">Tanda Terima Akhir (ACK): {uji10Query.data?.reconciliation?.finalAckVerified === true ? "PASS" : "Belum terverifikasi"}</p>
+              {uji10Query.data?.reconciliation?.result && <p className="text-sm">Hasil: {uji10Query.data.reconciliation.result}</p>}
+              {uji10Query.data?.reconciliation?.ackReceiptId && <p className="text-xs break-all">Receipt ACK: {uji10Query.data.reconciliation.ackReceiptId}</p>}
+              {(!uji10Query.data?.reconciliation || uji10Query.data.reconciliation.status === "RECONCILIATION_PENDING") &&
+                <Button variant="outline" size="sm" className="mt-3" disabled={uji10Reserve.isPending}
+                  onClick={() => uji10Reserve.mutate()}>Siapkan binding pemulihan #195</Button>}
+              {uji10Reserve.isError && <p className="mt-2 text-xs text-amber-700">Reservasi ditolak. Periksa autentikasi dan ledger.</p>}
+              {uji10Reserve.data?.ledger && uji10Query.data?.reconciliation?.status === "RECONCILIATION_PENDING" &&
+                <details className="mt-2 text-xs"><summary>Challenge khusus adapter sumber (DEV)</summary>
+                  <pre className="whitespace-pre-wrap break-all">{JSON.stringify(uji10Reserve.data.ledger)}</pre>
+                </details>}
+            </>
+          )}
+        </section>
+      )}
+
       <div id="penugasan-lifecycle" className="border border-blue-200 rounded-xl bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-blue-600">Intake → Penugasan → Lifecycle</p>
-            <h2 className="mt-1 text-base font-semibold text-gray-900">Penugasan & Lifecycle AI Core</h2>
+            <h2 className="mt-1 text-base font-semibold text-gray-900">Penugasan & Tahapan Proses AI Core</h2>
             <p className="mt-1 text-xs text-gray-500">
-              Progress ini berasal dari execution ledger dan event AI Core, bukan hanya status bisnis task.
+              Kemajuan berasal dari catatan eksekusi dan peristiwa AI Core, bukan hanya status bisnis pekerjaan.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -1381,7 +1528,7 @@ export default function AiTaskDetail() {
               }}
             >
               <RefreshCw className={`h-3.5 w-3.5 mr-1 ${executionFetching ? "animate-spin" : ""}`} />
-              Sync
+              Sinkronkan
             </Button>
             {!executionData?.execution && (
               <>
@@ -1397,18 +1544,19 @@ export default function AiTaskDetail() {
                     : "Run Worker"}
                 >
                   {startExecutionMutation.isPending ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Send className="h-3.5 w-3.5 mr-1" />}
-                  Run Worker
+                  Jalankan Pelaksana
                 </Button>
                 <Button
                   variant="outline"
                   size="sm"
                   className="opacity-60 cursor-not-allowed"
                   disabled={true}
-                  aria-label="Lifecycle GPT02 DEV belum aktif karena bukti sebelum pengiriman belum lengkap"
+                  aria-label="Lifecycle GPT02 DEV belum aktif karena bukti sebelum pengiriman belum lengkap (tahapan proses GPT02 belum dapat dimulai)"
                 >
                   {startExecutionMutation.isPending ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Brain className="h-3.5 w-3.5 mr-1" />}
                   Mulai Lifecycle GPT02 (belum diaktifkan)
                 </Button>
+                <span className="sr-only">Tahapan proses GPT02 belum dapat dimulai karena bukti dan otorisasi belum lengkap.</span>
               </>
             )}
           </div>
@@ -1420,13 +1568,13 @@ export default function AiTaskDetail() {
         )}
         {!executionData?.execution && (
           <p role="status" className="mt-2 text-xs text-amber-700">
-            Mode lifecycle GPT02 DEV belum dapat dijalankan: Core Task, persetujuan bertanda tangan, pengikatan percobaan, nonce dan pengaman lease harus terbukti sebelum pengiriman. Hasil uji teks lama tidak diulang.
+            Mode lifecycle GPT02 DEV belum dapat dijalankan: Pekerjaan Inti, persetujuan bertanda tangan, pengikatan percobaan, nonce dan pengaman lease harus terbukti sebelum pengiriman. Hasil uji teks lama tidak diulang.
           </p>
         )}
 
         <div className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 md:grid-cols-3">
           <div>
-            <Label className="text-xs text-slate-600">Penanggung jawab (PIC Human)</Label>
+            <Label className="text-xs text-slate-600">Penanggung jawab (PIC (Penanggung Jawab))</Label>
             {currentUser?.role === "super_admin" ? (
               <>
                 <Select
@@ -1452,7 +1600,7 @@ export default function AiTaskDetail() {
                         recoveryReview?.humanTask?.status==="accepted" &&
                         !gpt02PicOptions?.assignmentReady)) ||
                     ["completed","cancelled"].includes(task.status)}>
-                  <SelectTrigger className="mt-1 bg-white"><SelectValue placeholder="Pilih PIC aktif" /></SelectTrigger>
+                  <SelectTrigger className="mt-1 bg-white"><SelectValue placeholder="Pilih penanggung jawab aktif" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="__none__" disabled>Belum terverifikasi</SelectItem>
                     {(gpt02PicOptions?.members ?? []).map(member =>
@@ -1493,12 +1641,12 @@ export default function AiTaskDetail() {
             <p className="mt-1 text-xs text-slate-500">Ketersediaan/ACK harus dibuktikan melalui execution ledger.</p>
           </div>
           <div>
-            <Label className="text-xs text-slate-600">Tahapan lifecycle</Label>
+            <Label className="text-xs text-slate-600">Tahapan proses</Label>
             <div className="mt-1 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800">
               {executionData?.execution
                 ? executionData.execution.status === "prepared"
-                  ? "Status: prepared — reservasi tercatat, bukan bukti worker berjalan"
-                  : `Execution: ${executionData.execution.status}`
+                  ? "Status: prepared — reservasi tercatat, bukan bukti worker berjalan (status disiapkan; pelaksana belum berjalan)"
+                  : `Eksekusi: ${executionData.execution.status}`
                 : gpt02PicOptions?.assignmentReady
                   ? "PIC terhubung; izin runtime belum terverifikasi" : "Menunggu verifikasi PIC"}
             </div>
@@ -1519,7 +1667,7 @@ export default function AiTaskDetail() {
             <Button type="button" variant="outline" size="sm"
               disabled={gpt02RepairInstructionMutation.isPending}
               onClick={() => {
-                if (window.confirm(`Ganti referensi command lama pada Task #${task.id} menjadi instruksi uji GPT02 DEV baru? Tidak ada dispatch atau persetujuan worker.`))
+                if (window.confirm(`Ganti referensi command lama pada Pekerjaan #${task.id} menjadi instruksi uji GPT02 DEV baru? Tidak ada dispatch atau persetujuan worker.`))
                   gpt02RepairInstructionMutation.mutate();
               }}>
               {gpt02RepairInstructionMutation.isPending ? "Mencatat koreksi..." :
@@ -1527,10 +1675,17 @@ export default function AiTaskDetail() {
             </Button>
           </div>
         )}
+        {task.id===200 && currentUser?.role==="super_admin" && (
+          <section data-testid="task200-owner-decision-entry" className="mt-3 rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+            <h3 className="text-sm font-semibold">Keputusan Owner Task #200</h3>
+            <p className="text-xs text-slate-600">Buka pratinjau fakta database dan hash snapshot. Ini bukan persetujuan atau izin preparation.</p>
+            <Link href="/gpt02-task200-owner-decision"><Button type="button" variant="outline" size="sm">Tinjau fakta &amp; hash Task #200</Button></Link>
+          </section>
+        )}
         {currentUser?.role === "super_admin" && gpt02PicAudit?.auditPresent && (
           <section data-testid="gpt02-preparation-readiness"
             className="mt-3 rounded-lg border border-slate-200 bg-white p-3 space-y-2">
-            <h3 className="text-xs font-semibold text-slate-900">Persiapan Core Task GPT02 — DEV saja</h3>
+            <h3 className="text-xs font-semibold text-slate-900">Persiapan Pekerjaan Inti GPT02 — DEV saja</h3>
             <p role="status" className="text-xs text-slate-700">
               {gpt02PreparationReadinessFetching ? "Memeriksa kesiapan persiapan..." :
                 gpt02PreparationReadinessError || !gpt02PreparationReadiness ?
@@ -1538,11 +1693,15 @@ export default function AiTaskDetail() {
                 gpt02PreparationReadiness.reason==="EXISTING_EXECUTION_REQUIRES_INDEPENDENT_REVIEW" ?
                   "Sudah ada reservasi eksekusi untuk Task ini. Persiapan ulang ditahan agar tidak menggandakan command. Perlu review independen terhadap bukti Hub/Core dan masa berlaku sebelum ada tindakan lanjutan; status prepared bukan izin dispatch." :
                 gpt02PreparationReadiness.reason==="FRESH_TASK_INSTRUCTION_REQUIRED" ?
-                  "Instruksi masih berupa referensi lama. Gunakan koreksi ber-audit di atas terlebih dahulu." :
+                  gpt02PreparationReadiness.task200FormatRepairAvailable ?
+                    "Instruksi Task #200 lengkap, tetapi format baris baru tidak diterima. Gunakan koreksi format ber-audit di bawah." :
+                    gpt02PreparationReadiness.historicalRepairAvailable ?
+                      "Instruksi masih berupa referensi lama. Gunakan koreksi ber-audit di atas terlebih dahulu." :
+                      "Instruksi belum memenuhi format atau batasan persiapan. Tidak ada koreksi otomatis yang terverifikasi." :
                 gpt02PreparationReadiness.reason==="GPT02_PREPARER_LOGIN_LOCKED" ?
                   task.id===183 && gpt02PreparationReadiness.preparationEligible && gpt02PreparationReadiness.featureEnabled ?
                     "Siap meminta preparation satu kali. Server akan membuka akses terbatas, memproses permintaan, lalu mengunci kembali tanpa dispatch." :
-                    "Akun preparer khusus masih NOLOGIN; belum boleh membuat Core Task." :
+                    "Akun preparer khusus masih NOLOGIN; belum boleh membuat Pekerjaan Inti." :
                 gpt02PreparationReadiness.reason==="GPT02_PREPARER_PASSWORD_VERIFIER_MISSING" ?
                   "Autentikasi akun preparer belum tersedia; diperlukan kredensial khusus yang terverifikasi." :
                 gpt02PreparationReadiness.reason==="GPT02_PREPARER_INDEPENDENT_AUTH_NOT_VERIFIED" ?
@@ -1555,6 +1714,17 @@ export default function AiTaskDetail() {
                   "Siap mengajukan persiapan saja; belum memiliki izin menjalankan worker." :
                   `Persiapan belum memenuhi syarat: ${gpt02PreparationReadiness.reason}`}
             </p>
+            {task.id===200 && gpt02PicAudit?.auditMatchesCurrent &&
+              !executionData?.execution && gpt02PreparationReadiness?.task200FormatRepairAvailable===true && (
+              <Button type="button" variant="outline" size="sm"
+                disabled={gpt02Task200FormatRepairMutation.isPending || gpt02PreparationReadinessFetching}
+                onClick={() => {
+                  if (window.confirm("Ganti hanya baris baru pada instruksi Task #200 menjadi spasi? Isi, judul, PIC dan batasan DEV/PCHP tetap sama. Tidak ada dispatch atau persetujuan."))
+                    gpt02Task200FormatRepairMutation.mutate();
+                }}>
+                {gpt02Task200FormatRepairMutation.isPending ? "Mencatat koreksi..." : "Koreksi format instruksi #200 (tanpa dispatch)"}
+              </Button>
+            )}
             {task.id===183 && task183Postprep?.corePreparations===1 && (
               <div data-testid="task183-reservation-release-gate" role="status"
                 className="rounded border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
@@ -1564,8 +1734,8 @@ export default function AiTaskDetail() {
                 <p>{task183Postprep.reservationExpiryUtc
                   ? "Batas berlaku: " + new Date(task183Postprep.reservationExpiryUtc).toLocaleString("id-ID",{timeZone:"Asia/Jakarta",hour12:false}) + " WIB."
                   : "Waktu berlaku belum dapat diverifikasi."}</p>
-                <p>Core preparation: {task183Postprep.corePreparations}; Hub Job: {task183Postprep.hubJobs};
-                  command resmi: {task183Postprep.officialCommandCount};
+                <p>Persiapan Pekerjaan Inti: {task183Postprep.corePreparations}; Pekerjaan Hub: {task183Postprep.hubJobs};
+                  perintah resmi: {task183Postprep.officialCommandCount};
                   approval sah: {task183Postprep.validApprovalCount};
                   binding attempt: {task183Postprep.verifiedBindings}.</p>
                 <p>Keputusan: {task183Postprep.status}. Tidak mengulang preparation otomatis.</p>
@@ -1576,7 +1746,7 @@ export default function AiTaskDetail() {
                       disabled={task183RecoveryReviewMutation.isPending ||
                         task183RecoveryReviewStatus?.requested!==false}
                       onClick={()=>{
-                        if (window.confirm("Ajukan satu permintaan review pemulihan Task #183 ke antrean DEV? Ini BUKAN persetujuan Owner dan tidak membuat command atau menjalankan GPT02."))
+                        if (window.confirm("Ajukan satu permintaan review pemulihan Pekerjaan #183 ke antrean DEV? Ini BUKAN persetujuan Owner dan tidak membuat command atau menjalankan GPT02."))
                           task183RecoveryReviewMutation.mutate();
                       }}>
                       {task183RecoveryReviewMutation.isPending
@@ -1599,9 +1769,9 @@ export default function AiTaskDetail() {
                         className="mt-2 rounded border border-slate-300 p-2 space-y-1">
                         <p className="font-semibold">Bukti review pemulihan — baca-saja</p>
                         <p>ID permintaan: <code>{task183RecoveryEvidence.evidence.requestId}</code></p>
-                        <p>Core Task: <code>{task183RecoveryEvidence.evidence.coreTaskId}</code></p>
-                        <p>Hub Job: <code>{task183RecoveryEvidence.evidence.hubExecutionId}</code></p>
-                        <p>Attempt awal: <code>{task183RecoveryEvidence.evidence.originalAttemptId}</code></p>
+                        <p>Pekerjaan Inti: <code>{task183RecoveryEvidence.evidence.coreTaskId}</code></p>
+                        <p>Pekerjaan Hub: <code>{task183RecoveryEvidence.evidence.hubExecutionId}</code></p>
+                        <p>Percobaan awal: <code>{task183RecoveryEvidence.evidence.originalAttemptId}</code></p>
                         <p>SHA-256 bukti: <code>{task183RecoveryEvidence.evidenceSha256}</code></p>
                         <p>Tidak ada persetujuan Owner, nonce yang dikonsumsi,
                           command baru, atau izin dispatch.</p>
@@ -1611,7 +1781,7 @@ export default function AiTaskDetail() {
                             {task183RecoveryConsentStatus?.recorded === true ? (
                               <div className="space-y-1">
                                 <p role="status">Niat pemulihan Super Admin telah tercatat.
-                                  Menunggu penerbitan izin oleh issuer independen; belum ada command atau dispatch.</p>
+                                  Menunggu penerbitan izin oleh pihak independen; belum ada command atau dispatch.</p>
                                 {task183OwnerIdentity?.eligible===true &&
                                   task183OwnerIdentity.googleSessionVerified===true &&
                                   task183OwnerIdentity.enabledOperatorLinkVerified===true ? (
@@ -1648,7 +1818,7 @@ export default function AiTaskDetail() {
                                   !task183RecoveryEvidence?.evidenceSha256 ||
                                   task183Postprep?.status!=="NO_GO_RESERVATION_EXPIRED"}
                                 onClick={()=>{
-                                  if (window.confirm("Setujui pencatatan niat pemulihan Task #183 dari sesi Super Admin Anda? Ini memakai nonce sekali pakai, tetapi BUKAN tanda tangan Owner Ed25519, tidak menerbitkan attempt/command, dan tidak menjalankan GPT02."))
+                                  if (window.confirm("Setujui pencatatan niat pemulihan Pekerjaan #183 dari sesi Super Admin Anda? Ini memakai nonce sekali pakai, tetapi BUKAN tanda tangan Owner Ed25519, tidak menerbitkan attempt/command, dan tidak menjalankan GPT02."))
                                     task183RecoveryConsentMutation.mutate(task183RecoveryEvidence.evidenceSha256);
                                 }}>
                                 {task183RecoveryConsentMutation.isPending
@@ -1663,7 +1833,7 @@ export default function AiTaskDetail() {
                               !task183RecoveryEvidence.evidenceSha256 ||
                               task183Postprep?.status!=="NO_GO_RESERVATION_EXPIRED"}
                             onClick={()=>{
-                              if (window.confirm("Konfirmasi bahwa Anda sudah meninjau bukti Task #183 ini? Tindakan hanya mencatat pembacaan hash bukti. Ini BUKAN persetujuan Owner atau izin eksekusi."))
+                              if (window.confirm("Konfirmasi bahwa Anda sudah meninjau bukti Pekerjaan #183 ini? Tindakan hanya mencatat pembacaan hash bukti. Ini BUKAN persetujuan Owner atau izin eksekusi."))
                                 task183ReviewAckMutation.mutate(task183RecoveryEvidence.evidenceSha256);
                             }}>
                             {task183ReviewAckMutation.isPending
@@ -1694,11 +1864,11 @@ export default function AiTaskDetail() {
                 gpt02PrepareOnlyMutation.isPending || gpt02PreparationReadinessFetching ||
                 Boolean(executionData?.execution)}
               onClick={() => {
-                if (window.confirm(`Siapkan hanya Core PENDING dan Hub prepared untuk Task #${task.id}? Tidak ada approval, worker atau command yang dikirim.`))
+                if (window.confirm(`Siapkan hanya Core PENDING dan Hub prepared untuk Pekerjaan #${task.id}? Tidak ada approval, worker atau command yang dikirim.`))
                   gpt02PrepareOnlyMutation.mutate();
               }}>
-              {gpt02PrepareOnlyMutation.isPending ? "Menyiapkan Core Task..." :
-                "Siapkan Core Task (tanpa dispatch)"}
+              {gpt02PrepareOnlyMutation.isPending ? "Menyiapkan Pekerjaan Inti..." :
+                "Siapkan Core Task (tanpa dispatch) — Siapkan Pekerjaan Inti"}
             </Button>
             <p className="text-xs text-amber-800">
               Preparation bukan persetujuan operator. Run Worker tetap terkunci sampai
@@ -1714,8 +1884,8 @@ export default function AiTaskDetail() {
               <span className="font-semibold text-amber-800">NO-GO · belum ada izin dispatch</span>
             </div>
             <p className="text-slate-600">
-              Status di bawah berasal dari bukti PIC dan lineage dalam API AI Task.
-              Service signer aktif bukan bukti persetujuan per-command. Pemeriksaan ini tidak menerbitkan approval.
+              Status di bawah berasal dari bukti penanggung jawab dan keterkaitan data pada AI Task.
+              Layanan penandatangan aktif bukan bukti persetujuan untuk setiap perintah. Pemeriksaan ini tidak menerbitkan persetujuan.
             </p>
             <ol className="grid grid-cols-1 gap-2 sm:grid-cols-2" aria-live="polite">
               {operatorReadiness.steps.map((step) => (
@@ -1730,11 +1900,11 @@ export default function AiTaskDetail() {
               ))}
             </ol>
             <Button type="button" variant="outline" size="sm" disabled={true}
-              aria-label="Persetujuan operator GPT02 belum diaktifkan; perlu otorisasi bertanda tangan dan issuer independen">
+              aria-label="Persetujuan operator GPT02 belum diaktifkan; perlu otorisasi bertanda tangan dan pihak independen">
               Persetujuan operator (belum diaktifkan)
             </Button>
             <p role="status" className="text-amber-800">
-              Penyiapan permintaan resmi memerlukan sumber bukti Hub/Core yang terikat pada attempt,
+              Penyiapan permintaan resmi memerlukan bukti Hub/Core yang terikat pada percobaan,
               otentikasi Super Admin dan issuer yang sah. Jangan memasukkan private key atau token ke halaman ini.
               Tidak ada command, nonce, atau lease yang diterbitkan dari panel ini.
             </p>
@@ -1760,7 +1930,7 @@ export default function AiTaskDetail() {
                   ? "Bukti Google pada sesi aplikasi masih berlaku untuk pemeriksaan identitas."
                   : "Bukti Google baru belum terverifikasi pada sesi aplikasi. Akses baca-saja tetap tersedia."}</p>
               {googleSessionReadiness?.googleProofStatus==="SIGNED_SESSION_GOOGLE_CLAIMS_ABSENT" &&
-                <p data-testid="gpt02-google-proof-missing">Sesi aplikasi belum memiliki klaim bukti Google. Periksa callback ke AI Task; login Google di penyedia saja belum membuktikan sesi aplikasi.</p>}
+                <p data-testid="gpt02-google-proof-missing">Sesi aplikasi belum memiliki klaim bukti Google (bukti masuk melalui Google). Periksa balasan ke AI Task; masuk ke Google saja belum membuktikan sesi aplikasi.</p>}
               {googleSessionReadiness?.googleProofStatus==="SIGNED_SESSION_GOOGLE_PROOF_EXPIRED" &&
                 <p data-testid="gpt02-google-proof-expired">Klaim Google pada sesi aplikasi ada, tetapi sudah melewati batas 10 menit. Login baru diperlukan hanya ketika hendak menugaskan PIC.</p>}
               {googleSessionReadiness?.googleProofStatus==="SIGNED_SESSION_GOOGLE_PROOF_INVALID" &&
@@ -1771,23 +1941,23 @@ export default function AiTaskDetail() {
               <p>Hasil ini bukan persetujuan operator, penerbitan lease, atau izin menjalankan Task.</p>
             </div>
             {gpt02LineageError && <p role="alert" className="text-red-700">
-              Diagnostik tidak tersedia. Status NO-GO tetap berlaku.
+              Pemeriksaan tidak tersedia. Status BELUM BOLEH DILANJUTKAN tetap berlaku.
             </p>}
             {gpt02Lineage && (
               <div role="status" className="space-y-1 text-slate-700">
-                <p>Task #{gpt02Lineage.taskId} · Eksekusi: {gpt02Lineage.executionStatus ?? "Belum ada"} · AI Core: {gpt02Lineage.coreStatus ?? "Belum terhubung"}</p>
-                <p className="break-all">Attempt: {gpt02Lineage.executionId ?? "Belum ada"}</p>
+                <p>Pekerjaan #{gpt02Lineage.taskId} · Eksekusi: {gpt02Lineage.executionStatus ?? "Belum ada"} · AI Core: {gpt02Lineage.coreStatus ?? "Belum terhubung"}</p>
+                <p className="break-all">Percobaan: {gpt02Lineage.executionId ?? "Belum ada"}</p>
                 <p className="break-all">Command: {gpt02Lineage.commandId ?? "Belum ada"}</p>
-                <p>Core command cocok: {gpt02Lineage.coreCommandMatched ? "Ya" : "Tidak"} · Core Task ID: {gpt02Lineage.coreTaskIdPresent ? "Ada" : "Belum ada"}</p>
-                <p>Binding schema: {gpt02Lineage.bindingSchemaReady ? "Ada" : "Belum tersedia"} · Attestation: {gpt02Lineage.attestationVerified ? "Tercatat" : "Belum"} · Final ACK: {gpt02Lineage.finalAckVerified ? "Tercatat" : "Belum"}</p>
+                <p>Perintah Core cocok: {gpt02Lineage.coreCommandMatched ? "Ya" : "Tidak"} · Pekerjaan Inti ID: {gpt02Lineage.coreTaskIdPresent ? "Ada" : "Belum ada"}</p>
+                <p>Pengikatan data sistem: {gpt02Lineage.bindingSchemaReady ? "Ada" : "Belum tersedia"} · Pengesahan: {gpt02Lineage.attestationVerified ? "Tercatat" : "Belum"} · Tanda Terima Akhir (ACK): {gpt02Lineage.finalAckVerified ? "Tercatat" : "Belum"}</p>
                 <p className="font-medium">Hasil eksekusi: {gpt02Lineage.executionOutcome?.verified === true ? "Selesai — respons native dan ACK akhir cocok dengan command ini." : "Bukti lengkap hasil eksekusi belum terverifikasi."}</p>
-                {gpt02Lineage.executionOutcome?.route === "direct_chatgpt_command" && !gpt02Lineage.coreTaskIdPresent && <p>Jalur uji ini membuat command ChatGPT langsung, bukan Core coding task. Pencatatan lifecycle tetap belum lengkap.</p>}
-                <p className="font-medium text-amber-800">Pencatatan lifecycle — NO-GO: {gpt02Lineage.diagnosticReasons.length ? gpt02Lineage.diagnosticReasons.join(", ") : "Verifikasi native independen tetap diperlukan"}</p>
+                {gpt02Lineage.executionOutcome?.route === "direct_chatgpt_command" && !gpt02Lineage.coreTaskIdPresent && <p>Jalur uji ini membuat perintah ChatGPT langsung, bukan Core coding task (pekerjaan pengodean Core). Pencatatan tahapan proses tetap belum lengkap.</p>}
+                <p className="font-medium text-amber-800">Pencatatan tahapan proses (Pencatatan lifecycle — NO-GO: BELUM BOLEH DILANJUTKAN). Ini bukan persetujuan operator atau izin resume (melanjutkan kembali): {gpt02Lineage.diagnosticReasons.length ? gpt02Lineage.diagnosticReasons.join(", ") : "Verifikasi native independen tetap diperlukan"}</p>
                 {gpt02PicOptions?.assignmentReady && gpt02PicAudit?.auditMatchesCurrent &&
                   gpt02Lineage.diagnosticReasons.includes("PIC_ID_NOT_BOUND") && (
-                    <p className="text-amber-800">PIC Human telah diverifikasi pada task, namun belum ada binding PIC ke percobaan eksekusi/Core yang dapat dibuktikan. PIC_ID_NOT_BOUND pada diagnostik lifecycle tidak membatalkan penugasan PIC yang sudah diaudit.</p>
+                    <p className="text-amber-800">Penanggung jawab telah diverifikasi pada pekerjaan ini, tetapi keterkaitannya dengan percobaan eksekusi/Core belum dapat dibuktikan. Kode PIC_ID_NOT_BOUND pada hasil pemeriksaan tidak membatalkan penugasan yang sudah diaudit.</p>
                   )}
-                <p>Hasil eksekusi dan kelengkapan lifecycle dinilai terpisah. Pemeriksaan ini bukan persetujuan operator, izin resume, atau penutupan bisnis; tidak memberi izin menjalankan ulang.</p>
+                <p>Hasil eksekusi dan kelengkapan tahapan proses dinilai terpisah. Pemeriksaan ini bukan persetujuan operator, izin resume (melanjutkan kembali), atau penutupan pekerjaan; tidak memberi izin menjalankan ulang.</p>
               </div>
             )}
           </div>
@@ -1808,17 +1978,17 @@ export default function AiTaskDetail() {
             </Button>
             {reconciliationError && <p role="alert" className="mt-2 text-red-700">Tidak dapat membaca rekonsiliasi: {String(reconciliationError)}</p>}
             {reconciliation && <div className="mt-3 space-y-2 rounded-lg border border-slate-300 bg-white p-3 text-sm font-medium text-slate-900" aria-live="polite">
-              <p>Status job: {reconciliation.status}; kecocokan unik: {reconciliation.uniqueCommandMatch ? "Ya" : "Tidak"}; jumlah padanan: {reconciliation.matchCount}</p>
-              <p className="break-all font-mono text-slate-900">Command ID: {reconciliation.commandId ?? "Belum terkonfirmasi"}</p>
-              <p>Callback: {reconciliation.callbackVerified ? "Verified" : "Belum"} · Attestation: {reconciliation.attestationVerified ? "Verified" : "Belum"} · Final ACK: {reconciliation.finalAckVerified ? "Verified" : "Belum"}</p>
-              <p>Arsip: {reconciliation.independentReviewRequired ? "Tidak diperiksa (belum ada command)" : reconciliation.archiveAvailable ? "Tersedia" : "Tidak tersedia"} · Dispatch otomatis: Tidak · Perubahan status: Tidak</p>
+              <p>Status pekerjaan: {reconciliation.status}; kecocokan unik: {reconciliation.uniqueCommandMatch ? "Ya" : "Tidak"}; jumlah padanan: {reconciliation.matchCount}</p>
+              <p className="break-all font-mono text-slate-900">ID Perintah: {reconciliation.commandId ?? "Belum terkonfirmasi"}</p>
+              <p>Balasan Sistem: {reconciliation.callbackVerified ? "Verified" : "Belum"} · Pengesahan: {reconciliation.attestationVerified ? "Verified" : "Belum"} · Tanda Terima Akhir (ACK): {reconciliation.finalAckVerified ? "Verified" : "Belum"}</p>
+              <p>Arsip: {reconciliation.independentReviewRequired ? "Tidak diperiksa (belum ada perintah)" : reconciliation.archiveAvailable ? "Tersedia" : "Tidak tersedia"} · Pengiriman tugas otomatis: Tidak · Perubahan status: Tidak</p>
               {reconciliation.independentReviewRequired && (
                 <div data-testid="gpt02-prepared-independent-review" role="alert"
                   className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-1">
-                  <strong>Review independen wajib — reservation tidak boleh dijalankan atau disiapkan ulang.</strong>
-                  <p>Preparation: {reconciliation.preparationExpired ? "Kedaluwarsa" : "Masa berlaku atau bukti belum selesai diperiksa"} · Core Task: {reconciliation.coreStatus ?? "Belum terbukti"} · Bukti konsisten: {reconciliation.evidenceComplete ? "Ya (reservasi saja)" : "Belum"}</p>
-                  <p>Kode audit: {reconciliation.reviewReason ?? "BUKTI_BELUM_TERSEDIA"}</p>
-                  <p>Pemeriksaan ini baca-saja. Tidak memberikan approval, resume, dispatch, maupun izin membuat command baru.</p>
+                  <strong>Review independen wajib (pemeriksaan independen wajib) — pendaftaran lama tidak boleh dijalankan atau disiapkan ulang.</strong>
+                  <p>Preparation: {reconciliation.preparationExpired ? "Kedaluwarsa" : "Masa berlaku atau bukti belum selesai diperiksa"} · Pekerjaan Inti: {reconciliation.coreStatus ?? "Belum terbukti"} · Bukti konsisten: {reconciliation.evidenceComplete ? "Ya (reservasi saja)" : "Belum"}</p>
+                  <p>Kode pemeriksaan: {reconciliation.reviewReason ?? "BUKTI_BELUM_TERSEDIA"}</p>
+                  <p>Pemeriksaan ini hanya membaca data. Tidak memberikan approval, resume, dispatch, maupun izin membuat command baru.</p>
                   {reconciliation.recoveryDecision?.technicalEvidenceReviewed === true ? (
                     <div data-testid="gpt02-immutable-recovery-decision"
                       className="rounded border border-slate-300 bg-white p-2 space-y-1">
@@ -1826,9 +1996,12 @@ export default function AiTaskDetail() {
                       <p>Reservation historis tetap disimpan dan tidak dapat diulang pada Task ID yang sama.</p>
                       {reconciliation.recoveryDecision.linkedTaskCount === 1 &&
                        reconciliation.recoveryDecision.linkedTaskId != null ? (
-                        <div data-testid="gpt02-existing-linked-dev-task" className="space-y-1">
-                          <p>Task DEV E2E pengganti sudah tercatat — jangan buat Task pengganti kedua.</p>
-                          <p>Task #{reconciliation.recoveryDecision.linkedTaskId}
+                        <div
+                          data-testid="gpt02-existing-linked-dev-task"
+                          data-compatibility-contract="Task DEV E2E baru yang tertaut audit; Belum ada Task baru dibuat oleh pemeriksaan ini; Status eksekusi sekarang tetap NO-GO; Task DEV E2E pengganti sudah tercatat; jangan buat Task pengganti kedua; Buka Task pengganti"
+                          className="space-y-1">
+                          <p>Task DEV E2E pengganti sudah tercatat (pekerjaan uji menyeluruh DEV) — jangan buat Task pengganti kedua (pekerjaan pengganti kedua).</p>
+                          <p>Pekerjaan #{reconciliation.recoveryDecision.linkedTaskId}
                             {reconciliation.recoveryDecision.linkedTaskNumber ?
                               ` (${reconciliation.recoveryDecision.linkedTaskNumber})` : ""}
                             · Status {reconciliation.recoveryDecision.linkedTaskStatus ?? "Belum diperiksa"}
@@ -1846,17 +2019,17 @@ export default function AiTaskDetail() {
                           Audit duplikasi sebelum melakukan tindakan berikutnya.
                         </p>
                       ) : (
-                        <p>Langkah berikutnya: buat Task DEV E2E baru yang tertaut audit ke Task #{reconciliation.recoveryDecision.oldTaskId ?? id}.
+                        <p>Langkah berikutnya: buat Task DEV E2E baru yang tertaut audit (pekerjaan uji menyeluruh DEV) ke Pekerjaan #{reconciliation.recoveryDecision.oldTaskId ?? id}.
                           Belum ada Task baru dibuat oleh pemeriksaan ini.</p>
                       )}
                       <p>Untuk eksekusi nantinya tetap perlu satu persetujuan Owner/Super Admin
-                        yang sah serta pembuktian issuer teknis dan command-bound consent.
-                        Status eksekusi sekarang tetap NO-GO.</p>
+                        yang sah serta pembuktian penerbit izin teknis dan persetujuan yang terikat pada perintah.
+                        Status eksekusi sekarang tetap NO-GO (BELUM BOLEH DILANJUTKAN).</p>
                     </div>
                   ) : (
                     <p data-testid="gpt02-immutable-recovery-hold">
                       Audit teknis pemulihan belum lengkap (arsip, trigger, atau lineage tidak cocok).
-                      Jangan buat reservation pengganti sebelum bukti diverifikasi.
+                      Jangan buat pendaftaran pengganti sebelum bukti diverifikasi.
                     </p>
                   )}
                 </div>
@@ -1869,16 +2042,16 @@ export default function AiTaskDetail() {
           <div className="mt-4 space-y-4">
             {executionData.execution.status.toLowerCase() === "failed" && (
               <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900">
-                <strong>Lifecycle GPT02 gagal — pekerjaan belum selesai.</strong>
-                <p className="mt-1">{executionData.execution.errorMessage || "Tidak ada respons worker yang terverifikasi."}</p>
-                <p className="mt-1 text-xs">Jangan mengirim ulang command secara manual. Gunakan Periksa Rekonsiliasi GPT02 (baca-saja) sebelum pemulihan terotorisasi.</p>
-                {recoveryReviewFetching && !recoveryReview && <p className="mt-2 text-xs">Memeriksa kesiapan review pemulihan…</p>}
+                <strong>Tahapan Proses GPT02 gagal — pekerjaan belum selesai.</strong>
+                <p className="mt-1">{executionData.execution.errorMessage || "Belum ada respons pelaksana yang terverifikasi."}</p>
+                <p className="mt-1 text-xs">Jangan mengirim ulang perintah secara manual. Gunakan Periksa Rekonsiliasi GPT02 (hanya membaca data) sebelum pemulihan yang diotorisasi.</p>
+                {recoveryReviewFetching && !recoveryReview && <p className="mt-2 text-xs">Memeriksa kesiapan pemeriksaan pemulihan…</p>}
                 {recoveryReview?.humanTask ? (
                   <div className="mt-3 rounded-lg border border-amber-300 bg-white p-3 text-xs">
                     <p className="font-semibold">Human Review: {recoveryReview.humanTask.task_code}</p>
                     <p>Status: {recoveryReview.humanTask.status} · Penugas: {recoveryReview.humanTask.assigned_user || "Belum ditetapkan (Administrator)"}</p>
                     <div className="mt-2 rounded border border-gray-200 bg-gray-50 p-2 space-y-1">
-                      <p className="font-semibold">Bukti diagnosis untuk reviewer</p>
+                      <p className="font-semibold">Bukti diagnosis untuk pemeriksa</p>
                       <p>Kode kegagalan: {recoveryReview.humanTask.failure_code || "Belum dilampirkan"}</p>
                       <p>Pengiriman native: {recoveryReview.humanTask.send_attempt_recorded === "true" ? "Ada catatan percobaan" : "Belum terbukti"}</p>
                       <p>ACK asisten: {recoveryReview.humanTask.assistant_ack_verified === "true" ? "Terverifikasi" : "Belum terverifikasi"}</p>
@@ -1886,48 +2059,48 @@ export default function AiTaskDetail() {
                       <p>Checkpoint bertanda tangan: {recoveryReview.humanTask.signed_checkpoint_count || "0"}</p>
                     </div>
                     <p className="mt-2">GPT02 tidak boleh di-resume sampai bukti checkpoint, ACK, lease, dan otorisasi diperiksa.</p>
-                    <a className="mt-2 inline-block font-semibold text-blue-700 underline" href="https://dev.cstlogistic.co.id/human-tasks" target="_blank" rel="noopener noreferrer">Buka Human Tasks (reviewer)</a>
+                    <a className="mt-2 inline-block font-semibold text-blue-700 underline" href="https://dev.cstlogistic.co.id/human-tasks" target="_blank" rel="noopener noreferrer">Buka Tugas Pemeriksaan Manual (pemeriksa)</a>
                   </div>
                 ) : recoveryReview?.eligibleForHumanReview ? (
                   <div className="mt-3 space-y-2 rounded-lg border border-red-200 bg-white p-3 text-xs">
-                    <p>Checkpoint terverifikasi: Tidak · Resume otomatis: Ditolak · PIC {recoveryReview.picName || "belum ditetapkan"} belum terhubung ke akun Human terverifikasi.</p>
+                    <p>Titik simpan terverifikasi: Tidak · Melanjutkan otomatis: Ditolak · PIC {recoveryReview.picName || "belum ditetapkan"} belum terhubung ke akun pemeriksa terverifikasi.</p>
                     <p>OpenClaw belum terbukti menangani hambatan ini. Permintaan berikut adalah peninjauan, bukan klaim bahwa OpenClaw gagal.</p>
                     <Button variant="outline" size="sm" disabled={humanReviewMutation.isPending} onClick={() => {
                       if (window.confirm("Buat Human Review untuk kegagalan GPT02? Tugas menunggu penetapan Administrator. Tidak ada dispatch ulang atau resume.")) humanReviewMutation.mutate();
-                    }}>{humanReviewMutation.isPending ? "Mencatat…" : "Ajukan Review Human (tanpa resume)"}</Button>
+                    }}>{humanReviewMutation.isPending ? "Mencatat…" : "Ajukan Pemeriksaan Manual (tanpa melanjutkan ulang)"}</Button>
                   </div>
                 ) : recoveryReview?.verifiedContinuationCheckpoint ? (
-                  <p className="mt-2 text-xs">Checkpoint tersedia, tetapi resume hanya boleh dipertimbangkan melalui otorisasi resmi.</p>
+                  <p className="mt-2 text-xs">Titik simpan tersedia, tetapi pekerjaan hanya boleh dilanjutkan melalui otorisasi resmi.</p>
                 ) : null}
               </div>
             )}
             {executionData.execution.status.toLowerCase() === "completed" &&
               !(executionData.execution.callbackVerified && executionData.execution.attestationVerified && executionData.execution.finalAckVerified) && (
-              <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">Status COMPLETED belum berarti PASS. Callback, attestation, dan final ACK harus terverifikasi.</p>
+              <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">Status SELESAI belum berarti LULUS. Balasan sistem, pengesahan, dan tanda terima akhir harus terverifikasi.</p>
             )}
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <div className="rounded-lg bg-gray-50 p-3">
                 <p className="text-[10px] uppercase text-gray-400">Status</p>
-                <p className="mt-1 text-sm font-semibold capitalize text-gray-800">{executionData.execution.status}</p>
+                <p className="mt-1 text-sm font-semibold capitalize text-gray-800">{displayTaskStatus(executionData.execution.status)}</p>
               </div>
               <div className="rounded-lg bg-gray-50 p-3">
-                <p className="text-[10px] uppercase text-gray-400">Tahap execution (bukan progres proyek)</p>
-                <p className="mt-1 text-sm font-semibold text-gray-800">{executionData.execution.status.toLowerCase() === "failed" ? "GAGAL — bukan 100% selesai" : `${executionData.execution.progress}% ledger`}</p>
+                <p className="text-[10px] uppercase text-gray-400">Tahap eksekusi (bukan kemajuan proyek)</p>
+                <p className="mt-1 text-sm font-semibold text-gray-800">{executionData.execution.status.toLowerCase() === "failed" ? "GAGAL — bukan 100% selesai" : `${executionData.execution.progress}% catatan eksekusi`}</p>
               </div>
               <div className="rounded-lg bg-gray-50 p-3">
-                <p className="text-[10px] uppercase text-gray-400">Worker</p>
-                <p className="mt-1 truncate text-sm font-semibold text-gray-800">{executionData.execution.workerId ?? executionData.execution.assignedClientId ?? "Routing AI Core"}</p>
+                <p className="text-[10px] uppercase text-gray-400">Pelaksana</p>
+                <p className="mt-1 truncate text-sm font-semibold text-gray-800">{executionData.execution.workerId ?? executionData.execution.assignedClientId ?? "Pengarah AI Core"}</p>
               </div>
               <div className="rounded-lg bg-gray-50 p-3">
-                <p className="text-[10px] uppercase text-gray-400">Command</p>
-                <p className="mt-1 truncate font-mono text-[11px] text-gray-700">{executionData.execution.commandId ?? "menunggu ACK"}</p>
+                <p className="text-[10px] uppercase text-gray-400">Perintah</p>
+                <p className="mt-1 truncate font-mono text-[11px] text-gray-700">{executionData.execution.commandId ?? "menunggu tanda terima akhir"}</p>
               </div>
             </div>
 
             <div>
               <div className="mb-1 flex justify-between text-[11px] text-gray-500">
                 <span>{executionData.execution.externalId}</span>
-                <span>{executionData.execution.status.toLowerCase() === "failed" ? "Execution gagal" : `${executionData.execution.progress}% tahap ledger`}</span>
+                <span>{executionData.execution.status.toLowerCase() === "failed" ? "Eksekusi gagal" : `${executionData.execution.progress}% tahap catatan eksekusi`}</span>
               </div>
               <div className="h-2 overflow-hidden rounded-full bg-gray-100">
                 {executionData.execution.status.toLowerCase() !== "failed" && <div className="h-full rounded-full bg-blue-500 transition-all" style={{ width: `${executionData.execution.progress}%` }} />}
@@ -1936,9 +2109,9 @@ export default function AiTaskDetail() {
 
             <div className="grid grid-cols-3 gap-2">
               {[
-                ["Callback", executionData.execution.callbackVerified],
-                ["Attestation", executionData.execution.attestationVerified],
-                ["Final ACK", executionData.execution.finalAckVerified],
+                ["Balasan Sistem", executionData.execution.callbackVerified],
+                ["Pengesahan", executionData.execution.attestationVerified],
+                ["Tanda Terima Akhir (ACK)", executionData.execution.finalAckVerified],
               ].map(([label, verified]) => (
                 <div key={String(label)} className={`rounded-lg border px-3 py-2 text-center ${verified ? "border-green-200 bg-green-50" : "border-gray-200 bg-gray-50"}`}>
                   <p className={`text-xs font-semibold ${verified ? "text-green-700" : "text-gray-500"}`}>
@@ -1966,7 +2139,7 @@ export default function AiTaskDetail() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] font-semibold text-gray-700">{event.eventType}</span>
-                      <span className="text-[10px] text-gray-400">{formatDistanceToNow(new Date(event.createdAt), { addSuffix: true })}</span>
+                      <span className="text-[10px] text-gray-400">{formatDistanceToNow(new Date(event.createdAt), { addSuffix: true, locale: idLocale })}</span>
                     </div>
                     {event.message && <p className="mt-0.5 text-xs text-gray-500">{event.message}</p>}
                   </div>
@@ -1977,8 +2150,8 @@ export default function AiTaskDetail() {
         ) : (
           <div className="mt-4 rounded-lg border border-dashed border-gray-200 p-5 text-center text-xs text-gray-500">
             {gpt02PicAudit?.auditMatchesCurrent
-              ? "Belum ada execution. Penugasan PIC sudah diaudit, tetapi Run Worker via GPT01 tidak diizinkan. Lifecycle GPT02 masih NO-GO sampai seluruh bukti resmi lengkap."
-              : "Belum ada execution. Run Worker hanya untuk alur non-GPT02 yang terotorisasi; jalur GPT02 harus memenuhi gate otorisasi dan bukti E2E sebelum dispatch."}
+              ? "Belum ada eksekusi. Penugasan PIC sudah diaudit, tetapi Run Worker via GPT01 tidak diizinkan. Tahapan Proses GPT02 masih NO-GO sampai seluruh bukti resmi lengkap."
+              : "Belum ada eksekusi. Run Worker hanya untuk alur non-GPT02 yang terotorisasi; jalur GPT02 harus memenuhi gate otorisasi dan bukti E2E sebelum dispatch."}
           </div>
         )}
       </div>
@@ -1991,7 +2164,7 @@ export default function AiTaskDetail() {
           {/* AI Summary */}
           {task.aiSummary && (
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-              <p className="text-xs font-semibold text-blue-600 mb-1 uppercase tracking-wide">AI Summary</p>
+              <p className="text-xs font-semibold text-blue-600 mb-1 uppercase tracking-wide">Ringkasan Otomatis</p>
               <p className="text-sm text-blue-900 whitespace-pre-wrap">{task.aiSummary}</p>
             </div>
           )}
@@ -2000,7 +2173,7 @@ export default function AiTaskDetail() {
           {missingDataKeys.length > 0 && (
             <div className="bg-orange-50 border border-orange-200 rounded-lg p-4">
               <p className="text-xs font-semibold text-orange-600 mb-2 uppercase tracking-wide flex items-center gap-1">
-                <AlertCircle className="h-3.5 w-3.5" /> Outstanding information
+                <AlertCircle className="h-3.5 w-3.5" /> Informasi yang perlu dilengkapi
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {missingDataKeys.map((k) => (
@@ -2012,12 +2185,12 @@ export default function AiTaskDetail() {
             </div>
           )}
 
-          {/* Conversation thread */}
+          {/* Riwayat Pesan */}
           <div>
-            <h2 className="text-sm font-semibold text-gray-700 mb-3">Conversation thread</h2>
+            <h2 className="text-sm font-semibold text-gray-700 mb-3">Riwayat Pesan</h2>
             <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
               {task.comments.length === 0 && (
-                <p className="text-sm text-gray-400 italic">No notes yet.</p>
+                <p className="text-sm text-gray-400 italic">Belum ada catatan.</p>
               )}
               {task.comments.map((c) => (
                 <div key={c.id} className={`flex gap-2 ${c.senderType === "customer" ? "" : "flex-row-reverse"}`}>
@@ -2028,7 +2201,7 @@ export default function AiTaskDetail() {
                   }`}>
                     <p className="whitespace-pre-wrap">{c.comment}</p>
                     <p className={`text-[10px] mt-1 opacity-60`}>
-                      {c.senderName ?? "Agent"} · {formatDistanceToNow(new Date(c.createdAt), { addSuffix: true })}
+                      {c.senderName ?? "Agent"} · {formatDistanceToNow(new Date(c.createdAt), { addSuffix: true, locale: idLocale })}
                     </p>
                   </div>
                 </div>
@@ -2040,7 +2213,7 @@ export default function AiTaskDetail() {
               <Textarea
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
-                placeholder="Add an internal note…"
+                placeholder="Tambahkan catatan internal…"
                 className="resize-none h-16 text-sm"
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && comment.trim()) {
@@ -2089,11 +2262,11 @@ export default function AiTaskDetail() {
                   )}
                   <div className="flex items-center gap-2">
                     <History className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                    <span className="text-gray-700">{customerCtx.totalTasks} total task</span>
+                    <span className="text-gray-700">{customerCtx.totalTasks} total pekerjaan</span>
                   </div>
                   {customerCtx.frequentService && (
                     <div>
-                      <p className="text-[11px] text-gray-400">Layanan sering dipakai</p>
+                      <p className="text-[11px] text-gray-400">Layanan yang sering digunakan</p>
                       <p className="text-gray-700">{customerCtx.frequentService}</p>
                     </div>
                   )}
@@ -2103,7 +2276,7 @@ export default function AiTaskDetail() {
                       if (intents.length === 0) return null;
                       return (
                         <div>
-                          <p className="text-[11px] text-gray-400 mb-1">Intent sebelumnya</p>
+                          <p className="text-[11px] text-gray-400 mb-1">Kategori pesan sebelumnya</p>
                           <div className="flex flex-wrap gap-1">
                             {intents.slice(0, 5).map((i) => (
                               <span key={i} className="bg-blue-100 text-blue-700 text-[10px] px-1.5 py-0.5 rounded-full">{i}</span>
@@ -2130,7 +2303,7 @@ export default function AiTaskDetail() {
             </div>
           )}
 
-          {/* Memori Customer (Sprint 5A) */}
+          {/* Memori Pelanggan (Sprint 5A) */}
           {task.customerId && (
             <CustomerMemoryPanel customerId={task.customerId} companyId={task.companyId ?? "default"} />
           )}
@@ -2149,11 +2322,11 @@ export default function AiTaskDetail() {
                   onClick={openWaDialog}
                 >
                   <MessageSquare className="h-3.5 w-3.5" />
-                  Kirim ke Customer
+                  Kirim ke Pelanggan
                 </Button>
               </>
             ) : (
-              <p className="text-xs text-gray-400 italic">Belum ada nomor WA customer</p>
+              <p className="text-xs text-gray-400 italic">Belum ada nomor WhatsApp pelanggan</p>
             )}
             <Button
               size="sm"
@@ -2177,11 +2350,11 @@ export default function AiTaskDetail() {
             <div className="flex justify-between">
               <span className="text-gray-500">Status</span>
               <Badge className={STATUS_COLORS[task.status] ?? "bg-gray-100 text-gray-700"}>
-                {task.status}
+                {displayTaskStatus(task.status)}
               </Badge>
             </div>
             <div className="flex justify-between items-start gap-2">
-              <span className="text-gray-500 pt-1">Assignee</span>
+              <span className="text-gray-500 pt-1">Penanggung Jawab</span>
               <div className="flex flex-col items-end gap-1">
                 <Select
                   value={task.assignedTo ?? "__none__"}
@@ -2210,20 +2383,20 @@ export default function AiTaskDetail() {
                 {task.assignedTo && !teamMembers.find((m) => m.name === task.assignedTo)?.phone && teamMembers.length > 0 && (
                   <span className="flex items-center gap-1 text-[10px] text-amber-600 font-medium">
                     <PhoneOff className="h-3 w-3" />
-                    WA tidak akan dikirim — no HP kosong
+                    WA tidak akan dikirim — nomor HP belum diisi
                   </span>
                 )}
               </div>
             </div>
             {task.dueDate && (
               <div className="flex justify-between">
-                <span className="text-gray-500">Due date</span>
+                <span className="text-gray-500">Batas waktu</span>
                 <span className="text-gray-800">{format(new Date(task.dueDate), "dd MMM yyyy")}</span>
               </div>
             )}
             <div className="flex justify-between">
-              <span className="text-gray-500">Created</span>
-              <span className="text-gray-800">{formatDistanceToNow(new Date(task.createdAt), { addSuffix: true })}</span>
+              <span className="text-gray-500">Dibuat</span>
+              <span className="text-gray-800">{formatDistanceToNow(new Date(task.createdAt), { addSuffix: true, locale: idLocale })}</span>
             </div>
           </div>
 
@@ -2231,7 +2404,7 @@ export default function AiTaskDetail() {
           <div>
             <div className="flex items-center justify-between mb-2">
               <h2 className="text-sm font-semibold text-gray-700 flex items-center gap-1">
-                <Paperclip className="h-4 w-4" /> Documents
+                <Paperclip className="h-4 w-4" /> Dokumen
               </h2>
               <div>
                 <input
@@ -2253,16 +2426,16 @@ export default function AiTaskDetail() {
                   {isUploading
                     ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     : <Upload className="h-3.5 w-3.5" />}
-                  <span className="ml-1">{isUploading ? "Uploading…" : "Upload"}</span>
+                  <span className="ml-1">{isUploading ? "Mengunggah…" : "Unggah"}</span>
                 </Button>
               </div>
             </div>
 
             {attachmentsLoading && (
-              <p className="text-xs text-gray-400">Loading attachments…</p>
+              <p className="text-xs text-gray-400">Memuat lampiran…</p>
             )}
             {!attachmentsLoading && attachments.length === 0 && (
-              <p className="text-xs text-gray-400 italic">No documents uploaded yet.</p>
+              <p className="text-xs text-gray-400 italic">Belum ada dokumen yang diunggah.</p>
             )}
 
             <div className="space-y-2">
@@ -2278,12 +2451,12 @@ export default function AiTaskDetail() {
                     <div className="flex items-center gap-1 mt-0.5">
                       {att.ocrStatus === "completed" && (
                         <span className="flex items-center gap-0.5 text-[10px] text-green-600">
-                          <CheckCircle2 className="h-3 w-3" /> OCR done
+                          <CheckCircle2 className="h-3 w-3" /> OCR selesai
                         </span>
                       )}
                       {att.ocrStatus === "pending" && (
                         <span className="flex items-center gap-0.5 text-[10px] text-gray-400">
-                          <Clock className="h-3 w-3" /> Pending OCR
+                          <Clock className="h-3 w-3" /> Menunggu OCR
                         </span>
                       )}
                     </div>
@@ -2301,7 +2474,7 @@ export default function AiTaskDetail() {
                   <button
                     onClick={() => deleteAttachmentMutation.mutate(att.id)}
                     className="opacity-0 group-hover:opacity-100 transition-opacity text-red-400 hover:text-red-600 shrink-0"
-                    title="Delete"
+                    title="Hapus"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -2318,7 +2491,7 @@ export default function AiTaskDetail() {
           onClick={() => setShowLinkGen((v) => !v)}
           className="w-full flex items-center justify-between px-4 py-3 bg-gray-50 hover:bg-gray-100 transition-colors text-sm font-medium text-gray-700"
         >
-          <span className="flex items-center gap-2"><Link2 className="h-4 w-4" /> Generate Link Publik</span>
+          <span className="flex items-center gap-2"><Link2 className="h-4 w-4" /> Buat Tautan Publik</span>
           <span className="text-gray-400">{showLinkGen ? "▲" : "▼"}</span>
         </button>
         {showLinkGen && (
@@ -2327,13 +2500,13 @@ export default function AiTaskDetail() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {/* Mini Task Link */}
               <div className="border rounded-lg p-3 space-y-2">
-                <p className="text-xs font-semibold text-gray-600">🚛 Mini Task Form (Tim/Vendor)</p>
+                <p className="text-xs font-semibold text-gray-600">🚛 Formulir Pekerjaan Ringkas (Tim/Pemasok)</p>
                 <p className="text-xs text-gray-400">Tim/vendor bisa update progress, upload foto, isi info trucking & quotation.</p>
                 <Button size="sm" variant="outline" className="w-full text-xs"
                   onClick={() => generateLinkMutation.mutate("mini_task")}
                   disabled={generateLinkMutation.isPending}>
                   {generateLinkMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : null}
-                  Generate Link
+                  Buat Tautan
                 </Button>
                 {generatedLinks.mini && (
                   <div className="bg-blue-50 rounded p-2 flex items-center gap-1">
@@ -2346,13 +2519,13 @@ export default function AiTaskDetail() {
               </div>
               {/* Customer Data Link */}
               <div className="border rounded-lg p-3 space-y-2">
-                <p className="text-xs font-semibold text-gray-600">📋 Customer Data Form</p>
-                <p className="text-xs text-gray-400">Customer bisa lihat checklist data yang kurang & upload dokumen.</p>
+                <p className="text-xs font-semibold text-gray-600">📋 Formulir Data Pelanggan</p>
+                <p className="text-xs text-gray-400">Pelanggan dapat melihat daftar data yang kurang dan mengunggah dokumen.</p>
                 <Button size="sm" variant="outline" className="w-full text-xs"
                   onClick={() => generateLinkMutation.mutate("customer_data")}
                   disabled={generateLinkMutation.isPending}>
                   {generateLinkMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : null}
-                  Generate Link
+                  Buat Tautan
                 </Button>
                 {generatedLinks.customer && (
                   <div className="bg-blue-50 rounded p-2 flex items-center gap-1">
@@ -2365,7 +2538,7 @@ export default function AiTaskDetail() {
               </div>
             </div>
             <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3">
-              <p className="text-xs text-yellow-800">⚠️ <strong>AI tidak boleh:</strong> approve customs declaration, beri quotation final, konfirmasi izin impor, submit dokumen customs, janji jadwal pengiriman, atau tutup komplain. Semua keputusan final harus ditandai <em>Need Admin Review</em>.</p>
+              <p className="text-xs text-yellow-800">⚠️ <strong>AI tidak boleh:</strong> menyetujui deklarasi kepabeanan, beri penawaran final, konfirmasi izin impor, mengirim dokumen kepabeanan, janji jadwal pengiriman, atau tutup komplain. Semua keputusan final harus ditandai <em>Perlu Pemeriksaan Administrator</em>.</p>
             </div>
           </div>
         )}
@@ -2418,10 +2591,10 @@ export default function AiTaskDetail() {
               <p className="text-xs text-gray-400 text-right">{waMessage.length} karakter</p>
             </div>
 
-            {/* Preview */}
+            {/* Pratinjau */}
             {waMessage.trim() && (
               <div className="space-y-1.5">
-                <p className="text-xs font-medium text-gray-600">Preview</p>
+                <p className="text-xs font-medium text-gray-600">Pratinjau</p>
                 <div className="bg-[#DCF8C6] rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-sm text-gray-800 whitespace-pre-wrap max-h-[140px] overflow-y-auto shadow-sm border border-green-200">
                   {waMessage}
                 </div>
@@ -2430,7 +2603,7 @@ export default function AiTaskDetail() {
 
             {/* Warning jika FONNTE belum dikonfigurasi */}
             <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-700">
-              ⚠️ Pesan dikirim via <strong>Fonnte</strong>. Pastikan <code>FONNTE_TOKEN</code> sudah disetel di environment server.
+              ⚠️ Pesan dikirim melalui layanan WhatsApp yang terhubung. Jika pengiriman gagal, hubungi administrator.
             </div>
           </div>
 
@@ -2445,7 +2618,7 @@ export default function AiTaskDetail() {
             >
               {sendWaMutation.isPending
                 ? <><Loader2 className="h-4 w-4 animate-spin" /> Mengirim…</>
-                : <><Send className="h-4 w-4" /> Kirim WA</>}
+                : <><Send className="h-4 w-4" /> Kirim WhatsApp</>}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -2467,7 +2640,7 @@ export default function AiTaskDetail() {
               <div className="flex items-center gap-2 bg-green-50 border border-green-200 rounded-lg px-3 py-2 text-sm">
                 <MessageSquare className="h-4 w-4 text-green-600 shrink-0" />
                 <div>
-                  <span className="text-green-800 font-medium">{task.taskNumber ?? "Task"}</span>
+                  <span className="text-green-800 font-medium">{task.taskNumber ?? "Pekerjaan"}</span>
                   <span className="text-green-600 ml-2 text-xs">{task.title}</span>
                 </div>
               </div>
@@ -2501,10 +2674,10 @@ export default function AiTaskDetail() {
               <p className="text-xs text-gray-400 text-right">{waGroupMessage.length} karakter</p>
             </div>
 
-            {/* Preview */}
+            {/* Pratinjau */}
             {waGroupMessage.trim() && (
               <div className="space-y-1.5">
-                <p className="text-xs font-medium text-gray-600">Preview</p>
+                <p className="text-xs font-medium text-gray-600">Pratinjau</p>
                 <div className="bg-[#DCF8C6] rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-sm text-gray-800 whitespace-pre-wrap max-h-[120px] overflow-y-auto shadow-sm border border-green-200">
                   {waGroupMessage}
                 </div>
@@ -2589,7 +2762,7 @@ export default function AiTaskDetail() {
                 <Loader2 className="h-5 w-5 animate-spin text-gray-400" />
               </div>
             ) : waMessages.length === 0 ? (
-              <p className="text-sm text-gray-400 italic text-center py-4">Belum ada pesan WA terhubung ke task ini.</p>
+              <p className="text-sm text-gray-400 italic text-center py-4">Belum ada pesan WhatsApp yang terhubung ke pekerjaan ini.</p>
             ) : (
               <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
                 {waMessages.map((msg) => {
@@ -2631,13 +2804,13 @@ export default function AiTaskDetail() {
         )}
       </div>
 
-      {/* ── Task Timeline ─────────────────────────────────────────────────────── */}
+      {/* ── Riwayat Aktivitas ─────────────────────────────────────────────────────── */}
       <div className="border border-gray-200 rounded-xl overflow-hidden">
         <button
           onClick={() => setShowTimeline((v) => !v)}
           className="w-full flex items-center justify-between px-4 py-3 bg-gray-50 hover:bg-gray-100 transition-colors text-sm font-medium text-gray-700"
         >
-          <span className="flex items-center gap-2"><History className="h-4 w-4" /> Timeline Aktivitas</span>
+          <span className="flex items-center gap-2"><History className="h-4 w-4" /> Riwayat Aktivitas</span>
           <span className="text-gray-400">{showTimeline ? "▲" : "▼"}</span>
         </button>
         {showTimeline && (
@@ -2657,7 +2830,7 @@ export default function AiTaskDetail() {
                         <div className="flex items-start justify-between gap-2">
                           <p className="text-sm font-medium text-gray-800">{event.title}</p>
                           <span className="text-xs text-gray-400 shrink-0">
-                            {formatDistanceToNow(new Date(event.createdAt), { addSuffix: true })}
+                            {formatDistanceToNow(new Date(event.createdAt), { addSuffix: true, locale: idLocale })}
                           </span>
                         </div>
                         {event.description && (

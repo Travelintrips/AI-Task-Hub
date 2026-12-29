@@ -1,0 +1,1 @@
+export function createRequestDecisionWriter(req:{user?:unknown;get(name:string):string|undefined},companyId:string):(input:unknown)=>Promise<Readonly<{decisionId:string;claimsSha256:string;decisionRecorded:boolean;grantIssued:false;dispatchPermitted:false;finalAckVerified:false}>>;

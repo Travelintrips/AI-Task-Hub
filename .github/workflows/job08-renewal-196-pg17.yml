@@ -1,0 +1,58 @@
+name: JOB08 DEV renewal 196 (disposable only)
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'scripts/dev/job08-renew-expired-196-DEV-only.sql'
+      - 'scripts/tests/job08-renewal-196-*'
+      - '.github/workflows/job08-renewal-196-pg17.yml'
+  push:
+    branches: [develop]
+    paths:
+      - 'scripts/dev/job08-renew-expired-196-DEV-only.sql'
+      - 'scripts/tests/job08-renewal-196-*'
+      - '.github/workflows/job08-renewal-196-pg17.yml'
+permissions:
+  contents: read
+jobs:
+  renewal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: job08_renewal_disposable
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d job08_renewal_disposable"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run only renewal regression on disposable database
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGDATABASE: job08_renewal_disposable
+          PGUSER: postgres
+          PGPASSWORD: fixture_only
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('scripts/dev/job08-renew-expired-196-DEV-only.sql').read_text()
+          assert "7637214177080662943" in s and "current_database() <> 'postgres'" in s
+          a=s.index('DO $guard$'); b=s.index('$guard$;',a)+len('$guard$;')
+          # Only the disposable fixture can execute this derived test copy.
+          guard="DO $$BEGIN IF current_database()<>'job08_renewal_disposable' OR current_user<>'postgres' THEN RAISE EXCEPTION 'fixture guard'; END IF; END$$;"
+          Path('/tmp/job08-renewal-fixture.sql').write_text(s[:a]+guard+s[b:])
+          PY
+          psql -X -w -v ON_ERROR_STOP=1 -f scripts/tests/job08-renewal-196-setup.sql
+          psql -X -w -v ON_ERROR_STOP=1 -f /tmp/job08-renewal-fixture.sql
+          psql -X -w -v ON_ERROR_STOP=1 -f scripts/tests/job08-renewal-196-assert.sql

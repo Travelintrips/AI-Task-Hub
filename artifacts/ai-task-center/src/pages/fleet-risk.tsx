@@ -152,7 +152,7 @@ export default function FleetRiskPage() {
       toast({ title: `${res.processed ?? 0} unit diperbarui` });
       qc.invalidateQueries({ queryKey: ["fleet-risk-scores"] });
     },
-    onError: () => toast({ title: "Gagal refresh risk", variant: "destructive" }),
+    onError: () => toast({ title: "Gagal memperbarui risiko", variant: "destructive" }),
   });
 
   const rows = data ?? [];
@@ -172,17 +172,17 @@ export default function FleetRiskPage() {
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <Shield className="h-6 w-6 text-red-600" />
-            Fleet Risk Score
+            Skor Risiko Armada
           </h1>
           <p className="text-muted-foreground text-sm">Skor risiko per unit kendaraan</p>
         </div>
         <div className="flex gap-2">
           <Link href="/fleet/dashboard">
-            <Button variant="outline" size="sm">← Dashboard</Button>
+            <Button variant="outline" size="sm">← Dasbor</Button>
           </Link>
           <Button size="sm" onClick={() => refresh.mutate()} disabled={refresh.isPending}>
             <RefreshCw className={`h-4 w-4 mr-1 ${refresh.isPending ? "animate-spin" : ""}`} />
-            Refresh Semua
+            Perbarui Semua
           </Button>
         </div>
       </div>
@@ -203,7 +203,7 @@ export default function FleetRiskPage() {
                 : "bg-muted border-muted text-muted-foreground hover:bg-muted/70"
             }`}
           >
-            {level} ({counts[level as keyof typeof counts]})
+            {{ ALL: "Semua", CRITICAL: "Kritis", HIGH: "Tinggi", MEDIUM: "Sedang", LOW: "Rendah" }[level]} ({counts[level as keyof typeof counts]})
           </button>
         ))}
       </div>
@@ -214,7 +214,7 @@ export default function FleetRiskPage() {
         <div className="text-center py-12 text-muted-foreground">
           <Shield className="h-12 w-12 mx-auto mb-3 opacity-30" />
           <div className="font-medium">Belum ada data risiko</div>
-          <div className="text-sm">Klik "Refresh Semua" untuk menghitung risk score semua unit</div>
+          <div className="text-sm">Klik "Perbarui Semua" untuk menghitung skor risiko semua kendaraan</div>
         </div>
       )}
 

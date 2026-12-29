@@ -1,0 +1,42 @@
+[Unit]
+Description=Task200 writer credential-isolated RPC service (CST-DEV)
+ConditionPathExists=/etc/gpt02-dev/task200-operational-release.approved
+ConditionPathExists=/etc/gpt02-dev/task200-peer-uids.json
+[Service]
+Type=simple
+DynamicUser=yes
+Environment=NODE_ENV=development
+Environment=APP_ENV=development
+Environment=GPT02_PREPARE_OPERATIONAL_ENABLED=true
+Environment=GPT02_PREPARE_CREDENTIAL_MODE=secret-manager
+Environment=PATH=/usr/bin:/bin
+LoadCredential=supabase-ca.pem:/etc/gpt02-dev/supabase-root-ca-2021.crt
+LoadCredential=signer-pins.json:/etc/gpt02-dev/task200-signer-pins.json
+LoadCredential=wif-client.pem:/run/task200-wif-delivery/writer/client.pem
+LoadCredential=wif-client-key.pem:/run/task200-wif-delivery/writer/client-key.pem
+ExecStart=/usr/bin/python3 -I /opt/ai-task-hub/scripts/dev/gpt02-reusable-preparer/operational/rpc-server.py --role writer --node /usr/bin/node --entry /opt/ai-task-hub/scripts/dev/gpt02-reusable-preparer/operational/service-cli.mjs --peer-policy /etc/gpt02-dev/task200-peer-uids.json
+Restart=no
+TimeoutStartSec=10s
+TimeoutStopSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+# Required for cross-UID /proc/<peer>/cgroup identity verification.
+# Keep DynamicUser, ProcSubset=pid and empty capabilities.
+ProtectProc=default
+ProcSubset=pid
+CapabilityBoundingSet=
+AmbientCapabilities=
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+ReadOnlyPaths=/etc/gpt02-dev/task200-peer-uids.json

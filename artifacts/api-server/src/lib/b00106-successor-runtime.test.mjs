@@ -2,8 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createB00106SuccessorBridgeHandler,validateSuccessorRuntimeInput} from './b00106-successor-runtime.mjs';
 import {inspectExistingSuccessorDevDsn,connectSuccessorRuntimeWriter} from './b00106-successor-db-client.mjs';
-import {isB00106SuccessorLiveEnabled,isB00106SuccessorLifecycleEnabled,successorReleaseConfigured,successorReleaseRequested} from './b00106-successor-runtime-gate.mjs';
+import {isB00106SuccessorLiveEnabled,isB00106SuccessorLifecycleEnabled,successorReleaseConfigured,successorReleaseRequested,replacementRefreshConfigured} from './b00106-successor-runtime-gate.mjs';
 import {requireB00106SuccessorHostCheckpoint} from './b00106-successor-checkpoint-client.mjs';
+
+// This file exercises an explicit test-only fixture seam; set its guard context
+// rather than depending on the developer shell or a particular Node test runner.
+process.env.NODE_ENV='test';
+process.env.APP_ENV='development';
+process.env.NODE_TEST_CONTEXT='child-v8';
 
 test('release hold blocks all live successor operations including OTP',async()=>{
  assert.equal(isB00106SuccessorLiveEnabled(),false);
@@ -94,7 +100,28 @@ test('administrative receipt binds all ten archived files, actual archive digest
  for(const k of flags){assert.equal(successorReleaseConfigured({...e,[k]:'true'}),false);assert.equal(successorReleaseConfigured({...e,[k]:undefined}),false)}
  assert.equal(successorReleaseConfigured({...e,B00106_SUCCESSOR_RELEASE_ENABLED:'false'}),false);
  assert.equal(successorReleaseConfigured({...e,AI_TASK_BRIDGE_ACK_TOKEN:e.AI_TASK_BRIDGE_TOKEN}),false);
+ const refresh={...e,B00106_REPLACEMENT_RUNTIME_ENABLED:'true',B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED:'true',
+  B00106_SUCCESSOR_OTP_HTTP_ENABLED:'false',B00106_SUCCESSOR_SOURCE_MERGE:'c'.repeat(40)};
+ assert.equal(successorReleaseConfigured(refresh),true);
+ assert.equal(successorReleaseConfigured({...refresh,B00106_SUCCESSOR_OTP_HTTP_ENABLED:'true'}),false);
+ assert.equal(successorReleaseConfigured({...refresh,B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED:'false'}),false);
  assert.equal(successorReleaseRequested({...e,APP_ENV:'production'}),false);
+});
+
+test('replacement refresh checkpoint gate is separate from legacy OTP and keeps global workers OFF',()=>{
+ const flags=['B00106_RECOVERY_OTP_HTTP_ENABLED','AI_TASK_DEV_B00106_POSTNATIVE_CLAIM_ENABLED','AI_TASK_DEV_B00106_POSTNATIVE_ENABLED','AI_TASK_DEV_B00106_NOEFFECT_RECLAIM_ENABLED','AI_TASK_DEV_B00106_RETRY1_ENABLED','B00106_OWNER_IDENTITY_OTP_ENABLED','B00106_REVIEW_RENEWAL_ENABLED','AI_TASK_DEV_B00107_NEXT_INTENT_ENABLED'];
+ const base={NODE_ENV:'development',APP_ENV:'development',PUBLIC_APP_BASE_URL:'https://dev-ai-task.cstlogistic.co.id',B00106_SUCCESSOR_RELEASE_ENABLED:'true',
+  B00106_SUCCESSOR_RUNTIME_ENABLED:'true',B00106_SUCCESSOR_OTP_HTTP_ENABLED:'false',B00106_SUCCESSOR_LIFECYCLE_ENABLED:'true',AI_TASK_DEV_B00106_ENABLED:'true',
+  B00106_SUCCESSOR_REVIEW_PR:'517',B00106_SUCCESSOR_REVIEW_HEAD:'a'.repeat(40),B00106_SUCCESSOR_REVIEW_MERGE:'b'.repeat(40),
+  B00106_REPLACEMENT_RUNTIME_ENABLED:'true',B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED:'true',AI_TASK_DEV_B00106_EXECUTE:'true',
+  B00106_SUCCESSOR_RECEIVER_EXECUTE:'true',AI_TASK_DEV_B00106_WORKER_EXECUTE:'false',AI_DISPATCHER_ENABLED:'false',
+  AI_DEV_SAFE_WORKERS_ENABLED:'false',AI_PRODUCTION_WORKERS_ALLOWED:'false',AI_TASK_BRIDGE_TOKEN:'p'.repeat(40),AI_TASK_BRIDGE_ACK_TOKEN:'r'.repeat(40),
+  ...Object.fromEntries(flags.map(k=>[k,'false']))};
+ assert.equal(replacementRefreshConfigured(base),true);
+ for(const [key,value] of [['B00106_SUCCESSOR_OTP_HTTP_ENABLED','true'],['AI_TASK_DEV_B00106_EXECUTE','false'],
+  ['B00106_SUCCESSOR_RECEIVER_EXECUTE','false'],['AI_TASK_DEV_B00106_WORKER_EXECUTE','true'],
+  ['AI_DISPATCHER_ENABLED','true'],['AI_DEV_SAFE_WORKERS_ENABLED','true'],['AI_PRODUCTION_WORKERS_ALLOWED','true'],
+  ['B00106_REPLACEMENT_REFRESH_REVIEW_ENABLED','false']]) assert.equal(replacementRefreshConfigured({...base,[key]:value}),false,key);
 });
 
 test('independent observer verifies history before taking the actual final snapshot; no timestamp refresh or authority change',async()=>{
@@ -145,4 +172,65 @@ test('independent observer verifies history before taking the actual final snaps
  await assert.rejects(collectFreshObserverFactsFixture({readHistorical:async()=>{throw Error('invalid old signature')},
   readSnapshot:async()=>{freshCalled=true;return snapshot}}),/invalid old signature/);
  assert.equal(freshCalled,false);
+});
+
+test('BLOCKED reservation checkpoint has a distinct shape and cannot authorize lifecycle or OTP',async()=>{
+ const {inspectReplacementBlockedReservationCheckpoint,inspectReplacementOtpHostCheckpoint,inspectReplacementStateHostCheckpoint,
+  requireCurrentBlockedReservationAuthorization,requireCurrentReplacementStateAuthorization,requireCurrentReplacementOtpAuthorization,
+  readB00106ReplacementBlockedReservationCheckpoint}=await import('./b00106-successor-checkpoint-client.mjs');
+ const {replacementIdentity,REPLACEMENT_ID,REPLACEMENT_ACTION,REPLACEMENT_SCOPE_SHA256}=await import('./b00106-replacement-generation.mjs');
+ const {evidenceHash}=await import('./b00106-openai-solution.mjs');
+ const identity=replacementIdentity(),h=x=>x.repeat(64),candidateSha='a'.repeat(40),mergeSha='b'.repeat(40);
+ const now=Date.now(),dbObservedAt=new Date(now).toISOString(),archivedDispositionAt=new Date(now-1000).toISOString();
+ const manifest={kind:'B00106_REPLACEMENT_AUTHORIZATION_MANIFEST',version:1,...identity,action:REPLACEMENT_ACTION,
+  archivedReceiptId:'fa93ffdf-55dd-4739-b733-2f8924ecec02',candidateSha,archiveScopeSha256:REPLACEMENT_SCOPE_SHA256,
+  archivedReceiptSha256:h('1'),archivedJobSha256:h('2'),archivedHistorySha256:h('3'),originalEventsSha256:h('4'),
+  parentRowSha256:h('5'),parentHistorySha256:h('6'),parentFenceSha256:h('7'),predecessorAcceptanceSha256:h('8'),
+  reviewEvidenceSha256:h('9'),exclusionSha256:h('a')};
+ const manifestSha256=evidenceHash(manifest);
+ const absent={kind:'B00106_REPLACEMENT_BLOCKED_RESERVATION_CHECKPOINT_V1',version:1,environment:'CST-DEV',successorId:REPLACEMENT_ID,
+  candidateSha,mergeSha,configSha256:h('b'),manifest,manifestSha256,dbObservedAt,archivedDispositionAt,rootCustodyVerified:true,
+  historicalExclusionVerified:true,reviewVerified:true,independentDbAuthenticated:true,scopePolicyVerified:true,databaseFenceVerified:true,
+  replacementAbsenceVerified:true,grantsClaim:false,grantsExecution:false,grantsAck:false};
+ const a=inspectReplacementBlockedReservationCheckpoint(absent,now);
+ assert.equal(a.replacementAbsenceVerified,true);
+ const payload={...manifest,...identity,kind:'B00106_SUCCESSOR_RESERVED',version:1,scope:'CST-DEV-B00106-REPLACEMENT',
+  authorizationManifestSha256:manifestSha256,confirmationRecordSha256:h('c'),consentSha256:h('d'),issueNonceSha256:h('e'),
+  issuedAt:new Date(now-5000).toISOString(),confirmedAt:new Date(now-4000).toISOString(),expiresAt:new Date(now+1000).toISOString(),
+  historySha256:manifest.parentHistorySha256,oldFenceSha256:manifest.parentFenceSha256,grantsClaim:false,grantsExecution:false,grantsAck:false};
+ const reservation={identity,payload,reservationSha256:evidenceHash(payload),receiptId:'fa93ffdf-55dd-4739-b733-2f8924ecec03',
+  grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsAck:false};
+ const present={...absent,replacementAbsenceVerified:false,replacementStatus:'BLOCKED',reservation};
+ const b=inspectReplacementBlockedReservationCheckpoint(present,now);
+ assert.equal(b.replacementStatus,'BLOCKED');
+ for(const status of ['RUNNING','FAILED','WAITING_FOR_ACK','COMPLETED'])
+  assert.throws(()=>inspectReplacementBlockedReservationCheckpoint({...present,replacementStatus:status},now),/EXACT_REPLACEMENT_RESERVATION_REQUIRED/);
+ for(const change of [{environment:'CST-PROD'},{grantsClaim:true},{grantsAck:true},{historicalExclusionVerified:false},{databaseFenceVerified:false}])
+  assert.throws(()=>inspectReplacementBlockedReservationCheckpoint({...absent,...change},now),/EXACT_REPLACEMENT_OTP_CHECKPOINT_REQUIRED/);
+ assert.throws(()=>inspectReplacementBlockedReservationCheckpoint(absent,now+5001),/EXACT_REPLACEMENT_OTP_CHECKPOINT_REQUIRED/);
+ assert.throws(()=>inspectReplacementOtpHostCheckpoint(a,now),/EXACT_REPLACEMENT_OTP_CHECKPOINT_REQUIRED/);
+ assert.throws(()=>inspectReplacementStateHostCheckpoint(b,now),/EXACT_REPLACEMENT_OTP_CHECKPOINT_REQUIRED/);
+ assert.throws(()=>requireCurrentBlockedReservationAuthorization({checkpoint:a,now}),/AUTHENTICATED_BLOCKED_RESERVATION_REQUIRED/);
+ assert.throws(()=>requireCurrentReplacementStateAuthorization({checkpoint:b,now}),/AUTHENTICATED_CURRENT_REPLACEMENT_STATE_REQUIRED/);
+ assert.throws(()=>requireCurrentReplacementOtpAuthorization({checkpoint:a,now}),/AUTHENTICATED_CURRENT_REPLACEMENT_OTP_REQUIRED/);
+ await assert.rejects(readB00106ReplacementBlockedReservationCheckpoint(),/BLOCKED_RESERVATION_DEFAULT_OFF/);
+});
+
+test('replacement refresh after locked read preserves the exact reservation, rejects changed scope',async()=>{
+ const {assertReplacementLockedRefresh}=await import('./b00106-successor-lifecycle.mjs');
+ const base={checkpoint:{replacementStatus:'BLOCKED',dbObservedAt:'2026-12-22T11:40:00.000Z'},
+  manifestSha256:'a'.repeat(64),reservation:{receiptId:'receipt',reservationSha256:'b'.repeat(64),refreshConsumption:{proofSha256:'c'.repeat(64)}}};
+ const after={...base,checkpoint:{...base.checkpoint,dbObservedAt:'2026-12-22T11:40:06.000Z'}};
+ const locked={lockedStatus:'BLOCKED',lockedReceiptId:'receipt',lockedReservationHash:'b'.repeat(64)};
+ assert.equal(assertReplacementLockedRefresh({before:base,after,...locked}),after);
+ for(const bad of [{...after,manifestSha256:'d'.repeat(64)},{...after,checkpoint:{...after.checkpoint,replacementStatus:'RUNNING'}},
+  {...after,reservation:{...after.reservation,receiptId:'other'}},{...after,reservation:{...after.reservation,refreshConsumption:{proofSha256:'e'.repeat(64)}}}]){
+  assert.throws(()=>assertReplacementLockedRefresh({before:base,after:bad,...locked}),/LIVE_REPLACEMENT_HOST_STATE_CHANGED/);
+ }
+ assert.throws(()=>assertReplacementLockedRefresh({before:base,after,...locked,lockedReceiptId:'other'}),/LIVE_REPLACEMENT_HOST_STATE_CHANGED/);
+ const {readFileSync}=await import('node:fs');
+ const lifecycle=readFileSync(new URL('./b00106-successor-lifecycle.mjs',import.meta.url),'utf8');
+ const checkpoint=readFileSync(new URL('./b00106-successor-checkpoint-client.mjs',import.meta.url),'utf8');
+ assert.ok(lifecycle.indexOf('const refreshed=await refreshAuthority()')>lifecycle.indexOf('const s=await load(c,config,{lock:true'));
+ assert.match(checkpoint,/Math\.abs\(now-Date\.parse\(checkpoint\.dbObservedAt\)\)>5000\)deny\('AUTHENTICATED_CURRENT_REPLACEMENT_STATE_REQUIRED'\)/);
 });

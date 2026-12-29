@@ -1,0 +1,38 @@
+{
+  "absentFiles": [
+    "initial-native.receipt.json",
+    "original.json",
+    "initial-intent.json",
+    "attempt1.json",
+    "solution.json",
+    "repaired.json",
+    "attempt2.json"
+  ],
+  "commandExecuted": false,
+  "consentPr": 549,
+  "dellObservedAt": "2026-12-22T12:26:46.116Z",
+  "environment": "CST-DEV",
+  "generation": 3,
+  "grantsAck": false,
+  "grantsClaim": false,
+  "grantsExecution": false,
+  "grantsResult": false,
+  "historicalArchivedId": "279452c5-0ba9-4ddc-8666-b4bd6aa58819",
+  "holdMergeSha": "a1636a80eff68884c08444b9ae0d15060e5c2f4d",
+  "kind": "B00106_R11_NO_EFFECT_DISPOSITION_CANDIDATE_V1",
+  "leaseExpiresAt": "2026-12-22T12:16:17.265Z",
+  "nativeFiles": {
+    "initial-instruction.json": "2fbc5736906594105728df912490623cbcf34950abb295c8593bd35a2756dcc8",
+    "initial-native-intent.json": "15a9d65e7e50e252e77a1c2a39f063c286f29b610d2b1ddb1389763502d756ae",
+    "initial-native.capture.json": "768a77500129ce4be0055b3dd1d72bbd35e343ee6d82c91a9a309a339ec97dc8",
+    "initial-native.stdout.json": "61202ee65aeafdd86269b3172a79ee8f99eee53d7655f09971de4412093050e7"
+  },
+  "nativeOutcome": "B00106_BLOCKED",
+  "nextId": "dd5bcc43-1613-4a6d-96af-26b0cd7c6f92",
+  "parentId": "978fd789-c82f-487a-8a6c-ba5039f0bf5c",
+  "projectRef": "xssrfshdrtdfupgqwfdw",
+  "r11Id": "6e65c1b6-1881-4d1d-9804-ad9a188bfe0a",
+  "refreshProofSha256": "19b84ed8b4fd6c743e6afeb8260ac0c73aa87f1df03224e1142786864ad2570a",
+  "reservationReceiptId": "7699bebd-b27e-4a11-96bd-37bc9094021f",
+  "reservationSha256": "7d27a10a8f363f9adb4bc50d86ac46d31dce94434fcd310001b8044067626a63"
+}

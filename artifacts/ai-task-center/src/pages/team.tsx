@@ -25,23 +25,45 @@ import { Phone, Mail, Trash2, UserPlus, Building2, Pencil, PhoneOff } from "luci
 // ─── Daftar Divisi (sesuai CATEGORY_DIVISION_MAP di dispatcher) ───────────────
 const DIVISIONS = [
   { value: "PPJK",             label: "PPJK",                        color: "bg-purple-100 text-purple-800" },
-  { value: "Customs",          label: "Customs / Bea Cukai",         color: "bg-orange-100 text-orange-800" },
-  { value: "Import",           label: "Import",                      color: "bg-blue-100 text-blue-800"   },
-  { value: "CS Import",        label: "CS Import",                   color: "bg-sky-100 text-sky-800"     },
-  { value: "Export",           label: "Export",                      color: "bg-green-100 text-green-800" },
-  { value: "CS Export",        label: "CS Export",                   color: "bg-emerald-100 text-emerald-800" },
-  { value: "Trucking",         label: "Trucking",                    color: "bg-yellow-100 text-yellow-800" },
-  { value: "Driver",           label: "Driver",                      color: "bg-amber-100 text-amber-800" },
-  { value: "Air Freight",      label: "Air Freight",                 color: "bg-indigo-100 text-indigo-800" },
-  { value: "Forwarding",       label: "Forwarding",                  color: "bg-teal-100 text-teal-800"   },
-  { value: "Freight",          label: "Freight",                     color: "bg-cyan-100 text-cyan-800"   },
+  { value: "Customs",          label: "Bea Cukai",         color: "bg-orange-100 text-orange-800" },
+  { value: "Import",           label: "Impor",                      color: "bg-blue-100 text-blue-800"   },
+  { value: "CS Import",        label: "Layanan Pelanggan Impor",                   color: "bg-sky-100 text-sky-800"     },
+  { value: "Export",           label: "Ekspor",                      color: "bg-green-100 text-green-800" },
+  { value: "CS Export",        label: "Layanan Pelanggan Ekspor",                   color: "bg-emerald-100 text-emerald-800" },
+  { value: "Trucking",         label: "Angkutan Truk",                    color: "bg-yellow-100 text-yellow-800" },
+  { value: "Driver",           label: "Pengemudi",                      color: "bg-amber-100 text-amber-800" },
+  { value: "Air Freight",      label: "Kargo Udara",                 color: "bg-indigo-100 text-indigo-800" },
+  { value: "Forwarding",       label: "Jasa Pengurusan Pengiriman",                  color: "bg-teal-100 text-teal-800"   },
+  { value: "Freight",          label: "Pengiriman Barang",                     color: "bg-cyan-100 text-cyan-800"   },
   { value: "Operasional",      label: "Operasional",                 color: "bg-slate-100 text-slate-800" },
-  { value: "CS",               label: "Customer Service",            color: "bg-pink-100 text-pink-800"   },
-  { value: "Finance",          label: "Finance",                     color: "bg-rose-100 text-rose-800"   },
+  { value: "CS",               label: "Layanan Pelanggan",            color: "bg-pink-100 text-pink-800"   },
+  { value: "Finance",          label: "Keuangan",                     color: "bg-rose-100 text-rose-800"   },
   { value: "Sport Center",     label: "Sport Center",                color: "bg-violet-100 text-violet-800" },
 ] as const;
 
 // ─── Daftar Role / Jabatan ────────────────────────────────────────────────────
+const ROLE_LABELS: Record<string, string> = {
+  "Operations Specialist": "Spesialis Operasional",
+  "Customs Clearance Officer": "Petugas Kepabeanan",
+  "PPJK Officer": "Petugas PPJK",
+  "Import Coordinator": "Koordinator Impor",
+  "Export Coordinator": "Koordinator Ekspor",
+  "Trucking Coordinator": "Koordinator Angkutan Truk",
+  "Air Freight Coordinator": "Koordinator Kargo Udara",
+  "Freight Forwarder": "Pengelola Pengiriman",
+  "Customer Service": "Layanan Pelanggan",
+  "Finance Officer": "Petugas Keuangan",
+  "Driver": "Pengemudi",
+  "General Staff": "Staf Umum",
+  "Supervisor": "Pengawas",
+  "Manager": "Manajer",
+  "Sport Center Coordinator": "Koordinator Sport Center",
+  "Sport Center Admin": "Administrator Sport Center",
+  "Facility Supervisor": "Pengawas Fasilitas",
+  "Facility Staff": "Staf Fasilitas",
+  "Maintenance Technician": "Teknisi Perawatan",
+};
+
 const ROLES = [
   "Operations Specialist",
   "Customs Clearance Officer",
@@ -120,7 +142,7 @@ function MemberFormFields({ form }: { form: ReturnType<typeof useForm<MemberForm
               </SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground">
-              Divisi menentukan jenis task yang diterima dari AI Dispatcher
+              Divisi menentukan jenis pekerjaan yang diterima dari asisten AI
             </p>
             <FormMessage />
           </FormItem>
@@ -141,7 +163,7 @@ function MemberFormFields({ form }: { form: ReturnType<typeof useForm<MemberForm
               </FormControl>
               <SelectContent>
                 {ROLES.map(r => (
-                  <SelectItem key={r} value={r}>{r}</SelectItem>
+                  <SelectItem key={r} value={r}>{ROLE_LABELS[r] ?? r}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -277,9 +299,9 @@ export default function Team() {
       {/* Header */}
       <div className="flex justify-between items-center">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">Team Members</h1>
+          <h1 className="text-3xl font-bold tracking-tight">Anggota Tim</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Anggota tim yang dapat menerima assignment dari AI Dispatcher
+            Anggota tim yang dapat menerima pembagian pekerjaan dari asisten AI
           </p>
         </div>
 
@@ -311,7 +333,7 @@ export default function Team() {
       <Dialog open={editingMemberId !== null} onOpenChange={(open) => { if (!open) setEditingMemberId(null); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Edit Anggota Tim</DialogTitle>
+            <DialogTitle>Ubah Data Anggota Tim</DialogTitle>
           </DialogHeader>
           <Form {...editForm}>
             <form onSubmit={editForm.handleSubmit(onEditSubmit)} className="space-y-4">
@@ -349,7 +371,7 @@ export default function Team() {
           <div className="col-span-full text-center py-12 text-muted-foreground bg-muted/20 rounded-lg border border-dashed">
             <svg xmlns="http://www.w3.org/2000/svg" className="h-10 w-10 mx-auto mb-3 opacity-30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             <p className="font-medium text-foreground/70">Belum ada anggota tim</p>
-            <p className="text-sm mt-1">Tambahkan supervisor atau staff agar AI dapat mengassign task secara otomatis.</p>
+            <p className="text-sm mt-1">Tambahkan supervisor atau staff agar asisten AI dapat membagikan pekerjaan secara otomatis.</p>
             <p className="text-xs mt-2">Klik <strong>"Tambah Anggota"</strong> di pojok kanan atas untuk mulai.</p>
           </div>
         ) : (
@@ -366,7 +388,7 @@ export default function Team() {
                     </Avatar>
                     <div>
                       <h3 className="font-semibold leading-none">{member.name}</h3>
-                      <p className="text-sm text-muted-foreground mt-0.5">{member.role}</p>
+                      <p className="text-sm text-muted-foreground mt-0.5">{ROLE_LABELS[member.role] ?? member.role}</p>
                     </div>
                   </div>
 
@@ -377,7 +399,7 @@ export default function Team() {
                       size="icon"
                       className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-muted"
                       onClick={() => handleEditOpen(member)}
-                      title="Edit anggota"
+                      title="Ubah data anggota"
                     >
                       <Pencil className="h-4 w-4" />
                     </Button>
@@ -404,7 +426,7 @@ export default function Team() {
                   {!member.phone && (
                     <span className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full bg-amber-100 text-amber-700">
                       <PhoneOff className="h-3 w-3" />
-                      No HP — WA nonaktif
+                      Nomor HP belum diisi — notifikasi WA nonaktif
                     </span>
                   )}
                 </div>

@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 /**
  * Non-dispatching admission for GPT02 DEV: persist facts, never caller flags.
  * These helpers mint NO signer approval, no nonce, no lease and no command.
@@ -69,6 +70,32 @@ export function assessGpt02HistoricalInstructionRepair(facts={}) {
   return Object.freeze({
     eligible:true,reason:'HISTORICAL_REFERENCE_CAN_BE_REPLACED_NO_DISPATCH',
     taskId:task.id,auditId:audit.id,title,description,
+    dispatchPermitted:false,operatorApprovalGranted:false
+  });
+}
+
+
+// Scoped correction of the observed DS-PCHP-004 instruction; never a general
+// multiline admission or a caller-provided replacement. The SHA pins the exact
+// pre-edit UTF-8 bytes, and the existing freshInstruction gate remains unchanged.
+const TASK200_TITLE='DS-PCHP-004 — Integrasi Otomatis DeepSeek, OpenClaw dan Ollama';
+const TASK200_ORIGINAL_SHA256='b337bcc4ee994680b5033848b84bf604e9bdf6a3008ca25a937894800e213cbb';
+export function assessGpt02Task200FormatRepair(facts={}) {
+  const denied=commonAdmission(facts);
+  if (denied) return denied;
+  const {task,audit}=facts;
+  if (task.id!==200 || task.title!==TASK200_TITLE ||
+      typeof task.description!=='string' ||
+      createHash('sha256').update(task.description,'utf8').digest('hex')!==TASK200_ORIGINAL_SHA256)
+    return fail('TASK200_ORIGINAL_INSTRUCTION_NOT_VERIFIED');
+  // Replace only the 18 observed LF characters; do not trim, paraphrase or
+  // allow any other controls. Keep the title and task identity unchanged.
+  const description=task.description.replace(/\n/g,' ');
+  if (description===task.description || !freshInstruction(description))
+    return fail('FRESH_TASK_INSTRUCTION_REQUIRED');
+  return Object.freeze({
+    eligible:true,reason:'TASK200_FORMAT_REPAIR_ELIGIBLE_NO_DISPATCH',
+    taskId:task.id,auditId:audit.id,title:task.title,description,
     dispatchPermitted:false,operatorApprovalGranted:false
   });
 }

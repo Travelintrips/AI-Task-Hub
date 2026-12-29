@@ -4,7 +4,8 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {projectReplacementArchive,readReplacementArchive,readReplacementArchiveWithExpandedScope,
- readReplacementVisibility,REPLACEMENT_VISIBILITY_SQL,ARCHIVED_JOB_SQL,ARCHIVED_EVENTS_SQL}
+ readReplacementVisibility,REPLACEMENT_VISIBILITY_SQL,ARCHIVED_JOB_SQL,ARCHIVED_EVENTS_SQL,
+ inspectR11CustodyRenewalPair,inspectPinnedR11CustodyRenewal,inspectReplacementAdministrativeExclusion,inspectReplacementHistoricalExclusion,readReplacementBlockedReservation,classifyReplacementBlockedVisibility}
  from './b00106-replacement-archive-reader.mjs';
 
 const t='2026-12-17T13:06:40.000Z';
@@ -165,4 +166,50 @@ test('one-shot CLI default OFF, cannot enter through an arbitrary host/source or
   assert.equal(r.status,2);assert.equal(r.stdout,'');
   assert.equal(r.stderr.trim(),'B00106_REPLACEMENT_ONESHOT_NO_GO');
  }
+test('BLOCKED reservation uses historical custody, never fresh execution exclusion',async()=>{
+ const id='6e65c1b6-1881-4d1d-9804-ad9a188bfe0a',old='279452c5-0ba9-4ddc-8666-b4bd6aa58819',h=x=>x.repeat(64);
+ const rootPlan={successorId:id,candidateSha:'a'.repeat(40),mergeSha:'b'.repeat(40),configSha256:h('c'),exclusionSha256:h('d')};
+ const archiveFacts={archivedSuccessorId:old,archivalReceiptSha256:h('e'),archivedJobSha256:h('f'),archivedHistorySha256:h('1')};
+ const receipt={kind:'B00106_REPLACEMENT_ADMINISTRATIVE_EXCLUSION_V1',version:1,environment:'CST-DEV',host:'DELL',
+  archivedSuccessorId:old,replacementId:id,candidateSha:rootPlan.candidateSha,mergeSha:rootPlan.mergeSha,
+  configSha256:rootPlan.configSha256,legacyExclusionSha256:rootPlan.exclusionSha256,
+  archivalReceiptSha256:archiveFacts.archivalReceiptSha256,archivedJobSha256:archiveFacts.archivedJobSha256,archivedHistorySha256:archiveFacts.archivedHistorySha256,
+  observedAt:t,observationId:'fixture-readback-1',scope:'MANAGED_ARCHIVED_SUCCESSOR_ONLY',
+  managedOldProcessCount:0,managedOldServiceCount:0,managedOldExecutionTaskCount:0,oldAdmissionRevoked:true,
+  protectedArchiveAclVerified:true,independentAdministratorReadback:true,grantsClaim:false,grantsExecution:false,grantsAck:false};
+ const now=Date.parse(t)+3601000,input={receipt,rootPlan,archiveFacts,now};
+ assert.throws(()=>inspectReplacementAdministrativeExclusion(input),/ARCHIVED_SUCCESSOR_EXCLUSION_REQUIRED/);
+ const a=inspectReplacementHistoricalExclusion(input);
+ assert.equal(a.exclusionSha256,inspectReplacementAdministrativeExclusion({...input,now:Date.parse(t)}).exclusionSha256);
+ for(const key of ['grantsClaim','grantsExecution','grantsAck'])assert.equal(a[key],false);
+ for(const change of [{oldAdmissionRevoked:false},{archivedJobSha256:h('2')},{grantsClaim:true},{managedOldProcessCount:1},{observedAt:new Date(now+6000).toISOString()}])
+  assert.throws(()=>inspectReplacementHistoricalExclusion({...input,receipt:{...receipt,...change}}),/ARCHIVED_SUCCESSOR_EXCLUSION_REQUIRED/);
+ await assert.rejects(readReplacementBlockedReservation({}),/NO_CALLER_INPUT/);
+ await assert.rejects(readReplacementBlockedReservation(),/OPERATIONAL_PREFLIGHT_DEFAULT_OFF/);
+});
+test('reservation collision domain distinguishes absence and single pair, never uncertain state',()=>{
+ const zero={archived_sessions:0,replacement_sessions:0,replacement_jobs:0,replacement_reservations:0};
+ assert.equal(classifyReplacementBlockedVisibility(zero),'ABSENT');
+ assert.equal(classifyReplacementBlockedVisibility({...zero,replacement_jobs:1,replacement_reservations:1}),'PRESENT');
+ for(const change of [{replacement_jobs:1},{replacement_reservations:1},{replacement_jobs:2,replacement_reservations:1},
+  {archived_sessions:1},{replacement_sessions:1},{replacement_jobs:'0'}])
+  assert.throws(()=>classifyReplacementBlockedVisibility({...zero,...change}),/REPLACEMENT_COLLISION_OR_SESSION/);
+});
+
+test('R11 custody renewal is read-only, newer, fresh, and cannot change archived scope',()=>{
+ const a={kind:'B00106_DELL_R11_ADMIN_INDEPENDENT_READONLY',observedAtUtc:'2026-12-22T10:38:19.2204040Z',
+  archivedSuccessorId:'279452c5-0ba9-4ddc-8666-b4bd6aa58819',managedOldProcessCount:0,managedOldServiceCount:0,managedOldExecutionTaskCount:0,
+  elevatedAdministratorTokenObserved:true,legacySourcePathAbsent:true,protectedArchiveAclVerified:true,programDataParentSafe:true,
+  archiveManifestPinned:true,retirementManifestPinned:true,noPersistentChanges:true,grantsClaim:false,grantsExecution:false,grantsAck:false,releaseDecision:'NO_GO'};
+ const b={...a,kind:'B00106_DELL_R11_RENEWAL_ADMIN_INDEPENDENT_READONLY',observedAtUtc:'2026-12-22T11:18:25.6710495Z'};
+ const input={original:Buffer.from(JSON.stringify(a)),renewal:Buffer.from(JSON.stringify(b)),
+  receiptObservedAt:'2026-12-22T10:38:19.220Z',now:Date.parse('2026-12-22T11:40:00Z')};
+ assert.deepEqual(inspectR11CustodyRenewalPair(input),{observedAt:'2026-12-22T11:18:25.671Z',grantsClaim:false,grantsExecution:false,grantsAck:false});
+ for(const delta of [{managedOldProcessCount:1},{grantsAck:true},{archiveManifestPinned:false},{observedAtUtc:a.observedAtUtc},{extra:true}]){
+  assert.throws(()=>inspectR11CustodyRenewalPair({...input,renewal:Buffer.from(JSON.stringify({...b,...delta}))}),/R11_CUSTODY_RENEWAL_INVALID/);
+ }
+ for(const time of ['2026-12-22T11:00:00Z','2026-12-22T12:18:26Z']){
+  assert.throws(()=>inspectR11CustodyRenewalPair({...input,now:Date.parse(time)}),/R11_CUSTODY_RENEWAL_INVALID/);
+ }
+ assert.throws(()=>inspectPinnedR11CustodyRenewal(input),/R11_CUSTODY_PIN/);
 });

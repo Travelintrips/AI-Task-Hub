@@ -23,7 +23,7 @@ export function inspectExistingSuccessorDevDsn(dsn){
  // Return no secret or connection string from inspection.
  return Object.freeze({host:HOST,port:5432,database:'postgres',user:'postgres'});
 }
-function requirePinnedCa(ca){
+export function requirePinnedSuccessorCa(ca){
  let cert;try{cert=new X509Certificate(ca)}catch{deny('PINNED_CA_REQUIRED')}
  if(typeof ca!=='string'||(ca.match(/-----BEGIN CERTIFICATE-----/g)||[]).length!==1||
   (ca.match(/-----END CERTIFICATE-----/g)||[]).length!==1||sha(cert.raw)!==ROOT||
@@ -41,8 +41,7 @@ function pinnedPeer(peer){
  }
  return false;
 }
-export function requireSuccessorDirectTls(client,role){
- if(!isB00106SuccessorLiveEnabled())deny('DEFAULT_OFF');
+export function requireExactSuccessorTlsTransport(client,role){
  const c=client?.connectionParameters,s=client?.connection?.stream;
  if(!c||c.host!==HOST||c.port!==5432||c.database!=='postgres'||c.user!==role||
   c.ssl?.rejectUnauthorized!==true||c.ssl.servername!==HOST||
@@ -52,11 +51,15 @@ export function requireSuccessorDirectTls(client,role){
   deny('EXACT_AUTHENTICATED_DEV_TLS_REQUIRED');
  return true;
 }
+export function requireSuccessorDirectTls(client,role){
+ if(!isB00106SuccessorLiveEnabled())deny('DEFAULT_OFF');
+ return requireExactSuccessorTlsTransport(client,role);
+}
 export async function connectSuccessorRuntimeWriter(){
  if(!isB00106SuccessorLifecycleEnabled())deny('WRITER_DEFAULT_OFF');
  const dsn=process.env.SUPABASE_DATABASE_URL_DEV;
  const settings=inspectExistingSuccessorDevDsn(dsn);
- const ca=requirePinnedCa(process.env.B00106_DB_CA_PEM);
+ const ca=requirePinnedSuccessorCa(process.env.B00106_DB_CA_PEM);
  const password=decodeURIComponent(new URL(dsn).password);
  if(!password||password.length>4096)deny('EXISTING_CREDENTIAL_REQUIRED');
  const {default:pg}=await import('pg');

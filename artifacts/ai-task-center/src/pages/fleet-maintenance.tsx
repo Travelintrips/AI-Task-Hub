@@ -47,7 +47,7 @@ type MaintenanceRecord = {
 };
 
 const STATUS_CFG: Record<string, { cls: string; label: string; icon: React.ReactNode }> = {
-  pending:     { cls: "bg-yellow-100 text-yellow-800 border-yellow-300", label: "Menunggu Approval", icon: <Clock className="h-3 w-3" /> },
+  pending:     { cls: "bg-yellow-100 text-yellow-800 border-yellow-300", label: "Menunggu Persetujuan", icon: <Clock className="h-3 w-3" /> },
   in_progress: { cls: "bg-blue-100 text-blue-800 border-blue-300",    label: "Dalam Proses",      icon: <Wrench className="h-3 w-3" /> },
   completed:   { cls: "bg-green-100 text-green-800 border-green-300",  label: "Selesai",           icon: <CheckCircle className="h-3 w-3" /> },
   rejected:    { cls: "bg-red-100 text-red-800 border-red-300",        label: "Ditolak",           icon: <XCircle className="h-3 w-3" /> },
@@ -105,7 +105,7 @@ export default function FleetMaintenance() {
   const createMutation = useMutation({
     mutationFn: (body: Record<string, unknown>) => apiFetch("/fleet/maintenance", { method: "POST", body: JSON.stringify(body) }),
     onSuccess: () => {
-      toast({ title: "Record maintenance dibuat, menunggu approval supervisor" });
+      toast({ title: "Catatan perawatan dibuat, menunggu persetujuan supervisor" });
       queryClient.invalidateQueries({ queryKey: ["fleet-maintenance"] });
       setIsCreateOpen(false);
       setCreateForm({ fleetUnitId: "", maintenanceType: "routine", category: "other", description: "", serviceDate: "", workshopName: "", costEstimate: "", notes: "" });
@@ -161,19 +161,19 @@ export default function FleetMaintenance() {
           <h1 className="text-2xl font-bold">Maintenance</h1>
           {pendingCount > 0 && (
             <Badge className="bg-yellow-100 text-yellow-800 border-yellow-300 border">
-              <Clock className="h-3 w-3 mr-1" />{pendingCount} menunggu approval
+              <Clock className="h-3 w-3 mr-1" />{pendingCount} menunggu persetujuan
             </Badge>
           )}
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => refetch()}><RefreshCw className="h-4 w-4 mr-1" />Refresh</Button>
+          <Button variant="outline" size="sm" onClick={() => refetch()}><RefreshCw className="h-4 w-4 mr-1" />Muat ulang</Button>
           <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
             <DialogTrigger asChild>
               <Button size="sm"><Plus className="h-4 w-4 mr-1" />Buat Maintenance</Button>
             </DialogTrigger>
             <DialogContent className="max-w-lg">
               <DialogHeader><DialogTitle>Buat Record Maintenance</DialogTitle></DialogHeader>
-              <p className="text-xs text-muted-foreground -mt-1">Record akan masuk status <strong>Pending</strong> dan menunggu approval supervisor.</p>
+              <p className="text-xs text-muted-foreground -mt-1">Record akan masuk status <strong>Menunggu</strong> dan menunggu persetujuan supervisor.</p>
               <div className="grid grid-cols-2 gap-3 mt-1">
                 <div className="space-y-1 col-span-2">
                   <Label className="text-xs">Kendaraan *</Label>
@@ -237,7 +237,7 @@ export default function FleetMaintenance() {
                   })}
                   disabled={!createForm.fleetUnitId || !createForm.description || !createForm.serviceDate || createMutation.isPending}
                 >
-                  {createMutation.isPending ? "Menyimpan..." : "Buat Record"}
+                  {createMutation.isPending ? "Menyimpan..." : "Buat Catatan"}
                 </Button>
               </div>
             </DialogContent>

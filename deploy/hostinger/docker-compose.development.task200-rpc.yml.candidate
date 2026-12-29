@@ -1,0 +1,13 @@
+# DEV-only candidate overlay. Apply only after reviewed image, credentials and sockets exist.
+services:
+  app:
+    image: ${TASK200_DEV_IMAGE:?Set exact reviewed CST-DEV image tag}
+    environment:
+      GPT02_PREPARE_OPERATIONAL_ENABLED: "true"
+    group_add:
+      - "1000"
+    volumes:
+      - type: bind
+        source: /run/gpt02-prepare
+        target: /run/gpt02-prepare
+        read_only: false

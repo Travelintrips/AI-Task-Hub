@@ -1,3 +1,4 @@
+import {requireReplacementReissueLayout,replacementOtpPolicy} from '../../artifacts/api-server/src/lib/b00106-replacement-reissue-policy.mjs';
 // Full local registry OTP composition. Real PostgreSQL rows, real HMAC and
 // TLS, three independent DB principals. Google identity, review and mail
 // delivery are explicit synthetic fixtures. No live runtime authority.
@@ -7,12 +8,13 @@ import {readFileSync} from 'node:fs';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {createServer,request} from 'node:http';
 import {createB00106SuccessorOtpHandlers} from '../../artifacts/api-server/src/lib/b00106-recovery-owner-otp-http.mjs';
-import {readB00106SuccessorGenerationState} from '../../artifacts/api-server/src/lib/b00106-recovery-runtime-ports.mjs';
+import {readB00106SuccessorGenerationState,readB00106ReplacementGenerationState} from '../../artifacts/api-server/src/lib/b00106-recovery-runtime-ports.mjs';
 import {createB00106OwnerMailPort} from '../../artifacts/api-server/src/lib/b00106-owner-smtp-mail.mjs';
 import {B006_BATCH,evidenceHash} from '../../artifacts/api-server/src/lib/b00106-openai-solution.mjs';
 import {B00106_PREDECESSOR_BRIDGE,B00106_PREDECESSOR_SQL,inspectB00106SuccessorPredecessor}
  from '../../artifacts/api-server/src/lib/b00106-successor-predecessor.mjs';
 import {B006_RECLAIM_BRIDGE as PARENT} from '../../artifacts/api-server/src/lib/b00106-noeffect-reclaim.mjs';
+import {REPLACEMENT_ACTION,REPLACEMENT_ID} from '../../artifacts/api-server/src/lib/b00106-replacement-generation.mjs';
 import {SUCCESSOR_ACTION,SUCCESSOR_PARENT_FACTS_SQL} from '../../artifacts/api-server/src/lib/b00106-successor-reservation.mjs';
 import {issueB00106SuccessorOwnerOtpFixture as issueOtp,confirmB00106SuccessorOwnerOtpFixtureOnce as confirmOtp}
  from '../../artifacts/api-server/src/lib/b00106-v2-owner-command-otp.mjs';
@@ -21,6 +23,15 @@ import {reserveB00106SuccessorIssueFixture as writeIssue,consumeB00106SuccessorA
  readB00106SuccessorAttemptFixture as readAttempt,readB00106SuccessorConfirmationFixture as readConfirm}
  from '../../artifacts/api-server/src/lib/b00106-v2-action-ledger-port.mjs';
 import {readB00106SuccessorConsentFixture as readConsent} from '../../artifacts/api-server/src/lib/b00106-recovery-consent-readback.mjs';
+import {reserveReplacementDisposableFixture} from './b00106-replacement-reservation.fixture.mjs';
+import {replacementArchiveFixture} from '../../artifacts/api-server/src/lib/b00106-replacement-test-fixture.mjs';
+import {issueB00106ReplacementOwnerOtpFixture as replacementIssue,confirmB00106ReplacementOwnerOtpFixtureOnce as replacementConfirm}
+ from '../../artifacts/api-server/src/lib/b00106-v2-owner-command-otp.mjs';
+import {reserveB00106ReplacementIssueFixture as replacementWriteIssue,consumeB00106ReplacementAttemptFixture as replacementWriteAttempt,
+ recordB00106ReplacementConfirmationFixture as replacementWriteConfirm,readB00106ReplacementIssueFixture as replacementReadIssue,
+ readB00106ReplacementAttemptFixture as replacementReadAttempt,readB00106ReplacementConfirmationFixture as replacementReadConfirm}
+ from '../../artifacts/api-server/src/lib/b00106-v2-action-ledger-port.mjs';
+import {readB00106ReplacementConsentFixture} from '../../artifacts/api-server/src/lib/b00106-recovery-consent-readback.mjs';
 const DB='b00106_successor_registry_qa',ISSUER='ai_task_b00106_v2_owner_issuer_dev',
  READER='ai_task_b00106_owner_approval_reader_dev',WRITER='ai_task_b00106_consent_writer_dev';
 const one=q=>{assert.equal(q.rowCount,1);return q.rows[0]};
@@ -312,7 +323,299 @@ export async function prepareSuccessorOtpRegistryFixture({admin,Client,dsn,succe
  const oldAttempt="INSERT INTO ai_task_bridge.b00106_recovery_otp_attempts(job_id,action,historical_receipt_sha256,snapshot_sha256,candidate_sha,review_evidence_sha256,ticket_sha256,issue_nonce_sha256,consent_sha256,otp_attempt_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)";
  await assert.rejects(withRole(ISSUER,c=>c.query(oldAttempt,[PARENT,v1,h('1'),h('2'),'c'.repeat(40),h('3'),h('4'),h('5'),h('7'),h('8')])),e=>['42501','23514'].includes(e.code));
  await assert.rejects(withRole(ISSUER,c=>c.query(oldAttempt,[...oldCommon,h('d'),h('e')])),e=>['42501','23514'].includes(e.code));
+ // The schema experiment is rolled back before returning to the V4 lifecycle.
+ // No hosted project, new roles, permissions, or actual OTP issuance involved.
+ const replacementSql=file('b00106-replacement-otp-ledger-cstdev-review-apply.sql');
+ const replacementRollback=file('b00106-replacement-otp-ledger-cstdev-review-rollback.sql');
+ await assert.rejects(admin.query(replacementSql),/EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED/);
+ const ledgerDigest=async(excludeReplacement=false)=>{
+  const digests=[];
+  for(const t of ['issues','attempts','confirmations'])digests.push(one(await admin.query(
+   "SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(x) ORDER BY to_jsonb(x)::text),'[]'::jsonb)::text,'UTF8')),'hex') AS h FROM ai_task_bridge.b00106_recovery_otp_"+t+" x"+(excludeReplacement?" WHERE action <> $1":""),excludeReplacement?[REPLACEMENT_ACTION]:[])).h);
+  return digests;
+ };
+ const beforeReplacement=await ledgerDigest();
+ await admin.query('BEGIN');
+ try{
+  await admin.query("SET LOCAL cst.b00106_replacement_otp_fixture='DISPOSABLE_ONLY'");
+  await withRole(READER,async c=>{
+   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+   try{
+    await c.query('SELECT count(*) FROM ai_task_bridge.b00106_recovery_otp_issues');
+    await admin.query('SAVEPOINT ledger_lock');
+    await assert.rejects(admin.query(replacementSql),e=>e.code==='55P03');
+    await admin.query('ROLLBACK TO SAVEPOINT ledger_lock');
+   }finally{await c.query('ROLLBACK')}
+  });
+  await admin.query(replacementSql);
+  await admin.query('SAVEPOINT apply_replay');
+  await assert.rejects(admin.query(replacementSql),/REPLACEMENT_OTP_LEDGER_LAYOUT_CHANGED/);
+  await admin.query('ROLLBACK TO SAVEPOINT apply_replay');
+  await admin.query(replacementRollback);
+  await admin.query('SAVEPOINT rollback_replay');
+  await assert.rejects(admin.query(replacementRollback),/REPLACEMENT_OTP_LEDGER_LAYOUT_CHANGED/);
+  await admin.query('ROLLBACK TO SAVEPOINT rollback_replay');
+  await admin.query(replacementSql); // proves exact inverse catalog pins
+  assert.deepEqual(await ledgerDigest(),beforeReplacement);
+  const replacementDigest=label=>evidenceHash('fixture:replacement-otp:'+label);
+  const common=[PARENT,REPLACEMENT_ACTION,replacementDigest('receipt'),replacementDigest('manifest'),
+   'f'.repeat(40),replacementDigest('review'),replacementDigest('ticket'),replacementDigest('nonce')];
+  const session=replacementDigest('session'),consentDigest=replacementDigest('consent'),attemptDigest=replacementDigest('attempt');
+  const insertIssue="INSERT INTO ai_task_bridge.b00106_recovery_otp_issues(job_id,action,historical_receipt_sha256,snapshot_sha256,candidate_sha,review_evidence_sha256,ticket_sha256,issue_nonce_sha256,owner_session_sha256,issued_at,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,statement_timestamp()-interval '1 second',statement_timestamp()+interval '299 seconds')";
+  await admin.query('SET LOCAL ROLE '+ISSUER);
+  await admin.query('SAVEPOINT wrong_parent');
+  await assert.rejects(admin.query(insertIssue,[successorId,...common.slice(1),session]),e=>e.code==='42501');
+  await admin.query('ROLLBACK TO SAVEPOINT wrong_parent');
+  await admin.query(insertIssue,[...common,session]);
+  await admin.query('SAVEPOINT duplicate_issue');
+  await assert.rejects(admin.query(insertIssue,[...common.slice(0,6),replacementDigest('duplicate-ticket'),replacementDigest('duplicate-nonce'),session]),e=>e.code==='23505'&&e.constraint==='b00106_otp_historical_issue_once');
+  await admin.query('ROLLBACK TO SAVEPOINT duplicate_issue');
+  await admin.query('SAVEPOINT wrong_nonce');
+  await assert.rejects(admin.query(oldAttempt,[...common.slice(0,7),replacementDigest('wrong-nonce'),consentDigest,attemptDigest]),e=>e.code==='23514');
+  await admin.query('ROLLBACK TO SAVEPOINT wrong_nonce');
+  await admin.query(oldAttempt,[...common,consentDigest,attemptDigest]);
+  await admin.query('RESET ROLE');await admin.query('SET LOCAL ROLE '+WRITER);
+  await admin.query('INSERT INTO ai_task_bridge.b00106_recovery_otp_confirmations'+oldCols+oldValues,[...common,consentDigest,attemptDigest]);
+  await admin.query('RESET ROLE');await admin.query('SET LOCAL ROLE '+READER);
+  for(const t of ['issues','attempts','confirmations'])assert.equal((await admin.query('SELECT action FROM ai_task_bridge.b00106_recovery_otp_'+t+' WHERE action=$1',[REPLACEMENT_ACTION])).rowCount,1);
+  await admin.query('RESET ROLE');
+  await admin.query('SAVEPOINT rollback_history');
+  await assert.rejects(admin.query(replacementRollback),/REPLACEMENT_OTP_ROLLBACK_HISTORY_EXISTS/);
+  await admin.query('ROLLBACK TO SAVEPOINT rollback_history');
+ }finally{await admin.query('ROLLBACK')}
+ assert.deepEqual(await ledgerDigest(),beforeReplacement);
+ console.log('B00106_REPLACEMENT_OTP_LEDGER_ROLLBACK_FIXTURE=PASS');
+ // Now commit the reviewed fixture DDL in the disposable DB only. The real
+ // ports below open their own transactions, so an outer rollback cannot be
+ // used to clean up committed records. The CI database is destroyed afterward.
+ await admin.query('BEGIN');
+ try{
+  await admin.query("SET LOCAL cst.b00106_replacement_otp_fixture='DISPOSABLE_ONLY'");
+  await admin.query(replacementSql);await admin.query('COMMIT');
+ }catch(e){await admin.query('ROLLBACK');throw e}
+ if(process.env.B00106_REPLACEMENT_E2E_FIXTURE!=='true'){
+  const {proof,reviewEvidence,exclusionSha256}=await runReplacementOtpRegistryFixture({admin,Client,dsn});
+  assert.deepEqual(await ledgerDigest(true),beforeReplacement);
+  const oldFlag=process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED;
+  process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED='true';
+  try{
+   await assert.rejects(reserveReplacementDisposableFixture({client:admin,reviewEvidence,exclusionSha256,readback:proof}),/EXACT_ROW_REQUIRED/);
+  }finally{if(oldFlag===undefined)delete process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED;else process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED=oldFlag;}
+  assert.equal(one(await admin.query('SELECT count(*)::int AS n FROM ai_task_bridge.jobs WHERE id=$1',[REPLACEMENT_ID])).n,0);
+  assert.deepEqual(await ledgerDigest(true),beforeReplacement);
+  console.log('B00106_REPLACEMENT_ATOMIC_RESERVATION_MISSING_ARCHIVE_DENIED=PASS');
+ }
  console.log('V1_V2_V3_PRESERVED_V4_RECOVERABLE_GENERATIONS_AUTO_RESERVE=PASS; actual SMTP adapter, synthetic failures, no historical overwrite');
  console.log('SUCCESSOR_REAL_HTTP_TLS_OTP_LEDGER=PASS; loopback HTTP, three separate principals; V1/V2/V3 preserved; V4 5 issues, 2 attempts, 1 confirmation and automatic reservation; real SMTP adapter with mock transport and identity; no hosted data');
  return readback;
+}
+
+export async function runReplacementOtpRegistryFixture({admin,Client,dsn,fixture=replacementArchiveFixture()}){
+ const h=x=>x.repeat(64);
+ const ca=process.env.B00106_SUCCESSOR_TEST_CA_PEM;
+ async function withRole(role,fn){
+  const u=new URL(dsn);u.username=role;
+  const client=new Client({connectionString:u.href,ssl:{ca,rejectUnauthorized:true,servername:'localhost'},connectionTimeoutMillis:5000,query_timeout:15000});
+  await client.connect();try{return await fn(client)}finally{await client.end()}
+ }
+ const previousReplacementFlag=process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED;
+ process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED='true';
+ try{
+  // The existing PG16 HTTP regression exercises the original one-shot
+  // ledger. The reviewed reissue DDL is deliberately PG17-only. Never
+  // weaken that gate or silently skip the PG17 replacement ACK case.
+  const version=Number(one(await admin.query("SELECT current_setting('server_version_num') AS version")).version);
+  const reissue=version>=170000&&version<180000;
+  assert.ok(reissue||(version>=160000&&version<170000),'EXACT_SUPPORTED_FIXTURE_PG_MAJOR_REQUIRED');
+  if(process.env.B00106_REPLACEMENT_E2E_FIXTURE==='true')assert.ok(reissue,'REPLACEMENT_ACK_REQUIRES_PG17');
+  const reissueSql=file('b00106-replacement-reissue-cstdev-review-apply.sql');
+  const inverse=file('b00106-replacement-reissue-cstdev-review-rollback.sql');
+  const reviewSql=async(sql,marker)=>{
+   await admin.query('BEGIN');
+   try{
+    await admin.query("SELECT set_config('cst.b00106_replacement_reissue_fixture',$1,true)",[marker]);
+    await admin.query(sql);await admin.query('COMMIT');
+   }catch(e){await admin.query('ROLLBACK');throw e}
+  };
+  const apply=()=>reviewSql(reissueSql,'DISPOSABLE_ONLY'),rollback=()=>reviewSql(inverse,'DISPOSABLE_ROLLBACK');
+  const checkLayout=(cooldown=false)=>withRole(READER,async c=>{await c.query('BEGIN READ ONLY');try{return await requireReplacementReissueLayout(c,{cooldown})}finally{await c.query('ROLLBACK')}});
+  const status=()=>withRole(READER,c=>readB00106ReplacementGenerationState(c,{cooldown:reissue}));
+  const prior=label=>evidenceHash('expired-reissue:'+label);
+  let oldRow;
+  if(reissue){
+   await assert.rejects(admin.query(reissueSql),/EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED/);
+   await assert.rejects(admin.query(inverse),/EXACT_EXTERNAL_CSTDEV_APPROVAL_REQUIRED/);
+   // Seed an expired historical replacement before the reviewed PG17 DDL.
+   await admin.query(`INSERT INTO ai_task_bridge.b00106_recovery_otp_issues
+    (job_id,action,historical_receipt_sha256,snapshot_sha256,candidate_sha,review_evidence_sha256,ticket_sha256,issue_nonce_sha256,owner_session_sha256,issued_at,expires_at,created_at)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,statement_timestamp()-interval '21 minutes',statement_timestamp()-interval '16 minutes',statement_timestamp()-interval '20 minutes 59 seconds')`,
+    [PARENT,REPLACEMENT_ACTION,prior('receipt'),prior('manifest'),'f'.repeat(40),prior('review'),prior('ticket'),prior('nonce'),prior('session')]);
+   oldRow=one(await admin.query("SELECT to_jsonb(i) AS row FROM ai_task_bridge.b00106_recovery_otp_issues i WHERE issue_nonce_sha256=$1",[prior('nonce')])).row;
+   await withRole(READER,async c=>{
+    await c.query('BEGIN READ ONLY');
+    try{await c.query('SELECT count(*) FROM ai_task_bridge.b00106_recovery_otp_issues');
+     await assert.rejects(apply(),e=>e.code==='55P03');
+    }finally{await c.query('ROLLBACK')}
+   });
+   await apply();
+   assert.equal(await checkLayout(),true);
+   await assert.rejects(apply(),/BASELINE_REQUIRED/);
+   await rollback();
+   await assert.rejects(checkLayout(),/LAYOUT_NOT_APPLIED/);
+   await assert.rejects(rollback(),/NEW_LAYOUT_MISMATCH/);
+   assert.deepEqual(one(await admin.query("SELECT to_jsonb(i) AS row FROM ai_task_bridge.b00106_recovery_otp_issues i WHERE issue_nonce_sha256=$1",[prior('nonce')])).row,oldRow);
+   await apply();
+   assert.equal(await checkLayout(),true);
+   console.log('REPLACEMENT_REISSUE_REVIEW_APPLY_ROLLBACK_ROUNDTRIP_PASS');
+   await admin.query('ALTER TABLE ai_task_bridge.b00106_recovery_otp_issues DISABLE TRIGGER b00106_otp_replacement_issue_guard');
+   try{await assert.rejects(checkLayout(),/LAYOUT_NOT_APPLIED/)}finally{await admin.query('ALTER TABLE ai_task_bridge.b00106_recovery_otp_issues ENABLE TRIGGER b00106_otp_replacement_issue_guard')}
+   assert.equal(await checkLayout(),true);
+   console.log('REPLACEMENT_REISSUE_EXACT_LAYOUT_AND_DRIFT_GUARD_PASS');
+   // Test-only historical second expired issue, representing the actual incident.
+   // This database is disposable; never manipulate historical production rows.
+   await admin.query('ALTER TABLE ai_task_bridge.b00106_recovery_otp_issues DISABLE TRIGGER b00106_otp_replacement_issue_guard');
+   try{
+    await admin.query(`INSERT INTO ai_task_bridge.b00106_recovery_otp_issues
+      (job_id,action,historical_receipt_sha256,snapshot_sha256,candidate_sha,review_evidence_sha256,ticket_sha256,issue_nonce_sha256,owner_session_sha256,issued_at,expires_at,created_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,statement_timestamp()-interval '42 minutes',statement_timestamp()-interval '37 minutes',statement_timestamp()-interval '41 minutes 59 seconds')`,
+      [PARENT,REPLACEMENT_ACTION,prior('receipt2'),prior('manifest2'),'e'.repeat(40),prior('review2'),prior('ticket2'),prior('nonce2'),prior('session2')]);
+   }finally{await admin.query('ALTER TABLE ai_task_bridge.b00106_recovery_otp_issues ENABLE TRIGGER b00106_otp_replacement_issue_guard')}
+   const cooldownApply=file('b00106-otp-cooldown-cstdev-review-apply.sql'),cooldownRollback=file('b00106-otp-cooldown-cstdev-review-rollback.sql');
+   const runCooldown=async sql=>{
+    await admin.query('BEGIN');
+    try{await admin.query("SET LOCAL cst.b00106_otp_cooldown_fixture='DISPOSABLE_ONLY'");await admin.query(sql);await admin.query('COMMIT');}
+    catch(e){await admin.query('ROLLBACK');throw e}
+   };
+   await assert.rejects(admin.query(cooldownApply),/EXPLICIT_REVIEW_REQUIRED/);
+   await runCooldown(cooldownApply);assert.equal(await checkLayout(true),true);
+   await assert.rejects(checkLayout(),/LAYOUT_NOT_APPLIED/);
+   await runCooldown(cooldownRollback);assert.equal(await checkLayout(),true);
+   await runCooldown(cooldownApply);assert.equal(await checkLayout(true),true);
+   const two=await status();assert.equal(two.total_issues,2);assert.equal(two.recent_issues,0);assert.equal(replacementOtpPolicy(two).mayIssue,true);
+   console.log('REPLACEMENT_COOLDOWN_TWO_EXPIRED_RECOVERED_PASS');
+
+  }else{
+   // Even the exact disposable markers must NOT permit the new DDL on PG16.
+   // Verify denial, unchanged index, missing new layout, and then preserve
+   // the historical real TLS one-shot regression below.
+   const historicalIndex=async()=>one(await admin.query("SELECT pg_get_indexdef('ai_task_bridge.b00106_otp_historical_issue_once'::regclass) AS definition")).definition;
+   const before=await historicalIndex();
+   assert.ok(before.includes('CREATE UNIQUE INDEX'));
+   await assert.rejects(admin.query(reissueSql),/EXACT_ADMIN_PG17_REQUIRED/);
+   await assert.rejects(admin.query(inverse),/EXACT_ADMIN_PG17_REQUIRED/);
+   await assert.rejects(apply(),/EXACT_ADMIN_PG17_REQUIRED/);
+   await assert.rejects(rollback(),/EXACT_ADMIN_PG17_REQUIRED/);
+   assert.equal(await historicalIndex(),before);
+   await assert.rejects(checkLayout(),/LAYOUT_NOT_APPLIED/);
+   console.log('REPLACEMENT_REISSUE_PG16_APPLY_ROLLBACK_DENIED_LEGACY_LAYOUT_PRESERVED_PASS');
+  }
+  const priorState=await status();assert.equal(priorState.total_issues,reissue?2:0);assert.equal(priorState.issues,0);assert.equal(replacementOtpPolicy(priorState).mayIssue,true);
+  const f=fixture;
+  const current=async()=>one(await admin.query('SELECT clock_timestamp() AS at')).at.toISOString();
+  const at=await current(),nowMs=Date.parse(at);
+  const reviewEvidence={headSha:f.review.candidateSha,ciHeadSha:f.review.candidateSha,
+   author:'fixture-author',reviewer:'fixture-reviewer',reviewId:'1',state:'APPROVED',ciConclusion:'success',
+   reviewedAt:new Date(nowMs-1000).toISOString()};
+  const base={scope:f.scope,archive:{...f.archive,observedAt:at},reviewEvidence,
+   exclusionSha256:f.review.exclusionSha256,dbObservedAt:at,nowMs,explicitAction:REPLACEMENT_ACTION,
+   secretBase64url:randomBytes(32).toString('base64url'),
+   user:{id:1,role:'super_admin',companyId:'default',email:'fixture-owner@example.invalid',authSource:'supabase_google_identity',
+    authSupabaseId:randomUUID(),authVerifiedAt:nowMs-1000},sessionToken:'fixture'.repeat(20),
+   env:{NODE_ENV:'development',APP_ENV:'development',SESSION_SECRET:'fixture-only-replacement-session-secret'}};
+  let otp,issueRecord,attemptRecord,deliveries=0;
+  const refresh=async()=>{const now=await current();return {...base,nowMs:Date.parse(now),dbObservedAt:now,archive:{...base.archive,observedAt:now}}};
+  const issueWithClient=async(client,record)=>{
+   const saved=await replacementWriteIssue({client,record});
+   if(saved.accepted){issueRecord=record;assert.equal((await withRole(READER,client=>replacementReadIssue({client,record}))).exactMatch,true)}
+   return saved;
+  };
+  const issuePort=record=>withRole(ISSUER,client=>issueWithClient(client,record));
+  const delivery=async message=>{deliveries++;otp=message.text.match(/\b\d{8}\b/)?.[0];return {ok:true}};
+  // The real issuer has CONNECTION LIMIT 1. Simultaneous authentication
+  // can reject both contenders before either runs SQL. Admit one TLS
+  // session first and keep it open through both competing requests. The
+  // second uses a separate session and must be denied by the connection
+  // limit; after release a fresh duplicate must be denied by the ledger.
+
+  if(reissue){
+   // Test-only clock projection: two expired tickets within the rolling
+   // window must block a new issue even at the native writer, not just UI.
+   const times=(await admin.query("SELECT issue_nonce_sha256,issued_at::text,expires_at::text,created_at::text FROM ai_task_bridge.b00106_recovery_otp_issues WHERE action=$1 ORDER BY issued_at",[REPLACEMENT_ACTION])).rows;
+   assert.equal(times.length,2);
+   try{
+    for(const [i,t] of times.entries()){
+     const age=i===0?12:6;
+     await admin.query("UPDATE ai_task_bridge.b00106_recovery_otp_issues SET issued_at=statement_timestamp()-$2::int*interval '1 minute',expires_at=statement_timestamp()-($2::int-5)*interval '1 minute',created_at=statement_timestamp()-$2::int*interval '1 minute'+interval '1 second' WHERE issue_nonce_sha256=$1",[t.issue_nonce_sha256,age]);
+    }
+    const limited=await status();assert.equal(limited.recent_issues,2);assert.equal(replacementOtpPolicy(limited).mayIssue,false);
+    await assert.rejects(replacementIssue({...await refresh(),reserveIssuePermit:issuePort,deliverOtp:delivery}),/ISSUE_RESERVATION_UNAVAILABLE|ISSUE_NOT_UNIQUELY_RESERVED/);
+    assert.equal(deliveries,0);
+   }finally{
+    for(const t of times)await admin.query("UPDATE ai_task_bridge.b00106_recovery_otp_issues SET issued_at=$2::timestamptz,expires_at=$3::timestamptz,created_at=$4::timestamptz WHERE issue_nonce_sha256=$1",[t.issue_nonce_sha256,t.issued_at,t.expires_at,t.created_at]);
+   }
+   assert.equal((await status()).recent_issues,0);
+   console.log('REPLACEMENT_COOLDOWN_NATIVE_DENIAL_AND_EXPIRY_RECOVERY_PASS');
+  }
+  const first=await refresh(),second=await refresh();
+  let contenderSqlState,contenderEntered=false;
+  const competingPort=async record=>{
+   try{return await withRole(ISSUER,client=>{contenderEntered=true;return issueWithClient(client,record)})}
+   catch(e){contenderSqlState=e.code;throw e}
+  };
+  const concurrent=await withRole(ISSUER,client=>Promise.allSettled([
+   replacementIssue({...first,reserveIssuePermit:record=>issueWithClient(client,record),deliverOtp:delivery}),
+   replacementIssue({...second,reserveIssuePermit:competingPort,deliverOtp:delivery})
+  ]));
+  // Keep strict one winner plus an exact reason for the loser. Never
+  // retry a failed/uncertain issue, relax CONNECTION LIMIT, or hide errors.
+  assert.equal(concurrent[0].status,'fulfilled',concurrent[0].status==='rejected'?String(concurrent[0].reason?.message):undefined);
+  assert.equal(concurrent[1].status,'rejected');
+  assert.equal(contenderEntered,false);
+  assert.equal(contenderSqlState,'53300');
+  assert.match(String(concurrent[1].reason?.message),/ISSUE_RESERVATION_UNAVAILABLE/);
+  const ticket=concurrent[0].value;
+  console.log('REPLACEMENT_ISSUER_CONNECTION_LIMIT_CONTENDER_DENIED_PASS');
+  console.log(reissue?'REPLACEMENT_REISSUE_CONCURRENT_ONE_WINNER_PASS':'REPLACEMENT_LEGACY_PG16_CONCURRENT_ONE_WINNER_PASS');
+  const currentState=await status();assert.equal(currentState.total_issues,reissue?3:1);assert.equal(replacementOtpPolicy(currentState).mayIssue,false);assert.equal(replacementOtpPolicy(currentState).mayConfirm,true);
+  assert.equal(ticket.action,REPLACEMENT_ACTION);assert.ok(otp);assert.equal(deliveries,1);
+  await assert.rejects(replacementIssue({...await refresh(),reserveIssuePermit:issuePort,deliverOtp:delivery}),/ISSUE_RESERVATION_UNAVAILABLE|ISSUE_NOT_UNIQUELY_RESERVED/);
+  assert.equal(deliveries,1);
+  const attemptPort=async record=>{
+   const saved=await withRole(ISSUER,client=>replacementWriteAttempt({client,record}));
+   if(saved.accepted){attemptRecord=record;assert.equal((await withRole(READER,client=>replacementReadAttempt({client,record}))).exactMatch,true)}
+   return saved;
+  };
+  const confirmInput=()=>({ticket:ticket.ticket,otp,reserveAttemptOnce:attemptPort});
+  await assert.rejects(replacementConfirm({...await refresh(),...confirmInput(),exclusionSha256:h('0')}),/TICKET_BINDING_CHANGED/);
+  const matched=await replacementConfirm({...await refresh(),...confirmInput()});
+  assert.equal(matched.ownerOtpCodeMatched,true);assert.equal(matched.grantsAck,false);
+  assert.equal(matched.consentSha256,attemptRecord.consentSha256);
+  assert.equal((await withRole(WRITER,client=>replacementWriteConfirm({client,record:attemptRecord}))).accepted,true);
+  assert.equal((await withRole(READER,client=>replacementReadConfirm({client,record:attemptRecord}))).exactMatch,true);
+  const confirmedState=await status();assert.equal(confirmedState.confirmations,1);assert.equal(replacementOtpPolicy(confirmedState).terminal,true);
+  await assert.rejects(replacementIssue({...await refresh(),reserveIssuePermit:issuePort,deliverOtp:delivery}),/ISSUE_RESERVATION_UNAVAILABLE|ISSUE_NOT_UNIQUELY_RESERVED/);assert.equal(deliveries,1);
+  await assert.rejects(replacementConfirm({...await refresh(),...confirmInput()}),/ATTEMPT_RESERVATION_UNAVAILABLE|ATTEMPT_NOT_UNIQUELY_RESERVED/);
+  assert.equal(one(await admin.query('SELECT count(*)::int AS n FROM ai_task_bridge.b00106_recovery_otp_issues WHERE action=$1',[REPLACEMENT_ACTION])).n,reissue?3:1);
+  if(reissue){
+   assert.deepEqual(one(await admin.query("SELECT to_jsonb(i) AS row FROM ai_task_bridge.b00106_recovery_otp_issues i WHERE issue_nonce_sha256=$1",[prior('nonce')])).row,oldRow);
+   await assert.rejects(rollback(),/OR_ROLLBACK_HISTORY_REQUIRED|NEW_LAYOUT_MISMATCH/);
+   assert.equal(await checkLayout(true),true);
+   console.log('REPLACEMENT_REISSUE_ROLLBACK_AFTER_NEW_HISTORY_DENIED_PASS');
+   console.log('REPLACEMENT_EXPIRED_REISSUE_HISTORY_PRESERVED_PASS');
+  }else{
+   await assert.rejects(checkLayout(),/LAYOUT_NOT_APPLIED/);
+   console.log('REPLACEMENT_LEGACY_PG16_SINGLE_ISSUE_CONFIRMED_PASS');
+  }
+  const updated=await refresh();
+  const proof=await withRole(READER,client=>readB00106ReplacementConsentFixture({client,...updated}));
+  assert.equal(proof.manifestSha256,issueRecord.snapshotSha256);assert.equal(proof.operationId,REPLACEMENT_ID);
+  assert.equal(proof.exactLedgerBinding,true);assert.equal(proof.readerPrincipalAndLedgerGrantsChecked,true);
+  assert.equal(proof.authorityAuthenticated,false);assert.equal(proof.grantsReservation,false);assert.equal(proof.grantsAck,false);
+  console.log('B00106_REPLACEMENT_REAL_TLS_OTP_LEDGER=PASS; actual committed three-role ledger; synthetic archive, identity, review and delivery; no live authority');
+  return {proof,reviewEvidence,exclusionSha256:base.exclusionSha256};
+ }finally{
+  if(previousReplacementFlag===undefined)delete process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED;
+  else process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED=previousReplacementFlag;
+ }
+
 }

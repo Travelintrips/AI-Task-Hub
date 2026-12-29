@@ -1,6 +1,8 @@
+import {REPLACEMENT_ACTION} from './b00106-replacement-generation.mjs';
 import {isB00106RecoveryLiveEnabled} from './b00106-recovery-runtime-gate.mjs';
 import {SUCCESSOR_ACTION} from './b00106-successor-reservation.mjs';
 import {isB00106SuccessorLiveEnabled} from './b00106-successor-runtime-gate.mjs';
+import {requireCurrentReplacementOtpAuthorization} from './b00106-successor-checkpoint-client.mjs';
 import {requireSuccessorDirectTls} from './b00106-successor-db-client.mjs';
 const successorFixture=()=>process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.NODE_ENV==='test'&&
  process.env.APP_ENV==='development'&&process.env.B00106_SUCCESSOR_OTP_FIXTURE_ENABLED==='true';
@@ -52,7 +54,8 @@ const identitySql=`SELECT current_user::text AS current_role,session_user::text 
  FROM pg_catalog.pg_roles r WHERE r.rolname=current_user`;
 // Only the existing explicitly gated successor test adapters may use the
 // marked disposable registry database. Even there TLS remains mandatory.
-const allowedDb=(a,successor)=>a?.db==='postgres'||successor&&successorFixture()&&
+const replacementFixture=()=>successorFixture()&&process.env.B00106_REPLACEMENT_OTP_FIXTURE_ENABLED==='true'&&process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY==='true';
+const allowedDb=(a,successor,replacement=false,liveReplacement=false)=>((!replacement||liveReplacement)&&a?.db==='postgres'&&(!liveReplacement||a.fixture==null))||!liveReplacement&&successor&&successorFixture()&&
  process.env.B00106_SUCCESSOR_DISPOSABLE_REGISTRY==='true'&&a?.db==='b00106_successor_registry_qa'&&
  a.fixture==='DISPOSABLE_REGISTRY_ONLY'&&a.local_fixture===true;
 export const B00106_V2_ACTION_ISSUE_INSERT=`INSERT INTO ${ISSUE}
@@ -72,10 +75,10 @@ const grantsSql=`SELECT c.relrowsecurity AS rls,c.relforcerowsecurity AS force_r
  has_table_privilege(current_user,c.oid,'TRUNCATE') AS can_truncate,
  has_schema_privilege(current_user,'ai_task_bridge','CREATE') AS can_create
  FROM pg_catalog.pg_class c WHERE c.oid=$1::regclass`;
-function valid(record,kind,recovery,successor=false){
+function valid(record,kind,recovery,successor=false,replacement=false){
  const fields=recovery?(kind==='issue'?B00106_RECOVERY_ISSUE_FIELDS:B00106_RECOVERY_ATTEMPT_FIELDS):
   (kind==='issue'?B00106_V2_ACTION_ISSUE_FIELDS:B00106_V2_ACTION_CONSUME_FIELDS);
- if(!exact(record,fields)||record.jobId!==BRIDGE||record.action!==(successor?SUCCESSOR_ACTION:recovery?RECOVERY_ACTION:ACTION))
+ if(!exact(record,fields)||record.jobId!==BRIDGE||record.action!==(replacement?REPLACEMENT_ACTION:successor?SUCCESSOR_ACTION:recovery?RECOVERY_ACTION:ACTION))
   fail('EXACT_ACTION_AND_FIELDS_REQUIRED');
  const hashes=kind==='issue'?fields.slice(2,-2):fields.slice(2);
  if(hashes.some(k=>k==='candidateSha'?typeof record[k]!=='string'||!/^[a-f0-9]{40}$/.test(record[k]):!hex(record[k])))fail('HASH_SHAPE_REQUIRED');
@@ -89,12 +92,21 @@ function valid(record,kind,recovery,successor=false){
  }
  return fields.map(k=>record[k]);
 }
-async function writeOnce({client,record,kind,recovery=false}={},successor=false){
+function requireReplacementRecord(authority,record){
+ const current=requireCurrentReplacementOtpAuthorization({checkpoint:authority?.checkpoint,reviewEvidence:authority?.reviewEvidence});
+ const m=current.manifest;
+ if(record?.action!==REPLACEMENT_ACTION||record.snapshotSha256!==current.manifestSha256||
+  record.historicalReceiptSha256!==m.archivedReceiptSha256||record.candidateSha!==m.candidateSha||
+  record.reviewEvidenceSha256!==m.reviewEvidenceSha256)fail('REPLACEMENT_AUTHENTICATED_MANIFEST_MISMATCH');
+}
+async function writeOnce({client,record,kind,recovery=false,authority}={},successor=false,replacement=false,liveReplacement=false){
+ if(liveReplacement)requireReplacementRecord(authority,record);
+ if(replacement&&!liveReplacement&&!replacementFixture())fail('REPLACEMENT_RUNTIME_UNMOUNTED');
  if(successor&&!successorFixture()&&!isB00106SuccessorLiveEnabled())fail('SUCCESSOR_RUNTIME_UNMOUNTED');
  // Recovery and successor have separate reviewed-image gates.
  if(recovery&&!(successor?isB00106SuccessorLiveEnabled():isB00106RecoveryLiveEnabled())&&!(process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'))
   fail('RECOVERY_RUNTIME_NOT_ENABLED');
- const fields=valid(record,kind,recovery,successor);
+ const fields=valid(record,kind,recovery,successor,replacement);
  if(!client||typeof client.query!=='function')fail('DEDICATED_CLIENT_REQUIRED');
  let started=false,commitStarted=false,committed=false;
  try{
@@ -104,7 +116,7 @@ async function writeOnce({client,record,kind,recovery=false}={},successor=false)
   const expectedRole=recovery&&kind==='confirm'?RECOVERY_CONFIRM_WRITER:ISSUER;
   if(successor&&!successorFixture())requireSuccessorDirectTls(client,expectedRole);
   if(auth?.rowCount!==1||a?.current_role!==expectedRole||a.login_role!==expectedRole||
-     !allowedDb(a,successor)||a.isolation!=='serializable'||a.readonly!=='off'||
+     !allowedDb(a,successor,replacement,liveReplacement)||a.isolation!=='serializable'||a.readonly!=='off'||
      a.tls!==true||a.rolcanlogin!==true||a.rolconnlimit!==(recovery&&kind==='confirm'?2:1)||
      a.rolsuper!==false||a.rolbypassrls!==false||a.rolinherit!==false)
    fail('EXACT_DIRECT_TLS_ISSUER_REQUIRED');
@@ -144,11 +156,13 @@ export const consumeB00106RecoveryAttemptOnce=input=>writeOnce({...input,kind:'c
 // proves persistence, NOT that an OTP was correct or Owner approved.
 const RECOVERY_READER='ai_task_b00106_owner_approval_reader_dev';
 const snake=k=>k.replace(/[A-Z]/g,c=>'_'+c.toLowerCase());
-async function readRecoveryRecord({client,record,kind}={},successor=false){
+async function readRecoveryRecord({client,record,kind,authority}={},successor=false,replacement=false,liveReplacement=false){
+ if(liveReplacement)requireReplacementRecord(authority,record);
+ if(replacement&&!liveReplacement&&!replacementFixture())fail('REPLACEMENT_RUNTIME_UNMOUNTED');
  if(successor&&!successorFixture()&&!isB00106SuccessorLiveEnabled())fail('SUCCESSOR_RUNTIME_UNMOUNTED');
  if(!(successor?isB00106SuccessorLiveEnabled():isB00106RecoveryLiveEnabled())&&!(process.env.NODE_TEST_CONTEXT==='child-v8'&&process.env.NODE_ENV==='test'&&process.env.APP_ENV==='development'))
   fail('RECOVERY_RUNTIME_NOT_ENABLED');
- const values=valid(record,kind,true,successor);
+ const values=valid(record,kind,true,successor,replacement);
  const fields=kind==='issue'?B00106_RECOVERY_ISSUE_FIELDS:B00106_RECOVERY_ATTEMPT_FIELDS;
  const table=recoveryTable(kind);
  if(!client||typeof client.query!=='function')fail('DEDICATED_READER_REQUIRED');
@@ -158,7 +172,7 @@ async function readRecoveryRecord({client,record,kind}={},successor=false){
   const auth=await client.query(identitySql),a=auth?.rows?.[0];
   if(successor&&!successorFixture())requireSuccessorDirectTls(client,RECOVERY_READER);
   if(auth?.rowCount!==1||a?.current_role!==RECOVERY_READER||a.login_role!==RECOVERY_READER||
-    !allowedDb(a,successor)||a.isolation!=='repeatable read'||a.readonly!=='on'||
+    !allowedDb(a,successor,replacement,liveReplacement)||a.isolation!=='repeatable read'||a.readonly!=='on'||
     a.tls!==true||a.rolcanlogin!==true||a.rolconnlimit!==1||
     a.rolsuper!==false||a.rolbypassrls!==false||a.rolinherit!==false)
    fail('EXACT_DIRECT_TLS_READER_REQUIRED');
@@ -169,7 +183,7 @@ async function readRecoveryRecord({client,record,kind}={},successor=false){
    fail('READ_ONLY_FORCE_RLS_REQUIRED');
   const query='SELECT '+fields.map(snake).join(',')+' FROM '+table+
     ' WHERE job_id=$1::uuid AND action=$2::text'+(successor?' AND issue_nonce_sha256=$3::text':'')+' LIMIT 2';
-  const found=await client.query(query,[BRIDGE,successor?SUCCESSOR_ACTION:RECOVERY_ACTION,...(successor?[record.issueNonceSha256]:[])]),r=found?.rows?.[0];
+  const found=await client.query(query,[BRIDGE,replacement?REPLACEMENT_ACTION:successor?SUCCESSOR_ACTION:RECOVERY_ACTION,...(successor?[record.issueNonceSha256]:[])]),r=found?.rows?.[0];
   if(found?.rowCount!==1||found.rows.length!==1||!exact(r,fields.map(snake)))
    fail('EXACT_RECOVERY_READBACK_REQUIRED');
   for(let i=0;i<fields.length;i++){
@@ -208,3 +222,21 @@ export const recordB00106SuccessorConfirmationFixture=fixtureAdapter(recordB0010
 export const readB00106SuccessorIssueFixture=fixtureAdapter(readB00106SuccessorIssue);
 export const readB00106SuccessorAttemptFixture=fixtureAdapter(readB00106SuccessorAttempt);
 export const readB00106SuccessorConfirmationFixture=fixtureAdapter(readB00106SuccessorConfirmation);
+
+// Replacement adapters cannot reach postgres, even when test flags are set.
+export const reserveB00106ReplacementIssueFixture=input=>writeOnce({...input,kind:'issue',recovery:true},true,true);
+export const consumeB00106ReplacementAttemptFixture=input=>writeOnce({...input,kind:'consume',recovery:true},true,true);
+export const recordB00106ReplacementConfirmationFixture=input=>writeOnce({...input,kind:'confirm',recovery:true},true,true);
+export const readB00106ReplacementIssueFixture=input=>readRecoveryRecord({...input,kind:'issue'},true,true);
+export const readB00106ReplacementAttemptFixture=input=>readRecoveryRecord({...input,kind:'consume'},true,true);
+export const readB00106ReplacementConfirmationFixture=input=>readRecoveryRecord({...input,kind:'confirm'},true,true);
+
+// Operational replacement ledger adapters reuse the three existing roles and
+// serializable INSERT/read-only exact-readback transactions. They cannot be
+// admitted by fixture flags or a caller-authored authority shape.
+export const reserveB00106ReplacementIssueOnce=input=>writeOnce({...input,kind:'issue',recovery:true},true,true,true);
+export const consumeB00106ReplacementAttemptOnce=input=>writeOnce({...input,kind:'consume',recovery:true},true,true,true);
+export const recordB00106ReplacementConfirmation=input=>writeOnce({...input,kind:'confirm',recovery:true},true,true,true);
+export const readB00106ReplacementIssue=input=>readRecoveryRecord({...input,kind:'issue'},true,true,true);
+export const readB00106ReplacementAttempt=input=>readRecoveryRecord({...input,kind:'consume'},true,true,true);
+export const readB00106ReplacementConfirmation=input=>readRecoveryRecord({...input,kind:'confirm'},true,true,true);

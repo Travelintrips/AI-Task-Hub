@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import "./ai-job-wa-delivery-status.test.mjs";
 import { build } from "esbuild";
 import { readFile, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
@@ -194,8 +195,23 @@ try {
     "Deployment must reject mismatches and invalid ACKs without blocking on unrelated stale work");
   assert.ok(deployWorkflow.includes('REMOTE_ROOT="${APP_ROOT:-/root/apps/ai-task/production}"'),
     "Production deployment must default to the canonical absolute application root");
-  assert.ok(deployWorkflow.includes('REMOTE_ROOT="${APP_ROOT:-/root/apps/ai-task/development}"'),
-    "Development deployment must default to the canonical absolute application root");
+  // CI no longer performs the DEV deployment. Assert the canonical root
+  // on the official host custodian entrypoint and retain the request boundary.
+  const hostDeployScript = await readFile(
+    path.join(projectDir, "deploy/hostinger/deploy.sh"), "utf8",
+  );
+  const devEntry = hostDeployScript.split("  development)\n")[1]?.split("    ;;")[0];
+  assert.ok(devEntry?.includes('DEFAULT_APP_ROOT="/root/apps/ai-task/development"'),
+    "Development custodian deployment must default to the canonical absolute application root");
+  const requestJob = deployWorkflow.split("\n  request-development-release:\n")[1]
+    ?.split("\n  # Manual transport diagnostic")[0];
+  assert.ok(requestJob?.includes("permissions: {}") &&
+    requestJob.includes("CST_DEV_RELEASE_REQUEST_ONLY") &&
+    !requestJob.includes("REMOTE_ROOT") &&
+    !requestJob.includes("HOSTINGER_SSH_KEY"),
+    "DEV CI must only request release, not use a remote root or SSH credential");
+  assert.ok(!deployWorkflow.includes("\n  deploy-development:\n"),
+    "Legacy remote root DEV deploy job must stay absent");
   assert.equal(deployWorkflow.includes('\\$HOME/apps/ai-task/'), false,
     "Deployment defaults must not create a literal $HOME directory on the VPS");
 

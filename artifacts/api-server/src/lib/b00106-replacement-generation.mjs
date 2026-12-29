@@ -8,7 +8,8 @@ export const REPLACEMENT_ID='6e65c1b6-1881-4d1d-9804-ad9a188bfe0a';
 export const REPLACEMENT_KEY='b00106-successor-replacement-v1:'+REPLACEMENT_ARCHIVED_ID;
 export const REPLACEMENT_EVENT_ID='b00106-successor-replacement-reserved-v1:'+REPLACEMENT_ARCHIVED_ID;
 export const REPLACEMENT_ACTION='APPROVE_EXACT_CST_DEV_B00106_REPLACEMENT_RESERVATION_V1';
-const SCOPE_SHA='0fbad5d3efe7ffdf9f7b20f193b6682271fb6a9fbae33a47ea9101c4fc501aae';
+export const REPLACEMENT_SCOPE_SHA256='0fbad5d3efe7ffdf9f7b20f193b6682271fb6a9fbae33a47ea9101c4fc501aae';
+const SCOPE_SHA=REPLACEMENT_SCOPE_SHA256;
 const POLICY_SHA='50f9fe1e1d07bd4e6cb2b600b6a9382e8d2fda8f07d71af3694f9b9a1c4d3162';
 const BASE_SHA='65ffdc029a5f9f4b84eca7759408108943b9f371';
 const ARCHIVE_KIND='B00106_ARCHIVED_INITIAL_ADMIN_DISPOSITION';
@@ -139,3 +140,4 @@ export function buildReplacementGenerationProposal({scope,archive,review}={}){
   authorityAuthenticated:false,independentDbAuthenticated:false,releaseDecision:'NO_GO',
   grantsReservation:false,grantsClaim:false,grantsExecution:false,grantsResult:false,grantsAck:false});
 }
+

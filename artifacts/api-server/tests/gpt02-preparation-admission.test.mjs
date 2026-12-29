@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {
   assessGpt02PreparationAdmission as assess,
   assessGpt02HistoricalInstructionRepair as repair,
+  assessGpt02Task200FormatRepair as formatRepair,
 } from '../src/lib/gpt02-preparation-admission.mjs';
 
 const task={
@@ -206,4 +207,87 @@ test('audited replacement preserves Google subject without inserting it into int
   assert.doesNotMatch(section,/userId:req\.user!\.id/);
   assert.match(section,/operatorApprovalGranted:false/);
   assert.match(section,/dispatchPermitted:false/);
+});
+
+// Regression for the exact non-secret DEV Task #200 instruction observed on the board.
+const task200Description="Selesaikan DS-PCHP-004 melalui AI Task DEV existing.\n\nTujuan: integrasi otomatis DeepSeek sebagai programmer, OpenClaw sebagai koordinator, Ollama Qwen3 1.7B PCHP sebagai executor lokal, dan ChatGPT sebagai reviewer independen.\n\nChecklist:\n1. Registrasi job dan penetapan PIC melalui AI Task DEV.\n2. Verifikasi pembatasan akses browser khusus DeepSeek.\n3. OpenClaw menerima dan mengoordinasikan job resmi.\n4. DeepSeek menghasilkan kode sesuai job.\n5. Ollama menjalankan pengujian terisolasi tanpa API berbayar.\n6. ChatGPT melakukan review independen.\n7. Rekonsiliasi seluruh bukti menggunakan identitas job yang sama.\n8. Verifikasi Final ACK resmi AI Task.\n\nPertahankan bukti DS-PCHP-001, 002 dan 003 yang sudah PASS. Jangan mengulang pengujian tersebut.\n\nBatasan: khusus DEV dan PCHP. Tanpa perubahan PROD, DELL, model default, database aktif secara langsung, atau fungsi yang sudah PASS.\n\nKriteria selesai: E2E PASS, keputusan reviewer terverifikasi dan Final ACK resmi tercatat pada job yang sama.";
+
+const task200={...task,id:200,title:'DS-PCHP-004 — Integrasi Otomatis DeepSeek, OpenClaw dan Ollama',description:task200Description};
+const task200Payload={...payload,taskId:200};
+const task200Facts={...good,task:task200,audit:{...audit,after:JSON.stringify(task200Payload)}};
+test('Task #200 original format is rejected; the exact scoped correction preserves every non-LF character',()=>{
+  assert.equal(task200Description.length,1000);
+  assert.equal((task200Description.match(/\n/g)||[]).length,18);
+  assert.equal(assess(task200Facts).reason,'FRESH_TASK_INSTRUCTION_REQUIRED');
+  const corrected=formatRepair(task200Facts);
+  assert.equal(corrected.eligible,true);
+  assert.equal(corrected.taskId,200);
+  assert.equal(corrected.title,task200.title);
+  assert.equal(corrected.description,task200Description.replace(/\n/g,' '));
+  assert.equal(corrected.dispatchPermitted,false);
+  assert.equal(corrected.operatorApprovalGranted,false);
+  const updated={...task200Facts,task:{...task200,description:corrected.description}};
+  const admitted=assess(updated);
+  assert.equal(admitted.eligible,true);
+  assert.equal(admitted.dispatchPermitted,false);
+  assert.equal(admitted.operatorApprovalGranted,false);
+  assert.equal(formatRepair(updated).eligible,false,'a repeat correction must be inert');
+});
+test('Task #200 cannot broaden scope, change original instruction, or replay another task',()=>{
+  for(const patch of [
+    {title:'Different title'}, {description:task200Description+' '},
+    {description:task200Description.replace('PCHP','DELL')},
+    {description:task200Description.replace('\n','\t')},
+    {description:task200Description.replace('\n','\r\n')},
+    {description:'AI Core bridge command 057d9f3d'},
+    {status:'completed'}, {source:'whatsapp'}, {companyId:'other'},
+  ]) {
+    const denied=formatRepair({...task200Facts,task:{...task200,...patch}});
+    assert.equal(denied.eligible,false);
+    assert.equal(denied.dispatchPermitted,false);
+  }
+  const other={...task200Facts,task:{...task200,id:201},audit:{...audit,after:JSON.stringify({...task200Payload,taskId:201})}};
+  assert.equal(formatRepair(other).reason,'TASK200_ORIGINAL_INSTRUCTION_NOT_VERIFIED');
+  assert.equal(repair(task200Facts).eligible,false,'format and historical replacement are distinct');
+});
+test('Task #200 reuses existing guard for actor, audited PIC, tenant and no previous execution',()=>{
+  for(const patch of [
+    {actor:null},{actor:{...actor,role:'user'}},{actor:{...actor,id:'different'}},
+    {companyId:'other'},{member:{...member,isActive:false}},{existingExecutionCount:1},
+    {audit:null},{audit:{...audit,after:JSON.stringify({...task200Payload,operatorApprovalGranted:true})}},
+  ]) {
+    const denied=formatRepair({...task200Facts,...patch});
+    assert.equal(denied.eligible,false);
+    assert.equal(denied.dispatchPermitted,false);
+    assert.equal(denied.operatorApprovalGranted,false);
+  }
+});
+test('new Task #200 POST is explicitly authorized, narrow, audited and never prepares or dispatches',async()=>{
+  const route=await readFile(new URL('../src/routes/gpt02-preparation.ts',import.meta.url),'utf8');
+  const scoped=route.slice(route.indexOf('router.post("/ai-tasks/:id/gpt02-normalize-task200-format"'));
+  for(const required of [
+    'requireAuth','process.env.NODE_ENV!=="development"','process.env.APP_ENV!=="development"',
+    'req.user?.role!=="super_admin"','hasRecentVerifiedGpt02DevGoogleOperator(req.user)',
+    'SAME_ORIGIN_REQUIRED','normalize-task200-format','normalizeTask200Format!==true',
+    'Object.keys(req.body).length!==1','taskId!==200','companyId!=="default"',
+    'pg_advisory_xact_lock','assessGpt02Task200FormatRepair',
+    '.set({description:accepted.description})','eq(aiTasksTable.description,task.description',
+    'eq(aiTasksTable.source,"manual")','eq(aiTasksTable.assignedTo,task.assignedTo!',
+    'tx.insert(auditLogsTable)','gpt02_task200_instruction_format_normalized',
+    'operatorApprovalGranted:false','dispatchPermitted:false','commandDispatched:false',
+  ]) assert.ok(scoped.includes(required),required);
+  for(const forbidden of ['.prepare(', 'createCoreTaskPreparer(', 'submitAiTaskCommand(', 'submitAiTaskChatGptCommand(', 'executeWorker(', '.set({title:'])
+    assert.ok(!scoped.includes(forbidden),forbidden);
+});
+test('Task #200 format edit UI requires server readiness and explicit confirmation, no dispatch call',async()=>{
+  const ui=await readFile(new URL('../../ai-task-center/src/pages/ai-task-detail.tsx',import.meta.url),'utf8');
+  const at=ui.indexOf('Koreksi format instruksi #200 (tanpa dispatch)');
+  const start=ui.lastIndexOf('{task.id===200',at);
+  assert.ok(start>0&&at>start);
+  const scoped=ui.slice(start,at);
+  for(const required of ['gpt02PicAudit?.auditMatchesCurrent','!executionData?.execution',
+    'task200FormatRepairAvailable===true','window.confirm(','gpt02Task200FormatRepairMutation.mutate()'])
+    assert.ok(scoped.includes(required),required);
+  assert.ok(!scoped.includes('startExecutionMutation'));
+  assert.ok(ui.includes('normalizeTask200Format:true'));
 });

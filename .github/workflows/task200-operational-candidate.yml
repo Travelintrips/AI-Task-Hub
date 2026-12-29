@@ -1,0 +1,72 @@
+name: Task200 Operational Candidate
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'scripts/dev/gpt02-reusable-preparer/operational/**'
+      - 'scripts/dev/gpt02-task200-exact-preparer-wrapper*'
+      - 'scripts/dev/gpt02-task200-preparer-live-rollback.candidate.sql'
+      - 'supabase/migrations/20261225104435_task200_cst_dev_runtime_foundation.sql'
+      - 'supabase/migrations/20261225132118_task200_hosted_cst_dev_runtime.sql'
+      - 'deploy/hostinger/task200-cst-dev-hosted-rollback.sql.candidate'
+      - 'scripts/dev/gpt02-task200-hosted-migration-contract.test.mjs'
+      - 'scripts/dev/gpt02-reusable-preparer/decision/test_hosted_migration_isolated.py'
+      - 'deploy/hostinger/task200-cst-dev-rollback.sql.candidate'
+      - 'scripts/dev/gpt02-task200-cst-dev-migration-contract.test.mjs'
+      - 'scripts/dev/gpt02-task200-cst-dev-runtime-safety.test.mjs'
+      - 'scripts/dev/gpt02-task200-systemd-unit-alignment.test.mjs'
+      - 'deploy/hostinger/task200-gpt02-prepare-*.service.candidate'
+      - 'deploy/hostinger/task200-gpt02-prepare-*.socket.candidate'
+      - 'scripts/dev/gpt02-reusable-preparer/contract.d.mts'
+      - 'scripts/dev/gpt02-task200-orchestration-types.test.mjs'
+      - 'artifacts/api-server/src/routes/gpt02-preparation.ts'
+      - 'artifacts/api-server/src/routes/gpt02-operational-decision.ts'
+      - 'scripts/dev/gpt02-task200-owner-grant-orchestration.test.mjs'
+      - 'artifacts/ai-task-center/src/pages/gpt02-task200-owner-preview.tsx'
+      - 'artifacts/ai-task-center/src/pages/ai-task-detail.tsx'
+      - 'artifacts/ai-task-center/src/App.tsx'
+      - 'scripts/dev/gpt02-task200-owner-preview.test.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  task200-source-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify exact Task200 prepare-only wrapper and evidence-preserving rollback contract
+        run: node --test scripts/dev/gpt02-reusable-preparer/operational/task200-preparation.test.mjs
+      - name: Verify fixed Task200 RPC role boundary and default-off behavior
+        run: |
+          node --test scripts/dev/gpt02-reusable-preparer/operational/rpc-client.test.mjs
+          python3 -B scripts/dev/gpt02-reusable-preparer/operational/rpc-server.test.py
+      - name: Verify Task200 RPC default-off and role boundary contracts
+        run: |
+          node --test scripts/dev/gpt02-reusable-preparer/operational/rpc-client.test.mjs
+          python3 -B scripts/dev/gpt02-reusable-preparer/operational/rpc-server.test.py
+      - name: Verify Task200 Owner preview route and read-only UI contract
+        run: node --test scripts/dev/gpt02-task200-owner-preview.test.mjs
+      - name: Verify Task200 Owner-to-Grant orchestration contract
+        run: node --test scripts/dev/gpt02-task200-owner-grant-orchestration.test.mjs
+      - name: Verify synthetic Owner revocation and exact-claims binding
+        run: node --test scripts/dev/gpt02-reusable-preparer/operational/operational-flow.test.mjs
+      - name: Verify KMS X.509 custody adapter and Ed25519 signature integrity
+        run: node --test scripts/dev/gpt02-reusable-preparer/operational/kms-custody.test.mjs
+      - name: Verify exact Task200 prepare-only wrapper source contract
+        run: node --test scripts/dev/gpt02-task200-exact-preparer-wrapper.test.mjs
+      - name: Verify Task200 strict ESM type declarations
+        run: node --test scripts/dev/gpt02-task200-orchestration-types.test.mjs
+      - name: Verify hosted CST-DEV Task200 migration and rollback contract
+        run: node --test scripts/dev/gpt02-task200-hosted-migration-contract.test.mjs
+      - name: Verify hosted migration on disposable PostgreSQL 17
+        run: python3 -B scripts/dev/gpt02-reusable-preparer/decision/test_hosted_migration_isolated.py
+      - name: Verify Task200 systemd unit and credential-directory alignment
+        run: node --test scripts/dev/gpt02-task200-systemd-unit-alignment.test.mjs
+      - name: Verify CST-DEV migration and evidence-preserving rollback
+        run: |
+          node --test scripts/dev/gpt02-task200-cst-dev-migration-contract.test.mjs
+          node --test scripts/dev/gpt02-task200-cst-dev-runtime-safety.test.mjs

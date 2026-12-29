@@ -145,7 +145,7 @@ export default function FleetDashboardPage() {
       toast({ title: "Risk scores diperbarui" });
       qc.invalidateQueries({ queryKey: ["fleet-risk-scores"] });
     },
-    onError: () => toast({ title: "Gagal refresh risk", variant: "destructive" }),
+    onError: () => toast({ title: "Gagal memperbarui risiko", variant: "destructive" }),
   });
 
   const sendReport = useMutation({
@@ -171,14 +171,14 @@ export default function FleetDashboardPage() {
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <Truck className="h-6 w-6 text-blue-600" />
-            Fleet Dashboard
+            Dasbor Armada
           </h1>
           <p className="text-muted-foreground text-sm mt-1">Mission Control — Armada, Risiko & Biaya</p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={() => refreshRisk.mutate()} disabled={refreshRisk.isPending}>
             <RefreshCw className={`h-4 w-4 mr-1 ${refreshRisk.isPending ? "animate-spin" : ""}`} />
-            Refresh Risk
+            Perbarui Risiko
           </Button>
           <Button size="sm" onClick={() => sendReport.mutate("daily_fleet_summary")} disabled={sendReport.isPending}>
             <Send className="h-4 w-4 mr-1" />
@@ -229,7 +229,7 @@ export default function FleetDashboardPage() {
             {risks.isLoading && <div className="text-sm text-muted-foreground">Memuat...</div>}
             {!risks.isLoading && riskData.length === 0 && (
               <div className="text-sm text-muted-foreground text-center py-4">
-                Belum ada data risiko. Klik "Refresh Risk" untuk menghitung.
+                Belum ada data risiko. Klik "Perbarui Risiko" untuk menghitung.
               </div>
             )}
             {riskData.slice(0, 8).map((r) => (
@@ -305,7 +305,7 @@ export default function FleetDashboardPage() {
           <CardHeader className="flex flex-row items-center justify-between pb-3">
             <CardTitle className="text-base flex items-center gap-2">
               <BarChart2 className="h-4 w-4 text-purple-500" />
-              Cost per KM — Tren Bulanan
+              Biaya per Kilometer — Tren Bulanan
             </CardTitle>
             <Link href="/fleet/cost">
               <Button variant="ghost" size="sm" className="text-xs">
@@ -344,7 +344,7 @@ export default function FleetDashboardPage() {
           <CardHeader className="flex flex-row items-center justify-between pb-3">
             <CardTitle className="text-base flex items-center gap-2">
               <User className="h-4 w-4 text-blue-500" />
-              Driver Leaderboard
+              Peringkat Pengemudi
             </CardTitle>
             <Link href="/fleet/drivers">
               <Button variant="ghost" size="sm" className="text-xs">
@@ -386,9 +386,9 @@ export default function FleetDashboardPage() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {[
               { type: "daily_fleet_summary", label: "Ringkasan Harian", icon: Activity },
-              { type: "critical_alert", label: "Critical Alert", icon: AlertTriangle },
+              { type: "critical_alert", label: "Peringatan Kritis", icon: AlertTriangle },
               { type: "weekly_performance", label: "Performa Mingguan", icon: TrendingUp },
-              { type: "maintenance_approval", label: "Approval Servis", icon: Wrench },
+              { type: "maintenance_approval", label: "Persetujuan Servis", icon: Wrench },
             ].map((btn) => (
               <Button
                 key={btn.type}

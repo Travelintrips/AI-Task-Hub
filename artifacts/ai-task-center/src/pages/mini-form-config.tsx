@@ -239,7 +239,7 @@ export default function MiniFormConfigPage() {
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
             <Settings className="w-6 h-6 text-blue-600" />
-            Mini Form Config
+            Pengaturan Formulir
           </h1>
           <p className="text-muted-foreground text-sm mt-0.5">
             Atur mode pengumpulan data tiap intent (Percakapan AI / Mini Form / Hybrid)

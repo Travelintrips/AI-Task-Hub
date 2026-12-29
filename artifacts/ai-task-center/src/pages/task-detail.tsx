@@ -313,7 +313,7 @@ function AiSummaryCard({ taskId }: { taskId: number }) {
             className="border-blue-300 text-blue-700 hover:bg-blue-100 hover:text-blue-800 gap-1.5"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${generateSummary.isPending ? "animate-spin" : ""}`} />
-            {generateSummary.isPending ? "Menganalisis..." : result ? "Perbarui" : "Generate Ringkasan"}
+            {generateSummary.isPending ? "Menganalisis..." : result ? "Perbarui" : "Buat Ringkasan"}
           </Button>
         </div>
       </CardHeader>
@@ -328,7 +328,7 @@ function AiSummaryCard({ taskId }: { taskId: number }) {
 
         {!generateSummary.isPending && !result && (
           <p className="text-sm text-blue-600/70 italic">
-            Klik "Generate Ringkasan" untuk membuat analisis operasional AI dari task ini.
+            Klik "Buat Ringkasan" untuk membuat analisis operasional AI dari task ini.
           </p>
         )}
 
@@ -523,10 +523,10 @@ export default function TaskDetail() {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="pending">Pending</SelectItem>
-                        <SelectItem value="in_progress">In Progress</SelectItem>
-                        <SelectItem value="completed">Completed</SelectItem>
-                        <SelectItem value="cancelled">Cancelled</SelectItem>
+                        <SelectItem value="pending">Menunggu</SelectItem>
+                        <SelectItem value="in_progress">Sedang dikerjakan</SelectItem>
+                        <SelectItem value="completed">Selesai</SelectItem>
+                        <SelectItem value="cancelled">Dibatalkan</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
