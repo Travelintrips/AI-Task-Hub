@@ -173,14 +173,15 @@ class OwnerHostExecutorTests(unittest.TestCase):
         git("worktree", "add", "-b", "pilot", str(target), "main")
         head = subprocess.run(["git","-C",str(target),"rev-parse","HEAD"],check=True,
                               stdout=subprocess.PIPE,text=True).stdout.strip()
-        subprocess.run(["git","-C",str(repo),"worktree","remove",str(target)],
+        subprocess.run(["git","-C",str(repo),"worktree","remove","--",str(target)],
                        check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         self.assertFalse(target.exists())
         branch = subprocess.run(["git","-C",str(repo),"rev-parse","refs/heads/pilot"],
                                 check=True,stdout=subprocess.PIPE,text=True).stdout.strip()
         self.assertEqual(branch, head)
-        self.assertIn(str(target), subprocess.run(["git","-C",str(repo),"worktree","list","--porcelain"],
-                      check=True,stdout=subprocess.PIPE,text=True).stdout if False else "")
+        listing = subprocess.run(["git","-C",str(repo),"worktree","list","--porcelain"],
+                                 check=True,stdout=subprocess.PIPE,text=True).stdout
+        self.assertNotIn("worktree " + str(target), listing)
 
     def test_owner_verifier_must_not_claim_prior_mutation_or_delete_authority(self):
         unsafe = dict(self.verified, resourceOperations=1, deletionEnabled=True)
