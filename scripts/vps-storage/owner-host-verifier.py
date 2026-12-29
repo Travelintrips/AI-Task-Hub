@@ -82,7 +82,7 @@ def verify_owner_confirmation(request, connect_db, *, now=None,
                               dsn_file=DSN_FILE, ca_file=CA_FILE,
                               inventory_file=INVENTORY_FILE,
                               inventory_module="/usr/local/lib/cst-dev-vps-storage/inventory.py",
-                              fingerprint_fn=None):
+                              fingerprint_fn=None, expected_uid=0):
     if not isinstance(request, dict) or set(request) != REQUEST_KEYS:
         raise ValueError("confirmation request schema invalid")
     if (request["environment"] != "CST-DEV" or request["category"] != "dev-artifacts"
@@ -98,7 +98,7 @@ def verify_owner_confirmation(request, connect_db, *, now=None,
             raise ValueError("confirmation identifier invalid")
     now = now or datetime.now(timezone.utc)
 
-    inventory = json.loads(_read_root_file(inventory_file).decode("utf-8"))
+    inventory = json.loads(_read_root_file(inventory_file, expected_uid=expected_uid).decode("utf-8"))
     generated = datetime.fromisoformat(inventory["generatedAt"].replace("Z", "+00:00"))
     if (inventory.get("readOnly") is not True or request["inventoryGeneratedAt"] != inventory["generatedAt"]
             or generated.tzinfo is None or (now - generated).total_seconds() > 3 * 60 * 60
@@ -119,8 +119,8 @@ def verify_owner_confirmation(request, connect_db, *, now=None,
     if digest != request["previewDigest"]:
         raise ValueError("Owner preview digest mismatch")
 
-    dsn = _read_root_file(dsn_file, allowed_modes=(0o400, 0o440, 0o600, 0o640), limit=2048).decode().strip()
-    ca = _read_root_file(ca_file, allowed_modes=(0o400, 0o440, 0o600, 0o640), limit=65536)
+    dsn = _read_root_file(dsn_file, expected_uid=expected_uid, allowed_modes=(0o400, 0o440, 0o600, 0o640), limit=2048).decode().strip()
+    ca = _read_root_file(ca_file, expected_uid=expected_uid, allowed_modes=(0o400, 0o440, 0o600, 0o640), limit=65536)
     conn = connect_db(dsn, ca.decode("utf-8"))
     try:
         with conn.cursor() as cur:
