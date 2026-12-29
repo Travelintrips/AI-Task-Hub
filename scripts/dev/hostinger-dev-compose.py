@@ -1411,7 +1411,8 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
                 and re.fullmatch(r"[a-f0-9]{64}", prior[field]),
                 "HOLD_LEGACY_AUTHORITY_TRANSITION")
         transition_stamp = verify_legacy_replacement_exclusion_backup(prior[field])
-    allowed_shapes = (keys, keys | {VPS_FIELD}, keys | {VPS_FIELD,VPS_OWNER_FIELD}, keys | {"job08Activation"},
+    allowed_shapes = (keys, keys | {VPS_FIELD}, keys | {VPS_FIELD,VPS_OWNER_FIELD},
+                      keys | {VPS_FIELD,VPS_OWNER_FIELD,VPS_OWNER_VERIFIER_FIELD}, keys | {"job08Activation"},
                       keys | {"b00106RefreshActivation"},
                       keys | {"b00106RefreshActivation", "b00106ConsumedContinuation"},
                       keys | {"b00106DisableOnly"},
@@ -1441,6 +1442,10 @@ def hold_manifest(expected, authority, allow_legacy_replacement_exclusion=False)
                 and spec.get("keyId")==VPS_OWNER_KEY_ID and spec.get("fingerprintSha256")==VPS_OWNER_FINGERPRINT
                 and isinstance(spec.get("trustConfigSha256"),str) and re.fullmatch(r"[a-f0-9]{64}",spec["trustConfigSha256"])
                 and spec.get("grantsDeletion") is False,"VPS_OWNER_MANIFEST")
+    require(VPS_OWNER_VERIFIER_FIELD not in data or VPS_OWNER_FIELD in data,
+            "VPS_OWNER_VERIFIER_REQUIRES_OWNER_APPROVAL")
+    if VPS_OWNER_VERIFIER_FIELD in data:
+        validate_vps_owner_verifier_manifest(data[VPS_OWNER_VERIFIER_FIELD])
     if "b00106Generation3Runtime" in data:
         validate_g3_runtime_manifest(data["b00106Generation3Runtime"],data)
     if "b00106Generation3Observe" in data:
@@ -1604,8 +1609,11 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     old_vps = None
     new_vps = manifest.get(VPS_FIELD)
     new_vps_owner = manifest.get(VPS_OWNER_FIELD)
+    new_vps_owner_verifier = manifest.get(VPS_OWNER_VERIFIER_FIELD)
     require(new_vps is None or held, "VPS_PRIOR_HOLD_REQUIRED")
     require(new_vps_owner is None or (held and new_vps is not None), "VPS_OWNER_PRIOR_HOLD_REQUIRED")
+    require(new_vps_owner_verifier is None or (held and new_vps is not None and new_vps_owner is not None),
+            "VPS_OWNER_VERIFIER_PRIOR_HOLD_REQUIRED")
     new_g3_runtime = manifest.get("b00106Generation3Runtime")
     new_g3 = manifest.get("b00106Generation3Observe")
     old_authority_transition_stamp = None
@@ -1645,7 +1653,8 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
         old_g3_runtime = old_manifest.get("b00106Generation3Runtime")
         old_vps = old_manifest.get(VPS_FIELD)
         old_vps_owner = old_manifest.get(VPS_OWNER_FIELD)
-        if old_vps is not None or new_vps is not None or old_vps_owner is not None or new_vps_owner is not None:
+        old_vps_owner_verifier = old_manifest.get(VPS_OWNER_VERIFIER_FIELD)
+        if old_vps is not None or new_vps is not None or old_vps_owner is not None or new_vps_owner is not None or old_vps_owner_verifier is not None or new_vps_owner_verifier is not None:
             require(all(x is None for x in (old_spec,old_b00106,old_g3,old_g3_runtime,
                     old_manifest.get("b00106DisableOnly"),new_spec,new_b00106,new_g3,new_g3_runtime,new_disable,continuation)),
                     "VPS_EXCLUSIVE_HOLD_LANE")
@@ -1654,7 +1663,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
             require(old_vps_owner is None or new_vps_owner is None or old_vps_owner == new_vps_owner,
                     "VPS_OWNER_TRUST_CHANGE_REQUIRES_NEW_LANE")
         vps_scope(before,old,old_vps)
-        vps_owner_scope(before,old,old_vps_owner)
+        vps_owner_scope(before,old,old_vps_owner,old_vps_owner_verifier)
         previous_overlay = old_path.with_name("compose-hold.yml")
         previous_overlay_stamp = protected_hold(previous_overlay)
         if running == expected:
@@ -1668,6 +1677,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
                               disable_only=new_disable is not None, g3_delta=g3_delta)
             vps_stamp=vps_custody(new_vps) if new_vps is not None else None
             vps_owner_stamp=vps_owner_custody(new_vps_owner) if new_vps_owner is not None else None
+            vps_owner_verifier_stamp=vps_owner_verifier_custody(new_vps_owner_verifier) if new_vps_owner_verifier is not None else None
             verify_hold_review(manifest, expected)
             if new_g3_runtime is not None:
                 verify_g3_runtime_review(manifest)
@@ -1679,14 +1689,16 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
                     and previous_overlay_stamp == protected_hold(previous_overlay)
                     and (new_vps is None or vps_stamp==vps_custody(new_vps))
                     and (new_vps_owner is None or vps_owner_stamp==vps_owner_custody(new_vps_owner))
+                    and (new_vps_owner_verifier is None or vps_owner_verifier_stamp==vps_owner_verifier_custody(new_vps_owner_verifier))
                     and unchanged_replacement_exclusion_backup(old_authority_transition_stamp),
                     "HOLD_EVIDENCE_CHANGED")
             return ["CURRENT"]
         extra = extra[:-1]
     else:
         vps_scope(before,old,None)
-        vps_owner_scope(before,old,None)
+        vps_owner_scope(before,old,None,None)
         old_vps_owner = None
+        old_vps_owner_verifier = None
         require(before.get(REVIEW+"MERGE") == running and running != expected,
                 "HOLD_PRIOR_BINDING")
         old_path = None
@@ -1705,12 +1717,14 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     cfg, new = compose(base + new_extra)
     vps_mount_delta=int(new_vps is not None)-int(old_vps is not None)
     vps_owner_mount_delta=int(new_vps_owner is not None)-int(old_vps_owner is not None)
-    check_shape(live, cfg, new, vps_delta=vps_mount_delta, vps_owner_delta=vps_owner_mount_delta)
+    vps_owner_verifier_mount_delta=int(new_vps_owner_verifier is not None)-int(old_vps_owner_verifier is not None)
+    check_shape(live, cfg, new, vps_delta=vps_mount_delta, vps_owner_delta=vps_owner_mount_delta,
+                vps_owner_verifier_delta=vps_owner_verifier_mount_delta)
     build_context_delta=vps_owner_build_context_transition(old,new,new_vps_owner)
-    ignore={"environment","image"}|({"volumes"} if (vps_mount_delta or vps_owner_mount_delta) else set()) | ({"build"} if build_context_delta else set())
+    ignore={"environment","image"}|({"volumes"} if (vps_mount_delta or vps_owner_mount_delta or vps_owner_verifier_mount_delta) else set()) | ({"build"} if build_context_delta else set())
     require({k:v for k,v in old.items() if k not in ignore} ==
             {k:v for k,v in new.items() if k not in ignore}, "HOLD_SERVICE_DRIFT")
-    if vps_mount_delta or vps_owner_mount_delta:
+    if vps_mount_delta or vps_owner_mount_delta or vps_owner_verifier_mount_delta:
         require([v for v in old["volumes"] if not vps_related_mount(v)] ==
                 [v for v in new["volumes"] if not vps_related_mount(v)], "VPS_UNRELATED_MOUNT_DRIFT")
     require(new["image"] == "ai-task-hub:dev-hold-" + expected[:12]
@@ -1726,9 +1740,10 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
     target = {**defaults, **new["environment"]}
     require(auth_state(target, new), "HOLD_AUTH_REQUIRED")
     vps_scope(target,new,new_vps)
-    vps_owner_scope(target,new,new_vps_owner)
+    vps_owner_scope(target,new,new_vps_owner,new_vps_owner_verifier)
     vps_stamp=vps_custody(new_vps) if new_vps is not None else None
     vps_owner_stamp=vps_owner_custody(new_vps_owner) if new_vps_owner is not None else None
+    vps_owner_verifier_stamp=vps_owner_verifier_custody(new_vps_owner_verifier) if new_vps_owner_verifier is not None else None
     delta = job08_transition(before, target, old_spec, new_spec, running, expected, core)
     b00106_delta = b00106_refresh_transition(before, target, old_b00106, new_b00106, running, expected, manifest["priorMergeSha"], disable_only=new_disable is not None, continuation=continuation)
     disable_delta = b00106_disable_only_transition(before, target, new_disable, manifest, running, expected)
@@ -1752,6 +1767,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
             and (previous_overlay is None or previous_overlay_stamp == protected_hold(previous_overlay))
             and (new_vps is None or vps_stamp==vps_custody(new_vps))
             and (new_vps_owner is None or vps_owner_stamp==vps_owner_custody(new_vps_owner))
+            and (new_vps_owner_verifier is None or vps_owner_verifier_stamp==vps_owner_verifier_custody(new_vps_owner_verifier))
             and unchanged_replacement_exclusion_backup(old_authority_transition_stamp),
             "HOLD_EVIDENCE_CHANGED")
     ids = [protected(Path(f)) for f in extra]
@@ -1759,7 +1775,8 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
                                      old_authority_transition_stamp, keys, authority, core,
                                      sorted(disable_delta), *([sorted(g3_delta)] if g3_delta else []),
                                      *([vps_stamp] if new_vps is not None else []),
-                                     *([vps_owner_stamp] if new_vps_owner is not None else [])]).encode())
+                                     *([vps_owner_stamp] if new_vps_owner is not None else []),
+                                     *([vps_owner_verifier_stamp] if new_vps_owner_verifier is not None else [])]).encode())
     return ["PRESERVE "+live["Id"]+" "+new["image"]+" "+fingerprint, *new_extra]
 
 
