@@ -62,7 +62,7 @@ def _run_git(args, *, cwd=COMMON_REPO, runner=subprocess.run):
     return result.stdout.strip()
 
 
-def _assert_root_dir(path, expected_mode, expected_uid=0, expected_gid=0):
+def _assert_root_dir(path, expected_mode, expected_uid=0, expected_gid=1000):
     st = path.lstat()
     if (not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode)
             or st.st_uid != expected_uid or st.st_gid != expected_gid
@@ -223,7 +223,7 @@ def _preflight(*, target=TARGET, common_repo=COMMON_REPO, runner=subprocess.run)
     }
 
 
-def _ensure_state_dir(state_dir, expected_uid=0, expected_gid=0):
+def _ensure_state_dir(state_dir, expected_uid=0, expected_gid=1000):
     state_dir = Path(state_dir)
     _assert_root_dir(state_dir, 0o700, expected_uid, expected_gid)
     return state_dir
@@ -248,7 +248,7 @@ def _write_new_json(path, value):
 
 def execute_owner_worktree_removal(request, verify_owner_confirmation, connect_db, *,
                                    now=None, state_dir=STATE_DIR, runner=subprocess.run,
-                                   expected_uid=0, expected_gid=0):
+                                   expected_uid=0, expected_gid=1000):
     if not isinstance(request, dict) or set(request) != REQUEST_KEYS:
         raise ExecutionRejected("confirmation request schema invalid")
     if request.get("environment") != "CST-DEV" or request.get("category") != "dev-artifacts" or request.get("resourceId") != str(TARGET):
