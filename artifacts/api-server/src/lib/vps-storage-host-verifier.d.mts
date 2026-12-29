@@ -6,7 +6,6 @@ export interface VpsStorageOwnerHostClaims {
   previewDigest: string;
   permitId: string;
   nonce: string;
-  identityCompany: string;
 }
 
 export interface VpsStorageHostVerification {
