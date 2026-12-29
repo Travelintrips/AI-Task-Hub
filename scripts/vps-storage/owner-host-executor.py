@@ -82,7 +82,7 @@ def _assert_no_external_symlink_references(target, roots=(
         root_stat = root.lstat()
         if not stat.S_ISDIR(root_stat.st_mode) or stat.S_ISLNK(root_stat.st_mode):
             raise ExecutionRejected("artifact root custody changed")
-        for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
+        for current, dirs, files in os.walk(root, topdown=True, followlinks=False, onerror=_walk_error):
             if Path(current) == target:
                 dirs[:] = []
                 continue
@@ -142,10 +142,14 @@ def _assert_no_nested_mounts(target):
                 raise ExecutionRejected("target or nested path is a mount point")
 
 
+def _walk_error(error):
+    raise ExecutionRejected("cannot completely inspect filesystem tree") from None
+
+
 def _assert_tree_mounts_and_links(target):
     symlinks = {}
     root_device = target.lstat().st_dev
-    for current, dirs, files in os.walk(target, topdown=True, followlinks=False):
+    for current, dirs, files in os.walk(target, topdown=True, followlinks=False, onerror=_walk_error):
         for name in list(dirs) + list(files):
             path = Path(current) / name
             st = path.lstat()
