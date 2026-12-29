@@ -16,6 +16,7 @@ SPEC.loader.exec_module(MODULE)
 class FakeCursor:
     def __init__(self, row):
         self.row = row
+        self.fetch_index = 0
         self.statements = []
     def __enter__(self):
         return self
@@ -24,6 +25,11 @@ class FakeCursor:
     def execute(self, sql, params=None):
         self.statements.append((sql, params))
     def fetchone(self):
+        self.fetch_index += 1
+        if self.row is None:
+            return None
+        if len(self.row) == 15:
+            return self.row[:10] if self.fetch_index == 1 else self.row[10:]
         return self.row
 
 
