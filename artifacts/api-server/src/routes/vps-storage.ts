@@ -7,10 +7,8 @@ import { readActiveVpsSuperAdmin } from "../lib/vps-storage-readonly-db";
 import { hasRecentGoogleVerifiedVpsSession } from "../lib/vps-storage-google-session";
 import { GetVpsStorageInventoryResponse } from "@workspace/api-zod";
 import { consumeVpsDeletionPermitNonce } from "../lib/vps-storage-nonce-ledger.mjs";
-import { recordSyntheticPermitSimulation } from "../../../../scripts/vps-storage/synthetic-receipts.mjs";
 import { createVpsStorageOwnerConfirmationClaims, vpsStorageApprovalPreviewDigest } from "../lib/vps-storage-owner-approval.mjs";
-import { verifyVpsStorageOwnerOnHost } from "../lib/vps-storage-host-verifier.mjs";
-import type { VpsStorageOwnerHostClaims } from "../lib/vps-storage-host-verifier.mjs";
+import { executeVpsStorageOwnerWorktreeRemoval } from "../lib/vps-storage-host-verifier.mjs";
 import { requireAuth, requireRole } from "../middleware/auth";
 
 const router: IRouter = Router();
@@ -90,8 +88,8 @@ router.get("/system/vps-storage", requireAuth, requireRole("super_admin"), async
   }
 });
 
-// Owner approval consumes a one-use nonce and records synthetic receipts only.
-// This endpoint NEVER invokes Docker, a host socket, or a filesystem operation.
+// Owner confirmation consumes a one-use nonce, then invokes the fixed DEV worktree executor.
+// The host independently rechecks the Google Owner and removes only the reviewed Git worktree.
 router.post("/system/vps-storage/owner-approval", requireAuth, requireRole("super_admin"), async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   if (process.env.NODE_ENV !== "development" || process.env.APP_ENV !== "development" ||
@@ -108,10 +106,12 @@ router.post("/system/vps-storage/owner-approval", requireAuth, requireRole("supe
   const resourceId = typeof body?.resourceId === "string" ? body.resourceId : "";
   const submittedFingerprint = typeof body?.resourceFingerprint === "string" ? body.resourceFingerprint : "";
   const submittedGeneratedAt = typeof body?.inventoryGeneratedAt === "string" ? body.inventoryGeneratedAt : "";
+  if (category !== "dev-artifacts" || resourceId !== "/opt/sc-sixflow-dev-releases/audit-pr912-635fc985") {
+    res.status(409).json({ error: "Pilot ini hanya mengizinkan satu worktree DEV yang telah ditinjau" }); return;
+  }
   const source = process.env.VPS_STORAGE_INVENTORY_PATH;
-  const receiptDir = process.env.VPS_STORAGE_OWNER_RECEIPT_DIR;
   const dsn = process.env.SUPABASE_DATABASE_URL_DEV;
-  if (!source || !isAbsolute(source) || !receiptDir || !isAbsolute(receiptDir) || !dsn) {
+  if (!source || !isAbsolute(source) || !dsn) {
     res.status(503).json({ error: "Owner confirmation DEV dependencies unavailable" }); return;
   }
   let client: pg.Client | undefined;
@@ -139,26 +139,27 @@ router.post("/system/vps-storage/owner-approval", requireAuth, requireRole("supe
     await client.connect();
     const nonceConsumed = await consumeVpsDeletionPermitNonce(client, claims);
     if (!nonceConsumed) { res.status(409).json({ error: "Konfirmasi sudah digunakan; perbarui preview" }); return; }
-    // A consumed nonce alone is insufficient: the VPS host independently
-    // verifies the live inventory fingerprint and Google Owner identity.
-    // The host verifier is read-only and explicitly cannot perform deletion.
-    const hostVerification = await verifyVpsStorageOwnerOnHost({
-      // Runtime claims are validated by createVpsStorageOwnerConfirmationClaims;
-      // its legacy JS declaration is broader than the verifier's exact contract.
-      claims: claims as unknown as VpsStorageOwnerHostClaims,
+    // A consumed nonce alone is insufficient: the host independently checks the
+    // live fingerprint, the consumed nonce and active Google Super Admin, then
+    // removes only this exact clean, merged Git worktree. The branch is retained.
+    const hostExecution = await executeVpsStorageOwnerWorktreeRemoval({
+      claims: claims as unknown as {
+        environment: "CST-DEV"; category: "dev-artifacts"; resourceId: string;
+        resourceFingerprint: string; previewDigest: string; permitId: string; nonce: string;
+      },
       inventoryGeneratedAt: inventory.generatedAt,
       identityCompany: req.user!.companyId == null ? "@NULL@" : String(req.user!.companyId),
     });
-    const receipt = await recordSyntheticPermitSimulation({ ...claims, verified: true, nonceConsumed: true,
-      hostVerified: true }, {
-      receiptDir, expectedUid: process.getuid?.(),
-    });
     res.status(200).json({
-      status: "owner-confirmed-host-verified-simulation-only", permitId: claims.permitId,
-      nonceConsumed: true, hostVerified: true, hostOwner: hostVerification.owner,
-      receiptCount: receipt.receipts.length,
-      receiptIds: receipt.receipts.map((x: { receiptId: string }) => x.receiptId),
-      resourceOperations: 0, deletionEnabled: false,
+      status: hostExecution.status,
+      permitId: claims.permitId,
+      nonceConsumed: true,
+      hostVerified: true,
+      hostOwner: hostExecution.owner,
+      resourceOperations: hostExecution.resourceOperations,
+      deletionEnabled: true,
+      branchPreserved: hostExecution.branchPreserved,
+      receipt: hostExecution.receipt,
     });
   } catch {
     res.status(409).json({ error: "Konfirmasi Owner ditolak atau receipt gagal dicatat" });
