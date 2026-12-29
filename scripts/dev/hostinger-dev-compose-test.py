@@ -1429,6 +1429,17 @@ class VpsOwnerVerifierPlanner(unittest.TestCase):
             },
             "grantsDeletion": False,
         }
+        self.executor_spec = {
+            "kind": "CST_DEV_VPS_STORAGE_OWNER_WORKTREE_EXECUTOR_V1",
+            "target": m.VPS_OWNER_EXECUTOR_TARGET,
+            "operation": "git-worktree-remove-no-force",
+            "branch": m.VPS_OWNER_EXECUTOR_BRANCH,
+            "head": m.VPS_OWNER_EXECUTOR_HEAD,
+            "mergeCommit": m.VPS_OWNER_EXECUTOR_MERGE,
+            "maxOperations": 1,
+            "requiresGoogleOwnerConfirmation": True,
+            "grantsBatchDeletion": False,
+        }
         self.settings = {"NODE_ENV":"development","APP_ENV":"development",m.HOLD_MARKER:"true",**m.VPS_OWNER_ENV}
         self.app = {"volumes":[*copy.deepcopy(m.VPS_OWNER_MOUNTS),copy.deepcopy(m.VPS_OWNER_VERIFIER_MOUNT)]}
 
@@ -1452,6 +1463,25 @@ class VpsOwnerVerifierPlanner(unittest.TestCase):
         writable["volumes"][-1]["read_only"]=False
         with self.assertRaises(m.Hold):
             m.vps_owner_scope(self.settings,writable,self.owner_spec,self.verifier_spec)
+
+    def test_worktree_executor_manifest_requires_exact_target_and_separate_flag(self):
+        m.validate_vps_owner_executor_manifest(self.executor_spec)
+        for bad in (
+            {**self.executor_spec,"target":"/etc/passwd"},
+            {**self.executor_spec,"maxOperations":2},
+            {**self.executor_spec,"grantsBatchDeletion":True},
+            {**self.executor_spec,"operation":"rm-rf"},
+            {**self.executor_spec,"extra":True},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(m.Hold):
+                m.validate_vps_owner_executor_manifest(bad)
+        enabled={**self.settings,**m.VPS_OWNER_EXECUTOR_ENV}
+        m.vps_owner_scope(enabled,self.app,self.owner_spec,self.verifier_spec,self.executor_spec)
+        with self.assertRaises(m.Hold):
+            m.vps_owner_scope(self.settings,self.app,self.owner_spec,self.verifier_spec,self.executor_spec)
+        disabled={**enabled,"VPS_STORAGE_OWNER_WORKTREE_EXECUTOR_ENABLED":"false"}
+        with self.assertRaises(m.Hold):
+            m.vps_owner_scope(disabled,self.app,self.owner_spec,self.verifier_spec,self.executor_spec)
 
     def test_host_verifier_mount_is_only_allowed_planner_delta(self):
         base={"type":"bind","source":"/qa","target":"/inside","read_only":True}
