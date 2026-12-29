@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,readFileSync,existsSync,chmodSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
@@ -122,7 +122,7 @@ test('binary/script mutation during review is detected even with valid model res
 // a trusted MAC, even if the model writes all six desirable review lines.
 test('raw CLI refuses forged tool summary and extra tool calls',async()=>{
  for(const change of [
-  raw=>{raw.meta.toolSummary.calls=2;},
+  raw=>{raw.meta.toolSummary.calls=7;},
   raw=>{raw.meta.toolSummary.tools=['read','exec'];},
   raw=>{raw.meta.toolSummary.failures=1;},
   raw=>{raw.meta.agentMeta.agentHarnessId='model-self-claim';},
@@ -167,4 +167,118 @@ test('real raw CLI success remains source-only with no host OS or owner authorit
  assert.equal(result.grantsClaim,false);
  assert.equal(result.grantsAck,false);
  assert.equal(result.releaseDecision,'NO_GO_HOST_OS_AND_OWNER_NOT_ATTESTED');
+});
+
+test('real-review prompt explicitly bans prose and code fences without weakening raw receipt validator',async()=>{
+ const a=args();
+ let invoked=false;
+ a.invoke=async({args:argv})=>{
+   invoked=true;
+   const prompt=argv[6];
+   assert.match(prompt,/up to SIX read calls on the SAME pinned file/);
+   assert.match(prompt,/Never ask for another user confirmation/);
+   assert.match(prompt,/Use ONLY the native read tool/);
+   assert.match(prompt,/no Markdown, no backticks, no code fence/);
+   assert.match(prompt,/entire reply MUST contain only those six newline-delimited lines/);
+   assert.match(prompt,/If source inspection is incomplete or reveals risk, respond NO_GO_SOURCE_REVIEW/);
+   assert.match(prompt,/cannot approve Owner consent/);
+   return {stdout:JSON.stringify(cli()),stderr:''};
+ };
+ const got=await capture(a);
+ assert.equal(invoked,true);
+ assert.equal(got.grantsClaim,false);
+ assert.equal(got.ownerApproved,false);
+});
+test('actual 11-line model response with prose and fences is not silently trimmed into approval',async()=>{
+ const altered=cli();
+ altered.payloads[0].text='The code looks acceptable.\n\nHere is the required output:\n\n```\n'+reviewText()+'\n```';
+ await assert.rejects(capture({...args(),invoke:async()=>({
+    stdout:JSON.stringify(altered),stderr:''
+ })}),/EXACT_SOURCE_REVIEW_STATEMENT_REQUIRED/);
+});
+
+test('bounded pagination permits only native read calls on one pinned source',async()=>{
+ for(const count of [2,4,6]){
+  for(const names of [['read'],Array(count).fill('read')]){
+   const raw=cli();raw.meta.toolSummary.calls=count;
+   raw.meta.agentMeta.terminalReceipt.successfulToolNames=names;
+   const got=await capture({...args(),invoke:async()=>({
+    stdout:JSON.stringify(raw),stderr:''
+   })});
+   assert.equal(got.sourcePinnedBeforeAndAfter,true);
+   assert.equal(got.ownerApproved,false);
+   assert.equal(got.grantsClaim,false);
+   assert.equal(got.releaseDecision,'NO_GO_HOST_OS_AND_OWNER_NOT_ATTESTED');
+  }
+ }
+});
+test('pagination never permits a seventh read or an exec/write tool',async()=>{
+ for(const patch of [
+  raw=>{raw.meta.toolSummary.calls=7;},
+  raw=>{raw.meta.toolSummary.calls=-1;},
+  raw=>{raw.meta.toolSummary.calls='6';},
+  raw=>{raw.meta.toolSummary.tools=['read','exec'];},
+  raw=>{raw.meta.toolSummary.tools=['write'];},
+  raw=>{raw.meta.toolSummary.calls=3;raw.meta.agentMeta.terminalReceipt.successfulToolNames=['read','exec','read'];},
+  raw=>{raw.meta.agentMeta.terminalReceipt.successfulToolNames=Array(7).fill('read');},
+  raw=>{raw.meta.toolSummary.calls=3;raw.meta.toolSummary.failures=1;}
+ ]){
+  const raw=cli();patch(raw);
+  await assert.rejects(capture({...args(),invoke:async()=>({
+   stdout:JSON.stringify(raw),stderr:''
+  })}),/RAW_LOCAL_CLI_READ_RECEIPT_REQUIRED/);
+ }
+});
+
+test('review reads only a private pinned snapshot if original source is replaced then restored',async()=>{
+ const original='export const purpose="CST-DEV B001-06";\n';
+ let reviewedPath;
+ const a=args();
+ a.invoke=async({args:cliArgs})=>{
+  const prefix='on this exact pinned review snapshot: ';
+  const line=cliArgs[6].split('\n').find(x=>x.includes(prefix));
+  assert.ok(line,'snapshot path must be presented to native read');
+  reviewedPath=line.slice(line.indexOf(prefix)+prefix.length);
+  assert.notEqual(reviewedPath,sourcePath);
+  assert.equal(readFileSync(reviewedPath,'utf8'),original);
+  writeFileSync(sourcePath,'temporary attack on checkout');
+  assert.equal(readFileSync(reviewedPath,'utf8'),original);
+  writeFileSync(sourcePath,original);
+  return {stdout:JSON.stringify(cli()),stderr:''};
+ };
+ try{
+  const got=await capture(a);
+  assert.equal(got.ownerApproved,false);
+  assert.equal(got.grantsClaim,false);
+  assert.equal(got.releaseDecision,'NO_GO_HOST_OS_AND_OWNER_NOT_ATTESTED');
+ }finally{writeFileSync(sourcePath,original)}
+ assert.equal(existsSync(reviewedPath),false,'snapshot must be removed after review');
+});
+test('changing the private review snapshot before CLI returns fails closed and cleans it',async()=>{
+ let snapshot;
+ const a=args();
+ a.invoke=async({args:cliArgs})=>{
+  const prefix='on this exact pinned review snapshot: ';
+  const line=cliArgs[6].split('\n').find(x=>x.includes(prefix));
+  assert.ok(line);
+  snapshot=line.slice(line.indexOf(prefix)+prefix.length);
+  chmodSync(snapshot,0o600);
+  writeFileSync(snapshot,'source snapshot modified after initial pin');
+  return {stdout:JSON.stringify(cli()),stderr:''};
+ };
+ await assert.rejects(capture(a),/REVIEW_SNAPSHOT_CHANGED_DURING_REVIEW/);
+ assert.equal(existsSync(snapshot),false);
+});
+test('private snapshot is deleted on native subprocess failure without creating a receipt',async()=>{
+ let snapshot;
+ const a=args();
+ a.invoke=async({args:cliArgs})=>{
+  const prefix='on this exact pinned review snapshot: ';
+  const line=cliArgs[6].split('\n').find(x=>x.includes(prefix));
+  snapshot=line.slice(line.indexOf(prefix)+prefix.length);
+  assert.equal(existsSync(snapshot),true);
+  throw new Error('simulated agent unavailable');
+ };
+ await assert.rejects(capture(a),/CLI_PROCESS_FAILED/);
+ assert.equal(existsSync(snapshot),false);
 });
