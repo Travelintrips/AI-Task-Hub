@@ -16,22 +16,22 @@ SPEC.loader.exec_module(MODULE)
 class OwnerHostVerifierServerTests(unittest.TestCase):
     def setUp(self):
         self.calls = []
-        def verify(request):
+        def execute(request):
             self.calls.append(request)
-            return {"status": "verified-noop-only", "resourceOperations": 0, "deletionEnabled": False}
-        self.verify = verify
+            return {"status": "owner-confirmed-worktree-removed", "resourceId": "/opt/sc-sixflow-dev-releases/audit-pr912-635fc985", "resourceOperations": 1, "deletionEnabled": True}
+        self.execute = execute
 
-    def test_valid_request_returns_readonly_verified_result(self):
+    def test_valid_request_returns_exact_one_target_execution_result(self):
         request = {"environment": "CST-DEV", "permitId": "permit"}
-        result = MODULE.response_for_request(json.dumps(request).encode(), 1000, self.verify)
+        result = MODULE.response_for_request(json.dumps(request).encode(), 1000, self.execute)
         self.assertTrue(result["ok"])
-        self.assertEqual(result["code"], "OWNER_VERIFIED_NOOP")
-        self.assertEqual(result["result"]["resourceOperations"], 0)
-        self.assertFalse(result["result"]["deletionEnabled"])
+        self.assertEqual(result["code"], "OWNER_WORKTREE_REMOVED")
+        self.assertEqual(result["result"]["resourceOperations"], 1)
+        self.assertTrue(result["result"]["deletionEnabled"])
         self.assertEqual(self.calls, [request])
 
     def test_wrong_peer_uid_is_rejected_before_verifier(self):
-        result = MODULE.response_for_request(b'{}', 0, self.verify)
+        result = MODULE.response_for_request(b'{}', 0, self.execute)
         self.assertEqual(result["code"], "PEER_NOT_ALLOWED")
         self.assertEqual(self.calls, [])
 
