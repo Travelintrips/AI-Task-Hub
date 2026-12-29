@@ -227,12 +227,14 @@ VPS_OWNER_VERIFIER_BIND = (
     VPS_OWNER_VERIFIER_DEST, VPS_OWNER_VERIFIER_DIR, "bind", True
 )
 VPS_OWNER_VERIFIER_FILES = {
+    "/usr/local/lib/cst-dev-vps-storage/inventory.py": "4322d47fcfa9d5751b2d90cda0ae8480ec704636d109ac800b82e0f2ae245091",
     "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py": "e6a424f6723a5f50d01aefe99792a659027cf93c00640143b43d4c7df6d48030",
     "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py": "329834464cce577fc8e85a7f6b1138a40ddfb6f6f7a4c63cf0d0448522ee525b",
     "/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py": "c6685a2bd84bbc7913947ba32f5ab46849f069623b16ac6ffb6de8ab22d58b1a",
     "/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service": "d5e991e9782511be6d6a967daa6e4f30dc7b4a1ba1b83cdae7ffb1c2b7b79304",
 }
 VPS_OWNER_VERIFIER_LEGACY_FILES = {
+    "/usr/local/lib/cst-dev-vps-storage/inventory.py": "4322d47fcfa9d5751b2d90cda0ae8480ec704636d109ac800b82e0f2ae245091",
     "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py": "e6a424f6723a5f50d01aefe99792a659027cf93c00640143b43d4c7df6d48030",
     "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py": "65604ce825ebc117f297cfae4aa6241f872f9246a868e35228e8479e8cfc6b66",
     "/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service": "19f8fbe28e10a580fd6b9cda5a18a3266d566e3d24c7fae5311e5d3481f3d27f",
@@ -582,6 +584,7 @@ def vps_read_owner_trust(path):
 def validate_vps_owner_verifier_manifest(spec):
     def source_map(files):
         return {
+            "inventory.py":files["/usr/local/lib/cst-dev-vps-storage/inventory.py"],
             "owner-host-verifier.py":files["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py"],
             "owner-host-verifier-server.py":files["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py"],
             **({"owner-host-executor.py":files["/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py"]}
@@ -641,12 +644,14 @@ def vps_owner_verifier_custody(spec, executor_spec=None):
                 and (state_stat.st_uid,state_stat.st_gid,stat.S_IMODE(state_stat.st_mode))==(0,1000,0o700),
                 "VPS_OWNER_EXECUTION_STATE_DIRECTORY")
     all_modes={
+        "/usr/local/lib/cst-dev-vps-storage/inventory.py":0o644,
         "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py":0o644,
         "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py":0o755,
         "/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py":0o644,
         "/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service":0o644,
     }
     paths_by_name={
+        "inventory.py":"/usr/local/lib/cst-dev-vps-storage/inventory.py",
         "owner-host-verifier.py":"/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py",
         "owner-host-verifier-server.py":"/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py",
         "owner-host-executor.py":"/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py",
