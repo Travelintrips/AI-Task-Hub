@@ -1,30 +1,29 @@
 export interface VpsStorageOwnerHostClaims {
   environment: "CST-DEV";
-  category: "docker-images" | "dev-artifacts";
-  resourceId: string;
+  category: "dev-artifacts";
+  resourceId: "/opt/sc-sixflow-dev-releases/audit-pr912-635fc985";
   resourceFingerprint: string;
   previewDigest: string;
   permitId: string;
   nonce: string;
 }
 
-export interface VpsStorageHostVerification {
-  status: "verified-noop-only";
+export interface VpsStorageHostExecution {
+  status: "owner-confirmed-worktree-removed";
   environment: "CST-DEV";
   owner: string;
   permitId: string;
-  resourceId: string;
-  resourceFingerprint: string;
-  sourcePR: number;
-  sourceCommit: string;
-  resourceOperations: 0;
-  deletionEnabled: false;
+  resourceId: "/opt/sc-sixflow-dev-releases/audit-pr912-635fc985";
+  resourceOperations: 1;
+  deletionEnabled: true;
+  branchPreserved: "fix/audit-pr912-definition-parity-20261213";
+  receipt: string;
 }
 
-export function verifyVpsStorageOwnerOnHost(input: {
+export function executeVpsStorageOwnerWorktreeRemoval(input: {
   claims: VpsStorageOwnerHostClaims;
   inventoryGeneratedAt: string;
   identityCompany: string;
   socketPath?: string;
   timeoutMs?: number;
-}): Promise<VpsStorageHostVerification>;
+}): Promise<VpsStorageHostExecution>;
