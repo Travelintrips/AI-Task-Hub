@@ -71,12 +71,11 @@ def _assert_root_dir(path, expected_mode, expected_uid=0, expected_gid=0):
     return st
 
 
-def _assert_no_external_symlink_references(target):
-    needle = str(target)
-    roots = (
+def _assert_no_external_symlink_references(target, roots=(
         Path("/opt/sc-sixflow-dev-releases"),
         Path("/opt/sc-corporate-ops-dev-releases"),
-    )
+    )):
+    needle = str(target)
     for root in roots:
         if not root.exists():
             continue
