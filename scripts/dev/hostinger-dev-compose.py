@@ -232,6 +232,11 @@ VPS_OWNER_VERIFIER_FILES = {
     "/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py": "a5efa7733eef3967f80f75d1088a657d3d5568802474ff08fd54a8b942a7b26d",
     "/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service": "d5e991e9782511be6d6a967daa6e4f30dc7b4a1ba1b83cdae7ffb1c2b7b79304",
 }
+VPS_OWNER_VERIFIER_LEGACY_FILES = {
+    "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py": "e6a424f6723a5f50d01aefe99792a659027cf93c00640143b43d4c7df6d48030",
+    "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py": "65604ce825ebc117f297cfae4aa6241f872f9246a868e35228e8479e8cfc6b66",
+    "/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service": "19f8fbe28e10a580fd6b9cda5a18a3266d566e3d24c7fae5311e5d3481f3d27f",
+}
 
 
 class Hold(Exception):
@@ -575,14 +580,20 @@ def vps_read_owner_trust(path):
 
 
 def validate_vps_owner_verifier_manifest(spec):
+    def source_map(files):
+        return {
+            "owner-host-verifier.py":files["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py"],
+            "owner-host-verifier-server.py":files["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py"],
+            **({"owner-host-executor.py":files["/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py"]}
+               if "/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py" in files else {}),
+            "systemd-service":files["/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service"],
+        }
+    legacy = source_map(VPS_OWNER_VERIFIER_LEGACY_FILES)
+    current = source_map(VPS_OWNER_VERIFIER_FILES)
     require(isinstance(spec,dict) and set(spec)=={"kind","sourceSha256","grantsDeletion"}
             and spec["kind"]=="CST_DEV_VPS_STORAGE_OWNER_HOST_VERIFIER_V1"
             and spec["grantsDeletion"] is False
-            and spec["sourceSha256"]=={
-                "owner-host-verifier.py":VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py"],
-                "owner-host-verifier-server.py":VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py"],
-                "owner-host-executor.py":VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py"],
-                "systemd-service":VPS_OWNER_VERIFIER_FILES["/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service"]},
+            and spec["sourceSha256"] in (legacy,current),
             "VPS_OWNER_VERIFIER_MANIFEST")
 
 
@@ -602,8 +613,16 @@ def validate_vps_owner_executor_manifest(spec):
             "VPS_OWNER_EXECUTOR_MANIFEST")
 
 
-def vps_owner_verifier_custody(spec):
+def vps_owner_verifier_custody(spec, executor_spec=None):
     validate_vps_owner_verifier_manifest(spec)
+    if executor_spec is not None:
+        validate_vps_owner_executor_manifest(executor_spec)
+        require(spec["sourceSha256"]=={
+            "owner-host-verifier.py":VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py"],
+            "owner-host-verifier-server.py":VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py"],
+            "owner-host-executor.py":VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py"],
+            "systemd-service":VPS_OWNER_VERIFIER_FILES["/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service"]},
+            "VPS_OWNER_EXECUTOR_REQUIRES_CURRENT_HOST_SOURCE")
     directory=Path(VPS_OWNER_VERIFIER_DIR)
     directory_stat=directory.lstat()
     require(stat.S_ISDIR(directory_stat.st_mode) and not stat.S_ISLNK(directory_stat.st_mode)
@@ -614,19 +633,28 @@ def vps_owner_verifier_custody(spec):
     require(stat.S_ISSOCK(socket_stat.st_mode)
             and (socket_stat.st_uid,socket_stat.st_gid,stat.S_IMODE(socket_stat.st_mode))==(0,1000,0o660),
             "VPS_OWNER_VERIFIER_SOCKET")
-    state_dir=Path("/var/lib/cst-dev-vps-storage-execution")
-    state_stat=state_dir.lstat()
-    require(stat.S_ISDIR(state_stat.st_mode) and not stat.S_ISLNK(state_stat.st_mode)
-            and (state_stat.st_uid,state_stat.st_gid,stat.S_IMODE(state_stat.st_mode))==(0,0,0o700),
-            "VPS_OWNER_EXECUTION_STATE_DIRECTORY")
-    modes={
+    state_stat=None
+    if executor_spec is not None:
+        state_dir=Path("/var/lib/cst-dev-vps-storage-execution")
+        state_stat=state_dir.lstat()
+        require(stat.S_ISDIR(state_stat.st_mode) and not stat.S_ISLNK(state_stat.st_mode)
+                and (state_stat.st_uid,state_stat.st_gid,stat.S_IMODE(state_stat.st_mode))==(0,0,0o700),
+                "VPS_OWNER_EXECUTION_STATE_DIRECTORY")
+    all_modes={
         "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py":0o644,
         "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py":0o755,
         "/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py":0o644,
         "/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service":0o644,
     }
+    paths_by_name={
+        "owner-host-verifier.py":"/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py",
+        "owner-host-verifier-server.py":"/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py",
+        "owner-host-executor.py":"/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py",
+        "systemd-service":"/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service",
+    }
     file_stamps=[]
-    for path,expected in VPS_OWNER_VERIFIER_FILES.items():
+    for name,expected in spec["sourceSha256"].items():
+        path=paths_by_name[name]
         fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
         try:
             before=os.fstat(fd)
@@ -634,7 +662,7 @@ def vps_owner_verifier_custody(spec):
             after=os.fstat(fd)
             sig=lambda x:(x.st_dev,x.st_ino,x.st_mode,x.st_uid,x.st_gid,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns)
             require(stat.S_ISREG(before.st_mode) and before.st_uid==0 and before.st_gid==0
-                    and before.st_nlink==1 and stat.S_IMODE(before.st_mode)==modes[path]
+                    and before.st_nlink==1 and stat.S_IMODE(before.st_mode)==all_modes[path]
                     and len(raw)==before.st_size and sig(before)==sig(after)
                     and digest(raw)==expected,"VPS_OWNER_VERIFIER_SOURCE")
             file_stamps.append(sig(before))
@@ -646,7 +674,8 @@ def vps_owner_verifier_custody(spec):
                        timeout=5,check=True)
     except (OSError,subprocess.SubprocessError):
         raise Hold("VPS_OWNER_VERIFIER_SERVICE_INACTIVE") from None
-    return (directory_stat.st_dev,directory_stat.st_ino,socket_stat.st_dev,socket_stat.st_ino,state_stat.st_dev,state_stat.st_ino,file_stamps)
+    return (directory_stat.st_dev,directory_stat.st_ino,socket_stat.st_dev,socket_stat.st_ino,
+            (state_stat.st_dev,state_stat.st_ino) if state_stat is not None else None,file_stamps)
 
 
 def vps_owner_scope(settings,app,spec,verifier_spec=None,executor_spec=None):
@@ -1740,7 +1769,7 @@ def independent_hold_plan(expected, running, before, live, current, old, base, e
                               disable_only=new_disable is not None, g3_delta=g3_delta)
             vps_stamp=vps_custody(new_vps) if new_vps is not None else None
             vps_owner_stamp=vps_owner_custody(new_vps_owner) if new_vps_owner is not None else None
-            vps_owner_verifier_stamp=vps_owner_verifier_custody(new_vps_owner_verifier) if new_vps_owner_verifier is not None else None
+            vps_owner_verifier_stamp=vps_owner_verifier_custody(new_vps_owner_verifier,new_vps_owner_executor) if new_vps_owner_verifier is not None else None
             verify_hold_review(manifest, expected)
             if new_g3_runtime is not None:
                 verify_g3_runtime_review(manifest)
