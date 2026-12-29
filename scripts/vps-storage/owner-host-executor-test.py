@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 import uuid
@@ -152,6 +153,34 @@ class OwnerHostExecutorTests(unittest.TestCase):
         sibling = root / "sibling"
         sibling.mkdir()
         MODULE._assert_no_external_symlink_references(self.target, roots=(root,))
+
+    def test_git_worktree_remove_without_force_preserves_branch_in_disposable_repo(self):
+        repo = self.root / "git-main"
+        target = self.root / "git-pilot-worktree"
+        repo.mkdir()
+        def git(*args):
+            return subprocess.run(
+                ["git", "-C", str(repo), *args],
+                check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                env={**os.environ, "GIT_CONFIG_NOSYSTEM":"1", "GIT_CONFIG_GLOBAL":"/dev/null"},
+            ).stdout.strip()
+        git("init", "-b", "main")
+        git("config", "user.name", "VPS Storage Test")
+        git("config", "user.email", "vps-storage-test@example.invalid")
+        (repo / "README.md").write_text("disposable worktree fixture\n")
+        git("add", "README.md")
+        git("commit", "-m", "fixture")
+        git("worktree", "add", "-b", "pilot", str(target), "main")
+        head = subprocess.run(["git","-C",str(target),"rev-parse","HEAD"],check=True,
+                              stdout=subprocess.PIPE,text=True).stdout.strip()
+        subprocess.run(["git","-C",str(repo),"worktree","remove",str(target)],
+                       check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        self.assertFalse(target.exists())
+        branch = subprocess.run(["git","-C",str(repo),"rev-parse","refs/heads/pilot"],
+                                check=True,stdout=subprocess.PIPE,text=True).stdout.strip()
+        self.assertEqual(branch, head)
+        self.assertIn(str(target), subprocess.run(["git","-C",str(repo),"worktree","list","--porcelain"],
+                      check=True,stdout=subprocess.PIPE,text=True).stdout if False else "")
 
     def test_owner_verifier_must_not_claim_prior_mutation_or_delete_authority(self):
         unsafe = dict(self.verified, resourceOperations=1, deletionEnabled=True)
