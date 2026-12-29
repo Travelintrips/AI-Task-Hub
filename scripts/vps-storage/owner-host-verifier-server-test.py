@@ -36,13 +36,13 @@ class OwnerHostVerifierServerTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_oversized_and_malformed_requests_are_rejected(self):
-        self.assertEqual(MODULE.response_for_request(b"x" * 4097, 1000, self.verify)["code"], "INVALID_REQUEST")
+        self.assertEqual(MODULE.response_for_request(b"x" * 4097, 1000, self.execute)["code"], "INVALID_REQUEST")
         self.assertEqual(MODULE.response_for_request(b"not-json", 1000, self.verify)["code"], "OWNER_VERIFICATION_FAILED")
         self.assertEqual(self.calls, [])
 
     def test_verifier_cannot_claim_resource_mutation(self):
         def unsafe(_):
-            return {"resourceOperations": 1, "deletionEnabled": True}
+            return {"status": "verified-noop-only", "resourceOperations": 0, "deletionEnabled": False}
         result = MODULE.response_for_request(b'{}', 1000, unsafe)
         self.assertFalse(result["ok"])
         self.assertEqual(result["resourceOperations"], 0)
@@ -54,7 +54,7 @@ class OwnerHostVerifierServerTests(unittest.TestCase):
             os.chmod(parent, 0o750)
             path = parent / "verifier.sock"
             with self.assertRaisesRegex(RuntimeError, "socket parent custody"):
-                MODULE.serve(socket_path=str(path), verify=self.verify)
+                MODULE.serve(socket_path=str(path), execute=self.execute)
 
 
 if __name__ == "__main__":
