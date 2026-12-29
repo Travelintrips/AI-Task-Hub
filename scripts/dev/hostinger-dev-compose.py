@@ -581,26 +581,42 @@ def validate_vps_owner_verifier_manifest(spec):
 def vps_owner_verifier_custody(spec):
     validate_vps_owner_verifier_manifest(spec)
     directory=Path(VPS_OWNER_VERIFIER_DIR)
-    st=directory.lstat()
-    require(stat.S_ISDIR(st.st_mode) and not stat.S_ISLNK(st.st_mode)
-            and (st.st_uid,st.st_gid,stat.S_IMODE(st.st_mode))==(0,1000,0o750),
+    directory_stat=directory.lstat()
+    require(stat.S_ISDIR(directory_stat.st_mode) and not stat.S_ISLNK(directory_stat.st_mode)
+            and (directory_stat.st_uid,directory_stat.st_gid,stat.S_IMODE(directory_stat.st_mode))==(0,1000,0o750),
             "VPS_OWNER_VERIFIER_DIRECTORY")
     sock=directory/"verifier.sock"
-    ss=sock.lstat()
-    require(stat.S_ISSOCK(ss.st_mode) and (ss.st_uid,ss.st_gid,stat.S_IMODE(ss.st_mode))==(0,1000,0o660),
+    socket_stat=sock.lstat()
+    require(stat.S_ISSOCK(socket_stat.st_mode)
+            and (socket_stat.st_uid,socket_stat.st_gid,stat.S_IMODE(socket_stat.st_mode))==(0,1000,0o660),
             "VPS_OWNER_VERIFIER_SOCKET")
+    modes={
+        "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py":0o644,
+        "/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py":0o755,
+        "/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service":0o644,
+    }
+    file_stamps=[]
     for path,expected in VPS_OWNER_VERIFIER_FILES.items():
-        st=Path(path).lstat()
-        require(stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode)
-                and st.st_uid==0 and st.st_nlink==1
-                and digest(Path(path).read_bytes())==expected,"VPS_OWNER_VERIFIER_SOURCE")
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        try:
+            before=os.fstat(fd)
+            raw=os.read(fd,2_000_001)
+            after=os.fstat(fd)
+            sig=lambda x:(x.st_dev,x.st_ino,x.st_mode,x.st_uid,x.st_gid,x.st_nlink,x.st_size,x.st_mtime_ns,x.st_ctime_ns)
+            require(stat.S_ISREG(before.st_mode) and before.st_uid==0 and before.st_gid==0
+                    and before.st_nlink==1 and stat.S_IMODE(before.st_mode)==modes[path]
+                    and len(raw)==before.st_size and sig(before)==sig(after)
+                    and digest(raw)==expected,"VPS_OWNER_VERIFIER_SOURCE")
+            file_stamps.append(sig(before))
+        finally:
+            os.close(fd)
     try:
         subprocess.run(("systemctl","is-active","--quiet","cst-dev-vps-storage-owner-verifier.service"),
                        stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                        timeout=5,check=True)
     except (OSError,subprocess.SubprocessError):
         raise Hold("VPS_OWNER_VERIFIER_SERVICE_INACTIVE") from None
-    return (st.st_dev,st.st_ino,ss.st_dev,ss.st_ino)
+    return (directory_stat.st_dev,directory_stat.st_ino,socket_stat.st_dev,socket_stat.st_ino,file_stamps)
 
 
 def vps_owner_scope(settings,app,spec,verifier_spec=None):
