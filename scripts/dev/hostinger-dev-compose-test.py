@@ -1445,6 +1445,17 @@ class VpsOwnerVerifierPlanner(unittest.TestCase):
 
     def test_verifier_manifest_is_exact_and_no_deletion_grant(self):
         m.validate_vps_owner_verifier_manifest(self.verifier_spec)
+        legacy = {
+            "kind": "CST_DEV_VPS_STORAGE_OWNER_HOST_VERIFIER_V1",
+            "sourceSha256": {
+                "owner-host-verifier.py": m.VPS_OWNER_VERIFIER_LEGACY_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py"],
+                "owner-host-verifier-server.py": m.VPS_OWNER_VERIFIER_LEGACY_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py"],
+                "systemd-service": m.VPS_OWNER_VERIFIER_LEGACY_FILES["/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service"],
+            },
+            "grantsDeletion": False,
+        }
+        m.validate_vps_owner_verifier_manifest(legacy)
+        m.vps_owner_scope(self.settings,self.app,self.owner_spec,legacy)
         for bad in (
             {**self.verifier_spec,"grantsDeletion":True},
             {**self.verifier_spec,"extra":True},
