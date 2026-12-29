@@ -51,7 +51,7 @@ class OwnerHostVerifierServerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             parent = Path(root) / "socket-dir"
             parent.mkdir(mode=0o750)
-            os.chmod(parent, 0o750)
+            os.chmod(parent, 0o700)
             path = parent / "verifier.sock"
             with self.assertRaisesRegex(RuntimeError, "socket parent custody"):
                 MODULE.serve(socket_path=str(path), execute=self.execute)
