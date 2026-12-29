@@ -7,7 +7,7 @@ COMPOSE = ROOT / "deploy/hostinger/docker-compose.development.vps-storage-owner-
 
 
 class OwnerVerifierServiceCandidateTests(unittest.TestCase):
-    def test_unit_is_root_owned_readonly_verifier_only(self):
+    def test_unit_is_root_owned_and_write_scope_is_exactly_one_worktree_and_receipts(self):
         text = UNIT.read_text()
         self.assertIn("User=root", text)
         self.assertNotIn("RuntimeDirectoryGroup=", text)
@@ -16,8 +16,13 @@ class OwnerVerifierServiceCandidateTests(unittest.TestCase):
         self.assertIn("ProtectSystem=strict", text)
         self.assertIn("RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6", text)
         self.assertIn("CapabilityBoundingSet=CAP_CHOWN", text)
-        self.assertIn("ReadWritePaths=/run/cst-dev-vps-storage-owner-verifier", text)
+        self.assertIn("StateDirectory=cst-dev-vps-storage-execution", text)
+        self.assertIn("StateDirectoryMode=0700", text)
+        self.assertIn("ReadWritePaths=/run/cst-dev-vps-storage-owner-verifier /var/lib/cst-dev-vps-storage-execution /opt/sc-sixflow-dev-releases/audit-pr912-635fc985 /opt/sc-pr905-dev-sparse-20261208/.git/worktrees", text)
+        self.assertNotIn("ReadWritePaths=/opt/sc-sixflow-dev-releases ", text)
+        self.assertIn("owner-host-executor.py", text)
         self.assertNotIn("Docker", text)
+        self.assertIn("ProtectSystem=strict", text)
         self.assertNotIn("ExecStartPre=", text)
         self.assertNotIn("ExecStartPost=", text)
 
