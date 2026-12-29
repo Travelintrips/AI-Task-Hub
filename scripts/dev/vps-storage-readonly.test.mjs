@@ -21,6 +21,7 @@ test('route is Super Admin and DEV-only, with explicit disabled-by-default flag'
   assert.match(route, /NODE_ENV !== "development"/);
   assert.match(route, /APP_ENV !== "development"/);
   assert.match(route, /VPS_STORAGE_INVENTORY_READONLY_ENABLED !== "true"/);
+  assert.match(route, /VPS_STORAGE_OWNER_WORKTREE_EXECUTOR_ENABLED !== "true"/);
   const mutatingRoutes = [...route.matchAll(/router\.(post|put|patch|delete)\(\s*["\x27]([^"\x27]+)["\x27]/gi)].map(match => ({ method: match[1].toLowerCase(), path: match[2] }));
   assert.deepEqual(mutatingRoutes, [{ method: "post", path: "/system/vps-storage/owner-approval" }]);
   assert.match(route, /resourceOperations: hostExecution\.resourceOperations/);
