@@ -3,14 +3,14 @@ import { createConnection } from "node:net";
 const DEFAULT_SOCKET = "/run/cst-dev-vps-storage-owner-verifier/verifier.sock";
 const MAX_RESPONSE_BYTES = 2048;
 
-export async function verifyVpsStorageOwnerOnHost({
+export async function executeVpsStorageOwnerWorktreeRemoval({
   claims, inventoryGeneratedAt, identityCompany,
   socketPath = process.env.VPS_STORAGE_OWNER_VERIFIER_SOCKET ?? DEFAULT_SOCKET,
   timeoutMs = 5000,
 }) {
   if (!claims || claims.environment !== "CST-DEV" ||
-      !["docker-images", "dev-artifacts"].includes(claims.category) ||
-      typeof claims.resourceId !== "string" ||
+      claims.category !== "dev-artifacts" ||
+      claims.resourceId !== "/opt/sc-sixflow-dev-releases/audit-pr912-635fc985" ||
       typeof claims.resourceFingerprint !== "string" ||
       typeof claims.previewDigest !== "string" ||
       typeof claims.permitId !== "string" || typeof claims.nonce !== "string" ||
@@ -60,9 +60,11 @@ export async function verifyVpsStorageOwnerOnHost({
       if (end < 0) return;
       try {
         const response = JSON.parse(joined.subarray(0, end).toString("utf8"));
-        if (response?.ok !== true || response?.code !== "OWNER_VERIFIED_NOOP" ||
-            response?.result?.deletionEnabled !== false ||
-            response?.result?.resourceOperations !== 0) {
+        if (response?.ok !== true || response?.code !== "OWNER_WORKTREE_REMOVED" ||
+            response?.result?.status !== "owner-confirmed-worktree-removed" ||
+            response?.result?.resourceId !== "/opt/sc-sixflow-dev-releases/audit-pr912-635fc985" ||
+            response?.result?.deletionEnabled !== true ||
+            response?.result?.resourceOperations !== 1) {
           throw new Error("host Owner verification rejected");
         }
         clearTimeout(timer);
