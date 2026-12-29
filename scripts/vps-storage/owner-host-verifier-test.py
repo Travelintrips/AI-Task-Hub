@@ -16,6 +16,7 @@ SPEC.loader.exec_module(MODULE)
 class FakeCursor:
     def __init__(self, row):
         self.row = row
+        self.fetch_index = 0
         self.statements = []
     def __enter__(self):
         return self
@@ -24,6 +25,11 @@ class FakeCursor:
     def execute(self, sql, params=None):
         self.statements.append((sql, params))
     def fetchone(self):
+        self.fetch_index += 1
+        if self.row is None:
+            return None
+        if len(self.row) >= 15:
+            return self.row[:10] if self.fetch_index == 1 else self.row[10:]
         return self.row
 
 
@@ -79,13 +85,14 @@ class OwnerHostVerifierTests(unittest.TestCase):
             ),
             "permitId": self.permit_id,
             "nonce": self.nonce,
+            "identityCompany": "@NULL@",
         }
         self.row = (
             self.permit_id, self.nonce, "CST-DEV", self.request["previewDigest"],
             self.fingerprint, "vps-storage-panel:" + self.user_id, self.email,
             self.now - timedelta(seconds=30), self.now + timedelta(seconds=90),
             self.now - timedelta(seconds=29), self.user_id, self.email,
-            "super_admin", True, "active",
+            "super_admin", True, "active", "@NULL@",
         )
         self.connection = FakeConnection(self.row)
         self.connect_calls = []
@@ -121,6 +128,8 @@ class OwnerHostVerifierTests(unittest.TestCase):
         sql = " ".join(statement for statement, _ in self.connection.cur.statements)
         self.assertIn("BEGIN READ ONLY", sql)
         self.assertIn("vps_storage_private.deletion_permit_nonces", sql)
+        self.assertIn("ai_task_vps.identity_company", sql)
+        self.assertIn("public.users", sql)
         self.assertTrue(self.connection.closed)
 
     def test_wrong_resource_or_environment_is_rejected_before_database(self):
@@ -150,8 +159,8 @@ class OwnerHostVerifierTests(unittest.TestCase):
         self.assertEqual(self.connect_calls, [])
 
     def test_missing_or_inactive_owner_row_is_rejected(self):
-        cases = ((None, "no matching consumed active Google Owner confirmation"),
-                 (self.row[:13] + (False, "inactive"), "Owner identity or consumed permit mismatch"))
+        cases = ((None, "no matching consumed CST-DEV Owner confirmation"),
+                 (self.row[:13] + (False, "inactive", "@NULL@"), "Owner identity or consumed permit mismatch"))
         for row, expected in cases:
             with self.subTest(row_present=row is not None):
                 self.connection = FakeConnection(row)

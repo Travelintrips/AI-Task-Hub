@@ -38,7 +38,7 @@ test("sends exact CST-DEV Owner claims and accepts verified no-op only", async (
   } }, request => { observed = request; });
   try {
     const result = await verifyVpsStorageOwnerOnHost({
-      claims, inventoryGeneratedAt: "2026-12-29T06:00:00.000Z", socketPath: f.path,
+      claims, inventoryGeneratedAt: "2026-12-29T06:00:00.000Z", identityCompany: "@NULL@", socketPath: f.path,
     });
     assert.equal(result.status, "verified-noop-only");
     assert.equal(result.resourceOperations, 0);
@@ -47,6 +47,7 @@ test("sends exact CST-DEV Owner claims and accepts verified no-op only", async (
       environment: claims.environment, category: claims.category, resourceId: claims.resourceId,
       resourceFingerprint: claims.resourceFingerprint, inventoryGeneratedAt: "2026-12-29T06:00:00.000Z",
       previewDigest: claims.previewDigest, permitId: claims.permitId, nonce: claims.nonce,
+      identityCompany: "@NULL@",
     });
   } finally { await f.close(); }
 });
@@ -55,17 +56,17 @@ test("rejects host denial, deletion claims, and malformed request scope", async 
   const f = await fixture({ ok: false, code: "OWNER_VERIFICATION_FAILED", resourceOperations: 0 });
   try {
     await assert.rejects(() => verifyVpsStorageOwnerOnHost({
-      claims, inventoryGeneratedAt: "2026-12-29T06:00:00.000Z", socketPath: f.path,
+      claims, inventoryGeneratedAt: "2026-12-29T06:00:00.000Z", identityCompany: "@NULL@", socketPath: f.path,
     }), /rejected/);
   } finally { await f.close(); }
   await assert.rejects(() => verifyVpsStorageOwnerOnHost({
-    claims: { ...claims, environment: "PROD" }, inventoryGeneratedAt: "2026-12-29T06:00:00.000Z",
+    claims: { ...claims, environment: "PROD" }, inventoryGeneratedAt: "2026-12-29T06:00:00.000Z", identityCompany: "@NULL@",
   }), /invalid host verifier request/);
 });
 
 test("fails closed when socket is unavailable", async () => {
   await assert.rejects(() => verifyVpsStorageOwnerOnHost({
     claims, inventoryGeneratedAt: "2026-12-29T06:00:00.000Z",
-    socketPath: "/tmp/no-such-vps-storage-verifier.sock",
+    socketPath: "/tmp/no-such-vps-storage-verifier.sock", identityCompany: "@NULL@",
   }), /unavailable/);
 });

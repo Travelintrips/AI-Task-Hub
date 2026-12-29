@@ -21,7 +21,7 @@ PILOT_COMMIT = "4147c09e42c02527524deb272fe9d937b1f32dc3"
 PILOT_PR = 929
 REQUEST_KEYS = {
     "environment", "category", "resourceId", "resourceFingerprint",
-    "inventoryGeneratedAt", "previewDigest", "permitId", "nonce",
+    "inventoryGeneratedAt", "previewDigest", "permitId", "nonce", "identityCompany",
 }
 
 
@@ -96,6 +96,9 @@ def verify_owner_confirmation(request, connect_db, *, now=None,
         value = request[key]
         if not isinstance(value, str) or len(value) != 36:
             raise ValueError("confirmation identifier invalid")
+    company = request["identityCompany"]
+    if not isinstance(company, str) or (company != "@NULL@" and not company.isdigit()):
+        raise ValueError("Owner company scope invalid")
     now = now or datetime.now(timezone.utc)
 
     inventory = json.loads(_read_root_file(inventory_file, expected_uid=expected_uid).decode("utf-8"))
@@ -126,31 +129,50 @@ def verify_owner_confirmation(request, connect_db, *, now=None,
         with conn.cursor() as cur:
             cur.execute("BEGIN READ ONLY")
             cur.execute(
-                "SELECT n.permit_id::text, n.nonce::text, n.environment, n.preview_digest, "
-                "n.resource_fingerprint, n.requester_subject, n.approver_subject, "
-                "n.issued_at, n.expires_at, n.consumed_at, u.id::text, lower(btrim(u.email)), "
-                "u.role, u.is_active, u.status "
-                "FROM vps_storage_private.deletion_permit_nonces n "
-                "JOIN public.users u ON u.id::text = split_part(n.requester_subject, ':', 2) "
-                "WHERE n.permit_id = %s::uuid AND n.nonce = %s::uuid "
-                "AND n.environment = 'CST-DEV' AND n.preview_digest = %s "
-                "AND n.resource_fingerprint = %s "
-                "AND n.requester_subject = 'vps-storage-panel:' || u.id::text "
-                "AND n.approver_subject = lower(btrim(u.email)) "
-                "AND u.role = 'super_admin' AND u.is_active IS TRUE AND u.status = 'active' "
-                "AND n.consumed_at IS NOT NULL AND n.issued_at <= clock_timestamp() "
-                "AND n.expires_at > clock_timestamp() AND n.expires_at <= n.issued_at + interval '5 minutes'",
+                "SELECT permit_id::text, nonce::text, environment, preview_digest, "
+                "resource_fingerprint, requester_subject, approver_subject, issued_at, "
+                "expires_at, consumed_at "
+                "FROM vps_storage_private.deletion_permit_nonces "
+                "WHERE permit_id = %s::uuid AND nonce = %s::uuid "
+                "AND environment = 'CST-DEV' AND preview_digest = %s "
+                "AND resource_fingerprint = %s AND consumed_at IS NOT NULL "
+                "AND issued_at <= clock_timestamp() AND expires_at > clock_timestamp() "
+                "AND expires_at <= issued_at + interval '5 minutes'",
                 (request["permitId"], request["nonce"], request["previewDigest"], request["resourceFingerprint"]),
             )
-            row = cur.fetchone()
+            nonce_row = cur.fetchone()
+            if not nonce_row:
+                raise ValueError("no matching consumed CST-DEV Owner confirmation")
+            (permit_id, nonce, environment, db_digest, db_fingerprint, requester, approver,
+             issued, expires, consumed) = nonce_row
+            if not requester.startswith("vps-storage-panel:"):
+                raise ValueError("Owner requester subject invalid")
+            user_id = requester.split(":", 1)[1]
+            if not user_id or not approver:
+                raise ValueError("Owner identity claim missing")
+            cur.execute(
+                "SELECT set_config('ai_task_vps.identity_id', %s, true), "
+                "set_config('ai_task_vps.identity_email', %s, true), "
+                "set_config('ai_task_vps.identity_company', %s, true)",
+                (user_id, approver, company),
+            )
+            cur.execute(
+                "SELECT id::text, lower(btrim(email)), role, is_active, status, "
+                "COALESCE(company_id::text, '@NULL@') "
+                "FROM public.users WHERE id = %s::text AND lower(btrim(email)) = %s "
+                "AND role = 'super_admin' AND is_active IS TRUE AND status = 'active' "
+                "AND COALESCE(company_id::text, '@NULL@') = %s LIMIT 1",
+                (user_id, approver, company),
+            )
+            user_row = cur.fetchone()
             cur.execute("ROLLBACK")
-        if not row:
-            raise ValueError("no matching consumed active Google Owner confirmation")
-        (permit_id, nonce, environment, db_digest, db_fingerprint, requester, approver,
-         issued, expires, consumed, user_id, email, role, active, status) = row
+        if not user_row:
+            raise ValueError("no matching active Google Super Admin identity")
+        user_id_db, email, role, active, status, company_db = user_row
         if (permit_id != request["permitId"] or nonce != request["nonce"]
                 or environment != "CST-DEV" or db_digest != digest or db_fingerprint != live_fp
-                or requester != "vps-storage-panel:" + user_id or approver != email
+                or requester != "vps-storage-panel:" + user_id_db or user_id != user_id_db
+                or approver != email or company_db != company
                 or role != "super_admin" or active is not True or status != "active"
                 or issued > now or expires <= now or consumed is None):
             raise ValueError("Owner identity or consumed permit mismatch")

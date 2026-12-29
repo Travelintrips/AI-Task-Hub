@@ -147,6 +147,7 @@ router.post("/system/vps-storage/owner-approval", requireAuth, requireRole("supe
       // its legacy JS declaration is broader than the verifier's exact contract.
       claims: claims as unknown as VpsStorageOwnerHostClaims,
       inventoryGeneratedAt: inventory.generatedAt,
+      identityCompany: req.user!.companyId == null ? "@NULL@" : String(req.user!.companyId),
     });
     const receipt = await recordSyntheticPermitSimulation({ ...claims, verified: true, nonceConsumed: true,
       hostVerified: true }, {
