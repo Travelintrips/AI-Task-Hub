@@ -580,6 +580,10 @@ jobs:
       - name: Verify Pino worker image portability
         run: pnpm --filter @workspace/api-server run test:build-portability
 
+      - name: Verify B001-06 replacement observer on disposable PostgreSQL 17
+        env:
+          B00106_SUCCESSOR_TEST_DSN: postgres://postgres:issue1968-disposable-qa-only@127.0.0.1:5432/b00106_successor_registry_qa
+        run: node scripts/dev/b00106-successor-registry-pg17-runner.mjs
   b00106-linux-os-pg17:
     name: B00106 actual Linux OS and PostgreSQL 17 composition
     runs-on: ubuntu-24.04
@@ -605,10 +609,6 @@ jobs:
           artifacts/api-server/src/lib/b00106-recovery-github-review.test.mjs
       - name: Verify B001-06 replacement observer one-shot window, bounded role and passive report contracts
         run: node --test scripts/dev/b00106-replacement-archive-reader.test.mjs
-      - name: Verify B001-06 replacement observer on disposable PostgreSQL 17
-        env:
-          B00106_SUCCESSOR_TEST_DSN: postgres://postgres:issue1968-disposable-qa-only@127.0.0.1:5432/b00106_successor_registry_qa
-        run: node scripts/dev/b00106-successor-registry-pg17-runner.mjs
       - name: Verify B001-06 replacement archive reader and rollback boundaries (no live DB)
         run: |
           node --test artifacts/api-server/src/lib/b00106-replacement-generation.test.mjs \
