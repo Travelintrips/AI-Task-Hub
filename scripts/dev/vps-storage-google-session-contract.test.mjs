@@ -102,7 +102,7 @@ test("only verified Supabase Google exchange may mint limited application JWT cl
   assert.ok(google.includes("authSupabaseId: authUser.id"));
 });
 
-test("inventory rechecks active matching DEV account; only synthetic Owner approval may POST", () => {
+test("inventory and one-target worktree removal require recent Google Owner and active DEV Super Admin", () => {
   const route = readFileSync("artifacts/api-server/src/routes/vps-storage.ts", "utf8");
   assert.ok(route.includes("hasRecentGoogleVerifiedVpsSession(req.user)"));
   const reader = readFileSync("artifacts/api-server/src/lib/vps-storage-readonly-db.ts", "utf8");
@@ -115,9 +115,13 @@ test("inventory rechecks active matching DEV account; only synthetic Owner appro
     .map((match) => ({ method: match[1].toLowerCase(), path: match[2] }));
   assert.deepEqual(mutatingRoutes, [
     { method: "post", path: "/system/vps-storage/owner-approval" },
-  ], "only the synthetic Owner approval receipt endpoint may POST; inventory and deletion remain non-mutating");
-  assert.ok(route.includes("resourceOperations: 0"));
-  assert.ok(route.includes("deletionEnabled: false"));
+  ], "only the single Owner-confirmed pilot worktree endpoint may POST");
+  assert.ok(route.includes("VPS_STORAGE_OWNER_WORKTREE_EXECUTOR_ENABLED !== \"true\""));
+  assert.ok(route.includes("consumeVpsDeletionPermitNonce"));
+  assert.ok(route.includes("executeVpsStorageOwnerWorktreeRemoval"));
+  assert.ok(route.includes("audit-pr912-635fc985"));
+  assert.ok(route.includes("resourceOperations: hostExecution.resourceOperations"));
+  assert.ok(route.includes("deletionEnabled: true"));
 });
 
 
