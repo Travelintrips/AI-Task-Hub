@@ -66,9 +66,9 @@ def serve(socket_path=SOCKET_PATH, verify=None):
             conn, _ = server.accept()
             with conn:
                 response = response_for_request(conn.recv(MAX_REQUEST_BYTES + 1), peer_uid(conn), verify)
-                encoded = (json.dumps(response, separators=(",", ":"), sort_keys=True) + "\\n").encode()
+                encoded = (json.dumps(response, separators=(",", ":"), sort_keys=True) + "\n").encode()
                 if len(encoded) > MAX_RESPONSE_BYTES:
-                    encoded = b'{"ok":false,"code":"RESPONSE_TOO_LARGE","resourceOperations":0}\\n'
+                    encoded = b'{"ok":false,"code":"RESPONSE_TOO_LARGE","resourceOperations":0}\n'
                 conn.sendall(encoded)
     finally:
         server.close()
