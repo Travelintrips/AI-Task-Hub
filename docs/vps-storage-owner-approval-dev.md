@@ -1,42 +1,40 @@
-# VPS Storage Owner approval (CST-DEV)
+# VPS Storage Owner confirmation (CST-DEV)
 
-This workflow verifies a one-resource Owner signature, consumes its nonce using the
-INSERT-only PostgreSQL role, and records two fsynced **synthetic no-op** receipts.
-It does not call Docker, a host socket, or any deletion operation.
+The current panel flow is one Google Super Admin confirmation for one selected
+resource. It does not create a signing payload, request a private key, upload an
+envelope, or require a repeated signature ceremony.
 
-## Runtime prerequisites
+## Current first-pilot scope
 
-1. Apply the exact reviewed CST-DEV nonce-ledger and INSERT-only role migrations.
-2. Keep the trusted-key source at `/etc/ai-task/vps-storage-deletion/trusted-keys.json`.
-3. As root, run `scripts/dev/prepare-vps-storage-owner-approval-runtime.sh`. It creates:
-   - root-owned `0440` public trust config under `/etc/ai-task/vps-storage-deletion/runtime`, group-readable by container GID 1000;
-   - API-owned `0700` receipt directory `/var/lib/cst-dev-vps-storage-api-receipts`.
-4. Add `docker-compose.development.vps-storage-owner-approval.yml` as an overlay.
-   The feature flag defaults to `false`; enable only in an approved CST-DEV release.
-5. Set `VPS_STORAGE_OWNER_APPROVAL_ENABLED=true` only for the approved DEV release.
-   Never add this overlay to PROD.
+The only source-authorized destructive candidate in this change is the clean
+Git worktree:
+
+- `/opt/sc-sixflow-dev-releases/audit-pr912-635fc985`
+- Sport-Center-Admin PR #929
+- HEAD `4147c09e42c02527524deb272fe9d937b1f32dc3`
+- merged commit `b7b2a4ecbbf27f7dd6c7e32105c2874bb056b9aa`
+
+The operation is `git worktree remove` without `--force`. It preserves the
+local branch and shared repository. No Docker image, container, volume, other
+worktree, active release, rollback, OpenClaw, database, worker, or PROD resource
+is a candidate.
 
 ## Panel flow
 
-1. Select exactly one item in the current preview.
-2. Click **Buat payload tanda tangan Owner** and save the JSON from Downloads.
-3. Run the displayed DELL command. It uses the Owner private key at
-   `/home/ubuntu/.config/cst/vps-storage/owner-ed25519.pem` through the WSL UNC path.
-   The signer checks UID 1000, mode 0600, single link, Ed25519 type, CST-DEV scope,
-   one operation, snapshot digests and a maximum five-minute lifetime.
-4. Upload the resulting `*.signed.json` envelope and click **Verifikasi approval & catat receipt**.
+1. Sign in with the active Google Super Admin account.
+2. Mark the exact pilot worktree for preview.
+3. Check its current fingerprint and inventory timestamp.
+4. Click **Konfirmasi Owner & Hapus** once.
 
-The API re-reads the live inventory and requires the same resource fingerprint and
-preview digest, verifies the trusted Owner key, binds the signed approver to the
-authenticated Google-verified Super Admin, consumes the nonce via
-`SET LOCAL ROLE vps_storage_nonce_writer_dev`, and writes intent/completion
-receipts. A stale snapshot or replay is rejected.
+The API consumes a one-use CST-DEV nonce. The host independently checks the
+nonce, Google identity, fingerprint, worktree cleanliness, exact branch/HEAD,
+merge ancestry, mount/process references and symlink set. It then writes
+root-owned intent/completion receipts and invokes the fixed Git worktree
+operation.
 
-## Safety boundaries
+## Runtime gates
 
-- The endpoint returns `resourceOperations: 0` and `deletionEnabled: false`.
-- No Docker, socket, or delete adapter is imported by the route.
-- The private key is never sent to the API.
-- The API receipt directory is separate from the existing root-owned manual-test receipts.
-- A successful approval simulation does not grant or execute manual deletion.
-- No PROD configuration or database is used.
+The executor source in the current PR is not active merely because the source
+exists. Independent review, CI, root-only planner custody checks, systemd
+validation and a separately approved DEV deployment are required first.
+PROD must never receive this overlay or service.
