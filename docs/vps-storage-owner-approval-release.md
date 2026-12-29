@@ -30,10 +30,13 @@ worktree executor flag absent and the destructive route returns 404. It does
 not receive the Git repository, target worktree, host root, or Docker socket.
 
 The root service uses `ProtectSystem=strict` and
-`NoNewPrivileges=true`. Its writable paths are limited to the one pilot
-worktree, the common repository's `.git/worktrees` metadata directory, the
-private executor StateDirectory and socket runtime directory. All other paths
-remain read-only.
+`NoNewPrivileges=true`. Its writable paths include the one pilot worktree, the common repository's
+`.git/worktrees` metadata directory, the private executor StateDirectory and
+socket runtime directory. Git also requires the pilot's parent directory
+`/opt/sc-sixflow-dev-releases` writable to unlink the child directory. This
+parent-level permission is broader than the target, so the executor is fixed
+to the one path and accepts no caller-selected path, shell command or batch.
+All other filesystem roots remain read-only.
 
 ## Operation and audit
 
