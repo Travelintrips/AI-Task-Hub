@@ -37,7 +37,7 @@ class OwnerHostVerifierServerTests(unittest.TestCase):
 
     def test_oversized_and_malformed_requests_are_rejected(self):
         self.assertEqual(MODULE.response_for_request(b"x" * 4097, 1000, self.execute)["code"], "INVALID_REQUEST")
-        self.assertEqual(MODULE.response_for_request(b"not-json", 1000, self.verify)["code"], "OWNER_VERIFICATION_FAILED")
+        self.assertEqual(MODULE.response_for_request(b"not-json", 1000, self.execute)["code"], "OWNER_VERIFICATION_FAILED")
         self.assertEqual(self.calls, [])
 
     def test_verifier_cannot_claim_resource_mutation(self):
