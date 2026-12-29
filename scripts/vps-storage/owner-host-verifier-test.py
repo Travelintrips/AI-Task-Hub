@@ -28,7 +28,7 @@ class FakeCursor:
         self.fetch_index += 1
         if self.row is None:
             return None
-        if len(self.row) == 15:
+        if len(self.row) >= 15:
             return self.row[:10] if self.fetch_index == 1 else self.row[10:]
         return self.row
 
