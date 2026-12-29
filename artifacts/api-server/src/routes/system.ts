@@ -11,8 +11,35 @@ import { eq, desc, sql, and, inArray } from "drizzle-orm";
 import { requireAuth, getCompanyId } from "../middleware/auth";
 import { logger } from "../lib/logger";
 import { sendFonnte, normalizePhone } from "../lib/fonnte";
+import { jobWaConfig, probeJobWaDevGateway } from "../lib/ai-job-wa-gateway";
+import { summarizeWhatsAppOnboarding } from "../lib/onboarding-wa-readiness.mjs";
 
 const router: IRouter = Router();
+
+// Only the default CST-DEV tenant may use the dedicated AI Core DEV gateway
+// as a WhatsApp setup signal. This probe is GET-only; never sends a message.
+async function readDevGatewayStatus(companyId: string) {
+  // The Hostinger legacy DEV compose runtime does not set APP_ENV. For
+  // this read-only health probe only, require both exact server-side CST-DEV
+  // identities, and reject every explicitly non-DEV APP_ENV. Do not set
+  // APP_ENV globally or enable any GPT02, inventory, or sender capability.
+  if (process.env.NODE_ENV !== "development" ||
+      (process.env.APP_ENV !== undefined &&
+        process.env.APP_ENV !== "development") ||
+      process.env.PUBLIC_APP_BASE_URL !== "https://dev-ai-task.cstlogistic.co.id" ||
+      process.env.SUPABASE_URL_DEV !== "https://xssrfshdrtdfupgqwfdw.supabase.co" ||
+      companyId !== "default") return null;
+
+  if (!jobWaConfig().ready) {
+    return { configured: false, operational: false, onlineWorkers: 0 };
+  }
+  const state = await probeJobWaDevGateway();
+  return {
+    configured: true,
+    operational: state.operational === true,
+    onlineWorkers: state.onlineWorkers,
+  };
+}
 
 // ── GET /api/system/whatsapp-health ───────────────────────────────────────────
 
@@ -36,6 +63,7 @@ router.get("/system/whatsapp-health", requireAuth, async (req: Request, res: Res
     const fonnteConfigured = !!fonnteToken;
     const metaConfigured = !!waToken && !!waPhoneId;
     const webhookConfigured = !!waVerifyToken;
+    const devGateway = await readDevGatewayStatus(companyId);
 
     // Last inbound WA message
     const [lastTask] = await db
@@ -80,7 +108,7 @@ router.get("/system/whatsapp-health", requireAuth, async (req: Request, res: Res
 
     // Overall status
     let status: "healthy" | "partial" | "not_configured";
-    if (fonnteConfigured) {
+    if (fonnteConfigured || devGateway?.operational === true) {
       status = "healthy";
     } else if (metaConfigured) {
       status = "partial";
@@ -100,6 +128,7 @@ router.get("/system/whatsapp-health", requireAuth, async (req: Request, res: Res
           phoneNumberId: waPhoneId ?? null,
           tokenMasked: waToken ? `••••••••${waToken.slice(-4)}` : null,
         },
+        ...(devGateway ? { aiCoreDev: devGateway } : {}),
       },
       webhook: {
         configured: webhookConfigured,
@@ -114,9 +143,12 @@ router.get("/system/whatsapp-health", requireAuth, async (req: Request, res: Res
         messages24h,
       },
       issues: [
-        ...(!fonnteConfigured ? ["FONNTE_TOKEN belum dikonfigurasi — pesan WA tidak akan terkirim"] : []),
-        ...(!metaConfigured ? ["Meta WhatsApp API belum dikonfigurasi"] : []),
-        ...(!webhookConfigured ? ["Webhook verify token belum di-set"] : []),
+        ...(!fonnteConfigured && !devGateway?.operational
+          ? ["Fonnte belum dikonfigurasi — pengiriman melalui Fonnte tidak tersedia"] : []),
+        ...(!metaConfigured && !devGateway?.operational
+          ? ["Meta WhatsApp API belum dikonfigurasi"] : []),
+        ...(!webhookConfigured && !devGateway?.operational
+          ? ["Webhook verify token belum di-set"] : []),
       ],
       checkedAt: new Date().toISOString(),
     });
@@ -148,10 +180,16 @@ router.get("/system/onboarding-status", requireAuth, async (req: Request, res: R
     const profileDone = Object.values(profileFields).filter(Boolean).length;
     const profilePct = Math.round((profileDone / 4) * 100);
 
-    // WhatsApp configured
+    // Distinguish DEV AI Core Gateway from Fonnte/Meta. A verified DEV gateway
+    // may complete DEV onboarding, but never signals PROD readiness.
     const fonnteOk = !!(settings?.fonnteToken ?? process.env.FONNTE_TOKEN);
     const metaOk = !!(settings?.whatsappToken ?? process.env.WHATSAPP_TOKEN);
-    const waPct = fonnteOk ? 100 : metaOk ? 50 : 0;
+    const devGateway = await readDevGatewayStatus(companyId);
+    const waProgress = summarizeWhatsAppOnboarding({
+      fonnteConfigured: fonnteOk,
+      metaConfigured: metaOk,
+      devGatewayOperational: devGateway?.operational === true,
+    });
 
     // Helper: db.execute() may return {rows:[...]} or raw array depending on driver version
     function safeRows(r: unknown): Record<string, unknown>[] {
@@ -169,16 +207,129 @@ router.get("/system/onboarding-status", requireAuth, async (req: Request, res: R
     const teamResult = await db.execute(sql`SELECT COUNT(*) AS cnt FROM team_members WHERE company_id = ${companyId}`).catch(() => ({ rows: [{ cnt: 0 }] }));
     const teamCount = safeCount(teamResult);
 
-    // Customers with phone
-    const custResult = await db.execute(sql`
-      SELECT COUNT(*) AS total, COUNT(CASE WHEN whatsapp IS NOT NULL THEN 1 END) AS with_wa
-      FROM customers WHERE company_id = ${companyId}
-    `).catch(() => ({ rows: [{ total: 0, with_wa: 0 }] }));
+    // Owner-approved Issue #197 mapping, for this GET-only checklist only.
+    // Never mutate shared company IDs, auth claims or another application's scope.
+    const sessionCompany = req.user?.companyId;
+    const isDev = process.env.NODE_ENV !== "production";
+    const isCstDevRuntime = process.env.NODE_ENV === "development" &&
+      (process.env.APP_ENV === undefined || process.env.APP_ENV === "development") &&
+      process.env.PUBLIC_APP_BASE_URL === "https://dev-ai-task.cstlogistic.co.id" &&
+      process.env.SUPABASE_URL_DEV === "https://xssrfshdrtdfupgqwfdw.supabase.co";
+    const approvedLegacyCstProfile = "google_103728868378401731050";
+    const legacyCstCandidate = isCstDevRuntime &&
+      (sessionCompany === null || sessionCompany === "default") &&
+      req.user?.role === "super_admin" &&
+      String(req.user?.id) === approvedLegacyCstProfile &&
+      typeof req.user?.email === "string" && req.user.email.length > 0;
+    let legacyCstMapped = false;
+    if (legacyCstCandidate) {
+      // The approved profile is the pre-existing, Auth-Admin-pinned Google
+      // Super Admin profile audited in Issue #197. Recheck its live identity,
+      // active status and the active CST master before resolving the alias.
+      const bindingResult = await db.execute(sql`
+        SELECT COUNT(*) AS cnt FROM public.users u
+        JOIN public.companies c ON c.id = 1 AND c.code = 'CST' AND c.is_active IS TRUE
+        WHERE u.id::text = ${String(req.user?.id)}
+          AND u.company_id IS NULL AND u.role = 'super_admin'
+          AND u.is_active IS TRUE AND u.status = 'active'
+          AND lower(btrim(u.email)) = lower(btrim(${req.user?.email ?? ""}))
+      `).catch(() => ({ rows: [{ cnt: 0 }] }));
+      legacyCstMapped = safeCount(bindingResult) === 1;
+    }
+    const numericCompany = legacyCstMapped ? "1" : String(sessionCompany ?? "");
+    const validNumericCompany = /^[1-9][0-9]{0,9}$/.test(numericCompany)
+      && Number(numericCompany) <= 2147483647;
+    let customerQueryFailed = isDev && !validNumericCompany;
+    const custResult = customerQueryFailed
+      ? { rows: [{ total: 0, with_wa: 0 }] }
+      : await db.execute(isDev ? sql`
+          SELECT COUNT(*) AS total, COUNT(CASE WHEN whatsapp IS NOT NULL THEN 1 END) AS with_wa
+          FROM public.customers WHERE company_id = ${Number(numericCompany)}
+        ` : sql`
+          SELECT COUNT(*) AS total, COUNT(CASE WHEN whatsapp IS NOT NULL THEN 1 END) AS with_wa
+          FROM customers WHERE company_id = ${companyId}
+        `).catch(() => {
+          customerQueryFailed = true;
+          logger.warn({ code: "ONBOARDING_CUSTOMER_QUERY_FAILED" }, "Customer onboarding count unavailable");
+          return { rows: [{ total: 0, with_wa: 0 }] };
+        });
     const custRow = safeRows(custResult)[0] ?? {};
+    const scopedCustomerTotal = parseInt(String(custRow.total ?? "0"), 10);
+    const scopedCustomerPhones = parseInt(String(custRow.with_wa ?? "0"), 10);
+    // Issue #197: explicit Owner approval (27 Nov 2026 WIB) and the
+    // operator-recorded audit receipt are paired with the existing master.
+    // Generic audit writes can carry arbitrary action names, so do not trust
+    // such names alone. Only the reviewed DEV receipt/master pair qualifies.
+    // Future evidence pairs require explicit approval, not arbitrary CRM logs.
+    const requiresCstCustomerEvidence = isCstDevRuntime && numericCompany === "1";
+    let verifiedCustomerTotal = 0;
+    let verifiedCustomerPhones = 0;
+    if (requiresCstCustomerEvidence && !customerQueryFailed) {
+      const evidence = await db.execute(sql`
+        SELECT COUNT(*) AS total, COUNT(CASE WHEN nullif(btrim(c.whatsapp), '') IS NOT NULL THEN 1 END) AS with_wa
+        FROM public.customers c
+        JOIN public.companies co ON co.id = c.company_id AND co.code = 'CST' AND co.is_active IS TRUE
+        JOIN public.audit_logs a ON a.id = 2656 AND a.entity_id = c.id::text
+          AND a.company_id = c.company_id::text
+        WHERE c.id = 34 AND c.company_id = ${Number(numericCompany)}
+          AND c.name = 'PT Avia Technics Dirgantara' AND c.company_name = c.name
+          AND a.action = 'customer_onboarding_owner_verified' AND a.entity_type = 'customer'
+          AND a.module = 'customers' AND a.user_name = 'ChatGPT operator on explicit Owner approval'
+          AND a.after_data->>'actor_type' = 'operator_on_behalf_of_owner'
+          AND a.after_data->>'customer_id' = c.id::text
+          AND a.after_data->>'company_id' = c.company_id::text
+          AND a.after_data->>'legal_name' = c.name
+          AND a.after_data->>'evidence_type' = 'customer_finance_confirmation_and_payment_advice'
+          AND a.after_data->>'evidence_reference' = '045/INVOICE-CST/X/2026'
+          AND a.after_data->>'owner_approval_date_wib' = '2026-11-27'
+          AND a.after_data->>'scope' = 'CST-DEV customer master only'
+      `).catch(() => {
+        customerQueryFailed = true;
+        logger.warn({ code: "ONBOARDING_CUSTOMER_EVIDENCE_UNAVAILABLE" }, "Customer evidence unavailable");
+        return { rows: [{ total: 0, with_wa: 0 }] };
+      });
+      const row = safeRows(evidence)[0] ?? {};
+      verifiedCustomerTotal = parseInt(String(row.total ?? "0"), 10);
+      verifiedCustomerPhones = parseInt(String(row.with_wa ?? "0"), 10);
+    }
+    const customerVerificationPending = requiresCstCustomerEvidence && verifiedCustomerTotal !== 1;
+    const customerStep = {
+      status: customerQueryFailed ? "unavailable" : customerVerificationPending ? "awaiting_verified_customer" : "ok",
+      done: !customerQueryFailed && (requiresCstCustomerEvidence ? verifiedCustomerTotal === 1 : scopedCustomerTotal >= 1),
+      total: customerQueryFailed ? 0 : requiresCstCustomerEvidence ? verifiedCustomerTotal : scopedCustomerTotal,
+      withPhone: customerQueryFailed ? 0 : requiresCstCustomerEvidence ? verifiedCustomerPhones : scopedCustomerPhones,
+      ...(requiresCstCustomerEvidence && !customerQueryFailed
+        ? { unverifiedCount: Math.max(0, scopedCustomerTotal - verifiedCustomerTotal) } : {}),
+    };
 
-    // Fleet units
-    const fleetResult = await db.execute(sql`SELECT COUNT(*) AS cnt FROM fleet_units WHERE company_id = ${companyId} AND is_active = true`).catch(() => ({ rows: [{ cnt: 0 }] }));
+    // Fleet Intelligence already owns the active numeric CST inventory.
+    // Count distinct nonempty normalized plates, not DVS fleet_units or
+    // imported copies. The generic numeric company and PROD paths stay local.
+    const useCstFleetVehicles = isCstDevRuntime && numericCompany === "1";
+    let fleetQueryFailed = isDev && !validNumericCompany;
+    const fleetResult = fleetQueryFailed
+      ? { rows: [{ cnt: 0 }] }
+      : await db.execute(useCstFleetVehicles ? sql`
+          SELECT COUNT(DISTINCT regexp_replace(upper(v.plate), '[^A-Z0-9]', '', 'g')) AS cnt
+          FROM public.fleet_vehicles v
+          JOIN public.companies c ON c.id = v.company_id AND c.code = 'CST' AND c.is_active IS TRUE
+          WHERE v.company_id = ${Number(numericCompany)} AND v.status = 'active'
+            AND nullif(regexp_replace(upper(v.plate), '[^A-Z0-9]', '', 'g'), '') IS NOT NULL
+        ` : sql`
+          SELECT COUNT(*) AS cnt FROM fleet_units
+          WHERE company_id = ${isDev ? numericCompany : companyId} AND is_active = true
+        `).catch(() => {
+          fleetQueryFailed = true;
+          logger.warn({ code: "ONBOARDING_FLEET_QUERY_FAILED" }, "Fleet onboarding count unavailable");
+          return { rows: [{ cnt: 0 }] };
+        });
     const fleetCount = safeCount(fleetResult);
+    const fleetStep = {
+      status: fleetQueryFailed ? "unavailable" : "ok",
+      source: useCstFleetVehicles ? "fleet_vehicles" : "fleet_units",
+      done: !fleetQueryFailed && fleetCount >= 1,
+      count: fleetCount,
+    };
 
     // Knowledge base
     const kbResult = await db.execute(sql`SELECT COUNT(*) AS cnt FROM intent_master`).catch(() => ({ rows: [{ cnt: 0 }] }));
@@ -190,10 +341,17 @@ router.get("/system/onboarding-status", requireAuth, async (req: Request, res: R
 
     const steps = {
       company_profile: { done: profilePct === 100, pct: profilePct, fields: profileFields },
-      whatsapp: { done: waPct === 100, pct: waPct, fonnteConfigured: fonnteOk, metaConfigured: metaOk },
+      whatsapp: {
+        done: waProgress.done,
+        pct: waProgress.pct,
+        fonnteConfigured: fonnteOk,
+        metaConfigured: metaOk,
+        devGatewayOperational: devGateway?.operational === true,
+        operationalChannel: waProgress.operationalChannel,
+      },
       team: { done: teamCount >= 1, count: teamCount },
-      customers: { done: parseInt(String(custRow.total ?? "0"), 10) >= 1, total: parseInt(String(custRow.total ?? "0"), 10), withPhone: parseInt(String(custRow.with_wa ?? "0"), 10) },
-      fleet: { done: fleetCount >= 1, count: fleetCount },
+      customers: customerStep,
+      fleet: fleetStep,
       knowledge_base: { done: intentCount >= 10, intentCount },
       first_task: { done: taskCount >= 1, taskCount },
     };
@@ -205,7 +363,7 @@ router.get("/system/onboarding-status", requireAuth, async (req: Request, res: R
       overallPct,
       companyId,
       steps,
-      readyForProduction: overallPct >= 70 && steps.whatsapp.done && steps.company_profile.done,
+      readyForProduction: overallPct >= 70 && waProgress.productionChannelReady && steps.company_profile.done,
       checkedAt: new Date().toISOString(),
     });
   } catch (err) {

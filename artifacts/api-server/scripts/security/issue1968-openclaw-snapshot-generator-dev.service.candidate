@@ -1,0 +1,48 @@
+[Unit]
+Description=CST-DEV Issue #1968 filtered OpenClaw identity snapshot generator (candidate, default OFF)
+ConditionPathExists=/etc/cst-issue1968-reviewer-dev/authorized/enable-openclaw-identity-snapshot
+ConditionPathExists=/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state/openclaw.sqlite
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Group=cst1968-audits
+# Enable only with a separately authorized drop-in and marker.
+Environment=CST_DEV_ISSUE1968_OPENCLAW_SNAPSHOT_GENERATOR_ENABLED=false
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONNOUSERSITE=1
+RuntimeDirectory=cst1968-openclaw-snapshot-stage
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=no
+ExecStart=/usr/bin/python3 -I -B /opt/cst1968-audit/snapshot_generator.py --source-db /run/cst1968-openclaw-snapshot-stage/openclaw.sqlite --target-dir /var/lib/cst1968-audit-snapshot --staging-dir /run/cst1968-openclaw-snapshot-stage --source-uid 1000 --source-gid 1000 --output-uid 0 --output-gid 971
+BindReadOnlyPaths=/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state/openclaw.sqlite:/run/cst1968-openclaw-snapshot-stage/openclaw.sqlite
+BindReadOnlyPaths=-/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state/openclaw.sqlite-wal:/run/cst1968-openclaw-snapshot-stage/openclaw.sqlite-wal
+BindReadOnlyPaths=-/var/lib/docker/volumes/ai-core-workers_openclaw-state/_data/state/openclaw.sqlite-shm:/run/cst1968-openclaw-snapshot-stage/openclaw.sqlite-shm
+ReadWritePaths=/var/lib/cst1968-audit-snapshot /run/cst1968-openclaw-snapshot-stage
+InaccessiblePaths=/var/lib/docker /root /home
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+TimeoutStartSec=30s

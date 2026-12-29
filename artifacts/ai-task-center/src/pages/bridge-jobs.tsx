@@ -3,6 +3,8 @@ import { Fragment, useEffect, useState } from "react";
 import { Link } from "wouter";
 import { useAuth } from "@/contexts/auth-context";
 import { getStoredToken } from "@/lib/auth-api";
+import { isPassiveBridgeEvent, isExecutionQueued, type PassiveEventClassification } from "@/lib/bridge-queue-presentation";
+import { BridgeSourceGap, type SourceSyncGap } from "@/components/bridge-source-gap";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +14,7 @@ type Job = {
   id: string; source: string; external_id: string; source_session_id: string | null;
   title: string; status: string; owner: string | null; created_at: string;
   updated_at: string; callback_received_at: string | null; result_verified_at: string | null;
+  queue_classification?: string | null;
 };
 type Session = {
   source: string; session_id: string; state: string; owner: string | null;
@@ -21,7 +24,36 @@ type JobEvent = {
   event_id: string; kind: string; sender: string; received_at: string;
   payload: unknown;
 };
-type SummaryFilter = "all" | "running" | "waiting" | "attention";
+type SummaryFilter = "all" | "running" | "waiting" | "attention" | "queued" | "passive";
+
+type FailureDiagnostic = {
+  source: "canonical_bridge_response";
+  reasonCategory: string;
+  deliveryUnverified: boolean;
+  e2eUnverified: boolean;
+  reconciliationCategory?: string;
+  retryAllowed?: false;
+};
+const reconciliationLabels: Record<string, string> = {
+  MISSING_FAILED_RESPONSE: "Respons gagal tidak tersedia — cari bukti dari sumber.",
+  TERMINAL_EVIDENCE_UNCONFIRMED: "Status, pengiriman atau checkpoint tidak dapat dicocokkan — rekonsiliasi diperlukan.",
+  REPORTED_EXECUTION_SIGNAL: "Ada catatan aktivitas browser/model atau balasan. Periksa kemungkinan hasil dan efek samping sebelum keputusan.",
+  REPORTED_NO_EXECUTION_SIGNAL: "Worker melaporkan belum ada aktivitas pengiriman/model. Ini belum membuktikan tidak ada efek samping.",
+  INCOMPLETE_STAGE_EVIDENCE: "Bukti tahap eksekusi tidak lengkap — jangan anggap belum dijalankan.",
+};
+const failureReasonLabels: Record<string, string> = {
+  NAVIGATION_UNKNOWN_NO_RETRY: "Navigasi belum terkonfirmasi — jangan otomatis ulang",
+  RATE_LIMITED_RECONCILIATION_REQUIRED: "Rate limit — rekonsiliasi diperlukan",
+  RATE_LIMITED: "Pembatasan permintaan",
+  VERIFICATION_FAILED: "Bukti verifikasi tidak terpenuhi",
+  TIMEOUT: "Batas waktu terlampaui",
+  BROWSER_UNCONFIRMED: "Status browser belum terkonfirmasi",
+  AUTH_OR_SESSION: "Masalah autentikasi atau sesi",
+  NOT_RECORDED: "Alasan spesifik belum tercatat",
+  OTHER_RECORDED_REASON: "Alasan lain tercatat di sumber (perlu peninjauan)",
+  NO_FAILED_RESPONSE: "Respons gagal dari sumber belum tersedia",
+};
+
 
 async function load<T>(url: string): Promise<T> {
   const token = getStoredToken();
@@ -80,7 +112,7 @@ export default function BridgeJobsPage() {
 
   const jobs = useQuery({
     queryKey: ["bridge-admin-jobs"],
-    queryFn: () => load<{ jobs: Job[] }>("/api/bridge/admin/jobs"),
+    queryFn: () => load<{ jobs: Job[]; passiveEventClassification?: PassiveEventClassification; sourceSyncGap?: SourceSyncGap }>("/api/bridge/admin/jobs"),
     enabled: authorized, retry: false,
     refetchOnWindowFocus: false, refetchInterval: false,
   });
@@ -92,7 +124,7 @@ export default function BridgeJobsPage() {
   });
   const events = useQuery({
     queryKey: ["bridge-admin-job-events", selectedJobId],
-    queryFn: () => load<{ events: JobEvent[] }>(
+    queryFn: () => load<{ events: JobEvent[]; failureDiagnostic?: FailureDiagnostic | null }> (
       "/api/bridge/admin/jobs/" + encodeURIComponent(selectedJobId || "") + "/events"
     ),
     enabled: authorized && selectedJobId !== null,
@@ -107,7 +139,9 @@ export default function BridgeJobsPage() {
     const matchesStatus = filter === "all" ||
       (filter === "running" && j.status === "RUNNING") ||
       (filter === "waiting" && j.status === "WAITING_FOR_ACK") ||
-      (filter === "attention" && attention(j.status));
+      (filter === "attention" && attention(j.status)) ||
+      (filter === "queued" && isExecutionQueued(j)) ||
+      (filter === "passive" && isPassiveBridgeEvent(j));
     const keyword = search.trim().toLowerCase();
     return matchesStatus && (!keyword ||
       [j.title, j.external_id, j.id, j.source].some(v => v.toLowerCase().includes(keyword)));
@@ -117,6 +151,9 @@ export default function BridgeJobsPage() {
     { key: "running", label: "Running", value: rows.filter(j => j.status === "RUNNING").length },
     { key: "waiting", label: "Menunggu ACK", value: rows.filter(j => j.status === "WAITING_FOR_ACK").length },
     { key: "attention", label: "Perlu perhatian", value: rows.filter(j => attention(j.status)).length },
+    ...(jobs.data?.passiveEventClassification ? [{ key: "queued" as const, label: "Antrean eksekusi", value: rows.filter(isExecutionQueued).length }] : []),
+    ...(jobs.data?.passiveEventClassification === "AVAILABLE" || rows.some(isPassiveBridgeEvent) ?
+      [{ key: "passive" as const, label: "Event pasif", value: rows.filter(isPassiveBridgeEvent).length }] : []),
   ];
 
   return (
@@ -150,7 +187,8 @@ export default function BridgeJobsPage() {
         </div>
       )}
 
-      <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
+      {jobs.data?.passiveEventClassification === "UNAVAILABLE" && <p role="alert" className="text-sm text-amber-700">Klasifikasi event pasif belum dapat diverifikasi; antrean belum dipisahkan.</p>}
+      <div className="grid gap-3 grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
         {stats.map((stat) => (
           <button type="button" key={stat.key}
             onClick={() => setFilter(current => current === stat.key && current !== "all" ? "all" : stat.key)}
@@ -167,6 +205,7 @@ export default function BridgeJobsPage() {
         ))}
       </div>
 
+      <BridgeSourceGap gap={jobs.data?.sourceSyncGap} detail />
       <Card>
         <CardHeader>
           <div className="flex flex-wrap gap-3 justify-between items-center">
@@ -207,16 +246,40 @@ export default function BridgeJobsPage() {
                       </button>
                     </td>
                     <td className="py-2 pr-4">{j.owner ?? "—"}</td>
-                    <td className="py-2 pr-4"><Badge variant={stateColor(j.status)}>{j.status}</Badge></td>
+                    <td className="py-2 pr-4"><Badge variant={stateColor(j.status)}>{j.status}</Badge>{isPassiveBridgeEvent(j) && <span className="block text-xs text-muted-foreground mt-1">Event pasif · bukan antrean worker</span>}</td>
                     <td className="py-2 pr-4 whitespace-nowrap tabular-nums">{inWib(j.created_at)}</td>
-                    <td className="py-2 pr-4 whitespace-nowrap tabular-nums" title={isTerminal(j.status) ? "Pembaruan: " + inWib(j.updated_at) : "Durasi berjalan"}>{elapsed(j.created_at, isTerminal(j.status) ? j.updated_at : null, now)}</td>
+                    <td className="py-2 pr-4 whitespace-nowrap tabular-nums" title={isTerminal(j.status) ? "Pembaruan: " + inWib(j.updated_at) : "Durasi berjalan"}>{isPassiveBridgeEvent(j) ? "—" : elapsed(j.created_at, isTerminal(j.status) ? j.updated_at : null, now)}</td>
                     <td className="py-2">{j.callback_received_at && j.result_verified_at ? "ACK " + inWib(j.result_verified_at) : "Belum diverifikasi"}</td>
                   </tr>
                   {selectedJobId === j.id && (
                     <tr><td colSpan={7} className="bg-slate-50 px-4 py-3">
                       <div className="space-y-2">
                         <p className="font-semibold">Riwayat event — {j.title}</p>
+                        {isPassiveBridgeEvent(j) && <p className="text-xs text-muted-foreground">EVENT_BINDING pasif; status registry tetap QUEUED. Tidak menyatakan notifikasi atau ACK berhasil.</p>}
                         <p className="text-xs text-muted-foreground break-all">Job ID: {j.id} · Sumber: {j.external_id}</p>
+                        {j.source === "OPENCLAW" && j.external_id === "batch:cca69bba-0582-474b-aec8-1c478afbf09e:job:B001-03" && (
+                          <Link href="/autonomous-batches/cca69bba-0582-474b-aec8-1c478afbf09e" className="inline-block text-sm text-blue-700 underline">
+                            Buka tindakan Owner untuk B001-03
+                          </Link>
+                        )}
+
+                        {j.status === "FAILED" && events.data?.failureDiagnostic && (
+                          <div className="border rounded-md p-3 text-xs space-y-1 bg-white dark:bg-slate-900">
+                            <p className="font-semibold">Diagnostik kegagalan dari AI Core</p>
+                            <p>{failureReasonLabels[events.data.failureDiagnostic.reasonCategory] ?? "Kategori tidak dikenal — perlu peninjauan"}</p>
+                            {events.data.failureDiagnostic.deliveryUnverified && <p>Pengiriman belum terverifikasi.</p>}
+                            {events.data.failureDiagnostic.e2eUnverified && <p>Hasil end-to-end belum terverifikasi.</p>}
+                            <div className="border-t pt-2 mt-2 space-y-1">
+                              <p className="font-semibold">Rekonsiliasi bukti — perlu pemeriksaan</p>
+                              <p>{reconciliationLabels[events.data.failureDiagnostic.reconciliationCategory ?? ""] ?? "Bukti tahap eksekusi belum tersedia."}</p>
+                              <p className="font-medium">Retry otomatis tidak diizinkan.</p>
+                            </div>
+                            <p className="text-muted-foreground">Kategori observasi, bukan izin retry atau bukti penyelesaian.</p>
+                          </div>
+                        )}
+                        {j.status === "FAILED" && events.data && !events.data.failureDiagnostic && (
+                          <p className="text-xs text-muted-foreground">Diagnostik sumber belum tersedia; status gagal tetap dipertahankan.</p>
+                        )}
                         {events.isLoading && <p>Memuat riwayat event…</p>}
                         {events.isError && <p role="alert" className="text-red-700">Tidak dapat membaca event: {events.error instanceof Error ? events.error.message : "Kesalahan API"}</p>}
                         {events.data?.events.length === 0 && <p className="text-muted-foreground">Belum ada event untuk job ini.</p>}

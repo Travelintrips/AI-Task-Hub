@@ -1,0 +1,144 @@
+// Read-only, fixed root-owned local IPC. Never accept a host exclusion,
+// candidate, successor ID, DB evidence or clocks from the HTTP browser.
+import {request} from 'node:http';
+import {lstat,realpath} from 'node:fs/promises';
+import {dirname} from 'node:path';
+import {B006_RECLAIM_BRIDGE as PARENT} from './b00106-noeffect-reclaim.mjs';
+import {POSTNATIVE_SOURCE,POSTNATIVE_RUN} from './b00106-postnative-recovery.mjs';
+import {SUCCESSOR_ACTION,successorAuthorizationManifest,inspectSuccessorParentFacts,successorIdentity}
+ from './b00106-successor-reservation.mjs';
+import {PARENT_GUARD_SOURCE_SHA} from './b00106-parent-database-fence.mjs';
+import {evidenceHash,b006Admission} from './b00106-openai-solution.mjs';
+import {successorReviewSettings,isB00106SuccessorLiveEnabled} from './b00106-successor-runtime-gate.mjs';
+import {requireB00106RecoveryGithubReview} from './b00106-recovery-github-review.mjs';
+const SOCKET='/run/cst-b00106-recovery/read.sock';
+const deny=x=>{throw Error('B00106_SUCCESSOR_CHECKPOINT_'+x)};
+const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const commit=x=>typeof x==='string'&&/^[a-f0-9]{40}$/.test(x);
+const exact=(o,ks)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join('|')===ks.slice().sort().join('|');
+const admitted=new WeakSet();
+const deepFreeze=o=>{if(o&&typeof o==='object'){for(const x of Object.values(o))deepFreeze(x);Object.freeze(o)}return o};
+export function inspectSuccessorHostCheckpoint(p,now=Date.now()){
+ if(!exact(p,['kind','version','environment','candidateSha','mergeSha','configSha256','successorId','parentFacts','predecessor',
+  'historicalReceiptSha256','exclusionSha256','oldWorkerExclusionVerified','oldWorkerExclusionScope','databaseFenceVerified','guardSourceSha256',
+  'scopePolicyVerified','independentDbAuthenticated','successor','reservation','dbObservedAt','grantsClaim','grantsExecution','grantsAck'])||
+  p.kind!=='B00106_SUCCESSOR_HOST_CHECKPOINT_V1'||p.version!==1||p.environment!=='CST-DEV'||
+  !commit(p.candidateSha)||!commit(p.mergeSha)||!hex(p.configSha256)||!hex(p.historicalReceiptSha256)||!hex(p.exclusionSha256)||
+  p.oldWorkerExclusionVerified!==true||p.oldWorkerExclusionScope!=='MANAGED_EXECUTION_ONLY'||p.databaseFenceVerified!==true||p.guardSourceSha256!==PARENT_GUARD_SOURCE_SHA||
+  p.scopePolicyVerified!==true||p.independentDbAuthenticated!==true||
+  p.grantsClaim!==false||p.grantsExecution!==false||p.grantsAck!==false||
+  !Number.isFinite(Date.parse(p.dbObservedAt))||new Date(p.dbObservedAt).toISOString()!==p.dbObservedAt||
+  Math.abs(now-Date.parse(p.dbObservedAt))>5000||p.parentFacts?.dbObservedAt!==p.dbObservedAt)
+  deny('EXACT_FRESH_PROOF_REQUIRED');
+ successorIdentity(p.successorId);
+ inspectSuccessorParentFacts(p.parentFacts,{payload:p.parentFacts});
+ const b=p.predecessor;
+ if(b?.kind!=='B00106_SUCCESSOR_ORIGINAL_PREDECESSOR_READBACK'||b.predecessorBridgeId!=='11a51a2c-05f6-4a4f-972a-6b88f19b6e7d'||
+  b.predecessorJobKey!=='B001-05'||b.originalPredecessorProofMatched!==true||!hex(b.acceptanceSha256)||
+  !Number.isFinite(Date.parse(b.dbObservedAt))||Math.abs(now-Date.parse(b.dbObservedAt))>5000)
+  deny('PREDECESSOR_PROOF_REQUIRED');
+ if(p.successor!==null&&(!exact(p.successor,['id','status','hasLease','hasResult','hasCallback'])||
+  p.successor.id!==p.successorId||!['BLOCKED','RUNNING','FAILED','WAITING_FOR_ACK','COMPLETED'].includes(p.successor.status)))
+  deny('SUCCESSOR_STATE_MISMATCH');
+ if(p.successor?.status==='BLOCKED'){
+  if(!exact(p.reservation,['receiptId','reservationSha256'])||!/^[a-f0-9-]{36}$/.test(p.reservation.receiptId??'')||!hex(p.reservation.reservationSha256)||p.successor.hasLease!==false||p.successor.hasResult!==false||p.successor.hasCallback!==false)deny('INDEPENDENT_RESERVATION_REQUIRED');
+ }else if(p.reservation!==null)deny('UNEXPECTED_RESERVATION');
+ return deepFreeze(structuredClone(p));
+}
+async function secureSocket(){
+ for(let p=dirname(SOCKET);;p=dirname(p)){
+  const s=await lstat(p);
+  if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==0||(s.mode&0o022)!==0||await realpath(p)!==p)deny('UNTRUSTED_ANCESTOR');
+  if(p==='/')break;
+ }
+ const s=await lstat(SOCKET);
+ if(!s.isSocket()||s.uid!==0||(s.mode&0o002)!==0||await realpath(SOCKET)!==SOCKET)deny('UNTRUSTED_SOCKET');
+}
+function read(path='/v1/successor-checkpoint'){
+ if(!['/v1/successor-checkpoint','/v1/successor-receiver','/v1/successor-final-readback'].includes(path))deny('FIXED_SOCKET_PATH_REQUIRED');
+ return new Promise((resolve,reject)=>{
+  let size=0;const parts=[];
+  const req=request({socketPath:SOCKET,path,method:'GET',
+   headers:{Accept:'application/json',Connection:'close'},signal:AbortSignal.timeout(10000)},res=>{
+   if(res.statusCode!==200){res.resume();reject(Error('B00106_SUCCESSOR_CHECKPOINT_UNAVAILABLE'));return}
+   res.on('data',b=>{size+=b.length;if(size>8192){req.destroy(Error('B00106_SUCCESSOR_CHECKPOINT_TOO_LARGE'));return}parts.push(b)});
+   res.on('error',reject);res.on('aborted',()=>reject(Error('B00106_SUCCESSOR_CHECKPOINT_INCOMPLETE')));
+   res.on('end',()=>{if(!res.complete)return reject(Error('B00106_SUCCESSOR_CHECKPOINT_INCOMPLETE'));
+    try{resolve(JSON.parse(Buffer.concat(parts).toString('utf8')))}catch(e){reject(e)}});
+  });
+  req.on('error',reject);req.end();
+ });
+}
+export async function readB00106SuccessorHostCheckpoint(){
+ if(!isB00106SuccessorLiveEnabled())deny('DEFAULT_OFF');
+ await secureSocket();const p=inspectSuccessorHostCheckpoint(await read());
+ const r=successorReviewSettings();
+ if(p.candidateSha!==r.candidateSha||p.mergeSha!==r.expectedMergeSha)deny('REVIEWED_IMAGE_MISMATCH');
+ admitted.add(p);return p;
+}
+export function requireB00106SuccessorHostCheckpoint(p,now=Date.now()){
+ if(!admitted.has(p)||Math.abs(Date.parse(p.dbObservedAt)-now)>5000)deny('AUTHENTICATED_CURRENT_HOST_REQUIRED');
+ return p;
+}
+export function deriveSuccessorManifest(p,review){
+ return Object.freeze({successorId:p.successorId,candidateSha:p.candidateSha,reviewEvidenceSha256:evidenceHash(review),
+  parentRowSha256:p.parentFacts.parentRowSha256,historySha256:p.parentFacts.historySha256,
+  oldFenceSha256:p.parentFacts.oldFenceSha256,predecessorAcceptanceSha256:p.predecessor.acceptanceSha256,
+  exclusionSha256:p.exclusionSha256,action:SUCCESSOR_ACTION});
+}
+export function requireCurrentSuccessorAuthorization({checkpoint,reviewEvidence,authorizationManifest,now=Date.now(),requireUnreserved=false}={}){
+ const p=requireB00106SuccessorHostCheckpoint(checkpoint,now);
+ const review=requireB00106RecoveryGithubReview(reviewEvidence,{...successorReviewSettings(),now});
+ const config=b006Admission(process.env);
+ if(!config||config.sourceCommit!==p.candidateSha||evidenceHash(config)!==p.configSha256)deny('REVIEWED_RUNTIME_CONFIGURATION_CHANGED');
+ const expected=deriveSuccessorManifest(p,review);
+ if(!authorizationManifest||successorAuthorizationManifest(authorizationManifest).manifestSha256!==
+  successorAuthorizationManifest(expected).manifestSha256)deny('MANIFEST_CHANGED');
+ if(requireUnreserved&&p.successor!==null)deny('ALREADY_RESERVED');
+ return Object.freeze({checkpoint:p,reviewEvidence:review,manifest:expected});
+}
+
+// This module is the only ingress for live receiver proof. An object with
+// correct shape, including one produced by a test, is not an admitted proof.
+const receiverAdmitted=new WeakSet();
+const receiverFields=['kind','version','environment','successorId','parentBridgeId','candidateSha','mergeSha',
+ 'configSha256','exclusionSha256','reservationSha256','archiveManifestSha256','adminReceiptSha256',
+ 'failureProofHash','solutionProofHash','executionProofHash','resultReceiptId','callbackId','summaryHash',
+ 'observedAt','independentDbAuthenticated','rootCustodyVerified','nativeAndQaCrossMatched','syntheticNativeAllowed',
+ 'grantsClaim','grantsExecution','grantsAck'];
+const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v);
+export function inspectSuccessorReceiverSocketProof(p,{terminal=false,now=Date.now()}={}){
+ const fields=terminal?[...receiverFields,'ackReceiptId','acceptanceReceiptId','acceptanceProofHash','bridgeStatus','logicalStatus','eventCount']:receiverFields;
+ if(!exact(p,fields)||p.kind!==(terminal?'B00106_SUCCESSOR_FINAL_READBACK_V1':'B00106_SUCCESSOR_RECEIVER_READBACK_V1')||
+  p.version!==1||p.environment!=='CST-DEV'||!commit(p.candidateSha)||!commit(p.mergeSha)||p.parentBridgeId!==PARENT||
+  !uuid(p.resultReceiptId)||!Number.isFinite(Date.parse(p.observedAt))||new Date(p.observedAt).toISOString()!==p.observedAt||
+  Math.abs(now-Date.parse(p.observedAt))>120000||
+  fields.filter(k=>k.endsWith('Sha256')||k.endsWith('ProofHash')||k==='summaryHash').some(k=>!hex(p[k]))||
+  p.independentDbAuthenticated!==true||p.rootCustodyVerified!==true||p.nativeAndQaCrossMatched!==true||
+  p.syntheticNativeAllowed!==false||p.grantsClaim!==false||p.grantsExecution!==false||p.grantsAck!==false)
+  deny('INDEPENDENT_RECEIVER_PROOF_REQUIRED');
+ const s=successorIdentity(p.successorId);
+ if(p.callbackId!==s.callbackId||new Set([p.failureProofHash,p.solutionProofHash,p.executionProofHash]).size!==3)deny('RECEIVER_IDENTITY_CHANGED');
+ if(terminal&&(!uuid(p.ackReceiptId)||!uuid(p.acceptanceReceiptId)||new Set([p.resultReceiptId,p.ackReceiptId,p.acceptanceReceiptId]).size!==3||
+  p.bridgeStatus!=='COMPLETED'||p.logicalStatus!=='PASS'||p.eventCount!==8))deny('FINAL_READBACK_REQUIRED');
+ return deepFreeze(structuredClone(p));
+}
+export async function readB00106SuccessorReceiverProof({terminal=false}={}){
+ if(!isB00106SuccessorLiveEnabled())deny('DEFAULT_OFF');
+ await secureSocket();
+ const p=inspectSuccessorReceiverSocketProof(await read(terminal?'/v1/successor-final-readback':'/v1/successor-receiver'),{terminal});
+ const r=successorReviewSettings(),config=b006Admission(process.env);
+ if(p.candidateSha!==r.candidateSha||p.mergeSha!==r.expectedMergeSha||!config||evidenceHash(config)!==p.configSha256)
+  deny('RECEIVER_REVIEWED_IMAGE_CHANGED');
+ receiverAdmitted.add(p);return p;
+}
+export function requireB00106SuccessorReceiverProof(p,authority,now=Date.now()){
+ if(!receiverAdmitted.has(p)||p.kind!=='B00106_SUCCESSOR_RECEIVER_READBACK_V1'||
+    Math.abs(now-Date.parse(p.observedAt))>120000)deny('AUTHENTICATED_RECEIVER_REQUIRED');
+ const a=requireCurrentSuccessorAuthorization({...authority,now});
+ if(a.checkpoint.successor?.status!=='WAITING_FOR_ACK'||p.successorId!==a.checkpoint.successor.id||
+  p.candidateSha!==a.checkpoint.candidateSha||p.mergeSha!==a.checkpoint.mergeSha||
+  p.configSha256!==a.checkpoint.configSha256||p.exclusionSha256!==a.checkpoint.exclusionSha256)
+  deny('RECEIVER_CHECKPOINT_CHANGED');
+ return p;
+}

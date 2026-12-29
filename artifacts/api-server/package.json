@@ -10,6 +10,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:short-links": "node ./tests/run-payment-proof-short-link-tests.mjs",
     "test:job-bridge": "node ./tests/run-job-bridge-tests.mjs",
+    "test:gpt02-lineage": "node ./tests/run-gpt02-lineage-gate-tests.mjs",
+    "test:build-portability": "node ./tests/run-pino-relocatable-build-tests.mjs"
     "test:production-db-policy": "node ./tests/run-production-connection-policy-tests.mjs"
   },
   "dependencies": {
@@ -28,6 +30,7 @@
     "mammoth": "^1.12.0",
     "multer": "^2.3.0",
     "node-fetch": "^3.3.2",
+    "nodemailer": "10.0.10",
     "openai": "^6.39.0",
     "pdf-parse": "^1.1.1",
     "pg": "^8.20.0",

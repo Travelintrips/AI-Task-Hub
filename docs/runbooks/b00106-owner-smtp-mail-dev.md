@@ -1,0 +1,9 @@
+# B001-06 — adaptor SMTP khusus Owner (CST-DEV; source-only)
+
+Pengirim SMTP sudah tersedia pada **layanan Engineering Owner OTP terpisah** di VPS, yang memakai `nodemailer` dengan SMTP Hostinger 465/TLS. Endpoint Engineering tersebut khusus review/design dan **tidak boleh dipinjam untuk menerbitkan persetujuan B001-06**. Karena itu, jalur B001-06 menggunakan adaptor sendiri dengan dependensi Nodemailer 10.0.10 yang dipin ke lockfile.
+
+`b00106-owner-smtp-mail.mjs` menerima **alamat email Owner yang telah diverifikasi dari server**. Alamat tujuan dan header tidak boleh diubah oleh permintaan pengguna: hanya tujuan yang persis cocok dengan akun Owner, subjek `Persetujuan B001-06 CST-DEV`, dan isi `Kode B001-06: <8 digits>` yang diterima. Pengirim harus cocok dengan akun SMTP yang disetujui; host harus `smtp.hostinger.com`, port 465, `secure:true`, validasi sertifikat aktif dan TLS minimal 1.2. Respons keberhasilan hanya diterima bila tepat satu penerima diterima dan nol ditolak; exception menghasilkan `{ok:false}` tanpa mencetak kode atau password.
+
+Tes lokal menggunakan transporter sintetis, **bukan pengiriman email nyata**. Tes integrasi menunjukkan `issueB00106SingleOwnerOtp` dapat memakai port ini setelah review HMAC dan reservasi OTP sah; kedua pengaman gagal tertutup sebelum pengiriman email. Tes tidak membuktikan JWT Google, kepemilikan server atas secret HMAC, autentikasi database issuer, retry/migrasi, atau event persetujuan Owner.
+
+Sebelum aktivasi DEV diperlukan konfigurasi kredensial SMTP pada runtime terlindungi, akun Owner Super Admin terautentikasi dan email yang berasal dari database aktual, rate-limit dan ledger reservasi atomik yang terbukti, pencatatan audit, serta penerbitan event Owner baru dan pembacaan ulang independen. **Tidak ada endpoint baru, pengiriman OTP nyata, perubahan Supabase, claim, lease, worker, ACK atau PROD melalui modul ini.** Status operasional tetap `NO_GO`.

@@ -1,0 +1,52 @@
+--- a/boot-hub283.py
++++ b/boot-hub283.py
+@@ -6,6 +6,8 @@
+ snapshots, or exact reviewed B001-04 / proposed B001-05 vhost/include pins.
+ B001-05 is source-only until explicit Owner activation. Unknown edits remain denied.
+ This is strictly narrower than accepting arbitrary unrelated config edits.
++The exact Issue 1968 variant additionally requires a matching trusted window
++snapshot and an independently pinned include. Offline review only.
+ Never loads credentials, connects to PostgreSQL, starts services or opens gate.
+ """
+ import hashlib
+@@ -137,6 +139,16 @@
+     return _pinned_snippet(path, B00105_SNIPPET_SIZE, B00105_SNIPPET_SHA256)
+
+
++# Hub #283 plus exactly one static, offline Owner panel include in its original location.
++# The existing B001-04 and B001-05 checks are still required in this variant.
++PANEL_CLOSED_SHA256 = "4d89023acf79a51f4946d2b06409aec9bfbff3f48e16c5fa9337ce416fb15b28"
++PANEL_INCLUDE = b"    include /etc/nginx/snippets/cst1968-owner-panel-hold-v3.conf;\n"
++PANEL_OFFSET = 198
++PANEL_SNIPPET = Path("/etc/nginx/snippets/cst1968-owner-panel-hold-v3.conf")
++PANEL_SNIPPET_SIZE = 2409
++PANEL_SNIPPET_SHA256 = "035e572c3bda1b331083faa3bdb5f55148217c075ecfad655d64045ab3b21034"
++
++
+ def canonical_closed(data: bytes, snippet=B00104_SNIPPET, failed_snippet=B00105_SNIPPET) -> bool:
+     """True only for closed snapshots; B001-05 requires both exact include files."""
+     if (len(data) > 200000 or data.count(GATE) != 1 or
+@@ -145,6 +157,14 @@
+         return False
+
+     digest = hashlib.sha256(data).hexdigest()
++    if digest == PANEL_CLOSED_SHA256:
++        if data.count(PANEL_INCLUDE) != 1 or not data.startswith(PANEL_INCLUDE, PANEL_OFFSET):
++            return False
++        previous = data[:PANEL_OFFSET] + data[PANEL_OFFSET + len(PANEL_INCLUDE):]
++        if hashlib.sha256(previous).hexdigest() != B00105_CLOSED_SHA256:
++            return False
++        return (canonical_closed(previous, snippet, failed_snippet) and
++                _pinned_snippet(PANEL_SNIPPET, PANEL_SNIPPET_SIZE, PANEL_SNIPPET_SHA256))
+     if digest == B00105_CLOSED_SHA256:
+         return (data.count(B00104_INCLUDE) == 1 and
+                 data.count(B00105_INCLUDE) == 1 and
+@@ -191,6 +211,8 @@
+         return "BLOCK_ACTIVE_SIZE", 2
+     active_closed = canonical_closed(data, snippet, failed_snippet)
+     if active_closed and not os.path.lexists(backup):
++        if PANEL_INCLUDE in data:
++            return "BLOCK_MISSING_BACKUP", 2
+         return "PASS_GATE_CLOSED", 0
+     if backup.is_symlink() or not backup.is_file():
+         return "BLOCK_MISSING_BACKUP", 2
