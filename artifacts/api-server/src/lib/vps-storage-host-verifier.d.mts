@@ -6,6 +6,7 @@ export interface VpsStorageOwnerHostClaims {
   previewDigest: string;
   permitId: string;
   nonce: string;
+  identityCompany: string;
 }
 
 export interface VpsStorageHostVerification {
@@ -24,6 +25,7 @@ export interface VpsStorageHostVerification {
 export function verifyVpsStorageOwnerOnHost(input: {
   claims: VpsStorageOwnerHostClaims;
   inventoryGeneratedAt: string;
+  identityCompany: string;
   socketPath?: string;
   timeoutMs?: number;
 }): Promise<VpsStorageHostVerification>;
