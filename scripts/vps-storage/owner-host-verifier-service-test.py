@@ -10,8 +10,8 @@ class OwnerVerifierServiceCandidateTests(unittest.TestCase):
     def test_unit_is_root_owned_readonly_verifier_only(self):
         text = UNIT.read_text()
         self.assertIn("User=root", text)
-        self.assertIn("RuntimeDirectoryGroup=1000", text)
-        self.assertIn("Group=root", text)
+        self.assertNotIn("RuntimeDirectoryGroup=", text)
+        self.assertIn("Group=githubrunner", text)
         self.assertIn("NoNewPrivileges=true", text)
         self.assertIn("ProtectSystem=strict", text)
         self.assertIn("RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6", text)
