@@ -71,6 +71,37 @@ def _assert_root_dir(path, expected_mode, expected_uid=0, expected_gid=0):
     return st
 
 
+def _assert_no_external_symlink_references(target):
+    needle = str(target)
+    roots = (
+        Path("/opt/sc-sixflow-dev-releases"),
+        Path("/opt/sc-corporate-ops-dev-releases"),
+    )
+    for root in roots:
+        if not root.exists():
+            continue
+        root_stat = root.lstat()
+        if not stat.S_ISDIR(root_stat.st_mode) or stat.S_ISLNK(root_stat.st_mode):
+            raise ExecutionRejected("artifact root custody changed")
+        for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
+            if Path(current) == target:
+                dirs[:] = []
+                continue
+            for name in list(dirs) + list(files):
+                path = Path(current) / name
+                try:
+                    st = path.lstat()
+                except OSError:
+                    raise ExecutionRejected("artifact tree changed during reference scan") from None
+                if not stat.S_ISLNK(st.st_mode):
+                    continue
+                link = os.readlink(path)
+                resolved = os.path.normpath(link if os.path.isabs(link)
+                                            else os.path.join(str(path.parent), link))
+                if resolved == needle or resolved.startswith(needle + "/"):
+                    raise ExecutionRejected("another worktree references target through a symlink")
+
+
 def _assert_no_process_references(target):
     needle = str(target)
     for entry in os.scandir("/proc"):
@@ -176,6 +207,7 @@ def _preflight(*, target=TARGET, common_repo=COMMON_REPO, runner=subprocess.run)
 
     _assert_no_nested_mounts(target)
     _assert_tree_mounts_and_links(target)
+    _assert_no_external_symlink_references(target)
     _assert_no_process_references(target)
     if os.path.ismount(target):
         raise ExecutionRejected("target is a mount point")
