@@ -12,10 +12,9 @@ ConditionPathExists=/var/lib/cst-dev-vps-storage-published/inventory.json
 [Service]
 Type=simple
 User=root
-Group=root
+Group=githubrunner
 RuntimeDirectory=cst-dev-vps-storage-owner-verifier
 RuntimeDirectoryMode=0750
-RuntimeDirectoryGroup=1000
 UMask=0077
 ExecStart=/usr/bin/python3 -I -B /usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py
 Restart=on-failure
