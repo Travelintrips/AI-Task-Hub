@@ -1422,6 +1422,7 @@ class VpsOwnerVerifierPlanner(unittest.TestCase):
         self.verifier_spec = {
             "kind": "CST_DEV_VPS_STORAGE_OWNER_HOST_VERIFIER_V1",
             "sourceSha256": {
+                "inventory.py": m.VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/inventory.py"],
                 "owner-host-verifier.py": m.VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py"],
                 "owner-host-verifier-server.py": m.VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py"],
                 "owner-host-executor.py": m.VPS_OWNER_VERIFIER_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py"],
@@ -1448,6 +1449,7 @@ class VpsOwnerVerifierPlanner(unittest.TestCase):
         legacy = {
             "kind": "CST_DEV_VPS_STORAGE_OWNER_HOST_VERIFIER_V1",
             "sourceSha256": {
+                "inventory.py": m.VPS_OWNER_VERIFIER_LEGACY_FILES["/usr/local/lib/cst-dev-vps-storage/inventory.py"],
                 "owner-host-verifier.py": m.VPS_OWNER_VERIFIER_LEGACY_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py"],
                 "owner-host-verifier-server.py": m.VPS_OWNER_VERIFIER_LEGACY_FILES["/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py"],
                 "systemd-service": m.VPS_OWNER_VERIFIER_LEGACY_FILES["/etc/systemd/system/cst-dev-vps-storage-owner-verifier.service"],
