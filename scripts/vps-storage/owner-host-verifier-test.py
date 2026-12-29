@@ -159,7 +159,7 @@ class OwnerHostVerifierTests(unittest.TestCase):
         self.assertEqual(self.connect_calls, [])
 
     def test_missing_or_inactive_owner_row_is_rejected(self):
-        cases = ((None, "no matching consumed active Google Owner confirmation"),
+        cases = ((None, "no matching consumed CST-DEV Owner confirmation"),
                  (self.row[:13] + (False, "inactive", "@NULL@"), "Owner identity or consumed permit mismatch"))
         for row, expected in cases:
             with self.subTest(row_present=row is not None):
