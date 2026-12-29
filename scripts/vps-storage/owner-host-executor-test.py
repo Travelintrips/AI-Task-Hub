@@ -77,13 +77,14 @@ class OwnerHostExecutorTests(unittest.TestCase):
     def test_failed_owner_verification_creates_no_execution_marker(self):
         def reject(*_):
             raise ValueError("owner mismatch")
-        with self.assertRaisesRegex(ValueError, "owner mismatch"):
-            self.call(verify=reject)
+        with patch.object(MODULE, "TARGET", self.target):
+            with self.assertRaisesRegex(ValueError, "owner mismatch"):
+                self.call(verify=reject)
         self.assertEqual(list(self.state.iterdir()), [])
 
     def test_replayed_permit_is_rejected_before_git_preflight(self):
         (self.state / (self.permit + ".used")).write_text("{}")
-        with patch.object(MODULE, "_preflight") as preflight:
+        with patch.object(MODULE, "TARGET", self.target), patch.object(MODULE, "_preflight") as preflight:
             with self.assertRaisesRegex(MODULE.ExecutionRejected, "already been used"):
                 self.call()
             preflight.assert_not_called()
