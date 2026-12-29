@@ -22,8 +22,11 @@ try{
  await admin.connect();
  const admission=await admin.query("SELECT current_database() AS db,inet_server_addr()::text AS server_addr,current_user AS actor,session_user AS login");
  if(admission.rows[0].db!=='postgres'||admission.rows[0].actor!=='postgres'||
-  admission.rows[0].login!=='postgres'||!['127.0.0.1','::ffff:127.0.0.1'].includes(admission.rows[0].server_addr))
-  throw Error('B00106_SUCCESSOR_PG17_LOOPBACK_ADMIN_ADMISSION_DENIED');
+  admission.rows[0].login!=='postgres'||!admission.rows[0].server_addr)
+  throw Error('B00106_SUCCESSOR_PG17_DISPOSABLE_ADMIN_ADMISSION_DENIED');
+ // The client DSN above is pinned to loopback. In GitHub Actions, that
+ // loopback is forwarded to the PostgreSQL service container, whose own
+ // inet_server_addr() is a container address rather than 127.0.0.1.
  const existing=await admin.query("SELECT 1 FROM pg_database WHERE datname='b00106_successor_registry_qa'");
  if(existing.rowCount)throw Error('B00106_SUCCESSOR_PG17_DATABASE_ALREADY_EXISTS');
  await admin.query('CREATE DATABASE b00106_successor_registry_qa');
