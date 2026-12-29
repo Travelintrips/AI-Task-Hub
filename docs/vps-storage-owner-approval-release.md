@@ -9,6 +9,8 @@ operation. It does not create a general storage deletion API.
 The independent HOLD manifest retains the existing `vpsStorageReadOnly`,
 `vpsStorageOwnerApproval`, and `vpsStorageOwnerHostVerifier` scopes. The host
 verifier scope now pins the exact SHA-256 of:
+- `inventory.py` (shared live fingerprint implementation);
+- `inventory.py` (shared live fingerprint implementation);
 - `owner-host-verifier.py`;
 - `owner-host-verifier-server.py`;
 - `owner-host-executor.py`;
