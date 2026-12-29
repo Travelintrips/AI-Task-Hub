@@ -62,7 +62,7 @@ def _run_git(args, *, cwd=COMMON_REPO, runner=subprocess.run):
     return result.stdout.strip()
 
 
-def _assert_root_dir(path, expected_mode, expected_uid=0, expected_gid=1000):
+def _assert_root_dir(path, expected_mode, expected_uid=0, expected_gid=0):
     st = path.lstat()
     if (not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode)
             or st.st_uid != expected_uid or st.st_gid != expected_gid
