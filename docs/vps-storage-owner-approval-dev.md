@@ -2,7 +2,9 @@
 
 The current panel flow is one Google Super Admin confirmation for one selected
 resource. It does not create a signing payload, request a private key, upload an
-envelope, or require a repeated signature ceremony.
+envelope, or require a repeated signature ceremony. The destructive worktree
+executor is separately disabled unless the root-only release manifest pins its
+exact one-target operation and the explicit DEV executor flag is enabled.
 
 ## Current first-pilot scope
 
