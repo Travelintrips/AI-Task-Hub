@@ -4,7 +4,7 @@ const DEFAULT_SOCKET = "/run/cst-dev-vps-storage-owner-verifier/verifier.sock";
 const MAX_RESPONSE_BYTES = 2048;
 
 export async function verifyVpsStorageOwnerOnHost({
-  claims, inventoryGeneratedAt,
+  claims, inventoryGeneratedAt, identityCompany,
   socketPath = process.env.VPS_STORAGE_OWNER_VERIFIER_SOCKET ?? DEFAULT_SOCKET,
   timeoutMs = 5000,
 }) {
@@ -15,6 +15,7 @@ export async function verifyVpsStorageOwnerOnHost({
       typeof claims.previewDigest !== "string" ||
       typeof claims.permitId !== "string" || typeof claims.nonce !== "string" ||
       typeof inventoryGeneratedAt !== "string" ||
+      !(identityCompany === "@NULL@" || (typeof identityCompany === "string" && /^[0-9]+$/.test(identityCompany))) ||
       !socketPath.startsWith("/") || socketPath.length > 240) {
     throw new Error("invalid host verifier request");
   }
@@ -27,6 +28,7 @@ export async function verifyVpsStorageOwnerOnHost({
     previewDigest: claims.previewDigest,
     permitId: claims.permitId,
     nonce: claims.nonce,
+    identityCompany,
   };
   const payload = Buffer.from(JSON.stringify(request) + "\n", "utf8");
   if (payload.length > 4096) throw new Error("host verifier request too large");
