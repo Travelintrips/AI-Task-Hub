@@ -56,7 +56,7 @@ export default function VpsStoragePage() {
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "Konfirmasi Owner ditolak");
-      setApprovalStatus(`Penghapusan worktree PASS · ${body.resourceOperations} operasi · branch ${body.branchPreserved} dipertahankan · receipt tercatat.`);
+      setApprovalStatus(`Penghapusan worktree PASS · ${body.resourceOperations} operasi · branch ${body.branchPreserved} dipertahankan · receipt tercatat.`); setPreview(null); void refetch();
     } catch (error) { setApprovalStatus(error instanceof Error ? error.message : "Konfirmasi Owner gagal"); }
     finally { setApprovalBusy(false); }
   }
