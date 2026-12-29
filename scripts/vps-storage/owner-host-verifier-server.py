@@ -14,13 +14,19 @@ MAX_REQUEST_BYTES = 4096
 MAX_RESPONSE_BYTES = 2048
 
 
-def load_verifier(path=VERIFIER_PATH):
-    spec = importlib.util.spec_from_file_location("owner_host_verifier", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("verifier module unavailable")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return lambda request: module.verify_owner_confirmation(request, module.connect_db)
+def load_executor(path=VERIFIER_PATH, executor_path="/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py"):
+    verifier_spec = importlib.util.spec_from_file_location("owner_host_verifier", path)
+    executor_spec = importlib.util.spec_from_file_location("owner_host_executor", executor_path)
+    if (verifier_spec is None or verifier_spec.loader is None
+            or executor_spec is None or executor_spec.loader is None):
+        raise RuntimeError("Owner verifier or executor module unavailable")
+    verifier = importlib.util.module_from_spec(verifier_spec)
+    executor = importlib.util.module_from_spec(executor_spec)
+    verifier_spec.loader.exec_module(verifier)
+    executor_spec.loader.exec_module(executor)
+    return lambda request: executor.execute_owner_worktree_removal(
+        request, verifier.verify_owner_confirmation, verifier.connect_db
+    )
 
 
 def peer_uid(conn):
@@ -30,7 +36,7 @@ def peer_uid(conn):
     return int.from_bytes(creds[4:8], "little", signed=False)
 
 
-def response_for_request(raw, uid, verify):
+def response_for_request(raw, uid, execute):
     if not isinstance(raw, bytes) or not raw or len(raw) > MAX_REQUEST_BYTES:
         return {"ok": False, "code": "INVALID_REQUEST", "resourceOperations": 0}
     if uid not in ALLOWED_UIDS:
@@ -39,10 +45,13 @@ def response_for_request(raw, uid, verify):
         request = json.loads(raw.decode("utf-8"))
         if not isinstance(request, dict):
             raise ValueError("object required")
-        result = verify(request)
-        if result.get("deletionEnabled") is not False or result.get("resourceOperations") != 0:
-            raise ValueError("verifier returned an unsafe result")
-        return {"ok": True, "code": "OWNER_VERIFIED_NOOP", "result": result}
+        result = execute(request)
+        if (result.get("status") != "owner-confirmed-worktree-removed"
+                or result.get("deletionEnabled") is not True
+                or result.get("resourceOperations") != 1
+                or result.get("resourceId") != "/opt/sc-sixflow-dev-releases/audit-pr912-635fc985"):
+            raise ValueError("executor returned an unexpected result")
+        return {"ok": True, "code": "OWNER_WORKTREE_REMOVED", "result": result}
     except Exception:
         return {"ok": False, "code": "OWNER_VERIFICATION_FAILED", "resourceOperations": 0}
 
@@ -55,7 +64,7 @@ def serve(socket_path=SOCKET_PATH, verify=None):
         raise RuntimeError("socket parent custody invalid")
     if path.exists() or path.is_symlink():
         raise RuntimeError("refusing to replace existing socket")
-    verify = verify or load_verifier()
+    execute = execute or load_executor()
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         server.bind(str(path))
@@ -69,7 +78,7 @@ def serve(socket_path=SOCKET_PATH, verify=None):
                     conn.settimeout(5)
                     uid = peer_uid(conn)
                     raw = conn.recv(MAX_REQUEST_BYTES + 1)
-                    response = response_for_request(raw, uid, verify)
+                    response = response_for_request(raw, uid, execute)
                     encoded = (json.dumps(response, separators=(",", ":"), sort_keys=True) + "\n").encode()
                     if len(encoded) > MAX_RESPONSE_BYTES:
                         encoded = b'{"ok":false,"code":"RESPONSE_TOO_LARGE","resourceOperations":0}\n'
