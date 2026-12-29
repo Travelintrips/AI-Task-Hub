@@ -10,6 +10,7 @@ import { consumeVpsDeletionPermitNonce } from "../lib/vps-storage-nonce-ledger.m
 import { recordSyntheticPermitSimulation } from "../../../../scripts/vps-storage/synthetic-receipts.mjs";
 import { createVpsStorageOwnerConfirmationClaims, vpsStorageApprovalPreviewDigest } from "../lib/vps-storage-owner-approval.mjs";
 import { verifyVpsStorageOwnerOnHost } from "../lib/vps-storage-host-verifier.mjs";
+import type { VpsStorageOwnerHostClaims } from "../lib/vps-storage-host-verifier.mjs";
 import { requireAuth, requireRole } from "../middleware/auth";
 
 const router: IRouter = Router();
@@ -142,7 +143,10 @@ router.post("/system/vps-storage/owner-approval", requireAuth, requireRole("supe
     // verifies the live inventory fingerprint and Google Owner identity.
     // The host verifier is read-only and explicitly cannot perform deletion.
     const hostVerification = await verifyVpsStorageOwnerOnHost({
-      claims, inventoryGeneratedAt: inventory.generatedAt,
+      // Runtime claims are validated by createVpsStorageOwnerConfirmationClaims;
+      // its legacy JS declaration is broader than the verifier's exact contract.
+      claims: claims as unknown as VpsStorageOwnerHostClaims,
+      inventoryGeneratedAt: inventory.generatedAt,
     });
     const receipt = await recordSyntheticPermitSimulation({ ...claims, verified: true, nonceConsumed: true,
       hostVerified: true }, {
