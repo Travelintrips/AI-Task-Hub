@@ -15,6 +15,7 @@ User=root
 Group=root
 RuntimeDirectory=cst-dev-vps-storage-owner-verifier
 RuntimeDirectoryMode=0750
+RuntimeDirectoryGroup=1000
 UMask=0077
 ExecStart=/usr/bin/python3 -I -B /usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py
 Restart=on-failure
