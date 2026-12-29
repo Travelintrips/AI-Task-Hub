@@ -9,6 +9,7 @@ import { GetVpsStorageInventoryResponse } from "@workspace/api-zod";
 import { consumeVpsDeletionPermitNonce } from "../lib/vps-storage-nonce-ledger.mjs";
 import { createVpsStorageOwnerConfirmationClaims, vpsStorageApprovalPreviewDigest } from "../lib/vps-storage-owner-approval.mjs";
 import { executeVpsStorageOwnerWorktreeRemoval } from "../lib/vps-storage-host-verifier.mjs";
+import type { VpsStorageOwnerHostClaims } from "../lib/vps-storage-host-verifier.mjs";
 import { requireAuth, requireRole } from "../middleware/auth";
 
 const router: IRouter = Router();
@@ -143,10 +144,7 @@ router.post("/system/vps-storage/owner-approval", requireAuth, requireRole("supe
     // live fingerprint, the consumed nonce and active Google Super Admin, then
     // removes only this exact clean, merged Git worktree. The branch is retained.
     const hostExecution = await executeVpsStorageOwnerWorktreeRemoval({
-      claims: claims as unknown as {
-        environment: "CST-DEV"; category: "dev-artifacts"; resourceId: string;
-        resourceFingerprint: string; previewDigest: string; permitId: string; nonce: string;
-      },
+      claims: claims as unknown as VpsStorageOwnerHostClaims,
       inventoryGeneratedAt: inventory.generatedAt,
       identityCompany: req.user!.companyId == null ? "@NULL@" : String(req.user!.companyId),
     });
