@@ -65,11 +65,18 @@ def serve(socket_path=SOCKET_PATH, verify=None):
         while True:
             conn, _ = server.accept()
             with conn:
-                response = response_for_request(conn.recv(MAX_REQUEST_BYTES + 1), peer_uid(conn), verify)
-                encoded = (json.dumps(response, separators=(",", ":"), sort_keys=True) + "\n").encode()
-                if len(encoded) > MAX_RESPONSE_BYTES:
-                    encoded = b'{"ok":false,"code":"RESPONSE_TOO_LARGE","resourceOperations":0}\n'
-                conn.sendall(encoded)
+                try:
+                    conn.settimeout(5)
+                    uid = peer_uid(conn)
+                    raw = conn.recv(MAX_REQUEST_BYTES + 1)
+                    response = response_for_request(raw, uid, verify)
+                    encoded = (json.dumps(response, separators=(",", ":"), sort_keys=True) + "\n").encode()
+                    if len(encoded) > MAX_RESPONSE_BYTES:
+                        encoded = b'{"ok":false,"code":"RESPONSE_TOO_LARGE","resourceOperations":0}\n'
+                    conn.sendall(encoded)
+                except OSError:
+                    # A timed-out or disconnected API client must not stop the verifier.
+                    continue
     finally:
         server.close()
 
