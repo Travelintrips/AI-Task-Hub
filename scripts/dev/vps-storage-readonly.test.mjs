@@ -100,8 +100,9 @@ test('manual deletion is limited to one merged clean DEV Git worktree and never 
   assert.match(executor, /branchPreserved/);
   assert.doesNotMatch(executor, /--force|docker image rm|docker rmi|docker system prune|shutil\.rmtree/);
   assert.match(guardrails, /one-use permit/);
-  assert.match(guardrails, /active application image/);
-  assert.match(guardrails, /append-only audit receipt/);
+  assert.match(guardrails, /active release/);
+  assert.match(guardrails, /completion\/failure receipts/);
+  assert.match(guardrails, /No Docker image/);
 });
 
 test('host eligibility preview is strictly read-only and fail-closed', () => {
