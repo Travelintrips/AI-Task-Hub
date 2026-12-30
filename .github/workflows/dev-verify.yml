@@ -34,6 +34,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Verify pinned OpenClaw Windows exit forwarding source patch
         run: node --test scripts/dev/b00106-openclaw-exit-forwarding-source.test.mjs
+      - name: Verify B001-06 OpenClaw DENY-only identity gate v1
+        run: node --test scripts/dev/b00106-openclaw-deny-gate-v1.test.mjs
       - name: Verify Hostinger Job Bridge and custodian release contract (no deploy)
         run: pnpm --filter @workspace/api-server test:job-bridge
       - name: Verify local Generation 3 diagnostic with synthetic fixtures only
@@ -783,5 +785,3 @@ jobs:
               str(source / "scripts/dev/b00106-linux-nonce-preparation-pg17-local.py")],
               env=migration_env, check=True)
           PY
-
-

@@ -1,0 +1,91 @@
+{
+  "openclawVersion": "2026.12.21",
+  "bashToolsBundleSha256": "b4629e257e6cc7a2e9dad781a4dab9ced7a399e4d0e42a08538a70c730a5cf83",
+  "commandHandlersBundleSha256": "48f0563468e561a804c7fc9df6a981592cada7bbdc101e52638b6ea89fe5a541",
+  "counts": {
+    "prepareHostExecSpawn_definition": 1,
+    "prepareHostExecSpawn_callsite": 1,
+    "runExecProcess_definition": 1,
+    "runExecProcess_callsite": 4,
+    "createExecTool_definition": 1,
+    "createExecTool_callsite": 3,
+    "hostApprovalParams_agentId_S": 1,
+    "exec_tool_execute_node_route": 2,
+    "exec_tool_normal_run_agentId_S": 1,
+    "exec_tool_approval_replay_agentId_e": 1,
+    "runExecProcess_callsite_excluding_definition": 3,
+    "approval_replay_agentId_e": 1,
+    "bash_constructor_agentId_t": 1,
+    "diagnostics_constructor_agentId_a": 1,
+    "trajectory_constructor_agentId_e": 1,
+    "runExecProcess_agentId_S": 1,
+    "runExecProcess_approval_agentId_e": 1,
+    "runExecProcess_sessionKey_approval": 1,
+    "runExecProcess_sessionKey_normal": 2,
+    "lazy_exec_tool_definition": 1,
+    "lazy_exec_tool_loads_bash_tools": 1,
+    "lazy_exec_tool_delegates_execute": 1,
+    "caller_identity_factory_definition": 1,
+    "caller_identity_getter_definition": 1,
+    "caller_identity_als_wrapper_definition": 1,
+    "embedded_admitted_identity_callsite": 1,
+    "cli_admitted_identity_callsite": 1
+  },
+  "scopeNotes": [
+    "createExecTool is called from commands-handlers runtime in three places: /bash, diagnostics export, and trajectory export.",
+    "The normal and placement runExecProcess calls carry agentId:S from createExecTool context.",
+    "The approval-resume runExecProcess call carries agentId:e.agentId from hostApprovalParams, which binds agentId:S.",
+    "prepareHostExecSpawn is called once from runExecProcess with {...c, env:D}.",
+    "The node-host execution branch uses executeNodeHostCommand before runExecProcess; the createExecTool execute-entry denial is intended to cover it.",
+    "The model-visible exec tool is created by createLazyExecTool; it passes the host-built e context unchanged through withExecRequestOwners into createExecTool and delegates execute to that guarded tool. Thus the execute-entry guard applies to the model exec tool, not only slash-command constructors.",
+    "GatewayToolCallerIdentity is minted by createAdmittedGatewayToolCallerIdentity from the host attempt agentId/sessionKey plus admittedRunContext operationalRunInstance/executionIdentityToken/receiptAuthority, then stored in AsyncLocalStorage by withGatewayToolCallerIdentity. The embedded-agent and CLI callsites pass agentId/sessionKey from their host-prepared attempt context. execute-entry and runExecProcess DENY guards consult getGatewayToolCallerIdentity().agentId to catch shared-store owner cases that parseAgentSessionKey cannot resolve."
+  ],
+  "callsiteSnippets": [
+    {
+      "source": "commands-handlers",
+      "token": "createExecTool({scopeKey:r,agentId:t",
+      "found": true,
+      "snippet": "cfg,agentId:t,sessionKey:e.sessionKey,workspaceDir:e.workspaceDir,preparedRuntimeStatus:n}):null;c.u({[Symbol.dispose]:()=>{if(!f?.sandbox)p?.[Symbol.dispose]?.()}});const m=await createExecTool({scopeKey:r,agentId:t,allowBackground:true,timeoutSec:o,sessionKey:e.sessionKey,...n.sandboxRequired?{sandboxRequired:true}:{},sandbox:p?createBashSandboxConfig(p):void 0,eventRouting:{mainKey:e.cfg.session?.mainKey,sessionScope:e.cfg.sessio"
+    },
+    {
+      "source": "commands-handlers",
+      "token": "agentId:a}).execute(`chat-diagnostics-gateway-export`",
+      "found": true,
+      "snippet": "peKey:DIAGNOSTICS_EXEC_SCOPE_KEY,approvalWarningText:buildDiagnosticsApprovalWarning(r.approvalText),approvalFollowup:r.approvalFollowup,approvalFollowupMode:`direct`,timeoutSec:i,agentId:a}).execute(`chat-diagnostics-gateway-export`,{command:o,env:s,ask:`always`,background:true,timeoutSeconds:i});if(t.details?.status===`approval-pending`)return;const c=t.details?.status===`completed`||t.details?.status===`failed`?await r.approvalFollowup?.():void 0"
+    },
+    {
+      "source": "commands-handlers",
+      "token": "agentId:e.agentId,sessionId:e.sessionEntry?.sessionId",
+      "found": true,
+      "snippet": "st i=await createExecTool({...buildCommandExecApprovalDefaults(e,n),trigger:`export-trajectory`,scopeKey:EXPORT_TRAJECTORY_EXEC_SCOPE_KEY,approvalFollowupMode:`agent`,timeoutSec:r,agentId:e.agentId,sessionId:e.sessionEntry?.sessionId,sessionStore:e.cfg.session?.store}).execute(`chat-export-trajectory`,{command:t.command,env:t.env,ask:`always`,background:true,timeoutSeconds:r});return[`Trajectory bundle: requested \\`${t.displayCommand}\\` through exec"
+    },
+    {
+      "source": "bash-tools",
+      "token": "agentId:S,security:ce",
+      "found": true,
+      "snippet": "ollowupMode,turnSourceChannel:e?.messageProvider,turnSourceTo:e?.currentMessagingTarget??e?.currentChannelId,turnSourceAccountId:e?.accountId,turnSourceThreadId:e?.currentThreadTs,agentId:S,security:ce,ask:me,bypassHostApprovalFloors:e?.bypassHostApprovalFloors,participationDenyMisses:e?.participationDenyMisses,autoReview:ge,autoReviewer,signal:x,strictInlineEval:e?.strictInlineEval,commandHighlighting:e?.commandHighl"
+    },
+    {
+      "source": "bash-tools",
+      "token": "agentId:e.agentId,timeoutSec:R.killAfterSec",
+      "found": true,
+      "snippet": "t:e.pendingMaxOutput,cleanupMs:e.cleanupMs,notifyOnExit:false,notifyOnExitEmptySuccess:false,scopeKey:e.scopeKey,sessionKey:e.notifySessionKey??e.sessionKey,startedByRunId:e.runId,agentId:e.agentId,timeoutSec:R.killAfterSec,startupSignal:e.signal,assertCurrent,beforeSpawn:async()=>{i=await resolveApprovalDrift();if(i)throw a}})}catch(t){if(e.signal?.aborted)return{status:`run-aborted`};if(t===a&&i)return{status:`operand-drift`,message:i};r"
+    },
+    {
+      "source": "bash-tools",
+      "token": "agentId:S,timeoutSec:X",
+      "found": true,
+      "snippet": "AULT_MAX_OUTPUT,pendingMaxOutput:DEFAULT_PENDING_MAX_OUTPUT,cleanupMs:n,notifyOnExit:false,notifyOnExitEmptySuccess:false,scopeKey:e?.scopeKey,sessionKey:g,startedByRunId:e?.runId,agentId:S,timeoutSec:X,startupSignal:x,approvalTransport:D});markBackgrounded(t.session);const r=await t.promise;return{stdout:r.aggregated,exitCode:r.exitCode,timedOut:r.timedOut,error:r.status===`failed`?r.reason:null}}}});if(t)return finis"
+    },
+    {
+      "source": "bash-tools",
+      "token": "return prepareHostExecSpawn({...c,env:D})",
+      "found": true,
+      "snippet": "Current;B=t.prepareCurrent;V=true;if(t.launch)return{mode:`adapter`,launch:t.launch,env:t.env,cwd:t.cwd};return{mode:`child`,argv:t.argv,env:t.env,cwd:t.cwd,stdinMode:t.stdinMode}}return prepareHostExecSpawn({...c,env:D})};let G;let K=null;const onRequestCancelled=()=>{if(G&&isAgentRunRestartAbortReason(u?.reason))return;A.requestCancelled=true;markCancellationRequested(A);P=void 0;if(K)K.cancel(`manual-cancel`);else b.cancel(v,`manual-c"
+    }
+  ],
+  "lazyExecBundleSha256": "d944e0a67aa0929523b8f00c47e62c5c57a4d28ac7553fa417963aa4408e78ea",
+  "gatewayCallerContextBundleSha256": "93e6949d7de776cdfad3d95149dd77d6d329c8d30f080cd6da6fe6b4d8267539",
+  "embeddedAgentBundleSha256": "ef802eca803810919ba68861c645d34a479b27e15638f2380874e54b61efa729",
+  "cliRunnerBundleSha256": "7a53cee9dad98ec01318a21155e04ecfbc85fc034be4a06d886bd70808dd768e"
+}
