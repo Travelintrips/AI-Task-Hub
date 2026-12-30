@@ -1,70 +1,73 @@
-# VPS Storage Owner-confirmed host executor — prerequisite and rollout
+# VPS Storage Owner-confirmed single DEV worktree removal
 
-## Current state
+## Current implementation scope
 
-PR #710 deploys a Google-authenticated Owner confirmation endpoint. The endpoint
-consumes a one-use CST-DEV nonce and writes intent/completion simulation receipts.
-It explicitly returns `resourceOperations: 0` and `deletionEnabled: false`.
-The installed Unix socket is status-only and rejects mutation requests. No host
-deletion executor is installed.
+This change implements one narrowly fixed operation for the first pilot only:
+remove the clean Git worktree at
+`/opt/sc-sixflow-dev-releases/audit-pr912-635fc985`, corresponding to
+Sport-Center-Admin PR #929, source commit
+`4147c09e42c02527524deb272fe9d937b1f32dc3`, merged commit
+`b7b2a4ecbbf27f7dd6c7e32105c2874bb056b9aa`.
 
-## Narrow prerequisite in this change
+It uses Git's own `git worktree remove` command without `--force`.
+The local branch `fix/audit-pr912-definition-parity-20261213` and the
+shared repository remain. It does not delete the branch, Git object store,
+other worktrees, Docker images, volumes, or any application release.
 
-The host must independently read the exact consumed nonce row before acting.
-The existing `ai_task_vps_identity_reader_dev` role can verify the active
-Super Admin in `public.users`, but currently cannot access the private nonce
-schema. The accompanying source-only migration grants that existing role
-USAGE on `vps_storage_private` and SELECT on the nonce ledger, with a
-CST-DEV-only SELECT RLS policy. It adds no login, credential, or write grant.
+## Owner flow
 
-The migration is not applied by this PR. Do not apply it to PROD or an active
-database without the isolated CST-DEV migration/review process.
+1. The signed-in Google Super Admin selects exactly this one DEV artifact.
+2. The API checks the current inventory snapshot and fingerprint.
+3. The API consumes a one-use CST-DEV nonce in the existing PostgreSQL ledger.
+4. The host independently reads the consumed nonce over TLS, rechecks the
+   active Google Super Admin through the least-privilege identity reader, and
+   recomputes the live fingerprint.
+5. The host executor checks the exact worktree path, branch, HEAD, clean state,
+   merged commit ancestry, Git registration, process references, mount/device
+   boundaries, and the two known `node_modules` symlinks.
+6. The host atomically records a root-owned one-use permit marker and fsynced
+   intent receipt, then invokes `git worktree remove` for the fixed path only.
+7. The host verifies the directory and worktree registration are absent, the
+   branch ref is unchanged, and writes a fsynced completion receipt.
 
-## Required host-executor contract
+No payload signing, private key, uploaded envelope, or repeated signature
+ceremony is used. The API cannot choose a path or issue arbitrary Git commands.
 
-After the prerequisite is reviewed and applied to isolated CST-DEV, implement
-a root-owned Unix-socket executor with these constraints:
+## Replay and failure behavior
 
-1. Accept only the application container's dedicated peer UID and a strict,
-   bounded JSON schema. Never accept arbitrary paths, shell commands, Docker
-   arguments, or caller-selected roots.
-2. Allow only one explicitly pre-cleared DEV artifact at a time. The first
-   pilot target is `/opt/sc-sixflow-dev-releases/audit-pr912-635fc985`,
-   tied to PR #929 / source commit `4147c09e42c02527524deb272fe9d937b1f32dc3`
-   and merge commit `b7b2a4ecbbf27f7dd6c7e32105c2874bb056b9aa`.
-3. Independently read the nonce row over TLS using the existing read-only
-   identity-reader credential. Match permit ID, nonce, environment,
-   preview digest, resource fingerprint, requester subject, approver subject,
-   issued/expiry times, and unconsumed local execution state. Re-check the
-   Google-linked Super Admin's active role using the same restricted reader.
-4. Consume a root-owned local one-use execution marker atomically before any
-   filesystem mutation. Replay, concurrent requests, stale permits, changed
-   fingerprints, symlinks, mount crossings, hard links, and unknown targets
-   must fail closed.
-5. Write and fsync an intent receipt before mutation and a completion receipt
-   after. Receipts must record the exact path, inode/device, fingerprint,
-   Owner subject, permit ID, result, and operation count.
-6. Use an atomic same-filesystem quarantine rename, re-check identity after
-   rename, and rollback the rename if any pre-delete check fails. Delete only
-   the exact quarantined target using symlink-safe traversal. Never touch
-   Docker images, volumes, OpenClaw, active services, rollback releases, or PROD.
-7. Keep the API confirmation endpoint and host executor disabled until the
-   exact implementation has independent review, isolated tests, and explicit
-   DEV activation approval.
+- A consumed PostgreSQL nonce must match the exact preview digest, resource
+  fingerprint, Owner subject, and short expiry.
+- A root-owned `O_EXCL` marker prevents a permit from being executed twice,
+  including after a partial failure.
+- Intent and completion/failure receipts are separate, root-owned files.
+- A dirty worktree, changed HEAD/branch, changed symlink set, nested mount,
+  process reference, missing merge ancestry, or any Git error fails closed.
+- `git worktree remove` is deliberately called without `--force`; Git refuses
+  a dirty worktree rather than discarding uncommitted changes.
+- On an ambiguous partial failure, the permit remains consumed and a failure
+  receipt is written. The executor never retries automatically.
 
-## Acceptance tests
+## Host service sandbox
 
-- Correct consumed Owner permit: one target, one operation, two durable receipts.
-- Missing/expired/replayed/mismatched permit: zero operations.
-- Wrong Google identity or inactive Super Admin: zero operations.
-- Wrong path, symlink, mount crossing, inode/fingerprint drift: zero operations.
-- Concurrent replay: at most one operation.
-- Failure after quarantine rename: restore original path and record failure.
-- Verify only the named synthetic fixture is deleted in isolated tests.
-- Verify the real pilot path remains untouched until a separate final UI test.
+The root service remains isolated with `ProtectSystem=strict`,
+`NoNewPrivileges=true`, and no Docker socket. Its writable paths are limited
+to the single target worktree, the shared repository's `.git/worktrees`
+administrative directory, its private StateDirectory, and its Unix socket
+runtime directory. All other filesystem paths remain read-only.
 
-## Explicit non-goals
+The API container receives only the read-only Unix socket directory. It does
+not receive the target path, Git repository, host root, or Docker socket.
 
-No Owner private key, detached signature, uploaded envelope, or repeated
-signature ceremony. No broad filesystem cleanup. No Docker socket in the API
-container. No automatic migration, deployment, or PROD change.
+## Required gates
+
+This PR is source-only. Before installing or enabling the executor:
+- independent review of the exact PR head;
+- all DEV CI and isolated executor tests PASS;
+- root-only planner manifest pins exact executor, server, and systemd hashes;
+- systemd candidate validates on the VPS's systemd version;
+- DEV API deployment and host service activation are separately approved;
+- first real operation is performed only by the Owner's explicit Google
+  confirmation from the panel.
+
+PROD, OpenClaw, active databases, workers, active releases, rollback images,
+other worktrees, and all Docker resources are out of scope.

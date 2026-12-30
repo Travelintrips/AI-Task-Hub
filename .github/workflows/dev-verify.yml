@@ -157,7 +157,7 @@ jobs:
       - name: Verify DEV VPS inventory publisher and stale image behavior
         run: python3 -I -B scripts/vps-storage/inventory-test.py
       - name: VPS Storage host trust config and status socket regressions
-        run: python3 -I -B scripts/vps-storage/host-trust-config-test.py && python3 -I -B scripts/vps-storage/host-status-server-test.py && python3 -I -B scripts/vps-storage/owner-host-verifier-test.py && python3 -I -B scripts/vps-storage/owner-host-verifier-server-test.py && python3 -I -B scripts/vps-storage/owner-host-verifier-service-test.py
+        run: python3 -I -B scripts/vps-storage/host-trust-config-test.py && python3 -I -B scripts/vps-storage/host-status-server-test.py && python3 -I -B scripts/vps-storage/owner-host-verifier-test.py && python3 -I -B scripts/vps-storage/owner-host-executor-test.py && python3 -I -B scripts/vps-storage/owner-host-verifier-server-test.py && python3 -I -B scripts/vps-storage/owner-host-verifier-service-test.py
       - name: Verify VPS Storage host verifier socket client
         run: node --test artifacts/api-server/src/lib/vps-storage-host-verifier.test.mjs
       - name: Verify VPS Storage requires recent Google identity and active Super Admin

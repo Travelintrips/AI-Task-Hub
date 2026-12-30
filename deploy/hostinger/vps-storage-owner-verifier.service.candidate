@@ -1,10 +1,11 @@
 [Unit]
-Description=CST DEV VPS Storage Owner confirmation verifier socket (read-only)
+Description=CST DEV VPS Storage Owner-confirmed single Git worktree executor
 After=local-fs.target network-online.target
 Wants=network-online.target
 ConditionFileIsExecutable=/usr/bin/python3
 ConditionFileIsExecutable=/usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py
 ConditionPathExists=/usr/local/lib/cst-dev-vps-storage/owner-host-verifier.py
+ConditionPathExists=/usr/local/lib/cst-dev-vps-storage/owner-host-executor.py
 ConditionPathExists=/etc/ai-task/dev-storage/runtime/reader.dsn
 ConditionPathExists=/etc/ai-task/dev-storage/runtime/reader-ca.pem
 ConditionPathExists=/var/lib/cst-dev-vps-storage-published/inventory.json
@@ -15,6 +16,8 @@ User=root
 Group=githubrunner
 RuntimeDirectory=cst-dev-vps-storage-owner-verifier
 RuntimeDirectoryMode=0750
+StateDirectory=cst-dev-vps-storage-execution
+StateDirectoryMode=0700
 UMask=0077
 ExecStart=/usr/bin/python3 -I -B /usr/local/lib/cst-dev-vps-storage/owner-host-verifier-server.py
 Restart=on-failure
@@ -35,7 +38,9 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=CAP_CHOWN
 AmbientCapabilities=
 ReadOnlyPaths=/etc/ai-task/dev-storage/runtime/reader.dsn /etc/ai-task/dev-storage/runtime/reader-ca.pem /var/lib/cst-dev-vps-storage-published/inventory.json /usr/local/lib/cst-dev-vps-storage
-ReadWritePaths=/run/cst-dev-vps-storage-owner-verifier
+# The parent must be writable so Git can unlink the one exact child worktree.
+# The executor accepts only the pinned target path; it has no arbitrary path input.
+ReadWritePaths=/run/cst-dev-vps-storage-owner-verifier /var/lib/cst-dev-vps-storage-execution /opt/sc-sixflow-dev-releases /opt/sc-pr905-dev-sparse-20261208/.git/worktrees
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=cst-dev-vps-storage-owner-verifier

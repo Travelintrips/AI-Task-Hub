@@ -21,21 +21,26 @@ test('route is Super Admin and DEV-only, with explicit disabled-by-default flag'
   assert.match(route, /NODE_ENV !== "development"/);
   assert.match(route, /APP_ENV !== "development"/);
   assert.match(route, /VPS_STORAGE_INVENTORY_READONLY_ENABLED !== "true"/);
+  assert.match(route, /VPS_STORAGE_OWNER_WORKTREE_EXECUTOR_ENABLED !== "true"/);
   const mutatingRoutes = [...route.matchAll(/router\.(post|put|patch|delete)\(\s*["\x27]([^"\x27]+)["\x27]/gi)].map(match => ({ method: match[1].toLowerCase(), path: match[2] }));
   assert.deepEqual(mutatingRoutes, [{ method: "post", path: "/system/vps-storage/owner-approval" }]);
-  assert.match(route, /resourceOperations: 0/);
-  assert.match(route, /deletionEnabled: false/);
+  assert.match(route, /resourceOperations: hostExecution\.resourceOperations/);
+  assert.match(route, /deletionEnabled: true/);
+  assert.match(route, /audit-pr912-635fc985/);
+  assert.match(route, /executeVpsStorageOwnerWorktreeRemoval/);
   assert.doesNotMatch(route, /docker\s*\.\s*(remove|prune)|child_process|spawn\(|execFile\(/i);
   assert.match(route, /GetVpsStorageInventoryResponse\.parse\(/);
   assert.match(route, /resourceFingerprint/);
 });
 
-test('frontend uses current auth provider token and disables deletion', () => {
+test('frontend uses current auth provider token and requires the exact one-item pilot before Owner deletion', () => {
   const page = readFileSync('artifacts/ai-task-center/src/pages/vps-storage.tsx', 'utf8');
   assert.match(page, /useGetVpsStorageInventory\(/);
   const frontendRequests = [...page.matchAll(/fetch\(\s*[`"\x27]([^`"\x27]+)/g)].map(match => match[1]);
   assert.deepEqual(frontendRequests, ["/api/system/vps-storage/owner-approval"]);
-  assert.match(page, /Konfirmasi Owner/);
+  assert.match(page, /Konfirmasi Owner & Hapus/);
+  assert.match(page, /pilotSelected/);
+  assert.match(page, /audit-pr912-635fc985/);
   assert.doesNotMatch(page, /owner-approval-payload|sign-permit|signed-envelope|approvalFile|signingCommand/);
   assert.match(page, /resourceFingerprint/);
   assert.match(page, /inventoryGeneratedAt/);
@@ -78,22 +83,27 @@ test('inventory rejects stale, future and invalid timestamps; all items protecte
   assert.doesNotMatch(route, /protected: value\.protected/);
 });
 
-test('manual deletion remains fail-closed until separate host permit authority exists', () => {
+test('manual deletion is limited to one merged clean DEV Git worktree and never a generic cleanup', () => {
   const route = readFileSync('artifacts/api-server/src/routes/vps-storage.ts', 'utf8');
   const page = readFileSync('artifacts/ai-task-center/src/pages/vps-storage.tsx', 'utf8');
   const guardrails = readFileSync('docs/ops/vps-storage-manual-deletion-guardrails.md', 'utf8');
   assert.deepEqual([...route.matchAll(/router\.(post|put|patch|delete)\(\s*["\x27]([^"\x27]+)["\x27]/gi)].map(match => ({ method: match[1].toLowerCase(), path: match[2] })), [{ method: "post", path: "/system/vps-storage/owner-approval" }]);
-  assert.match(route, /resourceOperations: 0/);
-  assert.match(route, /deletionEnabled: false/);
-  assert.match(page, /<input[^>]*disabled=\{true\}/);
-  assert.match(page, /<button disabled/);
-  assert.match(page, /Fingerprint belum tersedia/);
-  assert.match(page, /resourceFingerprint/);
-  assert.match(guardrails, /No item is eligible/);
-  assert.match(guardrails, /host executor/);
+  const executor = readFileSync('scripts/vps-storage/owner-host-executor.py', 'utf8');
+  assert.match(route, /resourceOperations: hostExecution\.resourceOperations/);
+  assert.match(route, /deletionEnabled: true/);
+  assert.match(page, /Konfirmasi Owner & Hapus/);
+  assert.match(executor, /git.*worktree.*remove/);
+  assert.match(executor, /merge-base.*--is-ancestor/);
+  assert.match(executor, /O_EXCL/);
+  assert.match(executor, /\.intent\.json/);
+  assert.match(executor, /\.complete\.json/);
+  assert.match(executor, /\.failed\.json/);
+  assert.match(executor, /branchPreserved/);
+  assert.doesNotMatch(executor, /--force|docker image rm|docker rmi|docker system prune|shutil\.rmtree/);
   assert.match(guardrails, /one-use permit/);
-  assert.match(guardrails, /active application image/);
-  assert.match(guardrails, /append-only audit receipt/);
+  assert.match(guardrails, /active release/);
+  assert.match(guardrails, /completion\/failure receipts/);
+  assert.match(guardrails, /No Docker image/);
 });
 
 test('host eligibility preview is strictly read-only and fail-closed', () => {

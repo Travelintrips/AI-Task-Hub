@@ -1,56 +1,58 @@
-# CST-DEV VPS Storage Owner approval release lane
+# CST-DEV VPS Storage Owner confirmation and worktree executor release lane
 
-This is an extension of the existing, reviewed VPS inventory-only lane. It is
-not deletion authority and is not compatible with any B001-06, JOB08, G3,
-or other activation lane.
+This release lane extends the existing read-only inventory and Google
+Super Admin confirmation flow with exactly one fixed DEV Git worktree
+operation. It does not create a general storage deletion API.
 
 ## Manifest
 
-The ordinary independent HOLD manifest must continue to pin the existing
-`vpsStorageReadOnly` object unchanged. It may additionally contain exactly
-`vpsStorageOwnerApproval`:
+The independent HOLD manifest retains the existing `vpsStorageReadOnly`,
+`vpsStorageOwnerApproval`, and `vpsStorageOwnerHostVerifier` scopes. The host
+verifier scope now pins the exact SHA-256 of:
+- `inventory.py` (shared live fingerprint implementation);
+- `inventory.py` (shared live fingerprint implementation);
+- `owner-host-verifier.py`;
+- `owner-host-verifier-server.py`;
+- `owner-host-executor.py`;
+- the systemd service unit.
 
-- `kind=CST_DEV_VPS_STORAGE_OWNER_APPROVAL_V1`
-- `keyId=owner-vps-storage-dell-20261228`
-- exact DELL Owner public-key SPKI fingerprint
-- SHA-256 of the exact root-owned public trust configuration bytes
-- `grantsDeletion=false`
-
-The planner validates the public PEM against its SPKI fingerprint, the trust
-file digest, file ownership/mode/link count, trust directory identity, and
-the separate API-owned receipt directory identity.
+The host verifier manifest explicitly states `grantsDeletion=false` at the generic planner
+layer. The separate `vpsStorageOwnerWorktreeExecutor` manifest must additionally
+pin the exact target, branch, HEAD, merge commit, `git-worktree-remove-no-force`
+operation, `maxOperations=1`, `requiresGoogleOwnerConfirmation=true`, and
+`grantsBatchDeletion=false`. The separate environment flag
+`VPS_STORAGE_OWNER_WORKTREE_EXECUTOR_ENABLED=true` is admitted only when that
+exact manifest is present. The executor cannot accept arbitrary paths or commands.
 
 ## Runtime scope
 
-Only four additional environment entries are admitted:
-`VPS_STORAGE_OWNER_APPROVAL_ENABLED=true`,
-`VPS_STORAGE_OWNER_TRUST_PATH`,
-`VPS_STORAGE_OWNER_KEY_ID`, and
-`VPS_STORAGE_OWNER_RECEIPT_DIR`.
+The API container receives only the Unix socket directory read-only. The
+existing approval/simulation release without the executor manifest keeps the
+worktree executor flag absent and the destructive route returns 404. It does
+not receive the Git repository, target worktree, host root, or Docker socket.
 
-Only two additional mounts are admitted:
-- public trust directory: read-only, root:1000, directory mode 0750; file
-  root:1000 mode 0440;
-- receipt directory: writable only by API UID/GID 1000, mode 0700.
+The root service uses `ProtectSystem=strict` and
+`NoNewPrivileges=true`. Its writable paths include the one pilot worktree, the common repository's
+`.git/worktrees` metadata directory, the private executor StateDirectory and
+socket runtime directory. Git also requires the pilot's parent directory
+`/opt/sc-sixflow-dev-releases` writable to unlink the child directory. This
+parent-level permission is broader than the target, so the executor is fixed
+to the one path and accepts no caller-selected path, shell command or batch.
+All other filesystem roots remain read-only.
 
-The pre-existing inventory and reader credential mounts remain exactly
-unchanged. No Docker socket, host socket, private key, DB credential, or
-delete executor is mounted. The feature is simulation-only; deletion stays
-manual and no resource operation is introduced.
+## Operation and audit
 
-The owner approval lane can only be added as a forward release from an
-already-held runtime with the exact prior inventory-only manifest. Trust
-fingerprint or file digest changes require a separate reviewed lane. The
-planner rechecks custody before and after the image build and pins the result
-in its release fingerprint. Existing workers, B001-06/B001-07 flags,
-dispatcher, and production workers remain OFF.
+A single Google Owner confirmation binds the current preview digest and
+resource fingerprint. The host verifies the consumed nonce and active Owner
+identity, then removes only the clean merged worktree using
+`git worktree remove` without `--force`. The local branch and shared Git
+repository are retained. A root-owned one-use marker and fsynced intent,
+completion or failure receipts prevent replay and support audit.
 
-## Build source binding
+## Release requirements
 
-For an Owner-approval forward release, the planner also binds the Docker build
-context to the exact checked-out release tree containing the planner itself.
-If the predecessor overlay retained an absolute build context from an older
-checkout, the new release may change only that `build.context` field to the
-current planner repository root. Dockerfile path and all build args remain
-identical. Any other build configuration drift is rejected. This prevents a
-new image tag from being built from a stale source checkout.
+Independent review, complete DEV CI, isolated executor tests, exact root-only
+planner custody, systemd verification and separately approved DEV activation
+are mandatory. The executor must remain inactive until those gates pass.
+No PROD, OpenClaw, database, worker, Docker resource, active release or rollback
+changes are permitted.
