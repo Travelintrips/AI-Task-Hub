@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync,mkdirSync,readFileSync,writeFileSync,chmodSync,renameSync,symlinkSync,unlinkSync,linkSync,rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
-import { verifyTask200WifDelivery, verifyTask200WifDeliveryFixture } from "./task200-wif-delivery-preflight.mjs";
+import { verifyTask200WifDelivery, verifyTask200WifDeliveryFixture, verifyTask200WifMountFixture } from "./task200-wif-delivery-preflight.mjs";
 const roles=["owner","issuer","grant","writer"];
 const openssl=args=>execFileSync("openssl",args,{stdio:["ignore","ignore","ignore"]});
 test("synthetic four-role tmpfs delivery, exact chain/key/CN, bounded custody; no live secrets",()=>{
@@ -41,7 +41,7 @@ test("synthetic four-role tmpfs delivery, exact chain/key/CN, bounded custody; n
   const check=()=>verifyTask200WifDeliveryFixture(root,params);
   const pass=check();assert.equal(pass.preflight,"PASS");assert.equal(pass.roles.length,4);
   assert.equal(new Set(pass.roles.map(r=>r.publicKeySha256)).size,4);
-  assert.equal(pass.rootSha256,expectedRootSha256);
+  assert.equal(pass.rootSha256,expectedRootSha256);assert.equal(pass.dedicatedNoSwapMount,false);
   assert.throws(()=>verifyTask200WifDelivery({...params})); // no synthetic pin or clock accepted by production entry point
   assert.equal(pass.authorizationGranted,false);assert.equal(pass.credentialsProvisioned,false);assert.equal(pass.dispatchPermitted,false);
   for(const bad of [{expectedRootSha256:"0".repeat(64)},{windowEndsAtMs:nowMs},{windowEndsAtMs:nowMs+2*60*60*1000},
@@ -72,4 +72,23 @@ test("synthetic four-role tmpfs delivery, exact chain/key/CN, bounded custody; n
   rmSync(root,{recursive:true,force:true});rmSync(caDir,{recursive:true,force:true});
   if(prior===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=prior;
  }
+});
+
+test("dedicated no-swap mount metadata is exact and fails closed",()=>{
+ const prior=process.env.NODE_ENV;process.env.NODE_ENV="test";
+ try {
+   const fdinfo="pos:\t0\nflags:\t02100000\nmnt_id:\t42\nino:\t1\n";
+   const row="42 10 0:90 / /run/task200-wif-delivery rw,nosuid,nodev,noexec,relatime - tmpfs tmpfs rw,size=1024k,mode=700,noswap\n";
+   assert.equal(verifyTask200WifMountFixture(fdinfo,row),"42");
+   for(const bad of [
+       row.replace(",noswap",""),row.replace("noswap","noswapfoo"),
+       row.replace("/run/task200-wif-delivery","/run"),
+       row.replace("0:90 / ","0:90 /subdir "),
+       row.replace(" - tmpfs "," - ext4 "),row.replace(",noexec",""),
+       row.replace("42 10","43 10"),row+row]){
+     assert.throws(()=>verifyTask200WifMountFixture(fdinfo,bad));
+   }
+   assert.throws(()=>verifyTask200WifMountFixture("pos: 0\n",row));
+   assert.throws(()=>verifyTask200WifMountFixture(fdinfo+"mnt_id: 42\n",row));
+ }finally {if(prior===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=prior;}
 });

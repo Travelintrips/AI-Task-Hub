@@ -47,3 +47,14 @@ test("All four candidates use role-specific Secret Manager WIF input without loc
   for(const other of Object.keys(roles).filter(x=>x!==role))assert.ok(!service.includes(`/run/task200-wif-delivery/${other}/`));
  }
 });
+
+test("all four service candidates prohibit service swap and reduce core dump exposure",()=>{
+ for(const unit of Object.values(roles)){
+  const service=readFileSync(`deploy/hostinger/${unit}.service.candidate`,"utf8");
+  const lines=service.split("\n");
+  for(const [key,value] of Object.entries({MemoryAccounting:"yes",MemorySwapMax:"0",LimitCORE:"0",CoredumpFilter:"0"})){
+   assert.deepEqual(lines.filter(x=>x.startsWith(key+"=")),[key+"="+value]);
+  }
+  assert.ok(lines.includes("ConditionPathExists=/etc/gpt02-dev/task200-operational-release.approved"));
+ }
+});

@@ -19,6 +19,11 @@ Restart=no
 TimeoutStartSec=10s
 TimeoutStopSec=5s
 UMask=0077
+# Defense in depth; independent process/core-handler review is still required.
+MemoryAccounting=yes
+MemorySwapMax=0
+LimitCORE=0
+CoredumpFilter=0
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
