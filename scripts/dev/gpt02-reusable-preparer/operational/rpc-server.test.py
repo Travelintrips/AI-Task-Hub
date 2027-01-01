@@ -97,6 +97,15 @@ assert ctypes.CDLL(None).prctl(3,0,0,0,0)==0
     with self.assertRaisesRegex(ValueError,"PEER_EXITED"):m.peer_pid_live(fd,child.pid)
    finally:os.close(fd)
   finally:child.wait()
+ def test_child_uses_fixed_jitless_flag_under_memory_execute_protection(self):
+  a,b=socket.socketpair()
+  fd=os.open("/dev/null",os.O_RDONLY)
+  with a,b,mock.patch.object(m,"authenticate_peer",return_value=(fd,123)),mock.patch.object(m,"verify_peer"),mock.patch.object(m.subprocess,"run",return_value=types.SimpleNamespace(returncode=0,stdout=b'{"ok":true}\n')) as child:
+   b.sendall(b'{"operation":"record","payload":[1,2,3,4,5]}\n')
+   m.handle_connection(a,self.policy(),types.SimpleNamespace(role="writer",node="/usr/bin/node",entry="/reviewed/service-cli.mjs"))
+   self.assertEqual(b.recv(1024),b'{"ok":true}\n')
+   self.assertEqual(child.call_args.args[0],["/usr/bin/node","--jitless","/reviewed/service-cli.mjs","writer"])
+   self.assertEqual(child.call_args.kwargs["timeout"],8)
  def test_recheck_before_child(self):
   a,b=socket.socketpair()
   fd=os.open("/dev/null",os.O_RDONLY)
