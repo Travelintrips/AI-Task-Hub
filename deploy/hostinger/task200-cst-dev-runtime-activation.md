@@ -28,3 +28,10 @@ The candidate uses the existing role-specific X.509 workload identities, HSM-bac
 ## Rollback
 
 Rollback is allowed only before any decision, grant, Task #200 preparation or execution evidence exists. It refuses otherwise and never removes the existing generic Core preparer or relock function. Stop all sockets and close all four service logins before running the rollback candidate.
+
+
+### Volatile, no-swap handoff and process containment proposal (not activation)
+
+Ordinary tmpfs may swap to persistent storage; merely verifying the filesystem type and UNIX permissions is insufficient. The production preflight must bind the opened fixed delivery root to a dedicated tmpfs mount with root "/" and exact mountpoint, VFS nosuid/nodev/noexec and superblock noswap. All opened role directories and credential files must remain on the same mount ID. A parent tmpfs or nested bind/other mount is not proof. The source-only synthetic parser tests do not demonstrate that an actual kernel mount or operator delivery exists.
+
+Before any actual key material is created or delivered, independently authorize and verify a dedicated, bounded, root-owned no-swap mount for only Task #200; do not alter global swap, other mounted filesystems or other jobs. Actual mount readback is a separate checkpoint. Candidate role services set memory accounting, zero cgroup swap, zero core limit and a zero dump mapping filter as defense in depth. Independently verify the effective process cgroup limit for the verifier, delivery operator and each service, and the actual core-handler behavior; a piped core handler may not honor a core-size limit alone. Do not claim at-rest or crash-dump protection solely from these unit directives. No actual mount, process restart, credential, release marker or role activation is authorized by this source proposal.

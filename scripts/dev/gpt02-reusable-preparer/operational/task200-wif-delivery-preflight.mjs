@@ -26,9 +26,32 @@ function directory(path, parent = false, fixture = false) {
     return fd;
   } catch (e) { safeClose(fd); throw e; }
 }
-function readProtected(dirfd, name, maxBytes) {
+// Bind the open descriptor to its mount ID, not a caller-supplied pathname.
+function parseMountId(fdinfo) {
+  const matches=Array.from(fdinfo.matchAll(/^mnt_id:[ \t]*([0-9]+)[ \t]*$/gm));
+  if(matches.length!==1)deny("MOUNT_ID");
+  return matches[0][1];
+}
+function requireDedicatedNoSwapMount(mountinfo,mountId,root) {
+  const rows=mountinfo.split("\n").filter(line=>line.split(" ")[0]===mountId);
+  if(rows.length!==1)deny("MOUNT_ID");
+  const fields=rows[0].split(" "),sep=fields.indexOf("-");
+  if(sep<6||fields.length!==sep+4||fields[3]!=="/"||fields[4]!==root||
+    fields[sep+1]!=="tmpfs")deny("DEDICATED_MOUNT_REQUIRED");
+  const vfs=new Set(fields[5].split(",")),superOpts=new Set(fields[sep+3].split(","));
+  for(const opt of ["rw","nosuid","nodev","noexec"])if(!vfs.has(opt))deny("MOUNT_PROTECTION");
+  // Linux exposes tmpfs noswap as a superblock option, not simply file mode.
+  if(!superOpts.has("noswap"))deny("SWAP_NOT_PROTECTED");
+  return mountId;
+}
+const mountIdFor=fd=>parseMountId(readFileSync("/proc/self/fdinfo/"+fd,"utf8"));
+function requireSameMount(fd,expected) {
+  if(expected!==undefined&&mountIdFor(fd)!==expected)deny("CROSS_MOUNT");
+}
+function readProtected(dirfd, name, maxBytes, expectedMountId) {
   const fd=openSync(fdPath(dirfd)+"/"+name,noFollow | constants.O_NONBLOCK);
   try {
+    requireSameMount(fd,expectedMountId);
     const before=fstatSync(fd);
     if(!before.isFile()||before.uid!==0||mode(before)!==0o600||before.nlink!==1||before.size<1||before.size>maxBytes||
       statfsSync(fdPath(fd)).type!==TMPFS)deny("FILE_PROTECTION");
@@ -53,20 +76,26 @@ function verifyFromRoot(root, params, fixture) {
   if(!Number.isFinite(now)||!Number.isFinite(end)||end<=now||end-now>60*60*1000)deny("WINDOW");
   const ca=rootAnchor(params.rootCertificatePem,params.expectedRootSha256,now);
   if(Date.parse(ca.validTo)<end)deny("ROOT_WINDOW");
-  let parentFd,rootFd;
+  let parentFd,rootFd,deliveryMountId;
   const fingerprints=new Set(),publicKeys=new Set(),verified=[];
   try{
     // The production delivery path is fixed; the test path is disposable.
     const idx=root.lastIndexOf("/");
     parentFd=directory(root.slice(0,idx),true,fixture);
     rootFd=directory(fdPath(parentFd)+"/"+root.slice(idx+1));
+    if(!fixture) {
+      deliveryMountId=mountIdFor(rootFd);
+      requireDedicatedNoSwapMount(readFileSync("/proc/self/mountinfo","utf8"),deliveryMountId,root);
+      if(deliveryMountId===mountIdFor(parentFd))deny("DEDICATED_MOUNT_REQUIRED");
+    }
     for(const role of ROLES){
       task200WifIdentity(role);
       let roleFd;
       try {
         roleFd=directory(fdPath(rootFd)+"/"+role);
-        const certificatePem=readProtected(roleFd,"client.pem",32768);
-        const privateKeyPem=readProtected(roleFd,"client-key.pem",8192);
+        requireSameMount(roleFd,deliveryMountId);
+        const certificatePem=readProtected(roleFd,"client.pem",32768,deliveryMountId);
+        const privateKeyPem=readProtected(roleFd,"client-key.pem",8192,deliveryMountId);
         // Reuse the existing WIF identity/key/time validator. Merely constructing
         // this closure performs no STS call and never requests a token.
         createTask200WifAccessToken({role,certificatePem,privateKeyPem,clock:()=>now,
@@ -87,7 +116,7 @@ function verifyFromRoot(root, params, fixture) {
       }finally{safeClose(roleFd)}
     }
   }finally{safeClose(rootFd);safeClose(parentFd)}
-  return Object.freeze({preflight:"PASS",roles:verified,protectedTmpfs:true,rootSha256:ca.fingerprint256.replaceAll(":","").toLowerCase(),observedAt:new Date(now).toISOString(),windowEndsAt:new Date(end).toISOString(),
+  return Object.freeze({preflight:"PASS",roles:verified,protectedTmpfs:true,dedicatedNoSwapMount:!fixture,rootSha256:ca.fingerprint256.replaceAll(":","").toLowerCase(),observedAt:new Date(now).toISOString(),windowEndsAt:new Date(end).toISOString(),
     authorizationGranted:false,credentialsProvisioned:false,releaseAuthorized:false,dispatchPermitted:false});
 }
 
@@ -104,4 +133,10 @@ export function verifyTask200WifDelivery(params){
 export function verifyTask200WifDeliveryFixture(root,params){
   if(process.env.NODE_ENV!=="test"||!/^\/dev\/shm\/task200-wif-fixture-[a-zA-Z0-9]+$/.test(root))deny("FIXTURE_SCOPE");
   return verifyFromRoot(root,params,true);
+}
+
+/** Parse synthetic mount metadata only. Cannot inspect or override the live mount. */
+export function verifyTask200WifMountFixture(fdinfo,mountinfo){
+  if(process.env.NODE_ENV!=="test")deny("FIXTURE_SCOPE");
+  return requireDedicatedNoSwapMount(mountinfo,parseMountId(fdinfo),DELIVERY_ROOT);
 }
