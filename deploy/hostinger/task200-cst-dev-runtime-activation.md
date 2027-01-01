@@ -32,6 +32,8 @@ Rollback is allowed only before any decision, grant, Task #200 preparation or ex
 
 ### Volatile, no-swap handoff and process containment proposal (not activation)
 
+The fixed RPC child invocation uses Node --jitless to preserve MemoryDenyWriteExecute=yes without allowing V8 to allocate executable memory. The native addon is executable code and belongs in the protected release root, not the noexec volatile credential mount. No secret material is included in the addon. Verify the pinned Node executable with the unchanged service sandbox before any release.
+
 Source candidate: the Python RPC parent and Node role process must each set and read back Linux PR_SET_DUMPABLE=0 in their own process before consuming payloads; exec resets the property. The production WIF delivery verifier also requires this guard before opening handoff files. Each guard checks the actual cgroup v2 memory.swap.max and memory.swap.current at zero; missing or nonzero values deny. The Node-API addon must be built from the exact reviewed C source, installed only inside the protected release root alongside its module, and independently checked for ownership, integrity, and ABI compatibility before any activation. No compiled artifact is included in this candidate. The build/test fixture does not authorize a live mount, load secrets, execute a role RPC or replace independent operator containment. A protected delivery operator and systemd credential materialization still require separate effective proof.
 
 

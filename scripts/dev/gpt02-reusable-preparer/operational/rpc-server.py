@@ -108,7 +108,8 @@ def handle_connection(c,policy,x):
   raw=read_frame(c)
   req=validate(x.role,json.loads(raw.decode()))
   verify_peer(fd,pid,policy)
-  child=subprocess.run([x.node,x.entry,x.role],input=(json.dumps(req["payload"],separators=(",",":"))+"\n").encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=8,check=False,env=os.environ.copy())
+  # Keep MemoryDenyWriteExecute=yes; V8 must not allocate executable memory.
+  child=subprocess.run([x.node,"--jitless",x.entry,x.role],input=(json.dumps(req["payload"],separators=(",",":"))+"\n").encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=8,check=False,env=os.environ.copy())
   if child.returncode or len(child.stdout)>8192 or not child.stdout.endswith(b"\n"): deny("SERVICE")
   c.settimeout(2)
   c.sendall(child.stdout)
