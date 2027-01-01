@@ -1,7 +1,9 @@
 // One-shot role-scoped stdin/stdout protocol. No generic SQL/sign API.
-import {createServiceSigner,createServiceGrantIssuer} from './operational-flow.mjs';
-import {createOperationalPort} from './role-port.mjs';
+import {assertTask200ProcessContainment} from './task200-process-guard.mjs';
 async function main(){
+ assertTask200ProcessContainment();
+ const {createServiceSigner,createServiceGrantIssuer}=await import('./operational-flow.mjs');
+ const {createOperationalPort}=await import('./role-port.mjs');
  const kind=process.argv[2];
  if(process.argv.length!==3||!['writer','owner','issuer','grant'].includes(kind))throw Error('SCOPE');
  const action=kind==='grant'?await createServiceGrantIssuer():(kind==='writer'?null:await createServiceSigner(kind));

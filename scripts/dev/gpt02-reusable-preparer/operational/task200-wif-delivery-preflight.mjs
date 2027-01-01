@@ -1,3 +1,4 @@
+import {assertTask200ProcessContainment} from './task200-process-guard.mjs';
 // Source-only verification of the proposed protected WIF handoff.
 // This module never creates/delivers keys, contacts a provider, starts services,
 // enables roles, writes release approval or grants prepare/dispatch authority.
@@ -126,6 +127,7 @@ function verifyFromRoot(root, params, fixture) {
  * fingerprints are returned for the independent loaded-credential readback. */
 export function verifyTask200WifDelivery(params){
   if(!params||Object.keys(params).sort().join(",")!=="rootCertificatePem,windowEndsAtMs")deny("OPERATOR_INPUT");
+  assertTask200ProcessContainment();
   return verifyFromRoot(DELIVERY_ROOT,{rootCertificatePem:params.rootCertificatePem,
     expectedRootSha256:EXPECTED_ROOT_SHA256,windowEndsAtMs:params.windowEndsAtMs,nowMs:Date.now()},false);
 }

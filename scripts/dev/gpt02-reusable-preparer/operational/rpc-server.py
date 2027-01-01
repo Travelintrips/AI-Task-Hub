@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Default-off systemd socket-activated Task200 RPC gate."""
-import argparse,json,os,re,select,socket,stat,struct,subprocess,sys,time
+import argparse,ctypes,json,os,re,select,socket,stat,struct,subprocess,sys,time
 ROLES={"writer":("writer.sock",{"record"}),"owner":("owner.sock",{"sign"}),"issuer":("issuer.sock",{"sign"}),"grant":("grant.sock",{"issue"})}
 def deny(code): raise ValueError(code)
 def validate(role,v):
@@ -78,9 +78,23 @@ def authenticate_peer(c,policy):
  except BaseException:
   os.close(fd)
   raise
+def assert_process_containment():
+ # Unlike a piped core handler's RLIMIT_CORE, dumpability is process-local.
+ libc=ctypes.CDLL(None,use_errno=True)
+ libc.prctl.argtypes=(ctypes.c_int,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_ulong)
+ libc.prctl.restype=ctypes.c_int
+ if libc.prctl(4,0,0,0,0)!=0 or libc.prctl(3,0,0,0,0)!=0: deny("PROCESS_DUMPABLE")
+ with open("/proc/self/cgroup",encoding="ascii") as f: cg=f.read(4097)
+ match=re.fullmatch(r"0::(/[^\n]*)\n",cg)
+ if not match or any(x in (".","..") for x in match[1].split("/")): deny("PROCESS_CGROUP")
+ path="/sys/fs/cgroup"+("" if match[1]=="/" else match[1])
+ for name in ("memory.swap.max","memory.swap.current"):
+  with open(path+"/"+name,encoding="ascii") as f:
+   if f.read(33)!="0\n": deny("PROCESS_SWAP")
 def main():
  a=argparse.ArgumentParser();a.add_argument("--role",choices=ROLES,required=True);a.add_argument("--node",required=True);a.add_argument("--entry",required=True);a.add_argument("--peer-policy",required=True);x=a.parse_args()
  if os.environ.get("GPT02_PREPARE_OPERATIONAL_ENABLED")!="true" or os.environ.get("LISTEN_PID")!=str(os.getpid()) or os.environ.get("LISTEN_FDS")!="1": deny("DEFAULT_OFF_OR_SOCKET")
+ assert_process_containment()
  policy=load_policy(x.peer_policy)
  srv=socket.fromfd(3,socket.AF_UNIX,socket.SOCK_STREAM)
  if srv.getsockname()!="/run/gpt02-prepare/"+ROLES[x.role][0]: deny("SOCKET_PATH")
