@@ -56,6 +56,8 @@ jobs:
         run: node --test scripts/dev/gpt02-reusable-preparer/operational/operational-flow.test.mjs
       - name: Verify KMS X.509 custody adapter and Ed25519 signature integrity
         run: node --test scripts/dev/gpt02-reusable-preparer/operational/kms-custody.test.mjs
+      - name: Verify process-local no-dump guard and fail-closed actual cgroup check
+        run: node --test scripts/dev/gpt02-reusable-preparer/operational/task200-process-guard.test.mjs
       - name: Verify protected WIF handoff with disposable root-owned tmpfs fixtures
         run: sudo -n "$(command -v node)" --test scripts/dev/gpt02-reusable-preparer/operational/task200-wif-delivery-preflight.test.mjs
       - name: Verify exact Task200 prepare-only wrapper source contract

@@ -2,6 +2,25 @@ import importlib.util,pathlib,unittest,socket,os,io,json,struct,tempfile,types,s
 from unittest import mock
 p=pathlib.Path(__file__).with_name("rpc-server.py");s=importlib.util.spec_from_file_location("rpc",p);m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
 class T(unittest.TestCase):
+ def test_process_does_not_dump_even_if_swap_checkpoint_denies(self):
+  code="""import ctypes,importlib.util,sys
+p=sys.argv[1]
+s=importlib.util.spec_from_file_location('rpc_guard_test',p)
+m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
+try: m.assert_process_containment()
+except (ValueError,OSError): pass
+assert ctypes.CDLL(None).prctl(3,0,0,0,0)==0
+"""
+  result=subprocess.run([os.sys.executable,"-B","-c",code,str(p)],capture_output=True)
+  self.assertEqual(result.returncode,0,result.stderr)
+ def test_process_containment_denies_swap_or_bad_cgroup(self):
+  for cg,swap,current in [("0::/system.slice/test.service\n","max\n","0\n"),
+                          ("0::/system.slice/test.service\n","0\n","1\n"),
+                          ("0::/../escape\n","0\n","0\n")]:
+   # Mock metadata only; the real process test above verifies the kernel call.
+   with mock.patch.object(m.ctypes,"CDLL") as lib,mock.patch("builtins.open",side_effect=[io.StringIO(cg),io.StringIO(swap),io.StringIO(current)]):
+    lib.return_value.prctl.return_value=0
+    with self.assertRaises(ValueError): m.assert_process_containment()
  def test_role_operations(self):
   for role,op,payload in [("writer","record",[1,2,3,4,5]),("owner","sign",{"claims":{}}),("issuer","sign",{"envelope":{}}),("grant","issue",{"envelope":{}})]:
    self.assertEqual(m.validate(role,{"operation":op,"payload":payload})["operation"],op)
