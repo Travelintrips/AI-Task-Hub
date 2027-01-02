@@ -78,3 +78,35 @@ must preserve all other-task boundaries, define the actual separate role
 and custody, and demonstrate coexistence and rollback on a representative
 isolated schema before the native release gate. Actual grant, lease, X904
 signature, six-path acceptance and Final ACK remain unverified.
+
+## Proposed shared-boundary coexistence — isolated source rehearsal
+
+Run `python3 -B scripts/dev/gpt02-reusable-preparer/task201/test_native_coexist_isolated.py`.
+The pinned fixture source is instantiated in one disposable PG17 network-none
+container. The proposed lane has a distinct synthetic owner, login and auditor;
+the legacy function bodies and ACLs remain pinned. The proposed shared ledger
+policy/transition guard partitions Task201 from the legacy lane, retains the
+single global outstanding grant, requires both logins dormant at issuance, and
+scopes each watchdog's read and revocation to its own lane. This is a **proposed
+fixture installation only**, not a reviewed hosted migration. Existing source
+files and actual role, guard and relock services are not changed.
+
+VPS result: `TASK201_COEXIST_FIXTURE_PASS`, 4 evidence groups:
+- atomic rollback of proposed install restores old function/guard/policy and
+  removes new fixture identities; exact function-body pins verified;
+- no cross-execute/direct ledger grants and independent auditor ACL;
+- legacy lane prepares with new watchdog present; second outstanding grant
+  and issuance while legacy login open rejected;
+- Task201 native logged-in transaction interleaved with legacy watchdog,
+  concurrent second login rejected, rollback restores issued grant, then
+  one atomic preparation+consumption; replay denied, both lanes relocked,
+  no other-task rows, dispatch, or Final ACK.
+
+This supersedes only the standalone fixture's **missing joint fixture test**.
+It does not attest to hosted schema/catalog/ACL parity or real service
+custody, reviewed exact hosted migration and rollback, live grant or issuer
+lease, X904, six-path acceptance or Final ACK. The proposed changes to shared
+ledger policy and relock must receive independent exact-head review, catalog
+scope validation and separate official release authorization before any live
+application. The fixture guard intentionally refuses non-fixture databases.
+No synthetic role name or credential is approved for hosted usage.
